@@ -4121,3 +4121,26 @@ fn single_click_selection_persists_visually_across_cached_redraws(
         });
     }
 }
+
+#[test]
+fn wip_row_for_uses_unified_layout_wip_row_on_straight_lane() {
+    let mut history = test_history();
+    // Commit 0 sits above HEAD (commit 1); unified layout treats WIP as a commit
+    // before commit 0 so WIP and HEAD share lane 0 in a straight vertical line.
+    history.commits[0].parents = vec![history.commits[1].oid].into();
+    history.head = Some(history.commits[1].oid);
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+
+    let wip = wip_row_for(&history, &layout, 2, None).expect("wip row");
+    assert_eq!(wip.head_commit_index, 1);
+    assert_eq!(wip.lane, 0);
+    assert_eq!(wip.head_lane, 0);
+    assert_eq!(
+        wip.lane, wip.head_lane,
+        "WIP dashed line must go straight up on the same lane as HEAD"
+    );
+    assert_ne!(
+        layout.rows[0].lane, 0,
+        "commit above HEAD must not collide with WIP's straight lane"
+    );
+}

@@ -67,7 +67,7 @@ use crate::workspaces::{self, WorkspaceColor, WorkspaceStore};
 use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
-use githunk_review_model::layout_graph_with_head_and_colors;
+use githunk_review_model::layout_graph_with_wip_and_colors;
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
@@ -1247,15 +1247,29 @@ pub(crate) fn layout_history_graph(
     complete: bool,
     reserve_wip_lane: bool,
 ) -> githunk_review_model::GraphLayout {
-    layout_history_graph_with_colors(history, complete, reserve_wip_lane, None)
+    layout_history_graph_with_colors(history, complete, reserve_wip_lane, None, None)
 }
 
 pub(crate) fn layout_history_graph_with_colors(
     history: &githunk_git_core::CommitHistory,
     complete: bool,
     reserve_wip_lane: bool,
+    merge_head: Option<[u8; 20]>,
     pinned_colors: Option<&std::collections::HashMap<[u8; 20], usize>>,
 ) -> githunk_review_model::GraphLayout {
+    let mut wip_parents: Vec<[u8; 20]> = Vec::with_capacity(2);
+    if reserve_wip_lane
+        && let Some(head) = history.head
+        && history.commits.iter().any(|commit| commit.oid == head)
+    {
+        wip_parents.push(head);
+        if let Some(merge_oid) = merge_head
+            && merge_oid != head
+            && history.commits.iter().any(|commit| commit.oid == merge_oid)
+        {
+            wip_parents.push(merge_oid);
+        }
+    }
     let commits = history.commits.iter().map(|commit| {
         (
             &commit.oid,
@@ -1263,13 +1277,10 @@ pub(crate) fn layout_history_graph_with_colors(
             commit.refs.as_slice(),
         )
     });
-    // Pass `None` for `reserved_head` so lane assignment and branch colors stay
-    // purely topological and never shift when switching branches.
-    layout_graph_with_head_and_colors(
+    layout_graph_with_wip_and_colors(
         commits,
-        None,
         !complete,
-        reserve_wip_lane,
+        (!wip_parents.is_empty()).then_some(wip_parents.as_slice()),
         pinned_colors,
     )
 }

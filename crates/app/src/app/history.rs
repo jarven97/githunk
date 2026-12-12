@@ -614,17 +614,19 @@ impl GitHunk {
             id,
             context,
             head,
+            merge_head,
             generation,
             worktree,
             history_generation,
             visibility,
-            has_changes,
+            has_wip,
             use_fast_first_page,
             pinned_colors,
         )) = tab.update(cx, |tab, _| {
             let snapshot = tab.snapshot.as_ref()?;
             let context = snapshot.context.clone();
             let head = snapshot.head;
+            let merge_head = snapshot.merge_head;
             let has_existing_history = tab.history().is_some();
             let visibility_changed = tab.is_visibility_change_pending();
             let use_fast_first_page = !has_existing_history || visibility_changed;
@@ -637,11 +639,12 @@ impl GitHunk {
                 tab.id,
                 context,
                 head,
+                merge_head,
                 tab.generation,
                 tab.active_worktree.clone(),
                 history_generation,
                 visibility,
-                !tab.changes().is_empty(),
+                !tab.changes().is_empty() || merge_head.is_some(),
                 use_fast_first_page,
                 pinned_colors,
             ))
@@ -710,7 +713,8 @@ impl GitHunk {
                                 let layout = layout_history_graph_with_colors(
                                     &history,
                                     history.is_complete(),
-                                    has_changes,
+                                    has_wip,
+                                    merge_head,
                                     page_pinned_colors.as_deref(),
                                 );
                                 let layout_ms = layout_started.elapsed().as_millis();
@@ -785,7 +789,9 @@ impl GitHunk {
                                     authors,
                                     commit_index,
                                 );
-                                if tab.changes().is_empty() == has_changes {
+                                let current_has_wip =
+                                    !tab.changes().is_empty() || tab.merge_head().is_some();
+                                if current_has_wip != has_wip || tab.merge_head() != merge_head {
                                     tab.sync_or_defer_graph_layout_wip_reservation();
                                 }
                             }
@@ -809,7 +815,9 @@ impl GitHunk {
                                     authors,
                                     commit_index,
                                 );
-                                if tab.changes().is_empty() == has_changes {
+                                let current_has_wip =
+                                    !tab.changes().is_empty() || tab.merge_head().is_some();
+                                if current_has_wip != has_wip || tab.merge_head() != merge_head {
                                     tab.sync_or_defer_graph_layout_wip_reservation();
                                 }
                             }
@@ -867,7 +875,8 @@ impl GitHunk {
                             let layout = layout_history_graph_with_colors(
                                 &history,
                                 true,
-                                has_changes,
+                                has_wip,
+                                merge_head,
                                 pinned_colors.as_deref(),
                             );
                             let layout_ms = layout_started.elapsed().as_millis();
@@ -921,7 +930,9 @@ impl GitHunk {
                                 full_started,
                             );
                             tab.apply_history_with_authors(history, layout, authors, commit_index);
-                            if tab.changes().is_empty() == has_changes {
+                            let current_has_wip =
+                                !tab.changes().is_empty() || tab.merge_head().is_some();
+                            if current_has_wip != has_wip || tab.merge_head() != merge_head {
                                 tab.sync_or_defer_graph_layout_wip_reservation();
                             }
                         }
@@ -957,10 +968,20 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         cx: &mut Context<Self>,
     ) {
-        let Some((id, worktree, history, reserve_wip_lane, pinned_colors)) = tab.update(cx, |tab, _| {
-            let (history, reserve_wip_lane, pinned_colors) = tab.take_pending_wip_relayout()?;
-            Some((tab.id, tab.active_worktree.clone(), history, reserve_wip_lane, pinned_colors))
-        }) else {
+        let Some((id, worktree, history, reserve_wip_lane, merge_head, pinned_colors)) =
+            tab.update(cx, |tab, _| {
+                let (history, reserve_wip_lane, merge_head, pinned_colors) =
+                    tab.take_pending_wip_relayout()?;
+                Some((
+                    tab.id,
+                    tab.active_worktree.clone(),
+                    history,
+                    reserve_wip_lane,
+                    merge_head,
+                    pinned_colors,
+                ))
+            })
+        else {
             return;
         };
         let app = cx.entity();
@@ -974,6 +995,7 @@ impl GitHunk {
                         &history_for_task,
                         history_for_task.is_complete(),
                         reserve_wip_lane,
+                        merge_head,
                         pinned_colors.as_deref(),
                     )
                 },

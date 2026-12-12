@@ -87,6 +87,9 @@ pub struct GraphLayout {
     /// Rows are stored inline: the paint pass walks them in order, so the
     /// extra indirection of `Arc<GraphRow>` only cost allocations.
     pub rows: Vec<GraphRow>,
+    /// Synthetic top row for uncommitted working-tree changes (`// WIP`),
+    /// laid out identically to a commit before `rows[0]` and styled dashed.
+    pub wip_row: Option<GraphRow>,
     pub lane_colors: Vec<usize>,
     pub lane_count: usize,
     pub color_count: usize,
@@ -298,6 +301,7 @@ impl Default for GraphLayout {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
+            wip_row: None,
             lane_colors: Vec::new(),
             lane_count: 0,
             color_count: GRAPH_COLOR_COUNT,
@@ -309,13 +313,13 @@ impl Default for GraphLayout {
 }
 
 pub fn layout_graph<'a>(commits: impl IntoIterator<Item = GraphCommit<'a>>) -> GraphLayout {
-    layout_graph_with_options(commits, None, false, false, None)
+    layout_graph_with_options(commits, None, false, false, None, None)
 }
 
 /// Lay out a truncated prefix of commit history whose parents may lie beyond
 /// the loaded page, keeping outgoing lanes open toward unloaded parents.
 pub fn layout_graph_partial<'a>(commits: impl IntoIterator<Item = GraphCommit<'a>>) -> GraphLayout {
-    layout_graph_with_options(commits, None, true, false, None)
+    layout_graph_with_options(commits, None, true, false, None, None)
 }
 
 /// Lay out commit history while keeping `HEAD` on lane 0 when `HEAD` sits
@@ -345,6 +349,27 @@ pub fn layout_graph_with_head_and_colors<'a>(
         head,
         keep_missing_parents,
         reserve_wip_lane,
+        None,
+        pinned_colors,
+    )
+}
+
+/// Lay out commit history treating the uncommitted working-tree node (`// WIP`)
+/// as a regular commit at row 0 with `wip_parents` (`[HEAD]` or `[HEAD, MERGE_HEAD]`).
+/// Its lane and edges are computed by the same topological allocator as every
+/// other commit and marked dashed for rendering.
+pub fn layout_graph_with_wip_and_colors<'a>(
+    commits: impl IntoIterator<Item = GraphCommit<'a>>,
+    keep_missing_parents: bool,
+    wip_parents: Option<&[[u8; 20]]>,
+    pinned_colors: Option<&HashMap<[u8; 20], usize>>,
+) -> GraphLayout {
+    layout_graph_with_options(
+        commits,
+        None,
+        keep_missing_parents,
+        wip_parents.is_some_and(|parents| !parents.is_empty()),
+        wip_parents,
         pinned_colors,
     )
 }
@@ -590,6 +615,7 @@ fn layout_graph_with_options<'a>(
     reserved_head: Option<[u8; 20]>,
     keep_missing_parents: bool,
     reserve_wip_lane: bool,
+    wip_parents: Option<&[[u8; 20]]>,
     pinned_colors: Option<&HashMap<[u8; 20], usize>>,
 ) -> GraphLayout {
     let commits: Vec<_> = commits.into_iter().collect();
@@ -606,10 +632,39 @@ fn layout_graph_with_options<'a>(
     let mut checkpoint_lane_colors = Vec::new();
     let mut checkpoint_offsets =
         Vec::with_capacity(commits.len().div_ceil(THROUGH_CHECKPOINT_STRIDE));
-    // Lanes currently carrying a line that started at a stash commit. The mark
-    // travels down with the lane (across both incoming and through-lanes) until
-    // the line reaches the commit it branches from.
+    // Lanes currently carrying a line that started at a stash or WIP node. The
+    // mark travels down with the lane (across both incoming and through-lanes)
+    // until the line reaches the commit it branches from.
     let mut dashed_lanes: HashSet<usize> = HashSet::new();
+
+    let wip_row = wip_parents.filter(|parents| !parents.is_empty()).map(|parents| {
+        let lane = allocator.pop_or_alloc();
+        allocator.free_lanes.push(Reverse(lane));
+        let lane_color = pinned_colors
+            .and_then(|colors| colors.get(&parents[0]).copied())
+            .map(|color| color % GRAPH_COLOR_COUNT)
+            .unwrap_or(allocator.lane_colors[lane]);
+        let (outgoing_lanes, outgoing_colors) = allocator.route_parents(
+            lane,
+            lane_color,
+            parents,
+            keep_missing_parents,
+            &known_commits,
+            pinned_colors,
+            &mut parent_lanes,
+        );
+        let dashed = update_dashed_lanes(&mut dashed_lanes, &[], &outgoing_lanes, lane, true);
+        GraphRow {
+            lane: lane as LaneIndex,
+            color: lane_color as LaneIndex,
+            incoming_lanes: LaneList::new(),
+            incoming_colors: LaneList::new(),
+            outgoing_lanes,
+            outgoing_colors,
+            dashed,
+            is_stash: false,
+        }
+    });
 
     for (row_index, (oid, parents, refs)) in commits.iter().enumerate() {
         if row_index % THROUGH_CHECKPOINT_STRIDE == 0 {
@@ -691,6 +746,7 @@ fn layout_graph_with_options<'a>(
 
     GraphLayout {
         rows,
+        wip_row,
         lane_count: allocator.lane_colors.len(),
         color_count: GRAPH_COLOR_COUNT,
         lane_colors: allocator.lane_colors,

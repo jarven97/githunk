@@ -929,6 +929,8 @@ impl RepoTab {
 
     pub(crate) fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
         let had_changes = !self.changes().is_empty();
+        let had_merge_head = self.merge_head();
+        let prev_head = self.snapshot.as_ref().and_then(|existing| existing.head);
         self.active_worktree = snapshot.context.work_dir.clone();
         self.parent_stack = snapshot.context.parent_stack.clone();
         if self.common_dir.is_none() {
@@ -1037,13 +1039,18 @@ impl RepoTab {
             Arc::make_mut(&mut review.viewed)
                 .retain(|path| change_paths.contains(path.as_path()));
         }
+        let next_head = snapshot.head;
         self.snapshot = Some(snapshot);
         self.ref_metadata_cache = OnceLock::new();
         self.sidebar_revision += 1;
         self.loading = false;
         self.working_tree_loading = false;
         self.error = None;
-        if had_changes != !self.changes().is_empty() {
+        let has_wip = !self.changes().is_empty() || self.merge_head().is_some();
+        if had_changes != !self.changes().is_empty()
+            || had_merge_head != self.merge_head()
+            || (repointed_in_place && has_wip && prev_head != next_head)
+        {
             self.sync_or_defer_graph_layout_wip_reservation();
         }
     }

@@ -2282,3 +2282,80 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
 }
+
+#[gpui_kit::test]
+fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let cli = GitCli::default();
+    cli.run(&repo.path, &["branch", "feature/progress-once"])
+        .unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    let tab = cx.read(|cx| app.read(cx).active_tab().expect("active tab"));
+    let tab_id = cx.read(|cx| tab.read(cx).id);
+
+    // Ensure progress is idle before switching branches.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+
+    // Start branch switch: `tab.busy` activates progress.
+    app.update(cx, |app, cx| {
+        app.switch_branch("feature/progress-once".to_owned(), cx);
+    });
+    assert!(
+        cx.read(|cx| tab.read(cx).shows_titlebar_progress()),
+        "switch_branch must immediately activate titlebar progress"
+    );
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let initial_gen = cx.read(|cx| {
+        app.read(cx)
+            .titlebar_progress
+            .get(&tab_id)
+            .map(|state| state.generation)
+    });
+    assert!(
+        initial_gen.is_some(),
+        "titlebar progress state must be created for branch switch"
+    );
+
+    // When `refresh_tab` runs right after an operation finishes, it must keep
+    // `shows_titlebar_progress()` active (no false gap before history reload).
+    app.update(cx, |app, cx| {
+        tab.update(cx, |tab, _| {
+            tab.busy = None;
+        });
+        app.refresh_tab(tab.clone(), cx);
+    });
+    assert!(
+        cx.read(|cx| tab.read(cx).shows_titlebar_progress()),
+        "post-operation refresh_tab must keep titlebar progress continuous"
+    );
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let during_refresh = cx.read(|cx| {
+        app.read(cx)
+            .titlebar_progress
+            .get(&tab_id)
+            .map(|state| (state.active, state.finishing, state.generation))
+    });
+    assert_eq!(
+        during_refresh,
+        Some((true, false, initial_gen.unwrap())),
+        "titlebar progress must not enter finishing or restart with a new generation"
+    );
+
+    cx.run_until_parked();
+}

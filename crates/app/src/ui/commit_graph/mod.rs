@@ -207,7 +207,14 @@ pub(crate) fn wip_row_for(
         .iter()
         .position(|commit| commit.oid == head)?;
     let row = layout.rows.get(head_commit_index)?;
-    let lane = pick_unoccupied_wip_lane(layout, head_commit_index, row.lane);
+    let (lane, color) = if let Some(wip_graph_row) = layout.wip_row.as_ref() {
+        (wip_graph_row.lane, usize::from(wip_graph_row.color))
+    } else {
+        (
+            pick_unoccupied_wip_lane(layout, head_commit_index, row.lane),
+            usize::from(row.color),
+        )
+    };
     let merge_parent = merge_head.filter(|oid| *oid != head).and_then(|merge_oid| {
         let commit_index = history
             .commits
@@ -224,7 +231,7 @@ pub(crate) fn wip_row_for(
         head_commit_index,
         lane,
         head_lane: row.lane,
-        color: usize::from(row.color),
+        color,
         change_count: working_tree_change_count,
         merge_parent,
     })
