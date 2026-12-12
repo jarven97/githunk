@@ -44,7 +44,7 @@ pub struct RepoFilesProps<'a> {
     pub search_input: Entity<InputState>,
     pub view: FileTreeView,
     pub busy: bool,
-    pub labels: RepoFilesLabels,
+    pub labels: Rc<RepoFilesLabels>,
 }
 
 pub struct RepoFilesCallbacks {
@@ -134,7 +134,7 @@ pub fn render_repo_files(
     let total = props.files.len();
     let view = props.view;
     let all_expanded = props.all_expanded;
-    let labels = Rc::new(props.labels);
+    let labels = props.labels;
     let status_maps = props.status_maps;
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (AssetIconName::FolderTree, labels.list_view.clone()),
