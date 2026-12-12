@@ -91,19 +91,7 @@ fn with_shaping_window(
     test: impl FnOnce(&mut gpui_kit::Window),
 ) {
     cx.update(gpui_kit::init);
-    let (handle, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            gpui_kit::WindowOptions {
-                window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-                    gpui_kit::Bounds::centered(None, size(px(400.0), px(200.0)), cx),
-                )),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| ShapingWindow),
-        )
-        .unwrap()
-    });
+    let handle = cx.open_window(size(px(400.0), px(200.0)), |_, _| ShapingWindow);
     handle.update(cx, |_, window, _| test(window)).unwrap();
 }
 
@@ -325,6 +313,35 @@ fn row_backgrounds_keep_search_comparison_selection_and_hover_priority() {
 }
 
 #[test]
+fn head_row_tint_only_applies_when_nothing_is_selected() {
+    let colors = ThemeColor::default();
+    let base = colors.background;
+    let tint = colors.blue.opacity(0.11);
+
+    // Initial state on a clean branch: no commit or WIP selected, HEAD gets its tint.
+    assert_eq!(
+        blend_head_tint(base, true, None, false, false, tint),
+        base.blend(tint)
+    );
+    // Once any commit (or WIP row) is selected, HEAD drops its tint background.
+    assert_eq!(blend_head_tint(base, true, None, false, true, tint), base);
+    // Non-HEAD rows never get the HEAD tint.
+    assert_eq!(blend_head_tint(base, false, None, false, false, tint), base);
+    // Selected HEAD row keeps the selection background directly.
+    assert_eq!(
+        blend_head_tint(
+            colors.accent,
+            true,
+            Some(CommitHighlight::Selected),
+            false,
+            true,
+            tint
+        ),
+        colors.accent
+    );
+}
+
+#[test]
 fn lane_colors_wrap_within_the_semantic_palette() {
     let colors = ThemeColor::default();
     let palette = lane_palette(colors);
@@ -400,44 +417,33 @@ fn commit_node_center_is_painted_with_the_lane_color(cx: &mut gpui_kit::TestAppC
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (handle, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            gpui_kit::WindowOptions {
-                window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-                    gpui_kit::Bounds::centered(None, size(px(80.0), px(36.0)), cx),
-                )),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| SolidCommitNode),
-        )
-        .unwrap()
-    });
-    handle
-        .update(cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
-            let viewport = window.viewport_size();
-            let center = point(viewport.width / 2.0 - px(19.0), viewport.height / 2.0)
-                .scale(window.scale_factor());
-            let colors = cx.theme().colors;
-            let node_color = lane_palette(colors)[0];
-            let center_quad = window
-                .painted_quads()
-                .into_iter()
-                .rfind(|quad| {
-                    quad.bounds.contains(&center) && quad.content_mask.bounds.contains(&center)
-                })
-                .expect("commit node paints its center");
-            assert_eq!(
-                center_quad.background,
-                fill(window.bounds(), node_color).background
-            );
-            assert_ne!(
-                center_quad.background,
-                fill(window.bounds(), colors.background).background
-            );
-        })
-        .unwrap();
+    let handle: gpui_kit::AnyWindowHandle = cx
+        .open_window(size(px(80.0), px(36.0)), |_, _| SolidCommitNode)
+        .into();
+    cx.update_window(handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let viewport = window.viewport_size();
+        let center = point(viewport.width / 2.0 - px(19.0), viewport.height / 2.0)
+            .scale(window.scale_factor());
+        let colors = cx.theme().colors;
+        let node_color = lane_palette(colors)[0];
+        let center_quad = window
+            .painted_quads()
+            .into_iter()
+            .rfind(|quad| {
+                quad.bounds.contains(&center) && quad.content_mask.bounds.contains(&center)
+            })
+            .expect("commit node paints its center");
+        assert_eq!(
+            center_quad.background,
+            fill(window.bounds(), node_color).background
+        );
+        assert_ne!(
+            center_quad.background,
+            fill(window.bounds(), colors.background).background
+        );
+    })
+    .unwrap();
 }
 
 #[test]
@@ -509,41 +515,30 @@ fn rows_cut_by_the_scroll_edge_keep_their_node_but_drop_its_halo(
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (handle, _) = cx.update(|cx| {
-        gpui_kit::open_window(
-            gpui_kit::WindowOptions {
-                window_bounds: Some(gpui_kit::WindowBounds::Windowed(
-                    gpui_kit::Bounds::centered(None, size(px(80.0), px(36.0)), cx),
-                )),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| RowCutByTheScrollEdge),
-        )
-        .unwrap()
-    });
-    handle
-        .update(cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
-            let colors = cx.theme().colors;
-            let viewport = window.viewport_size();
-            let center = point(viewport.width / 2.0 - px(19.0), viewport.height / 2.0)
-                .scale(window.scale_factor());
-            let quads = window.painted_quads();
-            let node = fill(window.bounds(), lane_palette(colors)[0]).background;
-            assert!(
-                quads
-                    .iter()
-                    .any(|quad| quad.background == node && quad.bounds.contains(&center)),
-                "the node cut by the scroll edge was not painted"
-            );
-            let halo = fill(window.bounds(), colors.red).background;
-            assert!(
-                quads.iter().all(|quad| quad.background != halo),
-                "the halo of a node cut by the scroll edge was painted"
-            );
-        })
-        .unwrap();
+    let handle: gpui_kit::AnyWindowHandle = cx
+        .open_window(size(px(80.0), px(36.0)), |_, _| RowCutByTheScrollEdge)
+        .into();
+    cx.update_window(handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let colors = cx.theme().colors;
+        let viewport = window.viewport_size();
+        let center = point(viewport.width / 2.0 - px(19.0), viewport.height / 2.0)
+            .scale(window.scale_factor());
+        let quads = window.painted_quads();
+        let node = fill(window.bounds(), lane_palette(colors)[0]).background;
+        assert!(
+            quads
+                .iter()
+                .any(|quad| quad.background == node && quad.bounds.contains(&center)),
+            "the node cut by the scroll edge was not painted"
+        );
+        let halo = fill(window.bounds(), colors.red).background;
+        assert!(
+            quads.iter().all(|quad| quad.background != halo),
+            "the halo of a node cut by the scroll edge was painted"
+        );
+    })
+    .unwrap();
 }
 
 #[test]

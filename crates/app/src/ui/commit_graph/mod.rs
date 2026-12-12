@@ -334,6 +334,10 @@ impl SelectedCommits {
     fn contains(&self, oid: [u8; 20]) -> bool {
         self.active == Some(oid) || self.selected[..self.len].contains(&oid)
     }
+
+    fn is_empty(&self) -> bool {
+        self.active.is_none() && self.len == 0
+    }
 }
 
 use body::*;
