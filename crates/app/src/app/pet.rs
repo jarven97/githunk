@@ -573,6 +573,10 @@ impl GitHunk {
         _view: &Entity<ui::TerminalView>,
         cx: &mut Context<Self>,
     ) {
+        self.trigger_terminal_pet_alert(cx);
+    }
+
+    pub(crate) fn trigger_terminal_pet_alert(&mut self, cx: &mut Context<Self>) {
         if !self.settings_form.settings.pet.species.is_visible()
             || self.settings_form.settings.pet.quiet_mode
         {
