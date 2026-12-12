@@ -714,7 +714,6 @@ impl Render for PetFloatingWindowView {
         let last_geom = self.last_geom.clone();
         let on_context_menu = self.on_context_menu.clone();
         let to_main_pos = self.to_main_pos.clone();
-        let dragging = ctrl.runtime.dragging;
         let show_tooltip = Self::should_show_tooltip(ctrl);
 
         let pet_hit_box = div()
@@ -725,8 +724,6 @@ impl Render for PetFloatingWindowView {
             .top(px(geom.pet_local_y))
             .w(px(geom.pet_w))
             .h(px(geom.pet_h))
-            .when(dragging, |el| el.cursor_grabbing())
-            .when(!dragging, |el| el.cursor_grab())
             .when(show_tooltip, |el| {
                 el.tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
             })
@@ -1140,8 +1137,6 @@ pub fn render_pet_roam_overlay_with_toy(
         .top(px(top_px))
         .w(px(pet_w))
         .h(px(pet_h))
-        .when(runtime.dragging, |el| el.cursor_grabbing())
-        .when(!runtime.dragging, |el| el.cursor_grab())
         .when(!runtime.dragging, |el| {
             el.tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
         })
