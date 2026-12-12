@@ -120,7 +120,13 @@ pub(crate) struct PetFloatingWindowManager {
     /// open, the native floating pet window hides and hands off rendering to
     /// the in-window overlay (priority 2 < `POPUP_PRIORITY`) so menus are
     /// never occluded by the child window's z-order.
-    active_popup_menus: HashMap<EntityId, (Subscription, Subscription)>,
+    ///
+    /// Entries store the synchronous build batch id so dismissing a top-level
+    /// menu also clears any unopened submenus built alongside it (which never
+    /// emit `DismissEvent` and may stay retained by `ContextMenu` state).
+    active_popup_menus: HashMap<EntityId, (u64, Subscription, Subscription)>,
+    popup_menu_batch: u64,
+    popup_batch_advance_scheduled: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -218,6 +224,11 @@ impl PetFloatingWindowManager {
                     });
                     let _ = weak_for_vis.update(cx, |this, cx| {
                         this.last_frame = None;
+                        if visible {
+                            // Force re-attaching and re-ordering the child window
+                            // after Space switches, hides, or occlusion changes.
+                            this.last_visible = false;
+                        }
                         this.schedule_sync(cx);
                     });
                 }));
@@ -237,6 +248,8 @@ impl PetFloatingWindowManager {
                 last_ignores_mouse: None,
                 sync_scheduled: false,
                 active_popup_menus: HashMap::new(),
+                popup_menu_batch: 0,
+                popup_batch_advance_scheduled: false,
                 _subscriptions: subscriptions,
             };
             manager.schedule_sync(cx);
@@ -249,15 +262,40 @@ impl PetFloatingWindowManager {
         if self.active_popup_menus.contains_key(&menu_id) {
             return;
         }
+        let batch_id = self.popup_menu_batch;
+        if !self.popup_batch_advance_scheduled {
+            self.popup_batch_advance_scheduled = true;
+            let weak = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |this, _| {
+                    this.popup_batch_advance_scheduled = false;
+                    this.popup_menu_batch = this.popup_menu_batch.wrapping_add(1);
+                });
+            });
+        }
         let dismiss_sub = cx.subscribe(&menu, move |this, _, _: &DismissEvent, cx| {
-            this.unregister_popup_menu(menu_id, cx);
+            this.dismiss_popup_menu_batch(menu_id, batch_id, cx);
         });
         let release_sub = cx.observe_release(&menu, move |this, _, cx| {
             this.unregister_popup_menu(menu_id, cx);
         });
         self.active_popup_menus
-            .insert(menu_id, (dismiss_sub, release_sub));
+            .insert(menu_id, (batch_id, dismiss_sub, release_sub));
         self.schedule_sync(cx);
+    }
+
+    fn dismiss_popup_menu_batch(
+        &mut self,
+        menu_id: EntityId,
+        batch_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.active_popup_menus.len();
+        self.active_popup_menus
+            .retain(|id, (entry_batch, _, _)| *id != menu_id && *entry_batch != batch_id);
+        if self.active_popup_menus.len() != before {
+            self.schedule_sync(cx);
+        }
     }
 
     fn unregister_popup_menu(&mut self, menu_id: EntityId, cx: &mut Context<Self>) {
@@ -491,7 +529,6 @@ impl PetFloatingWindowManager {
         self.last_visible = false;
         self.last_ignores_mouse = None;
         self.last_frame = None;
-        self.set_overlay_floating(true, cx);
         self.sync_live_pet_window(cx);
     }
 
@@ -525,11 +562,19 @@ impl PetFloatingWindowManager {
         let ignores_mouse = self.desired_ignores_mouse(should_show, cx);
 
         if should_show {
-            self.set_overlay_floating(true, cx);
+            let mut native_visible = false;
+            if self.last_visible {
+                let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
+                    let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
+                        native_visible =
+                            pet_window_platform::is_pet_window_visible(main_window, pet_window);
+                    });
+                });
+            }
             let geom = self.current_geometry(cx);
             let key = Self::frame_key(&geom);
             let frame_changed = self.last_frame != Some(key);
-            if frame_changed || !self.last_visible {
+            if frame_changed || !native_visible {
                 self.last_frame = Some(key);
                 let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
                     let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
@@ -548,7 +593,7 @@ impl PetFloatingWindowManager {
                     pet_window_platform::set_pet_window_ignores_mouse(pet_window, ignores_mouse);
                 });
             }
-            if !self.last_visible {
+            if !native_visible {
                 let mut shown = false;
                 let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
                     let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
@@ -564,6 +609,10 @@ impl PetFloatingWindowManager {
                 });
                 self.last_visible = shown;
             }
+            // Only suppress the in-window overlay once the native floating
+            // window is confirmed visible; otherwise fall back to the overlay
+            // so the pet never disappears from both windows.
+            self.set_overlay_floating(self.last_visible, cx);
             if frame_changed {
                 // The pet may have walked under (or away from) a pointer that has not moved.
                 self.pet_controller.update(cx, |ctrl, cx| {
@@ -762,5 +811,118 @@ mod tests {
             assert!(!manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
         });
         let _ = (controller, overlay);
+    }
+
+    #[test]
+    fn dismissing_popup_menu_with_retained_submenus_restores_floating_pet() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (_controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        // Build a PopupMenu with nested submenus and keep the parent handle
+        // alive after DismissEvent (matching gpui_component::menu::ContextMenu,
+        // which retains `menu_view` after setting `open = false`).
+        let retained_menu = cx
+            .update_window(main_window.into(), |_, window, cx| {
+                PopupMenu::build(window, cx, |menu, window, cx| {
+                    menu.item(PopupMenuItem::new("Action"))
+                        .submenu("Scenes", window, cx, |sub, _, _| {
+                            sub.item(PopupMenuItem::new("Beach"))
+                        })
+                        .submenu("Weather", window, cx, |sub, _, _| {
+                            sub.item(PopupMenuItem::new("Snowy"))
+                        })
+                })
+            })
+            .expect("build popup menu with submenus");
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(manager.read(cx).has_active_popup_menu(cx));
+            assert!(!manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+        });
+
+        // Dismiss only the parent menu while keeping `retained_menu` (and its
+        // unopened submenus) alive in memory.
+        cx.update(|cx| {
+            retained_menu.update(cx, |_, cx| cx.emit(DismissEvent));
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(
+                !manager.read(cx).has_active_popup_menu(cx),
+                "retained unopened submenus must not keep floating pet suppressed"
+            );
+            assert!(manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+            // In headless test windows where native floating window cannot be
+            // shown, the in-window overlay must remain active as fallback.
+            assert!(!overlay.read(cx).is_floating_window_active());
+        });
+        drop(retained_menu);
+    }
+
+    #[test]
+    fn sync_live_pet_window_keeps_overlay_visible_when_native_show_fails() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let fake_pet_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (_controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        // Simulate a live pet window handle whose native `set_pet_window_visible`
+        // returns `false` (headless test window / transiently hidden AppKit window).
+        cx.update(|cx| {
+            manager.update(cx, |this, cx| {
+                this.pet_window = Some(fake_pet_window);
+                this.last_visible = false;
+                this.sync_live_pet_window(cx);
+            });
+            assert!(!manager.read(cx).last_visible);
+            assert!(
+                !overlay.read(cx).is_floating_window_active(),
+                "overlay must stay active when native floating window is not confirmed visible"
+            );
+        });
     }
 }

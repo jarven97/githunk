@@ -220,6 +220,7 @@ impl PetController {
         let prev_label = self.runtime.busy_label.clone();
         let prev_window_size = self.window_size_px;
         let prev_rem_scale = self.rem_scale;
+        let prev_modal_open = self.modal_open;
         let mut cursor_chase_cancelled = false;
 
         self.window_size_px = window_size_px;
@@ -251,6 +252,7 @@ impl PetController {
         if prev_motion != self.runtime.motion
             || prev_busy != self.runtime.is_busy
             || prev_label != self.runtime.busy_label
+            || prev_modal_open != self.modal_open
             || cursor_chase_cancelled
             || window_size_changed
             || rem_scale_changed
