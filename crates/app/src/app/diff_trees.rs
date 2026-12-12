@@ -2463,13 +2463,38 @@ impl GitHunk {
         query: String,
         cx: &mut Context<Self>,
     ) {
+        const DIFF_SEARCH_DEBOUNCE_MS: u64 = 200;
         if self.search_inputs.diff_search.side_state(side).query == query {
             return;
         }
         let state = self.search_inputs.diff_search.side_state_mut(side);
-        state.query = query;
+        state.query = query.clone();
         state.active_index = None;
-        self.recompute_and_scroll_diff_search(side, cx);
+        let side_ix = match side {
+            gpui_kit::component::diff::DiffSide::Original => 0,
+            gpui_kit::component::diff::DiffSide::Modified => 1,
+        };
+        self.search_inputs.diff_search_debounce_gen[side_ix] = self
+            .search_inputs
+            .diff_search_debounce_gen[side_ix]
+            .wrapping_add(1);
+        let debounce_gen = self.search_inputs.diff_search_debounce_gen[side_ix];
+        if cfg!(test) || query.is_empty() {
+            self.recompute_and_scroll_diff_search(side, cx);
+            return;
+        }
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(DIFF_SEARCH_DEBOUNCE_MS))
+                .await;
+            app.update(cx, |app, cx| {
+                if app.search_inputs.diff_search_debounce_gen[side_ix] == debounce_gen {
+                    app.recompute_and_scroll_diff_search(side, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn toggle_diff_search_case(
@@ -2842,7 +2867,7 @@ impl GitHunk {
     }
 
     pub(crate) fn set_repo_files_search_query(&mut self, query: String, cx: &mut Context<Self>) {
-        const REPO_FILES_SEARCH_DEBOUNCE_THRESHOLD: usize = 2_000;
+        const REPO_FILES_SEARCH_DEBOUNCE_MS: u64 = 250;
         if self.search_inputs.repo_files_search_query == query {
             return;
         }
@@ -2853,17 +2878,13 @@ impl GitHunk {
             .repo_files_search_debounce_gen
             .wrapping_add(1);
         let debounce_gen = self.search_inputs.repo_files_search_debounce_gen;
-        let files_len = self
-            .active_tab()
-            .map_or(0, |tab| tab.read(cx).repo_files().len());
-        if cfg!(test) || query.trim().is_empty() || files_len <= REPO_FILES_SEARCH_DEBOUNCE_THRESHOLD
-        {
+        if cfg!(test) || query.trim().is_empty() {
             self.sync_repo_file_tree(cx);
             return;
         }
         cx.spawn(async move |app, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(120))
+                .timer(Duration::from_millis(REPO_FILES_SEARCH_DEBOUNCE_MS))
                 .await;
             app.update(cx, |app, cx| {
                 if app.search_inputs.repo_files_search_debounce_gen == debounce_gen {

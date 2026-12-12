@@ -2372,3 +2372,63 @@ fn double_clicking_diverged_remote_branch_prompts_and_resets_local_like_gitkrake
         run_double_clicking_diverged_remote_branch_prompts_and_resets_local,
     );
 }
+
+#[test]
+fn sync_search_inputs_do_not_drop_pending_debounced_typing() {
+    with_test_context(
+        "sync_search_inputs_do_not_drop_pending_debounced_typing",
+        |cx| {
+            let repo = sidebar_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.run_until_parked();
+
+            // Simulate a render cycle where the user has typed into the search boxes while
+            // the debounced query has not yet been committed to RepoTab.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.sync_commit_search_input(window, cx);
+                    app.sync_sidebar_search_input(window, cx);
+                    app.search_inputs
+                        .commit_search_input
+                        .update(cx, |input, cx| {
+                            input.set_value("pending-commit".to_owned(), window, cx);
+                        });
+                    app.search_inputs
+                        .sidebar_search_input
+                        .update(cx, |input, cx| {
+                            input.set_value("pending-branch".to_owned(), window, cx);
+                        });
+                    // Reset RepoTab queries to simulate debounce still in flight before applying.
+                    if let Some(tab) = app.active_tab() {
+                        tab.update(cx, |tab, _| {
+                            tab.set_commit_search_query(String::new());
+                            tab.set_sidebar_search_query(SidebarGroup::Local, String::new());
+                        });
+                    }
+                    app.search_inputs.commit_search_last_synced_query.clear();
+                    app.search_inputs.sidebar_search_last_synced_query.clear();
+
+                    // Re-running sync on subsequent renders must preserve the user's in-flight input.
+                    app.sync_commit_search_input(window, cx);
+                    app.sync_sidebar_search_input(window, cx);
+                    assert_eq!(
+                        app.search_inputs
+                            .commit_search_input
+                            .read(cx)
+                            .value()
+                            .as_ref(),
+                        "pending-commit"
+                    );
+                    assert_eq!(
+                        app.search_inputs
+                            .sidebar_search_input
+                            .read(cx)
+                            .value()
+                            .as_ref(),
+                        "pending-branch"
+                    );
+                });
+            });
+        },
+    );
+}
