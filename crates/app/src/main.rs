@@ -96,10 +96,16 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct WindowBuildTimings {
+    app_new_ms: u64,
+    root_ms: u64,
+}
+
 fn create_main_window(
     startup: Option<StartupConfig>,
     cx: &mut App,
-) -> Task<Result<(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>)>> {
+) -> Task<Result<(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, WindowBuildTimings)>> {
     let initial_size = default_window_size(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),
@@ -120,9 +126,14 @@ fn create_main_window(
     let mut startup = startup;
     let app_view = std::rc::Rc::new(std::cell::RefCell::new(None));
     let app_view_for_build = app_view.clone();
+    let build_timings = std::rc::Rc::new(std::cell::Cell::new(WindowBuildTimings::default()));
+    let build_timings_for_cb = build_timings.clone();
     let window_task = cx.open_window(options, move |window, cx| {
+        let app_new_started = Instant::now();
         let startup = startup.take().unwrap_or_else(StartupConfig::load);
         let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
+        let app_new_ms = app_new_started.elapsed().as_millis() as u64;
+        let root_started = Instant::now();
         let (pet_controller, pet_overlay) = {
             let app_ref = app.read(cx);
             (
@@ -146,6 +157,10 @@ fn create_main_window(
         *app_view_for_build.borrow_mut() = Some(app);
         let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
         window.activate_window();
+        build_timings_for_cb.set(WindowBuildTimings {
+            app_new_ms,
+            root_ms: root_started.elapsed().as_millis() as u64,
+        });
         root
     });
     cx.spawn(async move |cx| {
@@ -154,13 +169,14 @@ fn create_main_window(
             .borrow_mut()
             .take()
             .expect("GitHunk window content was created");
+        let timings = build_timings.get();
         cx.update(|cx| {
             cx.set_global(MainWindowState {
                 window: Some(handle),
                 app: Some(app.clone()),
             });
         });
-        Ok((handle, app))
+        Ok((handle, app, timings))
     })
 }
 
@@ -188,7 +204,7 @@ fn with_main_window(
     }
     let open_task = create_main_window(None, cx);
     cx.spawn(async move |cx| match open_task.await {
-        Ok((handle, app)) => {
+        Ok((handle, app, _)) => {
             cx.update(|cx| {
                 app.update(cx, |app, cx| app.start_session(cx));
                 on_ready(handle, app, cx);
@@ -273,13 +289,17 @@ fn main() {
     });
 
     application.run(move |cx| {
+        let gpui_boot_ms = app_started.elapsed().as_millis() as u64;
         let _events = events;
+        let kit_init_started = Instant::now();
         gpui_kit::init(cx);
         #[cfg(target_os = "macos")]
         {
             cx.set_activation_policy(gpui_kit::ActivationPolicy::Regular);
             dock::apply_runtime_app_icon();
         }
+        let kit_init_ms = kit_init_started.elapsed().as_millis() as u64;
+        let config_started = Instant::now();
         let startup_config = preload_config
             .join()
             .unwrap_or_else(|_| StartupConfig::load());
@@ -312,10 +332,14 @@ fn main() {
                 app_log::warn("app", "rlimit-nofile", format!("failed to raise: {error}"));
             }
         }
+        let config_ms = config_started.elapsed().as_millis() as u64;
+        let fonts_theme_started = Instant::now();
         #[cfg(target_os = "macos")]
         register_system_fonts(cx);
         apply_theme(startup_theme, None, cx);
+        let fonts_theme_ms = fonts_theme_started.elapsed().as_millis() as u64;
 
+        let dock_tray_started = Instant::now();
         // Global action handlers keep Dock menu and menu bar items functional
         // even when all windows are closed.
         cx.on_action(|_: &OpenRepository, cx| open_repository_picker_in_main_window(cx));
@@ -343,16 +367,31 @@ fn main() {
         tray::init_with_recent(startup_recent_paths, cx);
         githunk_updater::init(cx, githunk_updater::default_check_path());
         githunk_updater::set_open_window_handler(cx, update_view::open_first);
+        let dock_tray_ms = dock_tray_started.elapsed().as_millis() as u64;
 
+        let window_started = Instant::now();
         let open_task = create_main_window(Some(startup_config), cx);
         cx.spawn(async move |cx| {
-            let (_, app) = open_task.await.expect("failed to open GitHunk window");
+            let (_, app, window_timings) = open_task.await.expect("failed to open GitHunk window");
+            let window_ms = window_started.elapsed().as_millis() as u64;
             cx.update(|cx| {
                 githunk_updater::schedule_automatic_check(cx);
                 app_log::timed(
                     "app",
                     "startup",
-                    format!("locale={}, theme={:?}", i18n::current(), startup_theme),
+                    format!(
+                        "locale={}, theme={:?} (gpui_boot={}ms, kit_init={}ms, config={}ms, fonts_theme={}ms, dock_tray={}ms, window={}ms[app_new={}ms, root={}ms])",
+                        i18n::current(),
+                        startup_theme,
+                        gpui_boot_ms,
+                        kit_init_ms,
+                        config_ms,
+                        fonts_theme_ms,
+                        dock_tray_ms,
+                        window_ms,
+                        window_timings.app_new_ms,
+                        window_timings.root_ms,
+                    ),
                     app_started,
                 );
                 app.update(cx, |app, cx| {
