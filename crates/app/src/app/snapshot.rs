@@ -135,6 +135,13 @@ impl GitHunk {
             tab.apply_head_only_snapshot(snapshot);
             cx.notify();
         });
+        if self.active_tab().is_some_and(|active| active == tab)
+            && tab.read(cx).center_view() == CenterView::FilePreview
+            && tab.read(cx).file_preview().is_none()
+            && let Some(preview_path) = tab.read(cx).file_preview_path().map(Path::to_path_buf)
+        {
+            self.open_repo_file(preview_path, cx);
+        }
         if self.active_sidebar_panel == settings::SidebarPanel::FileTree
             && !tab.read(cx).is_sidebar_collapsed()
             && !tab.read(cx).repo_files_loaded()

@@ -687,7 +687,7 @@ impl RepoTab {
             .as_ref()
             .is_some_and(|selected| {
                 selected_commit.is_none_or(|oid| {
-                    review.commit_files.peek(&oid).is_none_or(|files| {
+                    review.commit_files.peek(&oid).is_some_and(|files| {
                         !files
                             .iter()
                             .any(|file| file.path == *selected || file.path.starts_with(selected))
@@ -779,6 +779,9 @@ impl RepoTab {
             review.refresh_commit_search(preferred_search_oid);
             if preferred_search_oid.is_none()
                 && !review.commit_search_query.trim().is_empty()
+                && review.center_view == CenterView::Graph
+                && review.selected_commits.is_empty()
+                && review.active_commit.is_none()
                 && let Some(oid) = review.active_commit_search_oid()
             {
                 self.select_commit(oid);

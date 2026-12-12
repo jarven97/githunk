@@ -2521,3 +2521,145 @@ fn stashing_dirty_head_keeps_head_commit_pinned_on_lane_zero() {
         "other commits above HEAD must stay off lane 0"
     );
 }
+
+#[test]
+fn park_preserves_diff_solo_selection_and_filters_across_staggered_unpark() {
+    use githunk_git_core::{
+        LocalRefsSnapshot, RemoteAndTagRefsSnapshot, VisibilityTarget,
+    };
+
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-park-state"));
+    let head = [0x42; 20];
+    let mut initial = snapshot("/repo-park-state", "src/lib.rs");
+    initial.head = Some(head);
+    initial.branches = vec!["main".into(), "feature/solo".into()];
+    initial.remote_branches = vec!["origin/main".into()];
+    tab.apply_snapshot(initial.clone());
+
+    let history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "feat: solo test".into(),
+            body: Default::default(),
+            refs: ["HEAD -> feature/solo".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    tab.apply_history(history.clone(), layout);
+    tab.apply_commit_files(
+        head,
+        vec![FileChange {
+            path: PathBuf::from("src/lib.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+
+    // Populate lightweight UI state: viewed file, solo/hide visibility, search/author filter, commit diff.
+    tab.select_preserving_diff(PathBuf::from("src/lib.rs"), false);
+    tab.toggle_viewed();
+    tab.toggle_solo(VisibilityTarget::LocalBranch("feature/solo".into()));
+    tab.toggle_hide(VisibilityTarget::RemoteBranch("origin/main".into()));
+    tab.set_commit_search_query("solo".into());
+    tab.toggle_commit_author_filter("email:alice@example.com");
+    tab.select_commit(head);
+    tab.select_commit_path(PathBuf::from("src/lib.rs"));
+
+    assert_eq!(tab.center_view(), CenterView::Diff);
+    assert!(matches!(
+        tab.active_diff(),
+        Some(ActiveDiff::Commit { oid, path }) if *oid == head && path == Path::new("src/lib.rs")
+    ));
+
+    // Park the tab: heavy caches are released, lightweight UI state is preserved.
+    tab.park();
+    assert!(tab.is_parked());
+    assert!(tab.history().is_none());
+    assert!(tab.graph_layout().is_none());
+    assert!(tab.diff().is_none());
+    assert!(tab.commit_files(head).is_none());
+    assert_eq!(tab.center_view(), CenterView::Diff);
+    assert_eq!(tab.selected_commit(), Some(head));
+    assert_eq!(tab.selected_commit_path(), Some(Path::new("src/lib.rs")));
+    assert!(matches!(
+        tab.active_diff(),
+        Some(ActiveDiff::Commit { oid, path }) if *oid == head && path == Path::new("src/lib.rs")
+    ));
+    assert!(
+        tab.history_visibility()
+            .is_soloed(&VisibilityTarget::LocalBranch("feature/solo".into()))
+    );
+    assert!(
+        tab.history_visibility()
+            .is_hidden(&VisibilityTarget::RemoteBranch("origin/main".into()))
+    );
+    assert_eq!(tab.commit_search_query(), "solo");
+    assert!(tab.is_commit_author_selected("email:alice@example.com"));
+    assert!(tab.is_viewed(Path::new("src/lib.rs")));
+
+    // Staggered unpark: head-only -> working tree (before refs arrive!) -> history -> refs.
+    tab.begin_unpark();
+    let mut head_only = snapshot("/repo-park-state", "src/lib.rs");
+    head_only.head = Some(head);
+    head_only.branches.clear();
+    head_only.remote_branches.clear();
+    head_only.remotes.clear();
+    head_only.changes.clear();
+    tab.apply_head_only_snapshot(head_only);
+
+    // Working-tree snapshot lands while local/remote refs are still loading:
+    // must NOT prune solo/hide visibility against the empty refs list.
+    tab.merge_working_tree_snapshot(initial.clone());
+    assert!(
+        tab.history_visibility()
+            .is_soloed(&VisibilityTarget::LocalBranch("feature/solo".into())),
+        "working-tree merge before refs finish must not prune solo state"
+    );
+    assert!(
+        tab.history_visibility()
+            .is_hidden(&VisibilityTarget::RemoteBranch("origin/main".into())),
+        "working-tree merge before refs finish must not prune hidden remote branch state"
+    );
+
+    // History arrives before commit_files are reloaded: selected_commit_path must survive.
+    let layout2 = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    tab.apply_history(history, layout2);
+    assert_eq!(tab.center_view(), CenterView::Diff);
+    assert_eq!(tab.selected_commit(), Some(head));
+    assert_eq!(tab.selected_commit_path(), Some(Path::new("src/lib.rs")));
+
+    // Local refs arrive while remote refs are still loading: remote hide must not be pruned yet.
+    tab.apply_local_refs(LocalRefsSnapshot {
+        branches: vec!["main".into(), "feature/solo".into()],
+        branch_tips: vec![("main".into(), head), ("feature/solo".into(), head)],
+        branch_upstreams: Vec::new(),
+    });
+    assert!(
+        tab.history_visibility()
+            .is_hidden(&VisibilityTarget::RemoteBranch("origin/main".into())),
+        "local refs landing before remote refs must not prune hidden remote branch"
+    );
+
+    // Remote refs arrive: both local solo and remote hide are valid and preserved.
+    tab.apply_remote_and_tag_refs(RemoteAndTagRefsSnapshot {
+        remote_branches: vec!["origin/main".into()],
+        remote_branch_tips: vec![("origin/main".into(), head)],
+        tags: Vec::new(),
+        tag_tips: Vec::new(),
+    });
+    assert!(
+        tab.history_visibility()
+            .is_soloed(&VisibilityTarget::LocalBranch("feature/solo".into()))
+    );
+    assert!(
+        tab.history_visibility()
+            .is_hidden(&VisibilityTarget::RemoteBranch("origin/main".into()))
+    );
+}
