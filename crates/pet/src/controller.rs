@@ -50,6 +50,7 @@ pub struct PetController {
     floating_pointer_over: bool,
     last_rub_bond_at: Option<Instant>,
     window_visible: bool,
+    window_active: bool,
 }
 
 impl EventEmitter<PetControllerEvent> for PetController {}
@@ -78,11 +79,13 @@ impl PetController {
             floating_pointer_over: false,
             last_rub_bond_at: None,
             window_visible: true,
+            window_active: true,
         }
     }
 
     fn maybe_check_time_greeting(&mut self, now: Instant) -> bool {
         if !self.window_visible
+            || !self.window_active
             || self.modal_open
             || !self.settings.species.is_visible()
             || self.settings.quiet_mode
@@ -115,8 +118,24 @@ impl PetController {
         self.window_visible
     }
 
+    pub fn is_window_active(&self) -> bool {
+        self.window_active
+    }
+
     pub fn effective_tick_interval(&self) -> Option<Duration> {
         if !self.window_visible {
+            return None;
+        }
+        if !self.window_active {
+            // Freeze ambient pet animations (weather, wander, scenes, micro-actions)
+            // to 0% CPU while the app is unfocused; only keep active ticks for
+            // foreground busy/drag states or 1s ticks for a running focus timer.
+            if self.runtime.dragging || self.runtime.is_busy {
+                return Some(crate::runtime::ACTIVE_TICK_INTERVAL);
+            }
+            if self.runtime.focus.status == PetFocusStatus::Running {
+                return Some(crate::runtime::IDLE_TICK_INTERVAL);
+            }
             return None;
         }
         self.runtime.desired_tick_interval(self.settings.species)
@@ -134,6 +153,23 @@ impl PetController {
             if !self.runtime.is_pointer_tracking() {
                 self.clear_floating_pointer(cx);
             }
+            return;
+        }
+        self.last_tick_at = Some(Instant::now());
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.window_active == active {
+            return;
+        }
+        self.window_active = active;
+        if !active {
+            if !self.runtime.is_pointer_tracking() {
+                self.clear_floating_pointer(cx);
+            }
+            self.ensure_ticker(cx);
             return;
         }
         self.last_tick_at = Some(Instant::now());

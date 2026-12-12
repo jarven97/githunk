@@ -1546,9 +1546,13 @@ impl PetRuntimeState {
             || (self.cursor_chase && self.cursor_chase_moving)
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
-            || !matches!(self.motion, PetMotion::Idle | PetMotion::Sleep)
+            || !matches!(
+                self.motion,
+                PetMotion::Idle | PetMotion::Sleep | PetMotion::EdgePerch | PetMotion::Focusing
+            )
             || (ambient_fx_allowed
                 && self.habitat == PetHabitatMode::FreeRoam
+                && self.motion != PetMotion::Focusing
                 && self.weather != PetWeather::Sunny)
     }
 
@@ -1586,15 +1590,9 @@ impl PetRuntimeState {
             | PetMotion::TailPoke
             | PetMotion::Typing
             | PetMotion::Alert => Some(ACTIVE_TICK_INTERVAL),
-            PetMotion::BeachSunbathe | PetMotion::NightSleep | PetMotion::EdgePerch => {
-                Some(AMBIENT_FX_TICK_INTERVAL)
-            }
-            PetMotion::Focusing => Some(if self.habitat == PetHabitatMode::Docked {
-                IDLE_TICK_INTERVAL
-            } else {
-                AMBIENT_FX_TICK_INTERVAL
-            }),
-            PetMotion::Idle | PetMotion::Sleep => {
+            PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
+            PetMotion::Focusing => Some(IDLE_TICK_INTERVAL),
+            PetMotion::Idle | PetMotion::Sleep | PetMotion::EdgePerch => {
                 if self.focus.status == PetFocusStatus::Running {
                     return Some(IDLE_TICK_INTERVAL);
                 }
@@ -2185,22 +2183,6 @@ impl PetRuntimeState {
                         }
                     }
                 }
-            }
-        } else if self.habitat == PetHabitatMode::Docked
-            && !self.is_busy
-            && self.focus.status != PetFocusStatus::Running
-            && self.transient_motion.is_none()
-            && !mood.is_sleep_state()
-            && self.micro_action == PetMicroAction::None
-        {
-            match self.next_micro_at {
-                None => self.schedule_next_micro(mood, now),
-                Some(micro_due) if now >= micro_due => {
-                    let (action, dur) = self.pick_micro_action();
-                    self.micro_action = action;
-                    self.micro_until = Some(now + dur);
-                }
-                Some(_) => {}
             }
         }
 

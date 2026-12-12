@@ -281,9 +281,11 @@ impl PetFloatingWindowManager {
                 let win_size = (f32::from(viewport.width), f32::from(viewport.height));
                 let rem_scale = f32::from(window.rem_size()) / 16.0;
                 let visible = window.visibility() == WindowVisibility::Visible;
+                let active = window.is_window_active();
                 pet_controller.update(cx, |ctrl, cx| {
                     ctrl.sync_viewport(win_size, rem_scale, cx);
                     ctrl.set_window_visible(visible, cx);
+                    ctrl.set_window_active(active, cx);
                 });
 
                 let weak_for_bounds = weak_self.clone();
@@ -298,6 +300,14 @@ impl PetFloatingWindowManager {
                     let _ = weak_for_bounds.update(cx, |this, cx| {
                         this.last_frame = None;
                         this.schedule_sync(cx);
+                    });
+                }));
+
+                let ctrl_for_act = pet_controller.clone();
+                extra_subs.push(cx.observe_window_activation(window, move |_, window, cx| {
+                    let active = window.is_window_active();
+                    ctrl_for_act.update(cx, |ctrl, cx| {
+                        ctrl.set_window_active(active, cx);
                     });
                 }));
 
