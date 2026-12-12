@@ -1528,3 +1528,86 @@ fn focus_timer_ticks_suppresses_wander_and_completes_cleanly() {
     assert_eq!(rt.pending_focus_completed_minutes, Some(1));
     assert_eq!(rt.motion, PetMotion::Celebrate);
 }
+
+#[test]
+fn bond_progression_merges_v3_unlocks_and_synced_wags_warmer() {
+    let summary = PetActivitySummary::default();
+    let mut settings = PetSettings::default();
+    let today = date(2026, 12, 11);
+
+    for _ in 0..3 {
+        settings.bond.record_focus_completed();
+    }
+    for _ in 0..5 {
+        settings.bond.record_conflict_resolved();
+        settings.bond.record_review_completed();
+    }
+    settings.bond.total_points = 360;
+    assert_eq!(settings.bond.tier(), PetBondTier::Synced);
+
+    let snap = compute_pet_growth(&summary, &settings, today);
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::FocusCompanion)
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::BondSynced)
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::ConflictSolver)
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::ReviewMentor)
+    );
+
+    settings.merge_unlocks(&snap);
+    assert!(
+        settings
+            .unlocked_accessories
+            .contains(&PetAccessory::Glasses)
+    );
+    assert!(
+        settings
+            .unlocked_accessories
+            .contains(&PetAccessory::Bowtie)
+    );
+    assert!(
+        settings
+            .unlocked_accessories
+            .contains(&PetAccessory::HardHat)
+    );
+
+    let now = Instant::now();
+    let mut rt_acq = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    rt_acq.physics.cursor_near = true;
+    rt_acq.physics.look_x = 0.0;
+    rt_acq.step(
+        0.1,
+        (1200.0, 800.0),
+        1.0,
+        &PetSettings::default(),
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+
+    let mut rt_synced = PetRuntimeState::from_settings(&settings);
+    assert_eq!(rt_synced.bond_tier, PetBondTier::Synced);
+    rt_synced.physics.cursor_near = true;
+    rt_synced.physics.look_x = 0.0;
+    rt_synced.step(
+        0.1,
+        (1200.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+    assert!(rt_synced.physics.head_tilt.value > rt_acq.physics.head_tilt.value);
+}

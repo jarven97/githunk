@@ -45,6 +45,7 @@ pub struct PetController {
     last_roam_sync_at: Option<Instant>,
     floating_pointer_px: Option<(f32, f32)>,
     floating_pointer_over: bool,
+    last_rub_bond_at: Option<Instant>,
     window_visible: bool,
 }
 
@@ -71,6 +72,7 @@ impl PetController {
             last_roam_sync_at: None,
             floating_pointer_px: None,
             floating_pointer_over: false,
+            last_rub_bond_at: None,
             window_visible: true,
         }
     }
@@ -183,6 +185,7 @@ impl PetController {
         self.settings = next.clone();
         self.runtime.reduced_motion = next.reduced_motion;
         self.runtime.quiet_mode = next.quiet_mode;
+        self.runtime.bond_tier = next.bond.tier();
 
         if habitat_changed {
             self.runtime
@@ -565,8 +568,46 @@ impl PetController {
         };
         self.runtime
             .trigger_git_event(event, msg, self.growth.mood, now);
+        match event {
+            PetGitEvent::ConflictResolved => {
+                self.settings.bond.record_conflict_resolved();
+                self.award_bond(8, false, cx);
+            }
+            PetGitEvent::ReviewSubmitted(_) => {
+                self.settings.bond.record_review_completed();
+                self.award_bond(5, false, cx);
+            }
+            _ => {}
+        }
         self.ensure_ticker(cx);
         cx.notify();
+    }
+
+    pub fn award_bond(&mut self, points: u16, record_interaction: bool, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let today = Local::now().date_naive();
+        let today_str = today.format("%Y-%m-%d").to_string();
+        let (added, tier_upgraded) = self.settings.bond.add_points(points, &today_str);
+        if record_interaction {
+            self.settings.journal.record_interaction(&today_str);
+        }
+        self.growth = compute_pet_growth(&self.activity_summary, &self.settings, today);
+        let unlocked_new = self.settings.merge_unlocks(&self.growth);
+        self.runtime.bond_tier = self.settings.bond.tier();
+        if tier_upgraded || unlocked_new {
+            let now = Instant::now();
+            self.runtime.trigger_git_event(
+                PetGitEvent::LevelUpOrUnlock,
+                Some(self.labels.event_level_up.to_string()),
+                self.growth.mood,
+                now,
+            );
+        }
+        if added > 0 || record_interaction || unlocked_new {
+            cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
+        }
     }
 
     pub fn activate_bubble_action(&mut self, cx: &mut Context<Self>) -> bool {
@@ -623,6 +664,7 @@ impl PetController {
             self.growth.mood,
             now,
         );
+        self.award_bond(2, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -635,6 +677,7 @@ impl PetController {
         let msg = self.click_head_message(now);
         self.runtime
             .trigger_zone_touch(zone, msg, &self.interaction_labels, self.growth.mood, now);
+        self.award_bond(2, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -650,6 +693,7 @@ impl PetController {
             self.growth.mood,
             now,
         );
+        self.award_bond(4, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -665,6 +709,7 @@ impl PetController {
             self.growth.mood,
             now,
         );
+        self.award_bond(3, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -784,10 +829,18 @@ impl PetController {
                 now,
             );
             if rub_activated {
-                self.runtime.speech_bubble = Some((
+                self.runtime.set_speech_bubble(
                     self.labels.rub_purr_message.to_string(),
-                    now + SPEECH_BUBBLE_DURATION,
-                ));
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+                if self.last_rub_bond_at.is_none_or(|prev| {
+                    now.saturating_duration_since(prev) >= Duration::from_secs(4)
+                }) {
+                    self.last_rub_bond_at = Some(now);
+                    self.award_bond(3, true, cx);
+                }
                 self.ensure_ticker(cx);
                 cx.notify();
             } else if self.runtime.cursor_chase || self.runtime.physics.is_animating_actively() {
@@ -983,14 +1036,16 @@ impl PetController {
         let was_docked = self.settings.habitat == PetHabitatMode::Docked;
         self.runtime
             .throw_toy(self.window_size_px, self.rem_scale, self.growth.mood, now);
-        self.runtime.speech_bubble = Some((
+        self.runtime.set_speech_bubble(
             self.labels.toy_play_message.to_string(),
-            now + SPEECH_BUBBLE_DURATION,
-        ));
+            SPEECH_BUBBLE_DURATION,
+            None,
+            now,
+        );
         if was_docked {
             self.settings.habitat = PetHabitatMode::FreeRoam;
-            cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         }
+        self.award_bond(3, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
     }
