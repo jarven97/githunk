@@ -374,19 +374,23 @@ pub fn paint_front_fx_and_weather(
             let tw = 0.042 + 0.015 * (params.elapsed_secs * 10.0).sin();
             paint_sparkle(ctx, window, 0.16, 0.18, tw, ctx.col(0xFACC15, 0.98));
             paint_sparkle(ctx, window, 0.84, 0.18, tw * 0.9, ctx.col(0x38BDF8, 0.95));
-            if params.species == PetSpecies::Dino && (0.25..=0.85).contains(&params.trick_progress)
+            if params.species == PetSpecies::Dino && (0.22..=0.90).contains(&params.trick_progress)
             {
-                let flame_t = ((params.trick_progress - 0.25) / 0.60).clamp(0.0, 1.0);
-                let fx = 0.66 + flame_t * 0.14;
-                let fy = 0.44 - (flame_t * 10.0).sin() * 0.02;
-                let outer_r = (0.055 + flame_t * 0.032) * (1.0 - flame_t * 0.25);
-                ctx.circle(window, fx, fy, outer_r, ctx.col(0xF97316, 0.90));
+                let flame_t = ((params.trick_progress - 0.22) / 0.68).clamp(0.0, 1.0);
+                let env_in = (flame_t / 0.18).clamp(0.0, 1.0);
+                let env_out = ((1.0 - flame_t) / 0.22).clamp(0.0, 1.0);
+                let flame_env = env_in * env_in * (3.0 - 2.0 * env_in)
+                    * env_out * env_out * (3.0 - 2.0 * env_out);
+                let fx = 0.65 + flame_t * 0.14;
+                let fy = 0.44 - (flame_t * 10.0).sin() * 0.018;
+                let outer_r = (0.032 + flame_env * 0.052).max(0.008);
+                ctx.circle(window, fx, fy, outer_r, ctx.col(0xF97316, 0.90 * flame_env));
                 ctx.circle(
                     window,
                     fx - 0.01,
                     fy,
                     outer_r * 0.62,
-                    ctx.col(0xFACC15, 0.95),
+                    ctx.col(0xFACC15, 0.95 * flame_env),
                 );
             }
         }
@@ -536,22 +540,31 @@ fn paint_treat(
     window: &mut Window,
 ) {
     let p = progress.clamp(0.0, 1.0);
-    if p >= 0.96 || species == PetSpecies::None {
+    if p >= 0.995 || species == PetSpecies::None {
         return;
     }
     let tx = rig.anchor_paw_hold.0.clamp(0.58, 0.78);
-    let drop_y = if p < 0.2 {
-        let drop_t = p / 0.2;
-        0.18 + (0.56 - 0.18) * drop_t * drop_t
+    let chew_phase = (p - 0.20).max(0.0) * TAU * 4.5;
+    let chew = chew_phase.sin();
+    let (drop_y, scale, angle) = if p < 0.22 {
+        let drop_t = (p / 0.22).clamp(0.0, 1.0);
+        let smooth = drop_t * drop_t * (3.0 - 2.0 * drop_t);
+        let y = 0.18 + (0.56 - 0.18) * smooth;
+        let s = 0.68 + 0.32 * smooth;
+        let a = -0.36 + 0.18 * smooth;
+        (y, s, a)
     } else {
-        0.56
+        let eat_t = ((p - 0.22) / 0.78).clamp(0.0, 1.0);
+        let fade_out = 1.0 - ((eat_t - 0.82) / 0.18).clamp(0.0, 1.0);
+        let fade_smooth = fade_out * fade_out * (3.0 - 2.0 * fade_out);
+        let nibble_bob = chew * 0.012 * fade_smooth;
+        let base_scale = (1.0 - eat_t * 0.70).max(0.28);
+        let nibble_pulse = 1.0 + chew * 0.04;
+        let s = (base_scale * nibble_pulse * fade_smooth).max(0.02);
+        let a = -0.18 + chew * 0.10 * fade_smooth;
+        (0.56 + nibble_bob, s, a)
     };
-    let scale = if p < 0.2 {
-        0.95
-    } else {
-        (1.0 - (p - 0.2) / 0.80).clamp(0.22, 1.0)
-    };
-    let treat_ctx = ctx.with_transform((tx, drop_y), (scale, scale), -0.18, (0.0, 0.0));
+    let treat_ctx = ctx.with_transform((tx, drop_y), (scale, scale), angle, (0.0, 0.0));
     let ink = treat_ctx.col(0x533423, 0.90);
 
     match species {
@@ -677,9 +690,10 @@ fn paint_treat(
     }
 
     // Munch crumbs flying gently around mouth while chewing
-    if p >= 0.25 {
-        let crumb_phase = ((p - 0.25) * 4.5) % 1.0;
-        let alpha = (1.0 - crumb_phase) * 0.85;
+    if (0.24..0.92).contains(&p) {
+        let crumb_fade = ((0.92 - p) / 0.14).clamp(0.0, 1.0);
+        let crumb_phase = ((p - 0.24) * 4.5) % 1.0;
+        let alpha = (1.0 - crumb_phase) * 0.85 * crumb_fade;
         ctx.circle(
             window,
             tx + 0.05 + crumb_phase * 0.05,

@@ -18,7 +18,8 @@ use crate::model::{
 };
 use crate::physics::PetPhysicsState;
 use crate::runtime::{
-    EATING_DURATION, PetFacing, PetMicroAction, PetMotion, TRICK_DURATION, detect_touch_zone,
+    ACTIVE_TICK_INTERVAL, EATING_DURATION, PetFacing, PetMicroAction, PetMotion, TRICK_DURATION,
+    detect_touch_zone,
 };
 use crate::sprites::{PetSpriteParams, render_pet_canvas};
 
@@ -183,10 +184,18 @@ impl PetPreviewStageView {
         self.ticker_running = true;
         self.last_tick_at = Some(Instant::now());
         cx.spawn(async move |view, cx| {
+            let mut next_deadline = Instant::now();
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
+                let now_before_sleep = Instant::now();
+                if now_before_sleep >= next_deadline + ACTIVE_TICK_INTERVAL {
+                    next_deadline = now_before_sleep + ACTIVE_TICK_INTERVAL;
+                } else {
+                    next_deadline += ACTIVE_TICK_INTERVAL;
+                }
+                let wait = next_deadline.saturating_duration_since(now_before_sleep);
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
                 let keep_going = view
                     .update(cx, |this, cx| {
                         if !this.controller.read(cx).settings.species.is_visible()
@@ -200,7 +209,7 @@ impl PetPreviewStageView {
                         let dt = this
                             .last_tick_at
                             .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
-                            .unwrap_or(0.033)
+                            .unwrap_or(ACTIVE_TICK_INTERVAL.as_secs_f32())
                             .clamp(0.004, 0.05);
                         this.last_tick_at = Some(now);
                         this.elapsed_secs += dt;

@@ -331,6 +331,7 @@ fn rig_evaluates_cleanly_for_all_species_motions_and_lods() {
                     1.25,
                     side,
                     false,
+                    (motion == PetMotion::Eating).then_some(0.5),
                     0.5,
                 );
                 assert_eq!(rig.lod_mini, side <= 30.0);
@@ -678,6 +679,7 @@ fn species_tricks_advance_progress_and_evaluate_distinct_rigs_for_all_species() 
             rt.elapsed_secs,
             68.0,
             false,
+            None,
             0.5,
         );
         assert!(rig.body_tilt.is_finite() && rig.head_tilt.is_finite());
@@ -1100,4 +1102,143 @@ fn floating_pet_tooltip_clears_when_pointer_leaves_or_dragging(
             controller.read(cx)
         ));
     });
+}
+
+#[test]
+fn eating_and_trick_rigs_have_smooth_continuous_curves_without_snaps() {
+    assert!(
+        ACTIVE_TICK_INTERVAL <= Duration::from_millis(16),
+        "active pet animations must target at least 60fps"
+    );
+
+    let now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let settings = PetSettings::default();
+    let mut rt = PetRuntimeState::default();
+    rt.trigger_trick(PetSpecies::Cat, &ilabels, PetMood::OnFire, now);
+    // Wall-clock progress must track real elapsed duration even with a single small dt step.
+    rt.step(
+        0.016,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::OnFire,
+        None,
+        false,
+        now + crate::runtime::TRICK_DURATION / 2,
+    );
+    assert!(
+        (rt.trick_progress - 0.5).abs() < 0.02,
+        "trick_progress should be wall-clock anchored near 0.5, got {}",
+        rt.trick_progress
+    );
+
+    let physics = PetPhysicsState::new();
+    // 1. Eating curve must ease in/out smoothly with no abrupt frame-to-frame jumps.
+    let mut prev_eat = evaluate_rig(
+        PetSpecies::Cat,
+        PetMotion::Eating,
+        PetMicroAction::None,
+        PetMood::Chill,
+        &physics,
+        0.0,
+        68.0,
+        false,
+        Some(0.0),
+        0.0,
+    );
+    assert!(prev_eat.paw_l_offset.1.abs() < 0.001);
+    for i in 1..=100 {
+        let p = i as f32 / 100.0;
+        let cur = evaluate_rig(
+            PetSpecies::Cat,
+            PetMotion::Eating,
+            PetMicroAction::None,
+            PetMood::Chill,
+            &physics,
+            p * crate::runtime::EATING_DURATION.as_secs_f32(),
+            68.0,
+            false,
+            Some(p),
+            0.0,
+        );
+        assert!(
+            (cur.head_offset.1 - prev_eat.head_offset.1).abs() < 0.025,
+            "eating head_offset jump at p={p}"
+        );
+        assert!(
+            (cur.paw_l_offset.1 - prev_eat.paw_l_offset.1).abs() < 0.025,
+            "eating paw_l_offset jump at p={p}"
+        );
+        prev_eat = cur;
+    }
+    assert!(
+        prev_eat.paw_l_offset.1.abs() < 0.001,
+        "eating paws should ease back to rest at p=1.0"
+    );
+
+    // 2. Every species' Trick curve must be continuous across 0.0..=1.0 (catching snaps
+    // such as Dino's old t=0.25 discontinuity or Shiba's cosine start/end jump).
+    for &species in &PetSpecies::ALL_ANIMALS {
+        let mut prev = evaluate_rig(
+            species,
+            PetMotion::Trick,
+            PetMicroAction::None,
+            PetMood::OnFire,
+            &physics,
+            0.0,
+            68.0,
+            false,
+            None,
+            0.0,
+        );
+        assert!(
+            prev.head_tilt.abs() < 0.001 && prev.paw_r_offset.1.abs() < 0.001,
+            "{species:?} trick must start smoothly from rest"
+        );
+        for i in 1..=100 {
+            let t = i as f32 / 100.0;
+            let cur = evaluate_rig(
+                species,
+                PetMotion::Trick,
+                PetMicroAction::None,
+                PetMood::OnFire,
+                &physics,
+                t * crate::runtime::TRICK_DURATION.as_secs_f32(),
+                68.0,
+                false,
+                None,
+                t,
+            );
+            assert!(
+                (cur.body_offset.1 - prev.body_offset.1).abs() < 0.03,
+                "{species:?} trick body_offset jump at t={t}: {} -> {}",
+                prev.body_offset.1,
+                cur.body_offset.1
+            );
+            assert!(
+                (cur.head_tilt - prev.head_tilt).abs() < 0.06,
+                "{species:?} trick head_tilt jump at t={t}: {} -> {}",
+                prev.head_tilt,
+                cur.head_tilt
+            );
+            assert!(
+                (cur.ear_l_angle - prev.ear_l_angle).abs() < 0.05,
+                "{species:?} trick ear_l_angle jump at t={t}: {} -> {}",
+                prev.ear_l_angle,
+                cur.ear_l_angle
+            );
+            assert!(
+                (cur.paw_r_offset.1 - prev.paw_r_offset.1).abs() < 0.04,
+                "{species:?} trick paw_r_offset jump at t={t}: {} -> {}",
+                prev.paw_r_offset.1,
+                cur.paw_r_offset.1
+            );
+            prev = cur;
+        }
+        assert!(
+            prev.head_tilt.abs() < 0.001 && prev.paw_r_offset.1.abs() < 0.001,
+            "{species:?} trick must settle smoothly back to rest at t=1.0"
+        );
+    }
 }
