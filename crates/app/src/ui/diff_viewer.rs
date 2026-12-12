@@ -1914,7 +1914,7 @@ pub(crate) fn render_file_history_panel(
                     let restore_path = entry_path.clone();
                     let date = format_blame_date(entry.author_time);
                     let renamed = current_path.is_some_and(|p| p != entry.path.as_path());
-                    let patch_text = entry.patch.clone();
+                    let has_patch = entry.patch.is_some();
                     let is_selected = selected_oid == Some(oid);
                     let is_expanded = expanded_oid == Some(oid);
                     div()
@@ -2017,7 +2017,7 @@ pub(crate) fn render_file_history_panel(
                                         }),
                                 ),
                         )
-                        .when_some(patch_text, |row, patch| {
+                        .when(has_patch, |row| {
                             row.child(
                                 div()
                                     .flex()
@@ -2037,22 +2037,25 @@ pub(crate) fn render_file_history_panel(
                                             }),
                                     ),
                             )
-                            .when(is_expanded, |row| {
-                                row.child(
-                                    div()
-                                        .mt_1()
-                                        .p_2()
-                                        .rounded_sm()
-                                        .border_1()
-                                        .border_color(colors.border)
-                                        .bg(colors.background)
-                                        .font_family(crate::ui::MONO_FONT_FAMILY)
-                                        .text_xs()
-                                        .text_color(colors.foreground)
-                                        .overflow_hidden()
-                                        .child(patch),
-                                )
-                            })
+                            .when_some(
+                                is_expanded.then(|| entry.patch.clone()).flatten(),
+                                |row, patch| {
+                                    row.child(
+                                        div()
+                                            .mt_1()
+                                            .p_2()
+                                            .rounded_sm()
+                                            .border_1()
+                                            .border_color(colors.border)
+                                            .bg(colors.background)
+                                            .font_family(crate::ui::MONO_FONT_FAMILY)
+                                            .text_xs()
+                                            .text_color(colors.foreground)
+                                            .overflow_hidden()
+                                            .child(patch),
+                                    )
+                                },
+                            )
                         })
                 }))
                 .into_any_element()
