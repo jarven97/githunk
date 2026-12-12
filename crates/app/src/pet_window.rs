@@ -127,7 +127,77 @@ pub(crate) struct PetFloatingWindowManager {
     active_popup_menus: HashMap<EntityId, (u64, Subscription, Subscription)>,
     popup_menu_batch: u64,
     popup_batch_advance_scheduled: bool,
+    #[cfg(test)]
+    test_apply_hook: Option<Rc<dyn Fn(&mut gpui_kit::AsyncApp)>>,
     _subscriptions: Vec<Subscription>,
+}
+
+async fn yield_once() {
+    let mut yielded = false;
+    std::future::poll_fn(|task_cx| {
+        if yielded {
+            std::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            task_cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+struct PendingPetSync {
+    pet_win: WindowHandle<gpui_kit::base::Root>,
+    native_ops: Option<pet_window_platform::NativePetSyncOps>,
+    requested_show: bool,
+    frame_changed: bool,
+    refresh_after_apply: bool,
+    remove_after_apply: bool,
+    update_overlay_from_visibility: bool,
+    #[cfg(test)]
+    test_apply_hook: Option<Rc<dyn Fn(&mut gpui_kit::AsyncApp)>>,
+}
+
+impl PendingPetSync {
+    fn apply_and_finish(
+        self,
+        this: &gpui_kit::WeakEntity<PetFloatingWindowManager>,
+        cx: &mut gpui_kit::AsyncApp,
+    ) {
+        #[cfg(test)]
+        if let Some(hook) = self.test_apply_hook {
+            hook(cx);
+        }
+        let outcome = if let Some(ops) = self.native_ops {
+            ops.apply()
+        } else {
+            pet_window_platform::NativePetSyncOutcome {
+                visibility_result: self.requested_show.then_some(false),
+            }
+        };
+        if self.remove_after_apply {
+            let _ = cx.update(|cx| {
+                PetFloatingWindowManager::remove_window(self.pet_win, cx);
+            });
+            return;
+        }
+        if self.update_overlay_from_visibility
+            || self.refresh_after_apply
+            || self.frame_changed
+            || outcome.visibility_result.is_some()
+        {
+            let _ = this.update(cx, |this, cx| {
+                this.finish_native_sync(
+                    self.pet_win,
+                    outcome,
+                    self.frame_changed,
+                    self.refresh_after_apply,
+                    self.update_overlay_from_visibility,
+                    cx,
+                );
+            });
+        }
+    }
 }
 
 impl PetFloatingWindowManager {
@@ -172,7 +242,18 @@ impl PetFloatingWindowManager {
             let weak_for_close = cx.entity().downgrade();
             subscriptions.push(cx.on_window_closed(move |cx, closed_id| {
                 if closed_id == main_win_id {
-                    let _ = weak_for_close.update(cx, |this, cx| this.close_pet_window(cx));
+                    let pending = weak_for_close
+                        .update(cx, |this, cx| this.prepare_close_pet_window(cx))
+                        .ok()
+                        .flatten();
+                    if let Some(pending) = pending {
+                        let weak = weak_for_close.clone();
+                        cx.spawn(async move |cx| {
+                            yield_once().await;
+                            pending.apply_and_finish(&weak, cx);
+                        })
+                        .detach();
+                    }
                 }
             }));
             let weak_for_popup = cx.entity().downgrade();
@@ -250,6 +331,8 @@ impl PetFloatingWindowManager {
                 active_popup_menus: HashMap::new(),
                 popup_menu_batch: 0,
                 popup_batch_advance_scheduled: false,
+                #[cfg(test)]
+                test_apply_hook: None,
                 _subscriptions: subscriptions,
             };
             manager.schedule_sync(cx);
@@ -313,28 +396,24 @@ impl PetFloatingWindowManager {
             return;
         }
         self.sync_scheduled = true;
-        // Yield once before calling `this.update` so `sync_now` always runs
-        // after the outer `App::update` drops its `RefCell` borrow; `cx.spawn`
-        // polls synchronously up to the first `.await`, and `cx.defer` runs
-        // inside `App::finish_update` while `App` is still borrowed (causing
-        // `setFrame:` -> `windowDidMove:` -> `handle.update` to fail with
-        // `RefCell already borrowed`).
+        // Yield once so any outer `App::update` drops its borrow, then prepare
+        // native window ops inside `this.update` and apply them *after*
+        // `this.update` returns. Executing `setFrame:` / `orderWindow:` /
+        // `orderOut:` while `RefCell<App>` is unborrowed guarantees synchronous
+        // AppKit delegate callbacks (`windowDidMove:`, frame requests, active
+        // status changes) never fail with `RefCell already borrowed`.
         cx.spawn(async move |this, cx| {
-            let mut yielded = false;
-            std::future::poll_fn(|task_cx| {
-                if yielded {
-                    std::task::Poll::Ready(())
-                } else {
-                    yielded = true;
-                    task_cx.waker().wake_by_ref();
-                    std::task::Poll::Pending
-                }
-            })
-            .await;
-            let _ = this.update(cx, |this, cx| {
-                this.sync_scheduled = false;
-                this.sync_now(cx);
-            });
+            yield_once().await;
+            let pending = this
+                .update(cx, |this, cx| {
+                    this.sync_scheduled = false;
+                    this.prepare_sync_now(cx)
+                })
+                .ok()
+                .flatten();
+            if let Some(pending) = pending {
+                pending.apply_and_finish(&this, cx);
+            }
         })
         .detach();
     }
@@ -395,10 +474,9 @@ impl PetFloatingWindowManager {
         )
     }
 
-    fn sync_now(&mut self, cx: &mut Context<Self>) {
+    fn prepare_sync_now(&mut self, cx: &mut Context<Self>) -> Option<PendingPetSync> {
         if !self.should_have_floating_window(cx) {
-            self.close_pet_window(cx);
-            return;
+            return self.prepare_close_pet_window(cx);
         }
 
         if let Some(pet_win) = self.pet_window {
@@ -418,10 +496,10 @@ impl PetFloatingWindowManager {
             if !self.opening && !self.unsupported {
                 self.open_pet_window(cx);
             }
-            return;
+            return None;
         }
 
-        self.sync_live_pet_window(cx);
+        self.prepare_sync_live_pet_window(cx)
     }
 
     fn open_pet_window(&mut self, cx: &mut Context<Self>) {
@@ -514,8 +592,13 @@ impl PetFloatingWindowManager {
         });
         cx.spawn(async move |this, cx| {
             let opened = open_task.await;
-            this.update(cx, |this, cx| this.finish_open(opened.ok(), cx))
-                .ok();
+            let pending = this
+                .update(cx, |this, cx| this.finish_open(opened.ok(), cx))
+                .ok()
+                .flatten();
+            if let Some(pending) = pending {
+                pending.apply_and_finish(&this, cx);
+            }
         })
         .detach();
     }
@@ -524,18 +607,18 @@ impl PetFloatingWindowManager {
         &mut self,
         opened: Option<WindowHandle<gpui_kit::base::Root>>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<PendingPetSync> {
         self.opening = false;
         let Some(pet_win) = opened else {
             self.unsupported = true;
             self.set_overlay_floating(false, cx);
-            return;
+            return None;
         };
 
         // The pet may have been docked or hidden while the window was opening.
         if !self.should_have_floating_window(cx) {
             Self::remove_window(pet_win, cx);
-            return;
+            return None;
         }
 
         let mut configured = false;
@@ -549,14 +632,14 @@ impl PetFloatingWindowManager {
             Self::remove_window(pet_win, cx);
             self.unsupported = true;
             self.set_overlay_floating(false, cx);
-            return;
+            return None;
         }
 
         self.pet_window = Some(pet_win);
         self.last_visible = false;
         self.last_ignores_mouse = None;
         self.last_frame = None;
-        self.sync_live_pet_window(cx);
+        self.prepare_sync_live_pet_window(cx)
     }
 
     fn frame_key(geom: &githunk_pet::PetFloatingGeometry) -> (i32, i32, i32, i32) {
@@ -579,10 +662,8 @@ impl PetFloatingWindowManager {
         gpui_kit::base::Root::new(view, window, cx).bg(transparent_black())
     }
 
-    fn sync_live_pet_window(&mut self, cx: &mut Context<Self>) {
-        let Some(pet_win) = self.pet_window else {
-            return;
-        };
+    fn prepare_sync_live_pet_window(&mut self, cx: &mut Context<Self>) -> Option<PendingPetSync> {
+        let pet_win = self.pet_window?;
         let popup_menu_open = self.has_active_popup_menu(cx);
         let main_allows_pet = self.main_window_allows_pet(cx);
         let should_show = !popup_menu_open && main_allows_pet;
@@ -601,85 +682,136 @@ impl PetFloatingWindowManager {
             let geom = self.current_geometry(cx);
             let key = Self::frame_key(&geom);
             let frame_changed = self.last_frame != Some(key);
-            if frame_changed || !native_visible {
+            let frame_op = if frame_changed || !native_visible {
                 self.last_frame = Some(key);
-                let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
-                    let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                        pet_window_platform::set_pet_window_frame_in_main(
-                            main_window,
-                            pet_window,
-                            (geom.win_origin_x, geom.win_origin_y),
-                            (geom.win_w, geom.win_h),
-                        );
-                    });
-                });
-            }
-            if self.last_ignores_mouse != Some(ignores_mouse) {
+                Some(((geom.win_origin_x, geom.win_origin_y), (geom.win_w, geom.win_h)))
+            } else {
+                None
+            };
+            let ignores_mouse_op = if self.last_ignores_mouse != Some(ignores_mouse) {
                 self.last_ignores_mouse = Some(ignores_mouse);
+                Some(ignores_mouse)
+            } else {
+                None
+            };
+            let visible_op = (!native_visible).then_some(true);
+            let refresh_after_apply = ignores_mouse_op == Some(true);
+
+            if frame_op.is_none() && ignores_mouse_op.is_none() && visible_op.is_none() {
+                self.set_overlay_floating(self.last_visible, cx);
+                return None;
+            }
+
+            let mut native_ops = None;
+            let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
                 let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                    pet_window_platform::set_pet_window_ignores_mouse(pet_window, ignores_mouse);
-                    if ignores_mouse {
-                        // Force a repaint so PetFloatingWindowView drops its tooltip
-                        // before macOS stops delivering mouse events to the window.
-                        pet_window.refresh();
-                    }
+                    native_ops = pet_window_platform::prepare_pet_sync(
+                        main_window,
+                        pet_window,
+                        frame_op,
+                        ignores_mouse_op,
+                        visible_op,
+                    );
                 });
-            }
-            if !native_visible {
-                let mut shown = false;
-                let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
-                    let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                        shown = pet_window_platform::set_pet_window_visible(
-                            main_window,
-                            pet_window,
-                            true,
-                        );
-                        if shown {
-                            pet_window.refresh();
-                        }
-                    });
-                });
-                self.last_visible = shown;
-            }
-            // Only suppress the in-window overlay once the native floating
-            // window is confirmed visible; otherwise fall back to the overlay
-            // so the pet never disappears from both windows.
-            self.set_overlay_floating(self.last_visible, cx);
-            if frame_changed {
-                // The pet may have walked under (or away from) a pointer that has not moved.
-                self.pet_controller.update(cx, |ctrl, cx| {
-                    ctrl.refresh_floating_pointer_over(cx);
-                });
-            }
+            });
+            Some(PendingPetSync {
+                pet_win,
+                native_ops,
+                requested_show: visible_op == Some(true),
+                frame_changed,
+                refresh_after_apply,
+                remove_after_apply: false,
+                update_overlay_from_visibility: true,
+                #[cfg(test)]
+                test_apply_hook: self.test_apply_hook.clone(),
+            })
         } else {
-            let mut needs_refresh = false;
-            if self.last_ignores_mouse != Some(true) {
+            let ignores_mouse_op = if self.last_ignores_mouse != Some(true) {
                 self.last_ignores_mouse = Some(true);
-                needs_refresh = true;
-                let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                    pet_window_platform::set_pet_window_ignores_mouse(pet_window, true);
-                });
-            }
-            if self.last_visible {
+                Some(true)
+            } else {
+                None
+            };
+            let visible_op = if self.last_visible {
                 self.last_visible = false;
-                needs_refresh = true;
-                let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
-                    let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                        pet_window_platform::set_pet_window_visible(main_window, pet_window, false);
-                    });
-                });
-            }
-            if needs_refresh {
-                let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                    pet_window.refresh();
-                });
-            }
+                Some(false)
+            } else {
+                None
+            };
+            let refresh_after_apply = ignores_mouse_op.is_some() || visible_op.is_some();
             // While a context/dropdown menu, command palette, or modal dialog
             // is open over a visible main window, hand off rendering to the
             // in-window overlay (priority 2) so the pet stays visible behind
             // the overlay/dialog instead of disappearing from both windows.
             let handoff_to_overlay = self.main_window_visible(cx);
             self.set_overlay_floating(!handoff_to_overlay, cx);
+
+            if ignores_mouse_op.is_none() && visible_op.is_none() {
+                return None;
+            }
+            let mut native_ops = None;
+            let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
+                let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
+                    native_ops = pet_window_platform::prepare_pet_sync(
+                        main_window,
+                        pet_window,
+                        None,
+                        ignores_mouse_op,
+                        visible_op,
+                    );
+                });
+            });
+            Some(PendingPetSync {
+                pet_win,
+                native_ops,
+                requested_show: false,
+                frame_changed: false,
+                refresh_after_apply,
+                remove_after_apply: false,
+                update_overlay_from_visibility: false,
+                #[cfg(test)]
+                test_apply_hook: self.test_apply_hook.clone(),
+            })
+        }
+    }
+
+    fn finish_native_sync(
+        &mut self,
+        pet_win: WindowHandle<gpui_kit::base::Root>,
+        outcome: pet_window_platform::NativePetSyncOutcome,
+        frame_changed: bool,
+        refresh_after_apply: bool,
+        update_overlay_from_visibility: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pet_window != Some(pet_win) {
+            return;
+        }
+        let mut needs_refresh = refresh_after_apply;
+        if let Some(shown) = outcome.visibility_result {
+            self.last_visible = shown;
+            if shown {
+                needs_refresh = true;
+            }
+        }
+        if needs_refresh {
+            // Force a repaint so PetFloatingWindowView updates/drops its
+            // tooltip immediately after visibility or passthrough changes.
+            let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
+                pet_window.refresh();
+            });
+        }
+        if update_overlay_from_visibility {
+            // Only suppress the in-window overlay once the native floating
+            // window is confirmed visible; otherwise fall back to the overlay
+            // so the pet never disappears from both windows.
+            self.set_overlay_floating(self.last_visible, cx);
+        }
+        if frame_changed {
+            // The pet may have walked under (or away from) a pointer that has not moved.
+            self.pet_controller.update(cx, |ctrl, cx| {
+                ctrl.refresh_floating_pointer_over(cx);
+            });
         }
     }
 
@@ -695,24 +827,37 @@ impl PetFloatingWindowManager {
         });
     }
 
-    pub(crate) fn close_pet_window(&mut self, cx: &mut Context<Self>) {
+    fn prepare_close_pet_window(&mut self, cx: &mut Context<Self>) -> Option<PendingPetSync> {
         self.last_frame = None;
         self.last_visible = false;
         self.last_ignores_mouse = None;
-        if let Some(pet_win) = self.pet_window.take() {
-            let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
-                let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-                    pet_window_platform::detach_pet_window(main_window, pet_window);
-                });
-            });
-            Self::remove_window(pet_win, cx);
-        }
         self.set_overlay_floating(false, cx);
+        let pet_win = self.pet_window.take()?;
+        let mut native_ops = None;
+        let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
+            let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
+                native_ops =
+                    pet_window_platform::prepare_detach_pet_window(main_window, pet_window);
+            });
+        });
+        Some(PendingPetSync {
+            pet_win,
+            native_ops,
+            requested_show: false,
+            frame_changed: false,
+            refresh_after_apply: false,
+            remove_after_apply: true,
+            update_overlay_from_visibility: false,
+            #[cfg(test)]
+            test_apply_hook: self.test_apply_hook.clone(),
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
     use gpui_kit::component::menu::PopupMenuItem;
     use gpui_kit::{Fill, TestAppContext};
@@ -922,7 +1067,7 @@ mod tests {
             let empty = cx.new(|_| EmptyView);
             gpui_kit::base::Root::new(empty, window, cx)
         });
-        let (_controller, overlay, _host, manager) = cx.update(|cx| {
+        let (controller, overlay, _host, manager) = cx.update(|cx| {
             let controller = make_test_controller(cx);
             let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
             let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
@@ -937,29 +1082,40 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Simulate a live pet window handle whose native `set_pet_window_visible`
-        // returns `false` (headless test window / transiently hidden AppKit window).
+        // Simulate a live pet window handle whose native `apply` reports
+        // `visibility_result = Some(false)` (headless test window / transiently
+        // hidden AppKit window).
         cx.update(|cx| {
             manager.update(cx, |this, cx| {
                 this.pet_window = Some(fake_pet_window);
                 this.last_visible = false;
-                this.sync_live_pet_window(cx);
+                this.last_frame = None;
+                this.schedule_sync(cx);
             });
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
             assert!(!manager.read(cx).last_visible);
             assert!(
                 !overlay.read(cx).is_floating_window_active(),
                 "overlay must stay active when native floating window is not confirmed visible"
             );
+            let _ = controller.read(cx);
         });
     }
 
     #[test]
-    fn floating_pet_sync_runs_outside_active_app_borrow() {
+    fn floating_pet_sync_applies_native_ops_outside_active_app_borrow() {
         let mut cx = TestAppContext::single();
         cx.update(|cx| {
             gpui_kit::init(cx);
         });
         let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let fake_pet_window = cx.add_window(|window, cx| {
             let empty = cx.new(|_| EmptyView);
             gpui_kit::base::Root::new(empty, window, cx)
         });
@@ -978,23 +1134,41 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Trigger a controller notification: `cx.observe` runs during
-        // `finish_update`, queueing `schedule_sync` onto the foreground
-        // executor rather than running `sync_now` inside `cx.defer` while
-        // `App` is still mutably borrowed.
+        let native_apply_count = Rc::new(Cell::new(0usize));
+        let hook_counter = native_apply_count.clone();
         cx.update(|cx| {
+            manager.update(cx, |this, _| {
+                this.pet_window = Some(fake_pet_window);
+                this.last_frame = None;
+                this.last_visible = false;
+                // Simulate a synchronous AppKit delegate callback (e.g.
+                // `windowDidMove:` -> `handle.update`) inside native `apply`:
+                // calling `cx.update` here panics with `RefCell already borrowed`
+                // if `App` is still borrowed when native window ops execute.
+                this.test_apply_hook = Some(Rc::new(move |cx| {
+                    cx.update(|_| {
+                        hook_counter.set(hook_counter.get() + 1);
+                    });
+                }));
+            });
             controller.update(cx, |_, cx| cx.notify());
         });
         cx.read(|cx| {
             assert!(
                 manager.read(cx).sync_scheduled,
-                "sync_now must stay queued until the foreground executor polls"
+                "sync must stay queued until the foreground executor polls"
             );
+            assert_eq!(native_apply_count.get(), 0);
         });
 
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(!manager.read(cx).sync_scheduled);
+            assert_eq!(
+                native_apply_count.get(),
+                1,
+                "native window ops must run once with App completely unborrowed"
+            );
             let _ = overlay.read(cx);
         });
     }
@@ -1048,7 +1222,10 @@ mod tests {
         .expect("open dialog");
         cx.update(|cx| {
             controller.update(cx, |ctrl, _| ctrl.modal_open = true);
-            manager.update(cx, |this, cx| this.sync_live_pet_window(cx));
+            manager.update(cx, |this, cx| this.schedule_sync(cx));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
             assert!(!manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
             assert!(
                 !overlay.read(cx).is_floating_window_active(),
