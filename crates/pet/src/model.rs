@@ -669,10 +669,22 @@ impl PetSettings {
 
     pub fn sanitize(&mut self) {
         self.nickname = Self::sanitized_nickname(&self.nickname);
+        let fallback = default_roam_pos();
+        let sanitize_coord = |v: f32, default: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 1.0)
+            } else {
+                default
+            }
+        };
         self.roam_pos = (
-            self.roam_pos.0.clamp(0.0, 1.0),
-            self.roam_pos.1.clamp(0.0, 1.0),
+            sanitize_coord(self.roam_pos.0, fallback.0),
+            sanitize_coord(self.roam_pos.1, fallback.1),
         );
+        self.bond.today_points = self.bond.today_points.min(PetBondState::DAILY_BOND_CAP);
+        if self.bond.total_points < u64::from(self.bond.today_points) {
+            self.bond.total_points = u64::from(self.bond.today_points);
+        }
     }
 
     /// Merges newly unlocked accessories & species monotonically into persisted settings.

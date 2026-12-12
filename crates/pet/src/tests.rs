@@ -2017,3 +2017,31 @@ fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
     );
     assert_eq!(busy, "Mochi · Lv.3 · Fetching…");
 }
+
+#[test]
+fn pet_settings_sanitize_guards_non_finite_roam_pos_and_bond_cap() {
+    let mut settings = PetSettings {
+        nickname: "   1234567890123456789012345   ".into(),
+        roam_pos: (f32::NAN, f32::INFINITY),
+        bond: PetBondState {
+            total_points: 10,
+            today_points: 999,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    settings.sanitize();
+
+    assert_eq!(settings.nickname.chars().count(), PetSettings::MAX_NICKNAME_CHARS);
+    assert_eq!(settings.roam_pos, crate::default_roam_pos());
+    assert_eq!(settings.bond.today_points, PetBondState::DAILY_BOND_CAP);
+    assert_eq!(
+        settings.bond.total_points,
+        u64::from(PetBondState::DAILY_BOND_CAP)
+    );
+
+    settings.roam_pos = (-2.0, 3.5);
+    settings.sanitize();
+    assert_eq!(settings.roam_pos, (0.0, 1.0));
+}
