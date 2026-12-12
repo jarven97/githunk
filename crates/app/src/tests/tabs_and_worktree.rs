@@ -1513,3 +1513,48 @@ fn mru_inactive_repository_parking_and_transparent_wakeup() {
         run_mru_inactive_repository_parking_and_transparent_wakeup,
     );
 }
+
+#[test]
+fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
+    let parent = PathBuf::from("/tmp/parent-repo");
+    let submodule = PathBuf::from("/tmp/parent-repo/vendor/sub");
+    let mut tab = RepoTab::new(1, parent.clone());
+    assert!(tab.begin_context_switch(submodule.clone(), vec![parent.clone()]));
+    let sub_snapshot = githunk_git_core::RepoSnapshot {
+        context: githunk_git_core::RepoContext {
+            work_dir: submodule.clone(),
+            git_dir: parent.join(".git/modules/vendor/sub"),
+            common_dir: parent.join(".git/modules/vendor/sub"),
+            parent_stack: vec![parent.clone()],
+        },
+        branch: "main".to_owned(),
+        head: None,
+        branches: vec!["main".to_owned()],
+        remote_branches: Vec::new(),
+        tags: Vec::new(),
+        remotes: Vec::new(),
+        remote_url: None,
+        branch_tips: vec![("main".to_owned(), [0u8; 20])],
+        branch_upstreams: Vec::new(),
+        tag_tips: Vec::new(),
+        merge_head: None,
+        rebase_in_progress: false,
+        bisect_in_progress: false,
+        changes: Vec::new(),
+        stashes: Vec::new(),
+        worktrees: vec![githunk_git_core::WorktreeInfo {
+            path: submodule,
+            branch: Some("main".to_owned()),
+            is_main: true,
+            is_current: true,
+            uncommitted_changes: 0,
+            ahead: 0,
+            behind: 0,
+        }],
+        submodules: Vec::new(),
+        refs_fingerprint: 0,
+        sidebar_fingerprint: 0,
+    };
+    tab.apply_snapshot(sub_snapshot);
+    assert_eq!(GitHunk::persisted_tab_path_fast(&tab), parent);
+}
