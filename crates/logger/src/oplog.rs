@@ -406,8 +406,10 @@ pub fn format_entry(entry: &OpLogEntry) -> String {
                 "spawn-failed".to_string()
             };
             let mut line = format!(
-                "{} [git] {outcome} {duration_ms}ms {program} {arguments}",
-                entry.timestamp
+                "{} [git] {outcome} {duration_ms}ms {} {}",
+                entry.timestamp,
+                escape_single_line(program),
+                escape_single_line(arguments),
             );
             if *stdout_len > 0 {
                 line.push_str(&format!(" stdout={stdout_len}B"));
@@ -898,6 +900,44 @@ pub fn command(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn format_command_disk_line(
+    directory: &Path,
+    program: &str,
+    arguments: &str,
+    elapsed: u128,
+    status: Option<ExitStatus>,
+    stdout_len: usize,
+    disk_stdout: &str,
+    disk_stderr: &str,
+) -> String {
+    let outcome = match status {
+        Some(status) if status.success() => "ok".to_string(),
+        Some(status) => format!("exit {}", status.code().unwrap_or(-1)),
+        None => "spawn-failed".to_string(),
+    };
+    let escaped_program = escape_single_line(program);
+    let escaped_arguments = escape_single_line(arguments);
+    let mut line = if escaped_arguments.is_empty() {
+        format!("[git] {outcome} {elapsed}ms {} {escaped_program}", display(directory))
+    } else {
+        format!(
+            "[git] {outcome} {elapsed}ms {} {escaped_program} {escaped_arguments}",
+            display(directory)
+        )
+    };
+    if stdout_len > 0 {
+        line.push_str(&format!(" stdout={stdout_len}B"));
+    }
+    if !disk_stdout.is_empty() {
+        line.push_str(&format!(" out={disk_stdout}"));
+    }
+    if !disk_stderr.is_empty() {
+        line.push_str(&format!(" stderr={disk_stderr}"));
+    }
+    line.trim_end().to_owned()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn write_command_to_disk(
     timestamp: &str,
     directory: &Path,
@@ -912,25 +952,17 @@ fn write_command_to_disk(
     if !is_enabled() {
         return;
     }
-    let outcome = match status {
-        Some(status) if status.success() => "ok".to_string(),
-        Some(status) => format!("exit {}", status.code().unwrap_or(-1)),
-        None => "spawn-failed".to_string(),
-    };
-    let mut line = format!(
-        "[git] {outcome} {elapsed}ms {} {program} {arguments}",
-        display(directory)
+    let line = format_command_disk_line(
+        directory,
+        program,
+        arguments,
+        elapsed,
+        status,
+        stdout_len,
+        disk_stdout,
+        disk_stderr,
     );
-    if stdout_len > 0 {
-        line.push_str(&format!(" stdout={stdout_len}B"));
-    }
-    if !disk_stdout.is_empty() {
-        line.push_str(&format!(" out={disk_stdout}"));
-    }
-    if !disk_stderr.is_empty() {
-        line.push_str(&format!(" stderr={disk_stderr}"));
-    }
-    write_with_timestamp(timestamp, format_args!("{}", line.trim_end()));
+    write_with_timestamp(timestamp, format_args!("{line}"));
 }
 
 fn is_enabled() -> bool {
@@ -1147,6 +1179,25 @@ fn sync_disk_cache<'a>(
                 bytes_read = bytes_read.saturating_add(skipped as u64);
             }
         }
+        let mut pending_record: Option<(u64, String)> = None;
+        let flush_pending = |pending: &mut Option<(u64, String)>,
+                             file_idx: usize,
+                             cache: &mut DiskLogCache| {
+            let Some((start_line, raw)) = pending.take() else {
+                return;
+            };
+            let Some((timestamp, rest)) = split_timestamp_prefix(&raw) else {
+                return;
+            };
+            let id = ((file_idx as u64 + 1) << 32) | start_line;
+            if rest.starts_with("[app][") {
+                if let Some(entry) = crate::app_log::parse_disk_line(id, timestamp, rest) {
+                    push_bounded(&mut cache.app_entries, entry, DISK_CACHE_MAX_ENTRIES);
+                }
+            } else if let Some(entry) = parse_repo_disk_line(id, timestamp, rest) {
+                push_bounded(&mut cache.repo_entries, entry, DISK_CACHE_MAX_ENTRIES);
+            }
+        };
         loop {
             line_buf.clear();
             let Ok(read) = reader.read_line(&mut line_buf) else {
@@ -1158,18 +1209,15 @@ fn sync_disk_cache<'a>(
             bytes_read = bytes_read.saturating_add(read as u64);
             lines_read = lines_read.saturating_add(1);
             let line = line_buf.trim_end_matches(['\r', '\n']);
-            let Some((timestamp, rest)) = split_timestamp_prefix(line) else {
-                continue;
-            };
-            let id = ((file_idx as u64 + 1) << 32) | lines_read;
-            if rest.starts_with("[app][") {
-                if let Some(entry) = crate::app_log::parse_disk_line(id, timestamp, rest) {
-                    push_bounded(&mut cache.app_entries, entry, DISK_CACHE_MAX_ENTRIES);
-                }
-            } else if let Some(entry) = parse_repo_disk_line(id, timestamp, rest) {
-                push_bounded(&mut cache.repo_entries, entry, DISK_CACHE_MAX_ENTRIES);
+            if split_timestamp_prefix(line).is_some() {
+                flush_pending(&mut pending_record, file_idx, cache);
+                pending_record = Some((lines_read, line.to_owned()));
+            } else if let Some((_, ref mut raw)) = pending_record {
+                raw.push('\n');
+                raw.push_str(line);
             }
         }
+        flush_pending(&mut pending_record, file_idx, cache);
         cache
             .file_states
             .insert(path.clone(), (bytes_read, lines_read));
@@ -1313,8 +1361,8 @@ fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
     }
 
     let (program, arguments) = match cmd_and_tail.split_once(' ') {
-        Some((p, a)) => (p.to_owned(), a.to_owned()),
-        None => (cmd_and_tail.to_owned(), String::new()),
+        Some((p, a)) => (p.replace("\\n", "\n"), a.replace("\\n", "\n")),
+        None => (cmd_and_tail.replace("\\n", "\n"), String::new()),
     };
 
     Some((
@@ -1621,6 +1669,95 @@ mod tests {
                 .as_ref()
                 .is_none_or(|cache| cache.directory != root)
         );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(repo_dir).unwrap();
+    }
+
+    #[test]
+    fn multiline_arguments_escape_on_disk_and_preserve_stdout_stderr() {
+        let root = temp_dir("multiline-args");
+        let repo_dir = temp_dir("multiline-args-repo");
+        let log_file = root.join(format!("githunk-{}.log", today()));
+        let args = "commit -m Merge branch 'feat' into main\n\nConflicts:\nsrc/app.vue";
+        let out = "[main 09b3eaeb12] Merge branch 'feat' into main";
+        let err = "14:09:34.472 read-cache.c:2363 performance: 0.003s: read cache\n14:09:45.130 trace.c:416 performance: 10.663s: git command";
+        let disk_line = format_command_disk_line(
+            &repo_dir,
+            "git",
+            args,
+            10_714,
+            None,
+            out.len(),
+            &escape_single_line(out),
+            &escape_single_line(err),
+        );
+        assert!(!disk_line.contains('\n'), "disk record must stay single-line");
+        let record = format!("2026-12-11 14:09:45.153 +0800 {disk_line}\n");
+        std::fs::write(&log_file, record).unwrap();
+
+        let targets = normalized_targets(std::slice::from_ref(&repo_dir));
+        let entries = stream_entries_from_disk(&root, &targets);
+        assert_eq!(entries.len(), 1);
+        match &entries[0].kind {
+            OpLogKind::Command {
+                program,
+                arguments,
+                duration_ms,
+                stdout_len,
+                stdout,
+                stderr,
+                ..
+            } => {
+                assert_eq!(program, "git");
+                assert_eq!(arguments, args);
+                assert_eq!(*duration_ms, 10_714);
+                assert_eq!(*stdout_len, out.len());
+                assert_eq!(stdout, out);
+                assert_eq!(stderr, err);
+            }
+            other => panic!("expected Command, got {other:?}"),
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(repo_dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_multiline_disk_record_recovers_stdout_and_stderr() {
+        let root = temp_dir("legacy-multiline");
+        let repo_dir = temp_dir("legacy-multiline-repo");
+        let log_file = root.join(format!("githunk-{}.log", today()));
+        let sample = format!(
+            "2026-12-11 14:09:45.153 +0800 [git] ok 10714ms dir={repo} git commit -m Merge branch 'feat' into main\n\nConflicts:\nsrc/app.vue stdout=47B out=[main 09b3eaeb12] Merge branch 'feat' into main stderr=14:09:34.472 read-cache.c:2363 performance: 0.003s\\n14:09:45.130 trace.c:416 performance: 10.663s\n2026-12-11 14:09:46.000 +0800 [app][INFO][git] commit (10866ms) {repo}\n",
+            repo = repo_dir.display()
+        );
+        std::fs::write(&log_file, sample).unwrap();
+
+        let targets = normalized_targets(std::slice::from_ref(&repo_dir));
+        let entries = stream_entries_from_disk(&root, &targets);
+        assert_eq!(entries.len(), 1);
+        match &entries[0].kind {
+            OpLogKind::Command {
+                arguments,
+                stdout_len,
+                stdout,
+                stderr,
+                ..
+            } => {
+                assert_eq!(
+                    arguments,
+                    "commit -m Merge branch 'feat' into main\n\nConflicts:\nsrc/app.vue"
+                );
+                assert_eq!(*stdout_len, 47);
+                assert_eq!(stdout, "[main 09b3eaeb12] Merge branch 'feat' into main");
+                assert!(
+                    stderr.contains("performance: 10.663s"),
+                    "expected trace stderr to be recovered, got: {stderr}"
+                );
+            }
+            other => panic!("expected Command, got {other:?}"),
+        }
 
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(repo_dir).unwrap();
