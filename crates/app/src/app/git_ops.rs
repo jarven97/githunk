@@ -3846,7 +3846,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
+                    app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
                     app.refresh_tab(current, cx);
                 }
                 cx.notify();
