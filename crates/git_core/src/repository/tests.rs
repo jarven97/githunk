@@ -92,24 +92,65 @@ fn loads_local_remote_tags_and_stashes_for_the_sidebar() {
         .expect("create stash");
 
     let snapshot = load_snapshot(&temp.0, &cli).expect("load test snapshot");
-    assert_eq!(snapshot.branches, ["feature/review", "main"]);
-    assert_eq!(snapshot.remote_branches, ["origin/main"]);
-    assert_eq!(snapshot.tags, ["v1.0.0", "v1.1.0"]);
+    assert_eq!(
+        snapshot.branches.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["feature/review", "main"]
+    );
+    assert_eq!(
+        snapshot
+            .remote_branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["origin/main"]
+    );
+    assert_eq!(
+        snapshot.tags.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["v1.0.0", "v1.1.0"]
+    );
     let head = snapshot.head.expect("test repository has HEAD");
     assert_eq!(
         snapshot.branch_tips,
         [
-            ("feature/review".to_owned(), head),
-            ("main".to_owned(), head),
-            ("origin/main".to_owned(), head),
+            (std::sync::Arc::from("feature/review"), head),
+            (std::sync::Arc::from("main"), head),
+            (std::sync::Arc::from("origin/main"), head),
         ],
         "every branch row resolves to the commit it points at"
     );
     assert_eq!(
         snapshot.tag_tips,
-        [("v1.0.0".to_owned(), head), ("v1.1.0".to_owned(), head)],
+        [
+            (std::sync::Arc::from("v1.0.0"), head),
+            (std::sync::Arc::from("v1.1.0"), head),
+        ],
         "annotated tags resolve to the commit they peel to"
     );
+    // Verify shared Arc<str> allocations between ref lists and tip tables.
+    for branch in &snapshot.branches {
+        let (tip_name, _) = snapshot
+            .branch_tips
+            .iter()
+            .find(|(name, _)| name == branch)
+            .expect("local branch tip");
+        assert!(std::sync::Arc::ptr_eq(branch, tip_name));
+    }
+    for remote in &snapshot.remote_branches {
+        let (tip_name, _) = snapshot
+            .branch_tips
+            .iter()
+            .find(|(name, _)| name == remote)
+            .expect("remote branch tip");
+        assert!(std::sync::Arc::ptr_eq(remote, tip_name));
+    }
+    for tag in &snapshot.tags {
+        let (tip_name, _) = snapshot
+            .tag_tips
+            .iter()
+            .find(|(name, _)| name == tag)
+            .expect("tag tip");
+        assert!(std::sync::Arc::ptr_eq(tag, tip_name));
+    }
     assert_eq!(snapshot.ref_tip("main"), Some(head));
     assert_eq!(snapshot.ref_tip("origin/main"), Some(head));
     assert_eq!(snapshot.ref_tip("v1.1.0"), Some(head));
@@ -191,7 +232,10 @@ fn loads_an_unborn_branch_without_a_head() {
     let snapshot = load_snapshot(&temp.0, &cli).expect("load unborn snapshot");
     assert_eq!(snapshot.branch, "main");
     assert_eq!(snapshot.head, None);
-    assert_eq!(snapshot.branches, ["main"]);
+    assert_eq!(
+        snapshot.branches.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["main"]
+    );
     assert!(snapshot.stashes.is_empty());
     assert!(snapshot.submodules.is_empty());
 }
@@ -504,7 +548,7 @@ fn loads_configured_remotes_including_empty_ones_and_branch_upstreams() {
     );
     assert_eq!(
         snapshot.branch_upstreams,
-        [("main".to_owned(), "origin/main".to_owned())]
+        [(std::sync::Arc::from("main"), std::sync::Arc::from("origin/main"))]
     );
 }
 
@@ -1095,8 +1139,18 @@ fn remote_and_tag_refs_stamp_skips_remote_scan_on_local_ops_and_invalidates_on_t
     let initial_rt_stamp = initial
         .remote_and_tag_refs_stamp
         .expect("initial remote/tag stamp");
-    assert_eq!(initial.remote_branches, vec!["origin/main".to_owned()]);
-    assert_eq!(initial.tags, vec!["v1.0".to_owned()]);
+    assert_eq!(
+        initial
+            .remote_branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["origin/main"]
+    );
+    assert_eq!(
+        initial.tags.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["v1.0"]
+    );
 
     // Local commit + local branch creation must NOT change remote/tag stamp
     std::fs::write(temp.0.join("file.txt"), "v2\n").unwrap();
@@ -1112,9 +1166,19 @@ fn remote_and_tag_refs_stamp_skips_remote_scan_on_local_ops_and_invalidates_on_t
         refresh_snapshot_scoped(&initial, WatchScope::REFS_OR_HEAD, false, &cli).unwrap();
     assert_eq!(after_local.remote_and_tag_refs_stamp, Some(initial_rt_stamp));
     assert_ne!(after_local.head, initial.head);
-    assert!(after_local.branches.contains(&"local-only".to_owned()));
-    assert_eq!(after_local.remote_branches, vec!["origin/main".to_owned()]);
-    assert_eq!(after_local.tags, vec!["v1.0".to_owned()]);
+    assert!(after_local.branches.iter().any(|b| b.as_ref() == "local-only"));
+    assert_eq!(
+        after_local
+            .remote_branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["origin/main"]
+    );
+    assert_eq!(
+        after_local.tags.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["v1.0"]
+    );
 
     // Creating a tag MUST invalidate the remote/tag stamp and be picked up
     cli.run(&temp.0, &["tag", "v2.0"]).unwrap();
@@ -1125,7 +1189,10 @@ fn remote_and_tag_refs_stamp_skips_remote_scan_on_local_ops_and_invalidates_on_t
     let after_tag =
         refresh_snapshot_scoped(&after_local, WatchScope::REFS_OR_HEAD, false, &cli).unwrap();
     assert_ne!(after_tag.remote_and_tag_refs_stamp, Some(initial_rt_stamp));
-    assert_eq!(after_tag.tags, vec!["v1.0".to_owned(), "v2.0".to_owned()]);
+    assert_eq!(
+        after_tag.tags.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        ["v1.0", "v2.0"]
+    );
 }
 
 #[test]

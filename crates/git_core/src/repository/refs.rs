@@ -1,6 +1,7 @@
 use gix::bstr::ByteSlice;
 use gix::config::AsBStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use super::{RepoSnapshot, StashInfo};
 use crate::cli_runner::GitCli;
@@ -10,27 +11,27 @@ use crate::remote::RemoteInfo;
 
 #[derive(Clone, Debug, Default)]
 pub struct LocalRefsSnapshot {
-    pub branches: Vec<String>,
-    pub branch_tips: Vec<(String, [u8; 20])>,
-    pub branch_upstreams: Vec<(String, String)>,
+    pub branches: Vec<Arc<str>>,
+    pub branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    pub branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct RemoteAndTagRefsSnapshot {
-    pub remote_branches: Vec<String>,
-    pub remote_branch_tips: Vec<(String, [u8; 20])>,
-    pub tags: Vec<String>,
-    pub tag_tips: Vec<(String, [u8; 20])>,
+    pub remote_branches: Vec<Arc<str>>,
+    pub remote_branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    pub tags: Vec<Arc<str>>,
+    pub tag_tips: Vec<(Arc<str>, [u8; 20])>,
 }
 
 #[derive(Default)]
 pub(super) struct SidebarRefs {
-    pub(super) branches: Vec<String>,
-    pub(super) remote_branches: Vec<String>,
-    pub(super) tags: Vec<String>,
-    pub(super) branch_tips: Vec<(String, [u8; 20])>,
-    pub(super) tag_tips: Vec<(String, [u8; 20])>,
-    pub(super) branch_upstreams: Vec<(String, String)>,
+    pub(super) branches: Vec<Arc<str>>,
+    pub(super) remote_branches: Vec<Arc<str>>,
+    pub(super) tags: Vec<Arc<str>>,
+    pub(super) branch_tips: Vec<(Arc<str>, [u8; 20])>,
+    pub(super) tag_tips: Vec<(Arc<str>, [u8; 20])>,
+    pub(super) branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
 }
 
 /// Loads local branch refs (`refs/heads/*`) in-process via `gix`, falling back
@@ -89,20 +90,20 @@ fn parse_local_ref_line(line: &str, out: &mut LocalRefsSnapshot) {
     if name.is_empty() {
         return;
     }
-    let name_owned = name.to_owned();
+    let name_arc: Arc<str> = Arc::from(name);
     if let Some(oid_hex) = parts.next()
         && let Some(oid) = parse_oid_hex(oid_hex)
     {
-        out.branch_tips.push((name_owned.clone(), oid));
+        out.branch_tips.push((Arc::clone(&name_arc), oid));
     }
     if let Some(upstream) = parts.next() {
         let trimmed = upstream.trim();
         if !trimmed.is_empty() {
             out.branch_upstreams
-                .push((name_owned.clone(), trimmed.to_owned()));
+                .push((Arc::clone(&name_arc), Arc::from(trimmed)));
         }
     }
-    out.branches.push(name_owned);
+    out.branches.push(name_arc);
 }
 
 /// Loads remote branches (`refs/remotes/*`) and tags (`refs/tags/*`) in-process
@@ -164,25 +165,25 @@ fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) 
 
     if let Some(name) = refname.strip_prefix("refs/remotes/") {
         if !name.is_empty() && !name.ends_with("/HEAD") {
-            let name_owned = name.to_owned();
+            let name_arc: Arc<str> = Arc::from(name);
             if let Some(oid) = parse_oid_hex(object_hex) {
-                out.remote_branch_tips.push((name_owned.clone(), oid));
+                out.remote_branch_tips.push((Arc::clone(&name_arc), oid));
             }
-            out.remote_branches.push(name_owned);
+            out.remote_branches.push(name_arc);
         }
     } else if let Some(name) = refname.strip_prefix("refs/tags/")
         && !name.is_empty()
     {
-        let name_owned = name.to_owned();
+        let name_arc: Arc<str> = Arc::from(name);
         let resolved_hex = if !peeled_hex.trim().is_empty() {
             peeled_hex.trim()
         } else {
             object_hex.trim()
         };
         if let Some(oid) = parse_oid_hex(resolved_hex) {
-            out.tag_tips.push((name_owned.clone(), oid));
+            out.tag_tips.push((Arc::clone(&name_arc), oid));
         }
-        out.tags.push(name_owned);
+        out.tags.push(name_arc);
     }
 }
 
@@ -242,7 +243,7 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
             continue;
         };
         if let Some(name) = name.strip_prefix("refs/heads/") {
-            let name = name.to_owned();
+            let name: Arc<str> = Arc::from(name);
             if let Some(Ok(tracking)) =
                 reference.remote_tracking_ref_name(gix::remote::Direction::Fetch)
                 && let Some(short_tracking) = tracking
@@ -251,20 +252,20 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
                     .and_then(|bytes| bytes.to_str().ok())
             {
                 refs.branch_upstreams
-                    .push((name.clone(), short_tracking.to_owned()));
+                    .push((Arc::clone(&name), Arc::from(short_tracking)));
             }
             refs.branch_tips
-                .extend(reference_tip(&reference).map(|oid| (name.clone(), oid)));
+                .extend(reference_tip(&reference).map(|oid| (Arc::clone(&name), oid)));
             refs.branches.push(name);
         } else if let Some(name) = name.strip_prefix("refs/remotes/") {
             if !name.ends_with("/HEAD") {
-                let name = name.to_owned();
+                let name: Arc<str> = Arc::from(name);
                 refs.branch_tips
-                    .extend(reference_tip(&reference).map(|oid| (name.clone(), oid)));
+                    .extend(reference_tip(&reference).map(|oid| (Arc::clone(&name), oid)));
                 refs.remote_branches.push(name);
             }
         } else if let Some(name) = name.strip_prefix("refs/tags/") {
-            let name = name.to_owned();
+            let name: Arc<str> = Arc::from(name);
             // Prefer the pre-peeled commit OID stored in packed-refs before
             // opening the tag object on disk.
             let peeled_oid = reference
@@ -277,7 +278,7 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
                     peeled.peel_to_id().ok().and_then(|id| oid_bytes(&id))
                 });
             if let Some(oid) = peeled_oid {
-                refs.tag_tips.push((name.clone(), oid));
+                refs.tag_tips.push((Arc::clone(&name), oid));
             }
             refs.tags.push(name);
         }
@@ -416,22 +417,25 @@ pub(super) fn stashes(
 pub(super) fn branch_ahead_behind(
     repo: &gix::Repository,
     branch: &str,
-    branch_tips: &[(String, [u8; 20])],
-    branch_upstreams: &[(String, String)],
+    branch_tips: &[(Arc<str>, [u8; 20])],
+    branch_upstreams: &[(Arc<str>, Arc<str>)],
 ) -> (usize, usize) {
-    let Some((_, tracking)) = branch_upstreams.iter().find(|(local, _)| local == branch) else {
+    let Some((_, tracking)) = branch_upstreams
+        .iter()
+        .find(|(local, _)| local.as_ref() == branch)
+    else {
         return (0, 0);
     };
     let Some(local_oid) = branch_tips
         .iter()
-        .find(|(name, _)| name == branch)
+        .find(|(name, _)| name.as_ref() == branch)
         .map(|(_, oid)| *oid)
     else {
         return (0, 0);
     };
     let Some(upstream_oid) = branch_tips
         .iter()
-        .find(|(name, _)| name == tracking)
+        .find(|(name, _)| name.as_ref() == tracking.as_ref())
         .map(|(_, oid)| *oid)
     else {
         return (0, 0);
@@ -507,7 +511,7 @@ pub(super) fn load_local_refs_gix(
         if name.is_empty() {
             continue;
         }
-        let name = name.to_owned();
+        let name: Arc<str> = Arc::from(name);
         if let Some(Ok(tracking)) =
             reference.remote_tracking_ref_name(gix::remote::Direction::Fetch)
             && let Some(short_tracking) = tracking
@@ -517,10 +521,10 @@ pub(super) fn load_local_refs_gix(
         {
             snapshot
                 .branch_upstreams
-                .push((name.clone(), short_tracking.to_owned()));
+                .push((Arc::clone(&name), Arc::from(short_tracking)));
         }
         if let Some(oid) = reference_tip(&reference) {
-            snapshot.branch_tips.push((name.clone(), oid));
+            snapshot.branch_tips.push((Arc::clone(&name), oid));
         }
         snapshot.branches.push(name);
     }
@@ -549,9 +553,9 @@ pub(super) fn load_remote_and_tag_refs_gix(
         if name.is_empty() || name.ends_with("/HEAD") {
             continue;
         }
-        let name = name.to_owned();
+        let name: Arc<str> = Arc::from(name);
         if let Some(oid) = reference_tip(&reference) {
-            snapshot.remote_branch_tips.push((name.clone(), oid));
+            snapshot.remote_branch_tips.push((Arc::clone(&name), oid));
         }
         snapshot.remote_branches.push(name);
     }
@@ -566,7 +570,7 @@ pub(super) fn load_remote_and_tag_refs_gix(
         if name.is_empty() {
             continue;
         }
-        let name = name.to_owned();
+        let name: Arc<str> = Arc::from(name);
         let peeled_oid = reference
             .inner()
             .peeled
@@ -577,7 +581,7 @@ pub(super) fn load_remote_and_tag_refs_gix(
                 peeled.peel_to_id().ok().and_then(|id| oid_bytes(&id))
             });
         if let Some(oid) = peeled_oid {
-            snapshot.tag_tips.push((name.clone(), oid));
+            snapshot.tag_tips.push((Arc::clone(&name), oid));
         }
         snapshot.tags.push(name);
     }

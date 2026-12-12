@@ -840,7 +840,14 @@ fn adds_fetches_edits_and_removes_remotes() {
     cli.run(&repo.0, &["push", bare_url, "main"]).unwrap();
     fetch_remote(&cli, &context, "origin").unwrap();
     let fetched = crate::load_snapshot(&repo.0, &cli).unwrap();
-    assert_eq!(fetched.remote_branches, ["origin/main"]);
+    assert_eq!(
+        fetched
+            .remote_branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["origin/main"]
+    );
 
     // Rename remote, update fetch URL, and clear push URL.
     edit_remote(&cli, &context, "origin", "upstream", second_url, None).unwrap();
@@ -849,7 +856,14 @@ fn adds_fetches_edits_and_removes_remotes() {
     assert_eq!(edited.remotes[0].name, "upstream");
     assert_eq!(edited.remotes[0].fetch_url, second_url);
     assert_eq!(edited.remotes[0].push_url, None);
-    assert_eq!(edited.remote_branches, ["upstream/main"]);
+    assert_eq!(
+        edited
+            .remote_branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        ["upstream/main"]
+    );
 
     remove_remote(&cli, &context, "upstream").unwrap();
     let removed = crate::load_snapshot(&repo.0, &cli).unwrap();
@@ -911,10 +925,9 @@ fn checkout_remote_branch_creates_tracking_local_or_switches_existing() {
     .to_owned();
     assert_eq!(current, "feature/fixWindowTips");
     let snapshot = crate::load_snapshot(&repo.0, &cli).unwrap();
-    assert!(snapshot.branch_upstreams.contains(&(
-        "feature/fixWindowTips".to_owned(),
-        "origin/feature/fixWindowTips".to_owned()
-    )));
+    assert!(snapshot.branch_upstreams.iter().any(|(b, u)| {
+        b.as_ref() == "feature/fixWindowTips" && u.as_ref() == "origin/feature/fixWindowTips"
+    }));
 
     checkout_remote_branch(&cli, &context, "origin/main", "main", false).unwrap();
     let current = String::from_utf8_lossy(
@@ -1617,7 +1630,8 @@ fn fetch_all_syncs_new_and_pruned_remote_branches_without_pruning_local_tags() {
     assert!(
         snap1
             .remote_branches
-            .contains(&"origin/feature/stale".to_owned())
+            .iter()
+            .any(|b| b.as_ref() == "origin/feature/stale")
     );
 
     // Now delete `feature/stale` on remote and push a new `feature/fresh` branch.
@@ -1640,14 +1654,16 @@ fn fetch_all_syncs_new_and_pruned_remote_branches_without_pruning_local_tags() {
     assert!(
         !snap2
             .remote_branches
-            .contains(&"origin/feature/stale".to_owned())
+            .iter()
+            .any(|b| b.as_ref() == "origin/feature/stale")
     );
     assert!(
         snap2
             .remote_branches
-            .contains(&"origin/feature/fresh".to_owned())
+            .iter()
+            .any(|b| b.as_ref() == "origin/feature/fresh")
     );
-    assert!(snap2.tags.contains(&"local-only-tag".to_owned()));
+    assert!(snap2.tags.iter().any(|t| t.as_ref() == "local-only-tag"));
 
     let _ = std::fs::remove_dir_all(&clone);
     let _ = std::fs::remove_dir_all(&remote);
@@ -1742,7 +1758,7 @@ fn pull_from_remote_branch_and_track_pulls_and_sets_upstream() {
     assert!(
         snap.branch_upstreams
             .iter()
-            .any(|(b, u)| b == "dev" && u == "origin/dev")
+            .any(|(b, u)| b.as_ref() == "dev" && u.as_ref() == "origin/dev")
     );
     // Subsequent plain `pull` succeeds without error.
     pull_with_mode(&cli, &ctx, PullMode::FastForwardIfPossible).unwrap();
@@ -1814,9 +1830,13 @@ fn push_to_remote_branch_and_track_pushes_and_sets_upstream() {
     assert!(
         snap.branch_upstreams
             .iter()
-            .any(|(b, u)| b == "dev" && u == "origin/dev")
+            .any(|(b, u)| b.as_ref() == "dev" && u.as_ref() == "origin/dev")
     );
-    assert!(snap.remote_branches.contains(&"origin/dev".to_owned()));
+    assert!(
+        snap.remote_branches
+            .iter()
+            .any(|b| b.as_ref() == "origin/dev")
+    );
 
     // Subsequent plain `push` succeeds without error.
     std::fs::write(repo.0.join("dev2.txt"), "second\n").unwrap();

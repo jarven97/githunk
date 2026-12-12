@@ -35,7 +35,7 @@ impl RefSlotMetadata {
         let branch_upstreams = snapshot
             .branch_upstreams
             .iter()
-            .map(|(branch, tracking)| (branch.clone(), tracking.clone()))
+            .map(|(branch, tracking)| (branch.to_string(), tracking.to_string()))
             .collect();
         Self {
             branch_upstreams,

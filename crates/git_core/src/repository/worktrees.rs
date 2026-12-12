@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::WorktreeInfo;
 use super::refs::{branch_ahead_behind, branch_name};
@@ -15,8 +16,8 @@ const WORKTREE_SCAN_WORKERS: usize = 4;
 pub(super) fn worktrees_with_options(
     work_dir: &std::path::Path,
     cli: &GitCli,
-    branch_tips: &[(String, [u8; 20])],
-    branch_upstreams: &[(String, String)],
+    branch_tips: &[(Arc<str>, [u8; 20])],
+    branch_upstreams: &[(Arc<str>, Arc<str>)],
     scan_other_worktrees: bool,
     previous_counts: Option<&HashMap<PathBuf, usize>>,
 ) -> Result<Vec<WorktreeInfo>, SnapshotError> {

@@ -32,7 +32,7 @@ fn resolve_branch_oid(
 fn current_checkout_target(
     snapshot: &githunk_git_core::RepoSnapshot,
 ) -> Option<state::CheckoutTarget> {
-    if snapshot.branches.iter().any(|b| b == &snapshot.branch) {
+    if snapshot.branches.iter().any(|b| b.as_ref() == snapshot.branch) {
         Some(state::CheckoutTarget::Branch(snapshot.branch.clone()))
     } else {
         snapshot
@@ -2797,12 +2797,12 @@ impl GitHunk {
             let local_branch = snapshot.branch.clone();
             let is_local_branch = !local_branch.is_empty()
                 && local_branch != "HEAD"
-                && snapshot.branches.iter().any(|b| b == &local_branch);
+                && snapshot.branches.iter().any(|b| b.as_ref() == local_branch);
             let existing_upstream = snapshot
                 .branch_upstreams
                 .iter()
-                .find(|(b, _)| b == &local_branch)
-                .map(|(_, u)| u.clone());
+                .find(|(b, _)| b.as_ref() == local_branch)
+                .map(|(_, u)| u.to_string());
             (
                 snapshot.remotes.clone(),
                 local_branch,

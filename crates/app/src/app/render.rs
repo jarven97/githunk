@@ -3751,7 +3751,7 @@ impl GitHunk {
                 .as_ref()
                 .map(|snapshot| snapshot.branches.clone())
                 .unwrap_or_default();
-            let desired = if branches.contains(&current) {
+            let desired = if branches.iter().any(|b| b.as_ref() == current) {
                 vec![current.clone()]
             } else {
                 Vec::new()
@@ -3782,7 +3782,7 @@ impl GitHunk {
             .as_ref()
             .map(|snapshot| snapshot.branches.clone())
             .unwrap_or_default();
-        let desired = if branches.contains(&current) {
+        let desired = if branches.iter().any(|b| b.as_ref() == current) {
             vec![current.clone()]
         } else {
             Vec::new()
@@ -3792,7 +3792,7 @@ impl GitHunk {
             .and_then(|branch| {
                 branches
                     .iter()
-                    .position(|candidate| candidate == branch)
+                    .position(|candidate| candidate.as_ref() == branch)
                     .map(|index| IndexPath::default().row(index))
             })
             .into_iter()
@@ -6319,8 +6319,8 @@ impl GitHunk {
                                         if let Some(snapshot) = snapshot {
                                             for branch in snapshot.branches {
                                                 let app = app.clone();
-                                                let current = branch == snapshot.branch;
-                                                let label = branch.clone();
+                                                let current = branch.as_ref() == snapshot.branch;
+                                                let label = branch.to_string();
                                                 menu = menu.item(
                                                     PopupMenuItem::new(branch)
                                                         .checked(current)

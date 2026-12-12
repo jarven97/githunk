@@ -217,11 +217,16 @@ fn insert_grouped_branch(
     }
 }
 
-pub(super) fn local_rows(branches: &[String], separator: &str, active: &str) -> Vec<BranchRow> {
+pub(super) fn local_rows<S: AsRef<str>>(
+    branches: &[S],
+    separator: &str,
+    active: &str,
+) -> Vec<BranchRow> {
     let grouping = compiled_grouping_rules(separator);
     let mut root = BranchNode::default();
     let mut scratch = Vec::new();
     for branch in branches {
+        let branch = branch.as_ref();
         if branch.is_empty() {
             continue;
         }
@@ -235,8 +240,8 @@ pub(super) fn local_rows(branches: &[String], separator: &str, active: &str) -> 
     rows
 }
 
-pub(super) fn remote_rows(
-    branches: &[String],
+pub(super) fn remote_rows<S: AsRef<str>>(
+    branches: &[S],
     remotes: &[String],
     separator: &str,
 ) -> Vec<BranchRow> {
@@ -249,6 +254,7 @@ pub(super) fn remote_rows(
     }
     let mut scratch = Vec::new();
     for branch in branches {
+        let branch = branch.as_ref();
         let Some((remote, name)) = branch.split_once('/') else {
             continue;
         };

@@ -245,9 +245,9 @@ pub(crate) fn resolve_remote_branch_checkout(
     if let Some((local, _)) = snapshot
         .branch_upstreams
         .iter()
-        .find(|(_, upstream)| upstream == remote_branch)
+        .find(|(_, upstream)| upstream.as_ref() == remote_branch)
     {
-        return Some((local.clone(), false));
+        return Some((local.to_string(), false));
     }
     let mut remote_names: Vec<&str> = snapshot
         .remotes
@@ -266,7 +266,10 @@ pub(crate) fn resolve_remote_branch_checkout(
     if short.is_empty() {
         return None;
     }
-    let has_local = snapshot.branches.iter().any(|branch| branch == short);
+    let has_local = snapshot
+        .branches
+        .iter()
+        .any(|branch| branch.as_ref() == short);
     Some((short.to_owned(), !has_local))
 }
 

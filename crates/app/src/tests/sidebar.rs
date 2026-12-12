@@ -431,7 +431,9 @@ fn run_sidebar_groups_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.active_tab().expect("sidebar tab").clone();
         tab.update(cx, |tab, cx| {
             let mut snapshot = tab.snapshot.clone().expect("sidebar snapshot");
-            snapshot.tags = (0..100).map(|index| format!("tag-{index}")).collect();
+            snapshot.tags = (0..100)
+                .map(|index| std::sync::Arc::<str>::from(format!("tag-{index}")))
+                .collect();
             snapshot.sidebar_fingerprint += 1;
             tab.apply_snapshot(snapshot);
             cx.notify();

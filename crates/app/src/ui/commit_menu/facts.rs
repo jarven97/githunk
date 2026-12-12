@@ -237,9 +237,9 @@ pub(super) fn facts(
         .filter(|(name, tip)| {
             *tip == target.oid
                 && snapshot.branches.iter().any(|branch| branch == name)
-                && checked_out.as_ref() != Some(name)
+                && checked_out.as_deref() != Some(name.as_ref())
         })
-        .map(|(name, _)| name.clone())
+        .map(|(name, _)| name.to_string())
         .collect();
     facts.remote_branches = snapshot
         .branch_tips
@@ -247,7 +247,7 @@ pub(super) fn facts(
         .filter(|(name, tip)| {
             *tip == target.oid && snapshot.remote_branches.iter().any(|branch| branch == name)
         })
-        .map(|(name, _)| name.clone())
+        .map(|(name, _)| name.to_string())
         .collect();
     if facts.current_branch.is_none()
         && facts.branches.is_empty()
@@ -263,9 +263,9 @@ pub(super) fn facts(
         for (name, tip) in &snapshot.branch_tips {
             if *tip == owner_oid
                 && snapshot.branches.iter().any(|branch| branch == name)
-                && checked_out.as_ref() != Some(name)
+                && checked_out.as_deref() != Some(name.as_ref())
             {
-                facts.owner_branches.push(name.clone());
+                facts.owner_branches.push(name.to_string());
             }
         }
         facts.owner_remote_branches = snapshot
@@ -274,17 +274,25 @@ pub(super) fn facts(
             .filter(|(name, tip)| {
                 *tip == owner_oid && snapshot.remote_branches.iter().any(|branch| branch == name)
             })
-            .map(|(name, _)| name.clone())
+            .map(|(name, _)| name.to_string())
             .collect();
     }
-    facts.all_branches = snapshot.branches.clone();
-    facts.all_remote_branches = snapshot.remote_branches.clone();
+    facts.all_branches = snapshot.branches.iter().map(|s| s.to_string()).collect();
+    facts.all_remote_branches = snapshot
+        .remote_branches
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     facts.remotes = snapshot
         .remotes
         .iter()
         .map(|remote| remote.name.clone())
         .collect();
-    facts.branch_upstreams = snapshot.branch_upstreams.clone();
+    facts.branch_upstreams = snapshot
+        .branch_upstreams
+        .iter()
+        .map(|(branch, upstream)| (branch.to_string(), upstream.to_string()))
+        .collect();
     facts.remote = snapshot
         .remotes
         .first()
@@ -307,7 +315,7 @@ pub(super) fn branch_tip_is(
     snapshot
         .branch_tips
         .iter()
-        .any(|(name, tip)| name == branch && *tip == oid)
+        .any(|(name, tip)| name.as_ref() == branch && *tip == oid)
 }
 
 pub(super) fn split_remote(name: &str) -> (String, String) {

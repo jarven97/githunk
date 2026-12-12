@@ -36,25 +36,26 @@ impl VisibilityTarget {
         }
     }
 
-    fn exists_in(
+    fn exists_in<S: AsRef<str>>(
         &self,
-        branches: &[String],
-        remote_branches: &[String],
+        branches: &[S],
+        remote_branches: &[S],
         remotes: &[RemoteInfo],
-        tags: &[String],
+        tags: &[S],
     ) -> bool {
         match self {
-            Self::LocalBranch(name) => branches.iter().any(|branch| branch == name),
-            Self::RemoteBranch(name) => remote_branches.iter().any(|branch| branch == name),
+            Self::LocalBranch(name) => branches.iter().any(|branch| branch.as_ref() == name),
+            Self::RemoteBranch(name) => remote_branches.iter().any(|branch| branch.as_ref() == name),
             Self::Remote(name) => {
                 remotes.iter().any(|remote| remote.name == *name)
                     || remote_branches.iter().any(|branch| {
                         branch
-                            .strip_prefix(name)
+                            .as_ref()
+                            .strip_prefix(name.as_str())
                             .is_some_and(|rest| rest.starts_with('/'))
                     })
             }
-            Self::Tag(name) => tags.iter().any(|tag| tag == name),
+            Self::Tag(name) => tags.iter().any(|tag| tag.as_ref() == name),
         }
     }
 }
@@ -132,12 +133,12 @@ impl HistoryVisibility {
         true
     }
 
-    pub fn prune(
+    pub fn prune<S: AsRef<str>>(
         &mut self,
-        branches: &[String],
-        remote_branches: &[String],
+        branches: &[S],
+        remote_branches: &[S],
         remotes: &[RemoteInfo],
-        tags: &[String],
+        tags: &[S],
     ) -> bool {
         let before_solo = self.solo.len();
         let before_hidden = self.hidden.len();
