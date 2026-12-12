@@ -411,7 +411,7 @@ pub fn line_stats_cache_summary(cache_dir: &Path) -> DiskCacheSummary {
 #[derive(Default)]
 pub struct ActivityMemoryCache {
     headers: HashMap<(PathBuf, ActivityBranchScope, bool), Arc<RepoActivityHeaderScan>>,
-    line_stats: HashMap<PathBuf, HashMap<[u8; 20], CommitLineStats>>,
+    line_stats: HashMap<PathBuf, Arc<HashMap<[u8; 20], CommitLineStats>>>,
 }
 
 impl ActivityMemoryCache {
@@ -474,7 +474,14 @@ impl ActivityMemoryCache {
     }
 
     pub fn line_stats_for(&self, common_dir: &Path) -> Option<&HashMap<[u8; 20], CommitLineStats>> {
-        self.line_stats.get(common_dir)
+        self.line_stats.get(common_dir).map(Arc::as_ref)
+    }
+
+    pub fn line_stats_arc(
+        &self,
+        common_dir: &Path,
+    ) -> Option<Arc<HashMap<[u8; 20], CommitLineStats>>> {
+        self.line_stats.get(common_dir).cloned()
     }
 
     pub fn merge_line_stats(
@@ -482,10 +489,11 @@ impl ActivityMemoryCache {
         common_dir: &Path,
         stats: HashMap<[u8; 20], CommitLineStats>,
     ) {
-        self.line_stats
+        let entry = self
+            .line_stats
             .entry(common_dir.to_path_buf())
-            .or_default()
-            .extend(stats);
+            .or_insert_with(|| Arc::new(HashMap::new()));
+        Arc::make_mut(entry).extend(stats);
     }
 
     pub fn invalidate_repo(&mut self, common_dir: &Path) {

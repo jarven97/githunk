@@ -119,6 +119,8 @@ pub struct ActivityView {
     author_list_scroll: UniformListScrollHandle,
 
     aggregation: Option<Arc<AggregatedActivity>>,
+    aggregation_generation: u64,
+    aggregation_loading: bool,
     repo_commit_counts: HashMap<PathBuf, u64>,
     me_canonical_ids: HashSet<String>,
 
@@ -327,6 +329,8 @@ impl ActivityView {
             repo_list_scroll: UniformListScrollHandle::new(),
             author_list_scroll: UniformListScrollHandle::new(),
             aggregation: None,
+            aggregation_generation: 0,
+            aggregation_loading: false,
             repo_commit_counts: HashMap::new(),
             me_canonical_ids: HashSet::new(),
             range_picker,
@@ -473,10 +477,12 @@ impl ActivityView {
             }
         }
         // Preserve `aggregation == None` while the initial scan is still running so
-        // `is_initial_loading()` renders the skeleton immediately, and avoid a
-        // redundant synchronous recompute when returning to the same warm dimension.
+        // `is_initial_loading()` renders the skeleton immediately. When switching to
+        // a different dimension with loaded repos, show the loading skeleton right
+        // away and compute aggregation on the background thread so the rail switches
+        // immediately without blocking the UI thread.
         if !self.repos.is_empty() && (dimension_changed || self.aggregation.is_none()) {
-            self.recompute_aggregation_internal(false, cx);
+            self.recompute_aggregation_async(false, true, cx);
         }
         cx.notify();
     }
@@ -506,7 +512,7 @@ impl ActivityView {
             }
         }
         if !self.repos.is_empty() {
-            self.recompute_aggregation_internal(false, cx);
+            self.recompute_aggregation_async(false, true, cx);
         }
         self.refresh_if_needed(cx);
         if self.dimension == ActivityDimension::MonthlyReport {
@@ -1035,8 +1041,7 @@ impl ActivityView {
                 }
                 view.monthly_reviews = records;
                 view.monthly_reviews_loaded_for = Some((start_date, end_date));
-                view.recompute_monthly_report();
-                view.sync_report_table(cx);
+                view.recompute_aggregation_async(false, false, cx);
                 cx.notify();
             });
         })
@@ -1044,115 +1049,192 @@ impl ActivityView {
     }
 
     fn recompute_aggregation(&mut self, cx: &mut Context<Self>) {
-        self.recompute_aggregation_internal(true, cx);
+        self.recompute_aggregation_async(true, false, cx);
     }
 
-    fn recompute_aggregation_internal(&mut self, notify_pet: bool, cx: &mut Context<Self>) {
+    fn recompute_aggregation_async(
+        &mut self,
+        notify_pet: bool,
+        show_skeleton: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.aggregation_generation += 1;
+        let agg_gen = self.aggregation_generation;
+        if show_skeleton {
+            self.aggregation_loading = true;
+            cx.notify();
+        }
+
         let ready = self.ready_repos();
-        let resolver = self.identity_resolver();
-        self.me_canonical_ids = resolver.me_canonical_ids();
-        let empty_stats = HashMap::new();
-        let scope = &self.prefs.branch_scope;
+        let scope = self.prefs.branch_scope.clone();
         let use_mailmap = self.prefs.use_mailmap;
         let include_merges = self.prefs.include_merges;
-
-        // Preload any disk cache already on disk if memory cache doesn't have it yet? No blocking I/O on render;
-        // Phase B populates memory cache in the background!
-        let mut owned_inputs = Vec::new();
-        let mut repo_commit_counts = HashMap::with_capacity(ready.len());
-        for (ctx, name) in &ready {
-            if let Some(scan) =
-                self.memory_cache
-                    .get_headers_any_fp(&ctx.common_dir, scope, use_mailmap)
-            {
-                let count = if include_merges {
-                    scan.commits.len() as u64
-                } else {
-                    scan.commits.iter().filter(|c| !c.is_merge).count() as u64
-                };
-                repo_commit_counts.insert(ctx.common_dir.clone(), count);
+        let empty_stats = Arc::new(HashMap::new());
+        let owned_inputs = ready
+            .into_iter()
+            .filter_map(|(ctx, name)| {
+                let scan = self.memory_cache.get_headers_any_fp_arc(
+                    &ctx.common_dir,
+                    &scope,
+                    use_mailmap,
+                )?;
                 let stats = self
                     .memory_cache
-                    .line_stats_for(&ctx.common_dir)
-                    .unwrap_or(&empty_stats);
-                owned_inputs.push((
-                    ctx.common_dir.as_path(),
-                    ctx.work_dir.as_path(),
-                    name.as_str(),
-                    scan,
-                    stats,
-                ));
-            }
-        }
-        self.repo_commit_counts = repo_commit_counts;
-
-        let inputs = owned_inputs
-            .into_iter()
-            .map(
-                |(common_dir, work_dir, display_name, scan, line_stats)| RepoActivityInput {
-                    common_dir,
-                    work_dir,
-                    display_name,
-                    scan,
-                    line_stats,
-                },
-            )
+                    .line_stats_arc(&ctx.common_dir)
+                    .unwrap_or_else(|| Arc::clone(&empty_stats));
+                Some((ctx.common_dir, ctx.work_dir, name, scan, stats))
+            })
             .collect::<Vec<_>>();
 
-        let selected_repos_filter = self.selected_repos.clone();
-        let selected_authors_filter = match self.dimension {
+        let alias_groups = self.prefs.author_alias_groups.clone();
+        let self_emails = self.self_emails.clone();
+        let dimension = self.dimension;
+        let time_range = self.time_range;
+        let metric = self.metric;
+        let week_start = self.prefs.week_start;
+        let date_basis = self.prefs.date_basis;
+        let large_commit_threshold = self.prefs.large_commit_threshold;
+        let selected_repos = self.selected_repos.clone();
+        let selected_authors = match dimension {
             ActivityDimension::Author if !self.selected_authors.is_empty() => {
                 Some(self.selected_authors.clone())
             }
             _ => None,
         };
-
+        let selected_date = self.selected_date;
         let today = Local::now().date_naive();
-        let agg = aggregate_activity(
-            &inputs,
-            &resolver,
-            &ActivityFilter {
-                dimension: self.dimension,
-                time_range: self.time_range,
-                metric: self.metric,
-                week_start: self.prefs.week_start,
-                date_basis: self.prefs.date_basis,
-                include_merges: self.prefs.include_merges,
-                selected_repos: selected_repos_filter,
-                selected_authors: selected_authors_filter,
-                selected_date: self.selected_date,
-                today,
-            },
-        );
-
-        if notify_pet && let Some(on_pet_summary) = &self.host.on_pet_activity_summary {
-            let pet_summary =
-                build_pet_activity_summary(&inputs, &resolver, self.prefs.date_basis, None);
-            on_pet_summary(pet_summary, cx);
-        }
-
-        let needs_backfill = !agg.line_stats_complete
-            && matches!(self.scan_progress.phase, ScanPhase::Ready)
-            && !inputs.is_empty();
-        self.aggregation = Some(Arc::new(agg));
-        if self.dimension == ActivityDimension::MonthlyReport {
-            self.recompute_monthly_report();
-            self.sync_report_table(cx);
+        let compute_monthly = dimension == ActivityDimension::MonthlyReport;
+        let monthly_reviews = if compute_monthly {
+            self.monthly_reviews.clone()
         } else {
-            self.monthly_report_dirty = true;
-        }
+            Vec::new()
+        };
+        let compute_pet = notify_pet && self.host.on_pet_activity_summary.is_some();
 
-        if needs_backfill {
-            let since = self.active_window_since_ts();
-            self.start_line_stats_backfill(since, cx);
-        }
+        let view_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let output = cx
+                .background_executor()
+                .spawn(async move {
+                    let resolver = AuthorIdentityResolver::new(&alias_groups, &self_emails);
+                    let me_canonical_ids = resolver.me_canonical_ids();
+                    let mut repo_commit_counts = HashMap::with_capacity(owned_inputs.len());
+                    for (common_dir, _, _, scan, _) in &owned_inputs {
+                        let count = if include_merges {
+                            scan.commits.len() as u64
+                        } else {
+                            scan.commits.iter().filter(|c| !c.is_merge).count() as u64
+                        };
+                        repo_commit_counts.insert(common_dir.clone(), count);
+                    }
+                    let inputs = owned_inputs
+                        .iter()
+                        .map(|(common_dir, work_dir, display_name, scan, line_stats)| {
+                            RepoActivityInput {
+                                common_dir: common_dir.as_path(),
+                                work_dir: work_dir.as_path(),
+                                display_name: display_name.as_str(),
+                                scan: scan.as_ref(),
+                                line_stats: line_stats.as_ref(),
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let has_inputs = !inputs.is_empty();
+                    let agg = aggregate_activity(
+                        &inputs,
+                        &resolver,
+                        &ActivityFilter {
+                            dimension,
+                            time_range,
+                            metric,
+                            week_start,
+                            date_basis,
+                            include_merges,
+                            selected_repos: selected_repos.clone(),
+                            selected_authors,
+                            selected_date,
+                            today,
+                        },
+                    );
+                    let monthly_report = compute_monthly.then(|| {
+                        let (start_date, end_date) = time_range.resolve_bounds(today);
+                        build_monthly_report(
+                            &inputs,
+                            &monthly_reviews,
+                            &resolver,
+                            &MonthlyReportFilter {
+                                start_date,
+                                end_date,
+                                include_merges,
+                                date_basis,
+                                large_commit_threshold,
+                                selected_repos,
+                            },
+                        )
+                    });
+                    let pet_summary = compute_pet.then(|| {
+                        build_pet_activity_summary(&inputs, &resolver, date_basis, None)
+                    });
+                    (
+                        agg,
+                        repo_commit_counts,
+                        me_canonical_ids,
+                        monthly_report,
+                        pet_summary,
+                        has_inputs,
+                    )
+                })
+                .await;
 
-        if let Some(date) = self.selected_date {
-            self.load_day_details_for(date, cx);
-        } else {
-            self.day_details.clear();
-            self.day_detail_loading = false;
-        }
+            let _ = view_weak.update(cx, |view, cx| {
+                if view.aggregation_generation != agg_gen {
+                    return;
+                }
+                let (
+                    agg,
+                    repo_commit_counts,
+                    me_canonical_ids,
+                    monthly_report,
+                    pet_summary,
+                    has_inputs,
+                ) = output;
+                view.repo_commit_counts = repo_commit_counts;
+                view.me_canonical_ids = me_canonical_ids;
+                let needs_backfill = !agg.line_stats_complete
+                    && matches!(view.scan_progress.phase, ScanPhase::Ready)
+                    && has_inputs;
+                view.aggregation = Some(Arc::new(agg));
+                view.aggregation_loading = false;
+
+                if let Some(report) = monthly_report {
+                    view.monthly_report = report;
+                    view.monthly_report_dirty = false;
+                    view.sync_report_table(cx);
+                } else {
+                    view.monthly_report_dirty = true;
+                }
+
+                if let Some(summary) = pet_summary
+                    && let Some(on_pet_summary) = &view.host.on_pet_activity_summary
+                {
+                    on_pet_summary(summary, cx);
+                }
+
+                if needs_backfill {
+                    let since = view.active_window_since_ts();
+                    view.start_line_stats_backfill(since, cx);
+                }
+
+                if let Some(date) = view.selected_date {
+                    view.load_day_details_for(date, cx);
+                } else {
+                    view.day_details.clear();
+                    view.day_detail_loading = false;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn sync_report_table(&mut self, cx: &mut Context<Self>) {
@@ -1177,61 +1259,6 @@ impl ActivityView {
         });
     }
 
-    fn recompute_monthly_report(&mut self) {
-        let ready = self.ready_repos();
-        let resolver = self.identity_resolver();
-        let empty_stats = HashMap::new();
-        let scope = &self.prefs.branch_scope;
-        let use_mailmap = self.prefs.use_mailmap;
-
-        let mut owned_inputs = Vec::new();
-        for (ctx, name) in &ready {
-            if let Some(scan) =
-                self.memory_cache
-                    .get_headers_any_fp(&ctx.common_dir, scope, use_mailmap)
-            {
-                let stats = self
-                    .memory_cache
-                    .line_stats_for(&ctx.common_dir)
-                    .unwrap_or(&empty_stats);
-                owned_inputs.push((
-                    ctx.common_dir.as_path(),
-                    ctx.work_dir.as_path(),
-                    name.as_str(),
-                    scan,
-                    stats,
-                ));
-            }
-        }
-        let inputs = owned_inputs
-            .into_iter()
-            .map(
-                |(common_dir, work_dir, display_name, scan, line_stats)| RepoActivityInput {
-                    common_dir,
-                    work_dir,
-                    display_name,
-                    scan,
-                    line_stats,
-                },
-            )
-            .collect::<Vec<_>>();
-
-        let (start_date, end_date) = self.time_range.resolve_bounds(Local::now().date_naive());
-        self.monthly_report = build_monthly_report(
-            &inputs,
-            &self.monthly_reviews,
-            &resolver,
-            &MonthlyReportFilter {
-                start_date,
-                end_date,
-                include_merges: self.prefs.include_merges,
-                date_basis: self.prefs.date_basis,
-                large_commit_threshold: self.prefs.large_commit_threshold,
-                selected_repos: self.selected_repos.clone(),
-            },
-        );
-        self.monthly_report_dirty = false;
-    }
 
     fn load_day_details_for(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
         let ready = self.ready_repos();
@@ -1958,7 +1985,7 @@ impl ActivityView {
 
     fn render_activity_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        if self.is_initial_loading() {
+        if self.is_initial_loading() || self.aggregation_loading {
             return self.render_loading_skeleton(cx);
         }
         let ready_repos = self.ready_repos();
@@ -3254,6 +3281,62 @@ mod tests {
         window
             .update(cx, |view, _window, _cx| {
                 assert_eq!(view.scan_generation, 2);
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn select_dimension_switches_immediately_with_skeleton_then_finishes_in_background(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput::default()));
+        let pref_saves = Rc::new(Cell::new(0));
+        let host = test_host(sources, pref_saves);
+        let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-3");
+        let window = cx.add_window(|window, cx| {
+            ActivityView::new(
+                ActivityPreferences::default(),
+                temp_dir.join("cache"),
+                temp_dir.join("reviews"),
+                ActivityLabels::english_defaults(),
+                host,
+                window,
+                cx,
+            )
+        });
+
+        let common_dir = PathBuf::from("/tmp/mock-repo/.git");
+        window
+            .update(cx, |view, window, cx| {
+                view.repos.push(ActivityRepoEntry {
+                    input_path: PathBuf::from("/tmp/mock-repo"),
+                    status: ActivityRepoStatus::Ready {
+                        context: RepoContext {
+                            work_dir: PathBuf::from("/tmp/mock-repo"),
+                            git_dir: common_dir.clone(),
+                            common_dir: common_dir.clone(),
+                            parent_stack: Vec::new(),
+                        },
+                        display_name: "mock-repo".to_owned(),
+                        local_branches: Vec::new(),
+                    },
+                });
+                view.scan_progress.phase = ScanPhase::Ready;
+                view.select_dimension(ActivityDimension::MonthlyReport, window, cx);
+
+                // Switches immediately and shows skeleton before background task completes.
+                assert_eq!(view.dimension(), ActivityDimension::MonthlyReport);
+                assert!(view.aggregation_loading);
+            })
+            .unwrap();
+
+        cx.run_until_parked();
+
+        window
+            .update(cx, |view, _window, _cx| {
+                assert!(!view.aggregation_loading);
+                assert!(view.aggregation().is_some());
             })
             .unwrap();
     }
