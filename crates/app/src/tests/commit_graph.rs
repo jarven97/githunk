@@ -2498,3 +2498,214 @@ fn ctrl_click_commit_expands_collapsed_inspector() {
         assert!(cx.debug_bounds("workspace-inspector").is_some());
     });
 }
+
+fn paginated_history_repo() -> (TestRepo, [u8; 20]) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    fs::write(repo.path.join("notes.txt"), "older target\n").expect("write older target");
+    cli.run(&repo.path, &["add", "."])
+        .expect("stage older target");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=Older Author",
+            "-c",
+            "user.email=older@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "older-target-commit",
+        ],
+        None,
+    )
+    .expect("commit older target");
+    cli.run(&repo.path, &["tag", "v0-older"])
+        .expect("tag older target");
+
+    for index in 1..=14 {
+        fs::write(
+            repo.path.join("notes.txt"),
+            format!("recent step {index:02}\n"),
+        )
+        .expect("write recent commit");
+        cli.run(&repo.path, &["add", "."])
+            .expect("stage recent commit");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                &format!("recent step {index:02}"),
+            ],
+            None,
+        )
+        .expect("commit recent step");
+    }
+
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload paginated snapshot");
+    let context = repo.snapshot.context.clone();
+    repo.history = load_history(&context, &cli).expect("reload full paginated history");
+    repo.graph = layout_graph(repo.history.commits.iter().map(|commit| {
+        (
+            &commit.oid,
+            commit.parents.as_slice(),
+            commit.refs.as_slice(),
+        )
+    }));
+    let older_oid = repo
+        .history
+        .commits
+        .iter()
+        .find(|commit| &*commit.subject == "older-target-commit")
+        .expect("older commit exists")
+        .oid;
+    (repo, older_oid)
+}
+
+fn mount_truncated_repo<'a>(
+    cx: &'a mut gpui_kit::TestAppContext,
+    repo: &TestRepo,
+    limit: usize,
+) -> (
+    Entity<GitHunk>,
+    &'a mut gpui_kit::VisualTestContext,
+    Entity<RepoTab>,
+) {
+    let (app, cx) = mount_repo(cx, repo);
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+    app.update(cx, |app, cx| {
+        tab.update(cx, |tab, _| {
+            tab.set_history_target_limit(Some(limit));
+            tab.invalidate_history_for_refresh();
+        });
+        assert!(app.load_history(tab.clone(), cx));
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        let history = tab.read(cx).history().expect("truncated history loaded");
+        assert_eq!(history.commits.len(), limit);
+        assert!(history.truncated);
+    });
+    (app, cx, tab)
+}
+
+#[test]
+fn paginated_history_caps_initial_window_and_expands_on_scroll_near_bottom() {
+    with_test_context(
+        "paginated_history_caps_initial_window_and_expands_on_scroll_near_bottom",
+        |cx| {
+            let (repo, _older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            assert!(total_commits >= 15);
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+
+            app.update(cx, |app, cx| {
+                let row_height = app.graph_ui.commit_graph_row_height.max(1.0);
+                app.on_commit_graph_scrolled(5.0 * row_height, cx);
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let history = tab.read(cx).history().expect("expanded history loaded");
+                assert_eq!(history.commits.len(), total_commits);
+                assert!(history.is_complete());
+            });
+        },
+    );
+}
+
+#[test]
+fn commit_search_escalates_truncated_history_to_full_and_finds_older_commit() {
+    with_test_context(
+        "commit_search_escalates_truncated_history_to_full_and_finds_older_commit",
+        |cx| {
+            let (repo, older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+
+            app.update(cx, |app, cx| {
+                app.set_commit_search_query("older-target-commit".to_owned(), cx);
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().expect("full history loaded");
+                assert_eq!(history.commits.len(), total_commits);
+                assert!(history.is_complete());
+                assert_eq!(tab_ref.commit_search_match_oid(), Some(older_oid));
+                assert_eq!(tab_ref.selected_commit(), Some(older_oid));
+            });
+        },
+    );
+}
+
+#[test]
+fn sidebar_reveal_escalates_truncated_history_to_full_for_older_tag() {
+    with_test_context(
+        "sidebar_reveal_escalates_truncated_history_to_full_for_older_tag",
+        |cx| {
+            let (repo, older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+            let tab_id = with_app(cx, |cx| tab.read(cx).id);
+            assert!(with_app(cx, |cx| tab.read(cx).commit_index_by_oid(older_oid)).is_none());
+
+            app.update(cx, |app, cx| {
+                app.reveal_sidebar_commit(tab_id, older_oid, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().expect("full history loaded");
+                assert_eq!(history.commits.len(), total_commits);
+                assert!(history.is_complete());
+                assert!(tab_ref.commit_index_by_oid(older_oid).is_some());
+                assert_eq!(tab_ref.selected_commit(), Some(older_oid));
+                assert!(app_ref.graph_ui.pending_reveal.is_none());
+            });
+        },
+    );
+}
+
+#[test]
+fn author_filter_escalates_truncated_history_to_full() {
+    with_test_context("author_filter_escalates_truncated_history_to_full", |cx| {
+        let (repo, older_oid) = paginated_history_repo();
+        let total_commits = repo.history.commits.len();
+        let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+        let (tab_id, worktree) = with_app(cx, |cx| {
+            let tab_ref = tab.read(cx);
+            (tab_ref.id, tab_ref.active_worktree.clone())
+        });
+
+        app.update(cx, |app, cx| {
+            app.set_commit_author_filter_for_scope(
+                &(tab_id, worktree),
+                &["email:older@example.invalid".to_owned()],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        with_app(cx, |cx| {
+            let tab_ref = tab.read(cx);
+            let history = tab_ref.history().expect("full history loaded");
+            assert_eq!(history.commits.len(), total_commits);
+            assert!(history.is_complete());
+            assert!(tab_ref.commit_author_match_oids().contains(&older_oid));
+        });
+    });
+}

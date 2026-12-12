@@ -81,6 +81,23 @@ impl CommitPair {
 /// avoids walking the entire object graph before the history view is usable.
 pub const HISTORY_FIRST_PAGE_SIZE: usize = 200;
 
+/// Default maximum commit window loaded automatically after the first paint.
+/// Repositories with fewer commits complete in one pass; larger repositories
+/// expand progressively on demand (scroll, search, filter, or ref jump).
+pub const HISTORY_INITIAL_WINDOW: usize = 2_500;
+
+/// Returns the next expanded commit window size after `current`, or `None` to
+/// load the complete unbounded repository history.
+pub const fn next_history_window(current: usize) -> Option<usize> {
+    if current < 10_000 {
+        Some(10_000)
+    } else if current < 30_000 {
+        Some(30_000)
+    } else {
+        None
+    }
+}
+
 /// Compact `git log` format omitting `%b` (commit body) so 100k+ commit
 /// repositories do not stream and retain tens of megabytes of unused commit
 /// bodies in memory. Individual commit bodies are read on demand via `gix`.

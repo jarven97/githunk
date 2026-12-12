@@ -719,8 +719,8 @@ impl GitHunk {
                     on_scroll_offset_y: std::rc::Rc::new({
                         let app = app_weak.clone();
                         move |offset_y, cx| {
-                            app.update(cx, |app, _| {
-                                app.graph_ui.commit_graph_offset_y = offset_y;
+                            app.update(cx, |app, cx| {
+                                app.on_commit_graph_scrolled(offset_y, cx);
                             })
                             .ok();
                         }
@@ -763,7 +763,8 @@ impl GitHunk {
                 let commit_search_input = self.search_inputs.commit_search_input.clone();
                 let commit_search_open = self.search_inputs.commit_search_open;
                 let bisect_banner = self.render_bisect_banner(&tab, cx);
-                ui::render_commit_graph(
+                let scroll_tab = tab.clone();
+                let rendered = ui::render_commit_graph(
                     ui::CommitGraphProps {
                         tab,
                         body_view,
@@ -936,7 +937,26 @@ impl GitHunk {
                     window,
                     cx,
                 )
-                .into_any_element()
+                .into_any_element();
+                let should_defer_expand = self.graph_ui.commit_graph_offset_y > 0.0 && {
+                    let tab_ref = scroll_tab.read(cx);
+                    !tab_ref.history_loading()
+                        && tab_ref.history_is_truncated()
+                        && self.is_commit_graph_near_bottom(
+                            tab_ref,
+                            self.graph_ui.commit_graph_offset_y,
+                        )
+                };
+                if should_defer_expand {
+                    let app = cx.weak_entity();
+                    cx.defer(move |cx| {
+                        app.update(cx, |app, cx| {
+                            app.maybe_expand_history_for_scroll(cx);
+                        })
+                        .ok();
+                    });
+                }
+                rendered
             }
             CenterView::Diff => {
                 let Some(tab) = self.active_tab() else {

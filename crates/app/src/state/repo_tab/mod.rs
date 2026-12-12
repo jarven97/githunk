@@ -125,6 +125,8 @@ struct WorktreeReview {
     history_loaded: bool,
     history_loading: bool,
     history_generation: u64,
+    history_target_limit: Option<usize>,
+    loaded_history_limit: Option<usize>,
     history_head: Option<[u8; 20]>,
     history_refs: Option<u64>,
     /// The visibility filter the loaded history was restricted to, so switching
@@ -184,6 +186,8 @@ impl Default for WorktreeReview {
             history_loaded: false,
             history_loading: false,
             history_generation: 0,
+            history_target_limit: Some(githunk_git_core::HISTORY_INITIAL_WINDOW),
+            loaded_history_limit: None,
             history_head: None,
             history_refs: None,
             loaded_history_visibility: None,
@@ -476,8 +480,14 @@ impl WorktreeReview {
             return;
         }
         let index = self.commit_author_index();
-        self.commit_author_filter
-            .retain(|identity| index.contains_key(identity));
+        if self
+            .history
+            .as_ref()
+            .is_some_and(|history| history.is_complete())
+        {
+            self.commit_author_filter
+                .retain(|identity| index.contains_key(identity));
+        }
         let mut matches = HashSet::new();
         for identity in &self.commit_author_filter {
             if let Some(oids) = index.get(identity) {
