@@ -2432,3 +2432,44 @@ fn sync_search_inputs_do_not_drop_pending_debounced_typing() {
         },
     );
 }
+
+#[test]
+fn search_queries_apply_before_scope_sync_and_enter_flushes_pending_commit_search() {
+    with_test_context(
+        "search_queries_apply_before_scope_sync_and_enter_flushes_pending_commit_search",
+        |cx| {
+            let repo = sidebar_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.run_until_parked();
+
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.search_inputs.commit_search_input_scope = None;
+                    app.search_inputs.sidebar_search_input_scope = None;
+
+                    app.set_commit_search_query("initial".to_owned(), cx);
+                    app.set_sidebar_search_query("main".to_owned(), cx);
+
+                    let tab = app.active_tab().expect("active tab");
+                    assert_eq!(tab.read(cx).commit_search_query(), "initial");
+                    assert_eq!(
+                        tab.read(cx).sidebar_search_query(SidebarGroup::Local),
+                        "main"
+                    );
+
+                    app.search_inputs
+                        .commit_search_input
+                        .update(cx, |input, cx| {
+                            input.set_value("second".to_owned(), window, cx);
+                        });
+                    tab.update(cx, |tab, _| {
+                        tab.set_commit_search_query("initial".to_owned());
+                    });
+
+                    app.step_commit_search(true, cx);
+                    assert_eq!(tab.read(cx).commit_search_query(), "second");
+                });
+            });
+        },
+    );
+}

@@ -1467,4 +1467,30 @@ mod tests {
             .unwrap();
         assert_eq!(&line[matches[0].span.clone()], "中文测试");
     }
+
+    #[test]
+    fn cmd_d_survives_render_sync_with_consistent_fast_fingerprint() {
+        let (files, _) = sample_files();
+        let fp = files_fingerprint_fast(&files, Some(SAMPLE_PATCH));
+        let mut search = DiffSearchState::default();
+        search.sync_for_files(fp, DiffMode::Split, Some(SAMPLE_PATCH), &files);
+
+        let (changed, _) = search.select_next_occurrence(
+            "foo",
+            Some(DiffSide::Modified),
+            DiffMode::Split,
+            &files,
+        );
+        assert!(changed);
+        assert!(!search.multi_selected.is_empty());
+
+        // Subsequent render frame using the exact same `files_fingerprint_fast` must not
+        // treat the diff as changed or clear Cmd/Ctrl+D multi-selection state.
+        let render_fp = files_fingerprint_fast(&files, Some(SAMPLE_PATCH));
+        assert_eq!(fp, render_fp);
+        assert!(!search.needs_sync(render_fp, DiffMode::Split, "foo", Some(DiffSide::Modified)));
+        search.sync_for_files(render_fp, DiffMode::Split, Some(SAMPLE_PATCH), &files);
+        assert_eq!(search.selection_term, "foo");
+        assert!(!search.multi_selected.is_empty());
+    }
 }
