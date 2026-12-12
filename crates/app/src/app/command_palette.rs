@@ -3,8 +3,13 @@ use super::*;
 impl GitHunk {
     pub(crate) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette_open && window.has_active_dialog(cx) {
-            window.close_dialog(cx);
+            let dialog_id = self.command_palette_dialog_id.take();
             self.command_palette_open = false;
+            if let Some(dialog_id) = dialog_id {
+                window.close_dialog_by_id(dialog_id, cx);
+            } else {
+                window.close_dialog(cx);
+            }
             return;
         }
         let snapshot = self.command_palette_snapshot(cx);
@@ -18,15 +23,31 @@ impl GitHunk {
                 .ok();
             }
         });
-        let on_close = std::rc::Rc::new(move |_window: &mut Window, cx: &mut App| {
-            app_weak
-                .update(cx, |app, _| {
-                    app.command_palette_open = false;
-                })
-                .ok();
+        let closed_dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+        let on_close = std::rc::Rc::new({
+            let closed_dialog_id = closed_dialog_id.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let app_weak = app_weak.clone();
+                let target_id = closed_dialog_id.get();
+                // Defer clearing state so closing the dialog synchronously from
+                // inside a `GitHunk` method (e.g. toggling Cmd+K) cannot
+                // re-entrantly borrow `GitHunk`.
+                window.defer(cx, move |_, cx| {
+                    app_weak
+                        .update(cx, |app, _| {
+                            if target_id.is_none() || app.command_palette_dialog_id == target_id {
+                                app.command_palette_open = false;
+                                app.command_palette_dialog_id = None;
+                            }
+                        })
+                        .ok();
+                });
+            }
         });
         self.command_palette_open = true;
-        ui::open_command_palette(snapshot, on_execute, on_close, window, cx);
+        let dialog_id = ui::open_command_palette(snapshot, on_execute, on_close, window, cx);
+        closed_dialog_id.set(Some(dialog_id));
+        self.command_palette_dialog_id = Some(dialog_id);
     }
 
     pub(crate) fn record_command_palette_mru(&mut self, key: String) {

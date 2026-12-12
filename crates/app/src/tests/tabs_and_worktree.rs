@@ -2560,3 +2560,51 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
         );
     });
 }
+
+#[gpui_kit::test]
+fn command_palette_toggle_close_does_not_reentrantly_update_app(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let mut app_slot = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let app = cx.new(|cx| GitHunk::new(window, cx));
+        app_slot = Some(app.clone());
+        gpui_kit::base::Root::new(app, window, cx)
+    });
+    let app = app_slot.expect("GitHunk mounted inside Root");
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // Open command palette.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_command_palette(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, _| {
+        assert!(app.command_palette_open);
+        assert!(app.command_palette_dialog_id.is_some());
+    });
+
+    // Toggling while open calls `window.close_dialog_by_id` inside `app.update(...)`;
+    // `on_close` must defer its cleanup so GPUI does not panic with re-entrant update.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_command_palette(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, _| {
+        assert!(!app.command_palette_open);
+        assert!(app.command_palette_dialog_id.is_none());
+    });
+}
