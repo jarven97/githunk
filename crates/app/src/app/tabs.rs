@@ -549,6 +549,7 @@ impl GitHunk {
         let changed = self.save_workspaces(cx);
         if changed && self.tab_state.workspaces_path.is_some() {
             let recent_paths = self.tab_state.workspaces.repository_paths();
+            #[cfg(target_os = "macos")]
             let active_repo = self.tab_state.last_active_repository.clone();
             cx.defer(move |cx| {
                 crate::tray::refresh_with_recent(&recent_paths, cx);
