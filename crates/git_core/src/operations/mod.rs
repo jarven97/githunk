@@ -224,17 +224,13 @@ fn parse_gitmodules_paths(content: &str) -> Vec<String> {
     paths
 }
 
-/// Checks in-process via `gix` whether switching from `HEAD` to `target_spec`
-/// changes `.gitmodules` or any submodule gitlink OID. Skipping
-/// `--recurse-submodules` when all submodule pointers are identical saves
-/// seconds on repositories with large submodules.
-fn switch_changes_submodules(context: &RepoContext, target_spec: Option<&str>) -> bool {
-    if !repo_has_submodules(context) {
-        return false;
-    }
-    let Some(target_spec) = target_spec else {
-        return true;
-    };
+fn head_oid_hex(context: &RepoContext) -> Option<String> {
+    let repo = crate::open_repo_cached(&context.work_dir).ok()?;
+    let id = repo.head_id().ok()?;
+    Some(id.detach().to_string())
+}
+
+fn trees_differ_on_submodules(context: &RepoContext, spec_a: &str, spec_b: &str) -> bool {
     let Ok(gitmodules) = std::fs::read_to_string(context.work_dir.join(".gitmodules")) else {
         return true;
     };
@@ -253,7 +249,7 @@ fn switch_changes_submodules(context: &RepoContext, target_spec: Option<&str>) -
             .peel_to_tree()
             .ok()
     };
-    let (Some(head_tree), Some(target_tree)) = (tree_for("HEAD"), tree_for(target_spec)) else {
+    let (Some(tree_a), Some(tree_b)) = (tree_for(spec_a), tree_for(spec_b)) else {
         return true;
     };
     let entry_id = |tree: &gix::Tree<'_>, path: &str| -> Option<gix::ObjectId> {
@@ -262,12 +258,45 @@ fn switch_changes_submodules(context: &RepoContext, target_spec: Option<&str>) -
             .flatten()
             .map(|entry| entry.object_id())
     };
-    if entry_id(&head_tree, ".gitmodules") != entry_id(&target_tree, ".gitmodules") {
+    if entry_id(&tree_a, ".gitmodules") != entry_id(&tree_b, ".gitmodules") {
         return true;
     }
     sub_paths
         .iter()
-        .any(|path| entry_id(&head_tree, path) != entry_id(&target_tree, path))
+        .any(|path| entry_id(&tree_a, path) != entry_id(&tree_b, path))
+}
+
+/// Checks in-process via `gix` whether switching from `HEAD` to `target_spec`
+/// changes `.gitmodules` or any submodule gitlink OID. Skipping
+/// `--recurse-submodules` when all submodule pointers are identical saves
+/// seconds on repositories with large submodules.
+fn switch_changes_submodules(context: &RepoContext, target_spec: Option<&str>) -> bool {
+    if !repo_has_submodules(context) {
+        return false;
+    }
+    let Some(target_spec) = target_spec else {
+        return true;
+    };
+    trees_differ_on_submodules(context, "HEAD", target_spec)
+}
+
+fn update_submodules_after_pull(
+    cli: &GitCli,
+    context: &RepoContext,
+    old_head: Option<&str>,
+) {
+    if !repo_has_submodules(context) {
+        return;
+    }
+    let Some(old_head) = old_head else {
+        return;
+    };
+    if head_oid_hex(context).as_deref() == Some(old_head) {
+        return;
+    }
+    if trees_differ_on_submodules(context, old_head, "HEAD") {
+        let _ = cli.run(&context.work_dir, &["submodule", "update", "--recursive"]);
+    }
 }
 
 /// Validates a local branch name in-process using `gix`'s ref-format validator
@@ -565,13 +594,20 @@ pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
 /// Runs a remote fetch or pull according to `mode`, matching GitKraken's
 /// Pull dropdown options.
 pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Result<(), CliError> {
+    let old_head = if mode != PullMode::FetchAll && repo_has_submodules(context) {
+        head_oid_hex(context)
+    } else {
+        None
+    };
     let args: &[&str] = match mode {
         PullMode::FetchAll => &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
         PullMode::FastForwardIfPossible => &["pull", "--ff", "--progress"],
         PullMode::FastForwardOnly => &["pull", "--ff-only", "--progress"],
         PullMode::Rebase => &["pull", "--rebase", "--progress"],
     };
-    cli.run(&context.work_dir, args)
+    cli.run(&context.work_dir, args)?;
+    update_submodules_after_pull(cli, context, old_head.as_deref());
+    Ok(())
 }
 
 /// Fast-forward if possible, matching GitKraken's default Pull behavior
@@ -690,10 +726,16 @@ pub fn pull_from_remote_branch_and_track(
         PullMode::FastForwardOnly => "--ff-only",
         PullMode::Rebase => "--rebase",
     };
+    let old_head = if repo_has_submodules(context) {
+        head_oid_hex(context)
+    } else {
+        None
+    };
     cli.run(
         &context.work_dir,
         &["pull", mode_flag, "--progress", "--", remote, remote_branch],
     )?;
+    update_submodules_after_pull(cli, context, old_head.as_deref());
     if let Some(local) = local_branch {
         let tracking = format!("{remote}/{remote_branch}");
         if set_upstream(cli, context, &tracking, local).is_err() {
