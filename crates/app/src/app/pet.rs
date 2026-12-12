@@ -9,14 +9,29 @@ use githunk_pet::{
 
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PetRuntimeSyncKey {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PetRuntimeFastKey {
     win_w_bits: u32,
     win_h_bits: u32,
     rem_scale_bits: u32,
     is_busy: bool,
-    busy_label: Option<String>,
     modal_open: bool,
+    review_viewed: u32,
+    review_total: u32,
+    active_tab_id: Option<u64>,
+    active_tab_generation: u64,
+    changes_ptr: usize,
+    changes_len: usize,
+    merge_head_present: bool,
+    rebase_in_progress: bool,
+    bisect_in_progress: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PetRuntimeSyncKey {
+    fast: PetRuntimeFastKey,
+    raw_busy_label: Option<String>,
+    busy_label: Option<String>,
     workspace: PetWorkspaceContext,
 }
 
@@ -608,25 +623,6 @@ impl GitHunk {
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));
         let rem_scale = f32::from(window.rem_size()) / 16.0;
 
-        let (is_busy, busy_label) = self
-            .active_tab()
-            .map(|tab| {
-                let repo = tab.read(cx);
-                let busy = repo.shows_titlebar_progress();
-                let label = if busy {
-                    repo.busy
-                        .clone()
-                        .or_else(|| Some(t!("common.loading").to_string()))
-                } else {
-                    None
-                };
-                (busy, label)
-            })
-            .unwrap_or_else(|| {
-                let open_busy = self.tab_state.open_busy.clone();
-                (open_busy.is_some(), open_busy)
-            });
-
         let modal_open = self.command_palette_open
             || self.pending_push_rejected.is_some()
             || self.pending_remote_branch_prompt.is_some();
@@ -636,27 +632,101 @@ impl GitHunk {
             .map(|ctx| self.review_progress(&ctx, cx))
             .unwrap_or((0, 0));
 
-        let workspace = self
-            .active_tab()
-            .map(|tab| {
-                let repo = tab.read(cx);
-                let repo_name = repo.repo_name();
-                let changes = repo.changes();
-                let dirty_count = changes.len();
-                let conflict_count = changes.iter().filter(|c| c.is_conflict()).count();
-                let alert_state = if let Some(snap) = repo.snapshot.as_ref() {
-                    if conflict_count > 0 || snap.merge_head.is_some() {
-                        PetRepoAlertState::Conflict
-                    } else if snap.rebase_in_progress {
-                        PetRepoAlertState::Rebasing
-                    } else if snap.bisect_in_progress {
-                        PetRepoAlertState::Bisecting
-                    } else {
-                        PetRepoAlertState::Normal
-                    }
+        let win_w_bits = win_size.0.to_bits();
+        let win_h_bits = win_size.1.to_bits();
+        let rem_scale_bits = rem_scale.to_bits();
+        let active_tab = self.active_tab();
+
+        // Zero-allocation fast path: avoid cloning `repo_name`/`busy_label` or
+        // scanning `changes` for conflicts on every render frame when nothing
+        // feeding the pet runtime has changed.
+        let (fast, raw_busy_matches) = if let Some(tab) = active_tab.as_ref() {
+            let repo = tab.read(cx);
+            let is_busy = repo.shows_titlebar_progress();
+            let raw_busy_ref = if is_busy { repo.busy.as_deref() } else { None };
+            let changes = repo.changes();
+            let snap = repo.snapshot.as_ref();
+            let fast = PetRuntimeFastKey {
+                win_w_bits,
+                win_h_bits,
+                rem_scale_bits,
+                is_busy,
+                modal_open,
+                review_viewed,
+                review_total,
+                active_tab_id: Some(repo.id),
+                active_tab_generation: repo.generation,
+                changes_ptr: changes.as_ptr() as usize,
+                changes_len: changes.len(),
+                merge_head_present: snap.is_some_and(|s| s.merge_head.is_some()),
+                rebase_in_progress: snap.is_some_and(|s| s.rebase_in_progress),
+                bisect_in_progress: snap.is_some_and(|s| s.bisect_in_progress),
+            };
+            let matches = self
+                .last_pet_runtime_sync
+                .as_ref()
+                .is_some_and(|prev| prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref);
+            (fast, matches)
+        } else {
+            let raw_busy_ref = self.tab_state.open_busy.as_deref();
+            let fast = PetRuntimeFastKey {
+                win_w_bits,
+                win_h_bits,
+                rem_scale_bits,
+                is_busy: raw_busy_ref.is_some(),
+                modal_open,
+                review_viewed,
+                review_total,
+                active_tab_id: None,
+                active_tab_generation: 0,
+                changes_ptr: 0,
+                changes_len: 0,
+                merge_head_present: false,
+                rebase_in_progress: false,
+                bisect_in_progress: false,
+            };
+            let matches = self
+                .last_pet_runtime_sync
+                .as_ref()
+                .is_some_and(|prev| prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref);
+            (fast, matches)
+        };
+
+        if raw_busy_matches {
+            return;
+        }
+
+        let is_busy = fast.is_busy;
+        let (raw_busy_label, busy_label, workspace) = if let Some(tab) = active_tab.as_ref() {
+            let repo = tab.read(cx);
+            let raw_busy = if is_busy { repo.busy.clone() } else { None };
+            let label = if is_busy {
+                raw_busy
+                    .clone()
+                    .or_else(|| Some(t!("common.loading").to_string()))
+            } else {
+                None
+            };
+            let repo_name = repo.repo_name();
+            let changes = repo.changes();
+            let dirty_count = changes.len();
+            let conflict_count = changes.iter().filter(|c| c.is_conflict()).count();
+            let alert_state = if let Some(snap) = repo.snapshot.as_ref() {
+                if conflict_count > 0 || snap.merge_head.is_some() {
+                    PetRepoAlertState::Conflict
+                } else if snap.rebase_in_progress {
+                    PetRepoAlertState::Rebasing
+                } else if snap.bisect_in_progress {
+                    PetRepoAlertState::Bisecting
                 } else {
                     PetRepoAlertState::Normal
-                };
+                }
+            } else {
+                PetRepoAlertState::Normal
+            };
+            (
+                raw_busy,
+                label,
                 PetWorkspaceContext {
                     repo_name,
                     alert_state,
@@ -664,31 +734,34 @@ impl GitHunk {
                     dirty_count,
                     review_viewed,
                     review_total,
-                }
-            })
-            .unwrap_or_default();
+                },
+            )
+        } else {
+            let open_busy = self.tab_state.open_busy.clone();
+            (open_busy.clone(), open_busy, PetWorkspaceContext::default())
+        };
 
-        let win_w_bits = win_size.0.to_bits();
-        let win_h_bits = win_size.1.to_bits();
-        let rem_scale_bits = rem_scale.to_bits();
         if let Some(prev) = self.last_pet_runtime_sync.as_ref()
-            && prev.win_w_bits == win_w_bits
-            && prev.win_h_bits == win_h_bits
-            && prev.rem_scale_bits == rem_scale_bits
-            && prev.is_busy == is_busy
+            && prev.fast.win_w_bits == win_w_bits
+            && prev.fast.win_h_bits == win_h_bits
+            && prev.fast.rem_scale_bits == rem_scale_bits
+            && prev.fast.is_busy == is_busy
+            && prev.fast.modal_open == modal_open
             && prev.busy_label == busy_label
-            && prev.modal_open == modal_open
             && prev.workspace == workspace
         {
+            self.last_pet_runtime_sync = Some(PetRuntimeSyncKey {
+                fast,
+                raw_busy_label,
+                busy_label,
+                workspace,
+            });
             return;
         }
         self.last_pet_runtime_sync = Some(PetRuntimeSyncKey {
-            win_w_bits,
-            win_h_bits,
-            rem_scale_bits,
-            is_busy,
+            fast,
+            raw_busy_label,
             busy_label: busy_label.clone(),
-            modal_open,
             workspace: workspace.clone(),
         });
 
@@ -1023,5 +1096,33 @@ mod tests {
         assert_eq!(actual.early_bird_commits, 2);
         assert_eq!(actual.night_owl_commits, 2);
         assert_eq!(actual.max_weekly_repos, 2);
+    }
+
+    #[test]
+    fn pet_runtime_fast_key_detects_state_changes() {
+        use super::PetRuntimeFastKey;
+        let base = PetRuntimeFastKey {
+            win_w_bits: 1200.0_f32.to_bits(),
+            win_h_bits: 800.0_f32.to_bits(),
+            rem_scale_bits: 1.0_f32.to_bits(),
+            is_busy: false,
+            modal_open: false,
+            review_viewed: 0,
+            review_total: 3,
+            active_tab_id: Some(1),
+            active_tab_generation: 4,
+            changes_ptr: 0x1000,
+            changes_len: 2,
+            merge_head_present: false,
+            rebase_in_progress: false,
+            bisect_in_progress: false,
+        };
+        assert_eq!(base, base);
+        let mut changed = base;
+        changed.changes_len = 3;
+        assert_ne!(base, changed);
+        let mut busy = base;
+        busy.is_busy = true;
+        assert_ne!(base, busy);
     }
 }
