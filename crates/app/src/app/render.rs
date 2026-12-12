@@ -966,8 +966,9 @@ impl GitHunk {
                     }),
                     on_discard_all: std::rc::Rc::new({
                         let app = app_weak.clone();
-                        move |cx| {
-                            app.update(cx, |app, cx| app.discard_all(cx)).ok();
+                        move |window, cx| {
+                            app.update(cx, |app, cx| app.confirm_discard_all(window, cx))
+                                .ok();
                         }
                     }),
                     sidebar_host,
@@ -3124,8 +3125,9 @@ impl GitHunk {
             }),
             on_discard_all: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |cx| {
-                    app.update(cx, |app, cx| app.discard_all(cx)).ok();
+                move |window, cx| {
+                    app.update(cx, |app, cx| app.confirm_discard_all(window, cx))
+                        .ok();
                 }
             }),
             on_stage_path: std::rc::Rc::new({
@@ -5102,14 +5104,10 @@ impl GitHunk {
                         repository_tab_label(repository.read(cx), &duplicate_repository_names)
                     },
                 );
-                let path = tab.repository.as_ref().map(|repository| {
-                    let repository = repository.read(cx);
-                    repository
-                        .snapshot
-                        .as_ref()
-                        .map(|snapshot| snapshot.context.work_dir.clone())
-                        .unwrap_or_else(|| repository.active_worktree.clone())
-                });
+                let path = tab
+                    .repository
+                    .as_ref()
+                    .map(|repository| Self::persisted_tab_path_fast(repository.read(cx)));
                 (index, tab.id, name, path)
             })
             .collect();

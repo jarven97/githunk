@@ -197,6 +197,8 @@ files.open_file: 打开文件
 files.list_view: 列表视图
 files.tree_view: 树视图
 files.discard_all: 全部丢弃
+files.discard_all_confirm_title: 确认全部丢弃？
+files.discard_all_confirm_description: "这将永久丢弃工作区中全部 %{count} 项未提交改动，且无法撤销。"
 files.discarding: 正在丢弃改动…
 files.discarded: 已丢弃改动
 files.discard_changes: 丢弃改动

@@ -676,8 +676,10 @@ pub(super) fn build_sidebar_context_menu(
             let can_open = *initialized && submodule_path(work_dir, relative).is_some();
             let copy_target = target.clone();
             let copy_relative = relative.clone();
-            let commit_target = target.clone();
-            let commit_relative = relative.clone();
+            let commit = SidebarGitAction::CommitSubmodule {
+                path: relative.clone(),
+                message: format!("update submodule {}", relative.display()),
+            };
             let discard = SidebarGitAction::DiscardSubmoduleChanges(relative.clone());
             let remove = SidebarGitAction::RemoveSubmodule(relative.clone());
             if *conflicted {
@@ -755,19 +757,13 @@ pub(super) fn build_sidebar_context_menu(
                 ));
             }
             menu = menu
-                .item(
-                    PopupMenuItem::new(crate::t!("sidebar_menu.commit_submodule").to_string())
-                        .icon(Icon::new(AssetIconName::GitCommitHorizontal))
-                        .disabled(busy_or_stale || !*dirty)
-                        .on_click(move |_, window, cx| {
-                            open_commit_submodule_dialog(
-                                &commit_target,
-                                &commit_relative,
-                                window,
-                                cx,
-                            );
-                        }),
-                )
+                .item(sidebar_menu_action(
+                    crate::t!("sidebar_menu.commit_submodule").to_string(),
+                    AssetIconName::GitCommitHorizontal,
+                    target,
+                    commit.clone(),
+                    busy_or_stale || !*dirty || !target.can_run(&commit, cx),
+                ))
                 .item(sidebar_menu_action(
                     crate::t!("sidebar_menu.discard_submodule").to_string(),
                     AssetIconName::RotateCcw,
@@ -788,114 +784,3 @@ pub(super) fn build_sidebar_context_menu(
     menu
 }
 
-fn open_commit_submodule_dialog(
-    target: &SidebarMenuTarget,
-    relative: &Path,
-    window: &mut Window,
-    cx: &mut gpui_kit::App,
-) {
-    use gpui_kit::component::button::Button;
-    use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
-    use gpui_kit::component::input::{Input, InputState};
-
-    let path_str = relative.display().to_string();
-    let default_message = format!("chore: update submodule {path_str}");
-    let message_input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(
-            crate::t!(
-                "submodule_dialog.commit_message_placeholder",
-                path = &path_str
-            )
-            .to_string(),
-        )
-    });
-    message_input.update(cx, |input, cx| {
-        input.set_value(default_message, window, cx);
-    });
-    let validation_error = cx.new(|_| Option::<String>::None);
-    let submit_target = target.clone();
-    let submit_relative = relative.to_path_buf();
-    let submit_input = message_input.clone();
-    let submit_error = validation_error.clone();
-    let submit = move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut gpui_kit::App| {
-        let message = submit_input.read(cx).value().trim().to_string();
-        if message.is_empty() {
-            submit_error.update(cx, |error, cx| {
-                *error = Some(crate::t!("submodule_dialog.commit_message_required").to_string());
-                cx.notify();
-            });
-            return false;
-        }
-        let action = SidebarGitAction::CommitSubmodule {
-            path: submit_relative.clone(),
-            message,
-        };
-        if submit_target.can_run(&action, cx) {
-            (submit_target.host.on_run_git_action)(
-                submit_target.tab.clone(),
-                action,
-                submit_target.worktree.clone(),
-                window,
-                cx,
-            );
-        }
-        true
-    };
-    let title_path = path_str.clone();
-    window.defer(cx, move |window, cx| {
-        let focus_target = message_input.clone();
-        window.defer(cx, move |window, cx| {
-            focus_target.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        window.open_dialog(cx, move |dialog, _window, cx| {
-            let colors = cx.theme().colors;
-            let error_message = validation_error.read(cx).clone();
-            let submit = submit.clone();
-            dialog
-                .title(crate::t!("submodule_dialog.commit_title", path = &title_path).to_string())
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                        .text_color(colors.muted_foreground)
-                                        .child(
-                                            crate::t!("submodule_dialog.commit_message_label")
-                                                .to_string(),
-                                        ),
-                                )
-                                .child(Input::new(&message_input).w_full()),
-                        )
-                        .when_some(error_message, |this, err| {
-                            this.child(div().text_xs().text_color(colors.danger).child(err))
-                        }),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            DialogClose::new().trigger(|button| {
-                                button.label(crate::t!("common.cancel").to_string())
-                            }),
-                        )
-                        .child(
-                            DialogAction::new().child(
-                                Button::new("commit-submodule-submit")
-                                    .primary()
-                                    .label(crate::t!("submodule_dialog.commit_submit").to_string()),
-                            ),
-                        ),
-                )
-                .on_ok(move |event, window, cx| submit(event, window, cx))
-        });
-    });
-}

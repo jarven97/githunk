@@ -27,11 +27,13 @@ impl GitHunk {
         report_error: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.repository_tab(id, cx).is_none()
-            || !self.tab_state.pending_repositories.insert(path.clone())
-        {
+        let Some(existing_tab) = self.repository_tab(id, cx) else {
+            return;
+        };
+        if !self.tab_state.pending_repositories.insert(path.clone()) {
             return;
         }
+        let parent_stack = existing_tab.read(cx).parent_stack.clone();
         let started = Instant::now();
         let cancel = self.reset_tab_cancel_token(id);
         let app = cx.entity();
@@ -49,7 +51,10 @@ impl GitHunk {
                 return;
             };
             app.update(cx, |app, cx| match fast {
-                Ok(snapshot) => {
+                Ok(mut snapshot) => {
+                    if !parent_stack.is_empty() {
+                        snapshot.context.parent_stack = parent_stack;
+                    }
                     app_log::timed(
                         "repo",
                         "snapshot-head",
@@ -94,10 +99,12 @@ impl GitHunk {
         snapshot: RepoSnapshot,
         cx: &mut Context<Self>,
     ) {
-        let existing = self.repository_tabs().find(|tab| {
-            let tab = tab.read(cx);
-            tab.id != id && tab.owns_repository(&snapshot.context.common_dir)
-        });
+        let existing = snapshot.context.parent_stack.is_empty().then(|| {
+            self.repository_tabs().find(|tab| {
+                let tab = tab.read(cx);
+                tab.id != id && tab.owns_repository(&snapshot.context.common_dir)
+            })
+        }).flatten();
         if let Some(existing) = existing {
             let existing_id = existing.read(cx).id;
             if let Some(placeholder_index) = self.app_tab_index(AppTabId::Repository(id)) {

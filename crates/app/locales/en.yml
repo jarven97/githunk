@@ -197,6 +197,8 @@ files.open_file: Open file
 files.list_view: List view
 files.tree_view: Tree view
 files.discard_all: Discard all
+files.discard_all_confirm_title: Discard all changes?
+files.discard_all_confirm_description: "This will permanently discard all %{count} uncommitted changes in the working tree. This action cannot be undone."
 files.discarding: Discarding changes…
 files.discarded: Discarded changes
 files.discard_changes: Discard changes
