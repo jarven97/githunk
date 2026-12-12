@@ -486,3 +486,47 @@ impl Hash for CompactSubject {
         self.as_str().hash(state);
     }
 }
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct AuthorIdentity {
+    name: Box<str>,
+    email: Box<str>,
+}
+
+/// Interned `(name, email)` author pair stored behind a single thin `Arc`
+/// pointer (8 bytes inline instead of 32 bytes for two `Arc<str>` fat pointers).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CompactAuthor(Arc<AuthorIdentity>);
+
+impl CompactAuthor {
+    pub fn new(name: impl Into<Box<str>>, email: impl Into<Box<str>>) -> Self {
+        Self(Arc::new(AuthorIdentity {
+            name: name.into(),
+            email: email.into(),
+        }))
+    }
+
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    #[inline]
+    pub fn email(&self) -> &str {
+        &self.0.email
+    }
+
+    /// Shared singleton empty author so default/placeholder commits allocate nothing.
+    pub fn empty() -> Self {
+        static EMPTY: OnceLock<CompactAuthor> = OnceLock::new();
+        EMPTY
+            .get_or_init(|| Self::new("", ""))
+            .clone()
+    }
+}
+
+impl Default for CompactAuthor {
+    fn default() -> Self {
+        Self::empty()
+    }
+}

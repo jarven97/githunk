@@ -1,10 +1,11 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-use super::{CommitInfo, CommitRefs, CompactBody, CompactSubject, CompactTimestamp};
+use super::{CommitInfo, CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
 use crate::error::HistoryError;
 use crate::status::{ChangeKind, FileChange};
 
@@ -102,18 +103,30 @@ pub(super) fn normalize_stash_commits(
 pub(super) struct HistoryParser {
     pending: Vec<u8>,
     commits: Vec<CommitInfo>,
-    authors: HashSet<Arc<str>>,
+    authors: HashMap<u64, SmallVec<[CompactAuthor; 1]>>,
     subject_buf: String,
     subject_chunk_start: usize,
     error: Option<HistoryError>,
 }
 
-fn intern_author(authors: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
-    if let Some(existing) = authors.get(value) {
-        return Arc::clone(existing);
+fn intern_author(
+    authors: &mut HashMap<u64, SmallVec<[CompactAuthor; 1]>>,
+    name: &str,
+    email: &str,
+) -> CompactAuthor {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    email.hash(&mut hasher);
+    let key = hasher.finish();
+    let bucket = authors.entry(key).or_default();
+    if let Some(existing) = bucket
+        .iter()
+        .find(|author| author.name() == name && author.email() == email)
+    {
+        return existing.clone();
     }
-    let interned: Arc<str> = Arc::from(value);
-    authors.insert(Arc::clone(&interned));
+    let interned = CompactAuthor::new(name, email);
+    bucket.push(interned.clone());
     interned
 }
 
@@ -174,7 +187,7 @@ impl HistoryParser {
                     let subject_buf = &mut self.subject_buf;
                     parse_commit_with_interner(
                         &text,
-                        &mut |value| intern_author(authors, value),
+                        &mut |name, email| intern_author(authors, name, email),
                         &mut |value| {
                             push_subject_to_arena(commits, chunk_start, subject_buf, value)
                         },
@@ -215,7 +228,7 @@ impl HistoryParser {
             let subject_buf = &mut self.subject_buf;
             let commit = parse_commit_with_interner(
                 &text,
-                &mut |value| intern_author(authors, value),
+                &mut |name, email| intern_author(authors, name, email),
                 &mut |value| push_subject_to_arena(commits, chunk_start, subject_buf, value),
             )?;
             self.commits.push(commit);
@@ -348,14 +361,16 @@ pub(crate) fn parse_commit_files(output: &[u8]) -> Result<Vec<FileChange>, Histo
 
 #[cfg(test)]
 pub(super) fn parse_commit(record: &str) -> Result<CommitInfo, HistoryError> {
-    parse_commit_with_interner(record, &mut |value| Arc::from(value), &mut |value| {
-        CompactSubject::from(value)
-    })
+    parse_commit_with_interner(
+        record,
+        &mut |name, email| CompactAuthor::new(name, email),
+        &mut |value| CompactSubject::from(value),
+    )
 }
 
 pub(super) fn parse_commit_with_interner(
     record: &str,
-    intern: &mut impl FnMut(&str) -> Arc<str>,
+    intern: &mut impl FnMut(&str, &str) -> CompactAuthor,
     push_subject: &mut impl FnMut(&str) -> CompactSubject,
 ) -> Result<CommitInfo, HistoryError> {
     let record = record
@@ -370,8 +385,9 @@ pub(super) fn parse_commit_with_interner(
         .split_whitespace()
         .map(|parent| parse_oid(parent).ok_or(HistoryError::InvalidRecord))
         .collect::<Result<SmallVec<_>, _>>()?;
-    let author_name = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
-    let author_email = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
+    let author_name = fields.next().ok_or(HistoryError::InvalidRecord)?;
+    let author_email = fields.next().ok_or(HistoryError::InvalidRecord)?;
+    let author = intern(author_name, author_email);
     let authored_at = CompactTimestamp::from(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let subject = push_subject(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let seventh = fields.next().ok_or(HistoryError::InvalidRecord)?;
@@ -392,8 +408,7 @@ pub(super) fn parse_commit_with_interner(
     Ok(CommitInfo {
         oid,
         parents,
-        author_name,
-        author_email,
+        author,
         authored_at,
         subject,
         body,

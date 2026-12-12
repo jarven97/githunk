@@ -109,8 +109,7 @@ mod tests {
         let mut commit = CommitInfo {
             oid: [0; 20],
             parents: Default::default(),
-            author_name: "".into(),
-            author_email: "".into(),
+            author: Default::default(),
             authored_at: Default::default(),
             subject: "".into(),
             body: Default::default(),

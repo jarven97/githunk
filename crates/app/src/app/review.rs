@@ -973,8 +973,8 @@ impl GitHunk {
             .commit_oid
             .or_else(|| context.pair.map(|pair| pair.target))?;
         tab_ref.commit_by_oid(oid).map(|commit| ReviewAuthorRef {
-            name: commit.author_name.to_string(),
-            email: commit.author_email.to_string(),
+            name: commit.author_name().to_owned(),
+            email: commit.author_email().to_owned(),
         })
     }
 
@@ -1331,8 +1331,8 @@ impl GitHunk {
                 .commit_by_oid(oid)
                 .map(|commit| {
                     vec![ReviewAuthorRef {
-                        name: commit.author_name.to_string(),
-                        email: commit.author_email.to_string(),
+                        name: commit.author_name().to_owned(),
+                        email: commit.author_email().to_owned(),
                     }]
                 })
                 .unwrap_or_default();

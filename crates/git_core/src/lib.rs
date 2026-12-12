@@ -157,7 +157,7 @@ pub use commit_actions::{
     remote_web_url, tag_url_from_remote,
 };
 pub use commit_store::{
-    CommitHistory, CommitInfo, CommitPair, CommitRefs, CompactBody, CompactSubject,
+    CommitHistory, CommitInfo, CommitPair, CommitRefs, CompactAuthor, CompactBody, CompactSubject,
     CompactTimestamp, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW, HistoryError,
     HistoryVisibility, VisibilityTarget, head_oid, load_commit_body, load_commit_files,
     load_commit_pair_files, load_history, load_history_at_head_with_visibility,

@@ -3,7 +3,7 @@ mod parser;
 mod visibility;
 
 pub use crate::error::HistoryError;
-pub use compact::{CommitRefs, CompactBody, CompactSubject, CompactTimestamp};
+pub use compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
 pub use parser::oid_hex;
 pub use visibility::{HistoryVisibility, VisibilityTarget};
 
@@ -20,7 +20,6 @@ use parser::{HistoryParser, normalize_stash_commits, topologically_order};
 use std::collections::HashMap;
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use smallvec::SmallVec;
 
@@ -31,9 +30,8 @@ use crate::status::FileChange;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitInfo {
     pub oid: [u8; 20],
-    pub parents: SmallVec<[[u8; 20]; 2]>,
-    pub author_name: Arc<str>,
-    pub author_email: Arc<str>,
+    pub parents: SmallVec<[[u8; 20]; 1]>,
+    pub author: CompactAuthor,
     pub authored_at: CompactTimestamp,
     pub subject: CompactSubject,
     pub body: CompactBody,
@@ -43,6 +41,16 @@ pub struct CommitInfo {
 impl CommitInfo {
     pub fn short_oid(&self) -> String {
         oid_hex(&self.oid)[..7].to_owned()
+    }
+
+    #[inline]
+    pub fn author_name(&self) -> &str {
+        self.author.name()
+    }
+
+    #[inline]
+    pub fn author_email(&self) -> &str {
+        self.author.email()
     }
 }
 
@@ -521,7 +529,7 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
                 }
             }
             for term in &parsed_authors {
-                if !term.matches(&commit.author_name) && !term.matches(&commit.author_email) {
+                if !term.matches(commit.author_name()) && !term.matches(commit.author_email()) {
                     return None;
                 }
             }
@@ -535,8 +543,8 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
             };
             let matches_text = free.matches_across(|token| {
                 token.matches(&commit.subject)
-                    || token.matches(&commit.author_name)
-                    || token.matches(&commit.author_email)
+                    || token.matches(commit.author_name())
+                    || token.matches(commit.author_email())
                     || commit.refs.iter().any(|reference| token.matches(reference))
             });
             let matches_oid = hex_bytes.is_some_and(|hex| oid_contains(&commit.oid, hex));

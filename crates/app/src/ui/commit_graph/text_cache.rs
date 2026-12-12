@@ -770,7 +770,7 @@ pub(super) fn fitted_commit_text(
         Vec::new()
     };
     let author_ranges = if !search_query.is_empty() {
-        githunk_git_core::substring_match_ranges(&commit.author_name, search_query)
+        githunk_git_core::substring_match_ranges(commit.author_name(), search_query)
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -831,7 +831,7 @@ pub(super) fn fitted_commit_text(
             window,
         ),
         author: fit_text_highlighted(
-            &commit.author_name,
+            commit.author_name(),
             column_text_width(column_widths, CommitGraphColumn::Author, rem_size),
             rem_size * 0.8125,
             if author_matches {

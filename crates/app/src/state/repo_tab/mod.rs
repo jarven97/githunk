@@ -543,8 +543,8 @@ impl WorktreeReview {
                     for commit in &history.commits {
                         index
                             .entry(commit_author_identity(
-                                &commit.author_name,
-                                &commit.author_email,
+                                commit.author_name(),
+                                commit.author_email(),
                             ))
                             .or_default()
                             .insert(commit.oid);
