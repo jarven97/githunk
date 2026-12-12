@@ -3,10 +3,12 @@ use std::rc::Rc;
 use crate::app::SettingsSection;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivitySettings,
-    ActivityWeekStartPreference, LanguagePreference, ProgressPet, ThemePreference,
+    ActivityWeekStartPreference, LanguagePreference, PetAccessory, PetActivityScope,
+    PetHabitatMode, PetSettings, PetSpecies, PetWanderZone, ThemePreference,
 };
 use githunk_activity::cache::DiskCacheSummary;
 use githunk_activity::format_bytes_human;
+use githunk_pet::{PetFacing, PetGrowthSnapshot, PetLabels, PetMotion, PetSpriteParams};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -20,7 +22,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, px, relative, rems};
+use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, px, rems};
 
 #[derive(Clone)]
 pub(crate) struct CustomCommandRowProps {
@@ -49,8 +51,11 @@ pub(crate) struct AuthorAliasGroupRowProps {
 pub(crate) struct SettingsProps<'a> {
     pub(crate) settings_state: &'a Entity<SettingsState>,
     pub(crate) current_theme: ThemePreference,
-    pub(crate) current_progress_pet: ProgressPet,
-    pub(crate) progress_pet_preview_tick: u32,
+    pub(crate) pet_settings: &'a PetSettings,
+    pub(crate) pet_growth: &'a PetGrowthSnapshot,
+    pub(crate) pet_nickname_input: Option<Entity<InputState>>,
+    pub(crate) pet_preview_stage: Entity<githunk_pet::PetPreviewStageView>,
+    pub(crate) pet_labels: PetLabels,
     pub(crate) current_language: LanguagePreference,
     pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps>,
     pub(crate) custom_commands: Vec<CustomCommandRowProps>,
@@ -64,7 +69,11 @@ pub(crate) struct SettingsProps<'a> {
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
-pub(crate) type SetProgressPetCallback = Rc<dyn Fn(ProgressPet, &mut App)>;
+pub(crate) type SetPetSpeciesCallback = Rc<dyn Fn(PetSpecies, &mut App)>;
+pub(crate) type SetPetAccessoryCallback = Rc<dyn Fn(Option<PetAccessory>, &mut App)>;
+pub(crate) type SetPetHabitatCallback = Rc<dyn Fn(PetHabitatMode, &mut App)>;
+pub(crate) type SetPetWanderZoneCallback = Rc<dyn Fn(PetWanderZone, &mut App)>;
+pub(crate) type SetPetActivityScopeCallback = Rc<dyn Fn(PetActivityScope, &mut App)>;
 pub(crate) type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
 pub(crate) type SetSettingsSectionCallback = Rc<dyn Fn(SettingsSection, &mut App)>;
 pub(crate) type SetActivityBranchScopeCallback =
@@ -84,7 +93,13 @@ pub(crate) struct SettingsCallbacks {
     #[allow(dead_code)]
     pub(crate) on_set_section: SetSettingsSectionCallback,
     pub(crate) on_set_theme: SetThemeCallback,
-    pub(crate) on_set_progress_pet: SetProgressPetCallback,
+    pub(crate) on_set_pet_species: SetPetSpeciesCallback,
+    pub(crate) on_set_pet_accessory: SetPetAccessoryCallback,
+    pub(crate) on_set_pet_habitat: SetPetHabitatCallback,
+    pub(crate) on_set_pet_allow_wander: SetActivityBoolCallback,
+    pub(crate) on_set_pet_wander_zone: SetPetWanderZoneCallback,
+    pub(crate) on_set_pet_activity_scope: SetPetActivityScopeCallback,
+    pub(crate) on_set_pet_weekend_freeze: SetActivityBoolCallback,
     pub(crate) on_set_language: SetLanguageCallback,
     pub(crate) on_add_branch_rule: WindowActionCallback,
     pub(crate) on_remove_branch_rule: RemoveItemCallback,
@@ -290,8 +305,11 @@ pub(crate) fn render(
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
     let current_theme = props.current_theme;
-    let current_progress_pet = props.current_progress_pet;
-    let progress_pet_preview_tick = props.progress_pet_preview_tick;
+    let pet_settings = props.pet_settings.clone();
+    let pet_growth = props.pet_growth.clone();
+    let pet_nickname_input = props.pet_nickname_input.clone();
+    let pet_preview_stage = props.pet_preview_stage.clone();
+    let pet_labels = props.pet_labels.clone();
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
@@ -399,22 +417,25 @@ pub(crate) fn render(
             )
     };
 
-    let progress_pet_group = {
-        let on_set_pet = callbacks.on_set_progress_pet.clone();
+    let desktop_pet_group = {
+        let on_set_species = callbacks.on_set_pet_species.clone();
+        let on_set_accessory = callbacks.on_set_pet_accessory.clone();
+        let on_set_habitat = callbacks.on_set_pet_habitat.clone();
+        let on_set_allow_wander = callbacks.on_set_pet_allow_wander.clone();
+        let on_set_wander_zone = callbacks.on_set_pet_wander_zone.clone();
+        let on_set_activity_scope = callbacks.on_set_pet_activity_scope.clone();
+        let on_set_weekend_freeze = callbacks.on_set_pet_weekend_freeze.clone();
         SettingGroup::new()
-            .title(crate::t!("settings.progress_pet").to_string())
-            .description(crate::t!("settings.progress_pet.description").to_string())
+            .title(crate::t!("settings.pet.title").to_string())
+            .description(crate::t!("settings.pet.description").to_string())
             .item(
-                SettingItem::render(move |_, _, cx| {
+                SettingItem::render(move |_, _window, cx| {
                     let colors = cx.theme().colors;
-                    let pet_button = |id: &'static str, label: String, pet: ProgressPet| {
-                        let selected = current_progress_pet == pet;
-                        let cb = on_set_pet.clone();
-                        let (icon_w, icon_h) = match pet {
-                            ProgressPet::Rocket => (px(20.0), px(13.0)),
-                            ProgressPet::Cat | ProgressPet::Dog => (px(16.0), px(13.0)),
-                            ProgressPet::None => (px(0.0), px(0.0)),
-                        };
+                    let species_button = |species: PetSpecies| {
+                        let selected = pet_settings.species == species;
+                        let cb = on_set_species.clone();
+                        let id = format!("settings-pet-species-{species:?}").to_lowercase();
+                        let label = pet_labels.species_name(species).to_string();
                         Button::new(id)
                             .when(selected, |button| button.secondary())
                             .when(!selected, |button| button.ghost())
@@ -424,137 +445,271 @@ pub(crate) fn render(
                                 h_flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .when(pet != ProgressPet::None, |row| {
-                                        row.child(div().w(icon_w).h(icon_h).flex_shrink_0().child(
-                                            crate::app::render_progress_pet_canvas(pet, 0, 1.0),
-                                        ))
+                                    .when(species != PetSpecies::None, |row| {
+                                        row.child(
+                                            div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
+                                                githunk_pet::render_pet_canvas(PetSpriteParams {
+                                                    species,
+                                                    stage: pet_growth.stage,
+                                                    mood: pet_growth.mood,
+                                                    motion: PetMotion::Idle,
+                                                    facing: PetFacing::Right,
+                                                    accessory: None,
+                                                    frame_tick: 0,
+                                                    opacity: 1.0,
+                                                    ..PetSpriteParams::default()
+                                                }),
+                                            ),
+                                        )
                                     })
                                     .child(label),
                             )
-                            .on_click(move |_, _, cx| cb(pet, cx))
+                            .on_click(move |_, _, cx| cb(species, cx))
                     };
-                    // Loop smoothly over ~3.8s (120 ticks at 32ms/tick) so the user can
-                    // clearly inspect the pet and gradient bar right below the options.
-                    let phase = progress_pet_preview_tick % 120;
-                    let (preview_progress, preview_opacity) = if phase < 96 {
-                        let t = phase as f32 / 96.0;
-                        let opacity = (phase as f32 / 8.0).min(1.0);
-                        (0.10 + t * 0.78, opacity)
-                    } else if phase < 110 {
-                        let t = (phase - 96) as f32 / 14.0;
-                        (0.88 + t * 0.12, (1.0 - t).max(0.0))
-                    } else {
-                        (0.10, 0.0)
+
+                    let accessory_button = |acc: Option<PetAccessory>| {
+                        let selected = pet_settings.accessory == acc;
+                        let cb = on_set_accessory.clone();
+                        let id = match acc {
+                            Some(a) => format!("settings-pet-accessory-{a:?}").to_lowercase(),
+                            None => "settings-pet-accessory-none".to_owned(),
+                        };
+                        let label = match acc {
+                            Some(a) => pet_labels.accessory_name(a).to_string(),
+                            None => pet_labels.accessory_none.to_string(),
+                        };
+                        Button::new(id)
+                            .small()
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .label(label)
+                            .on_click(move |_, _, cx| cb(acc, cx))
                     };
-                    let preview_gradient =
-                        crate::app::progress_bar_gradient(current_progress_pet, colors.primary);
-                    let (pet_w, pet_h, pet_right, pet_bottom) = match current_progress_pet {
-                        ProgressPet::Rocket => (px(50.0), px(32.0), px(-25.0), px(-14.5)),
-                        ProgressPet::Cat | ProgressPet::Dog => {
-                            (px(36.0), px(28.0), px(-4.0), px(3.0))
-                        }
-                        ProgressPet::None => (px(0.0), px(0.0), px(0.0), px(0.0)),
+
+                    let habitat_button = |id: &'static str, label: String, mode: PetHabitatMode| {
+                        let selected = pet_settings.habitat == mode;
+                        let cb = on_set_habitat.clone();
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(mode, cx))
                     };
-                    let preview_frame = progress_pet_preview_tick.wrapping_mul(2);
+
+                    let zone_button = |id: &'static str, label: String, zone: PetWanderZone| {
+                        let selected = pet_settings.wander_zone == zone;
+                        let cb = on_set_wander_zone.clone();
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(zone, cx))
+                    };
+
+                    let scope_button =
+                        |id: &'static str, label: String, scope: PetActivityScope| {
+                            let selected = pet_settings.activity_scope == scope;
+                            let cb = on_set_activity_scope.clone();
+                            Button::new(id)
+                                .small()
+                                .label(label)
+                                .when(selected, |button| button.secondary())
+                                .when(!selected, |button| button.ghost())
+                                .selected(selected)
+                                .toggled(selected)
+                                .on_click(move |_, _, cx| cb(scope, cx))
+                        };
+
+                    let pet_visible = pet_settings.species.is_visible();
                     v_flex()
+                        .id("settings-desktop-pet")
                         .gap_3()
                         .child(
                             h_flex()
-                                .id("settings-progress-pet-options")
+                                .id("settings-pet-species-options")
                                 .flex_wrap()
                                 .gap_2()
                                 .children([
-                                    pet_button(
-                                        "settings-progress-pet-cat",
-                                        crate::t!("settings.progress_pet.cat").to_string(),
-                                        ProgressPet::Cat,
-                                    ),
-                                    pet_button(
-                                        "settings-progress-pet-dog",
-                                        crate::t!("settings.progress_pet.dog").to_string(),
-                                        ProgressPet::Dog,
-                                    ),
-                                    pet_button(
-                                        "settings-progress-pet-rocket",
-                                        crate::t!("settings.progress_pet.rocket").to_string(),
-                                        ProgressPet::Rocket,
-                                    ),
-                                    pet_button(
-                                        "settings-progress-pet-none",
-                                        crate::t!("settings.progress_pet.none").to_string(),
-                                        ProgressPet::None,
-                                    ),
+                                    species_button(PetSpecies::Cat),
+                                    species_button(PetSpecies::Dog),
+                                    species_button(PetSpecies::Fox),
+                                    species_button(PetSpecies::Shiba),
+                                    species_button(PetSpecies::Dino),
+                                    species_button(PetSpecies::None),
                                 ]),
                         )
-                        .child(
-                            div()
-                                .id("settings-progress-pet-preview")
-                                .debug_selector(|| "settings-progress-pet-preview".into())
-                                .w_full()
-                                .max_w(px(360.0))
-                                .h(px(64.0))
-                                .px_4()
-                                .rounded_md()
-                                .bg(colors.sidebar)
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .relative()
-                                        .w_full()
-                                        .h(px(3.0))
-                                        .rounded_full()
-                                        .bg(colors.border.opacity(0.45))
+                        .child(pet_preview_stage.clone())
+                        .when(pet_visible, |col| {
+                            col.when_some(pet_nickname_input.clone(), |col, input_state| {
+                                col.child(
+                                    v_flex()
+                                        .gap_1()
                                         .child(
                                             div()
-                                                .relative()
-                                                .h_full()
-                                                .w(relative(preview_progress))
-                                                .rounded_full()
-                                                .bg(preview_gradient)
-                                                .opacity(preview_opacity)
-                                                .when(
-                                                    current_progress_pet != ProgressPet::None,
-                                                    |fill| {
-                                                        fill.child(
-                                                            div()
-                                                                .id(
-                                                                    "settings-progress-pet-preview-pet",
-                                                                )
-                                                                .debug_selector(|| {
-                                                                    "settings-progress-pet-preview-pet"
-                                                                        .into()
-                                                                })
-                                                                .absolute()
-                                                                .right(pet_right)
-                                                                .bottom(pet_bottom)
-                                                                .w(pet_w)
-                                                                .h(pet_h)
-                                                                .child(
-                                                                    crate::app::render_progress_pet_canvas(
-                                                                        current_progress_pet,
-                                                                        preview_frame,
-                                                                        preview_opacity,
-                                                                    ),
-                                                                ),
-                                                        )
-                                                    },
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!("settings.pet.nickname").to_string(),
                                                 ),
+                                        )
+                                        .child(
+                                            Input::new(&input_state)
+                                                .id("settings-pet-nickname-input")
+                                                .aria_label(
+                                                    crate::t!("settings.pet.nickname").to_string(),
+                                                )
+                                                .max_w(px(280.0)),
                                         ),
-                                ),
-                        )
+                                )
+                            })
+                            .child(
+                                v_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(crate::t!("settings.pet.accessory").to_string()),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .id("settings-pet-accessory-options")
+                                            .flex_wrap()
+                                            .gap_1p5()
+                                            .children([
+                                                accessory_button(None),
+                                                accessory_button(Some(PetAccessory::CoffeeCup)),
+                                                accessory_button(Some(PetAccessory::StarHat)),
+                                                accessory_button(Some(PetAccessory::Scarf)),
+                                                accessory_button(Some(PetAccessory::Cape)),
+                                                accessory_button(Some(PetAccessory::Goggles)),
+                                                accessory_button(Some(PetAccessory::Halo)),
+                                                accessory_button(Some(PetAccessory::Crown)),
+                                            ]),
+                                    ),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(crate::t!("settings.pet.habitat").to_string()),
+                                    )
+                                    .child(h_flex().gap_2().children([
+                                        habitat_button(
+                                            "settings-pet-habitat-docked",
+                                            crate::t!("settings.pet.habitat_docked").to_string(),
+                                            PetHabitatMode::Docked,
+                                        ),
+                                        habitat_button(
+                                            "settings-pet-habitat-roam",
+                                            crate::t!("settings.pet.habitat_roam").to_string(),
+                                            PetHabitatMode::FreeRoam,
+                                        ),
+                                    ])),
+                            )
+                            .child(
+                                Switch::new("settings-pet-allow-wander")
+                                    .checked(pet_settings.allow_wander)
+                                    .label(crate::t!("settings.pet.allow_wander").to_string())
+                                    .on_click({
+                                        let on_set_allow_wander = on_set_allow_wander.clone();
+                                        move |next, _, cx| on_set_allow_wander(*next, cx)
+                                    }),
+                            )
+                            .when(pet_settings.allow_wander, |col| {
+                                col.child(
+                                    v_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!("settings.pet.wander_zone")
+                                                        .to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex().gap_2().children([
+                                                zone_button(
+                                                    "settings-pet-zone-edges",
+                                                    crate::t!("settings.pet.wander_zone_edges")
+                                                        .to_string(),
+                                                    PetWanderZone::EdgesPreferred,
+                                                ),
+                                                zone_button(
+                                                    "settings-pet-zone-full",
+                                                    crate::t!("settings.pet.wander_zone_full")
+                                                        .to_string(),
+                                                    PetWanderZone::FullWindow,
+                                                ),
+                                            ]),
+                                        ),
+                                )
+                            })
+                            .child(
+                                v_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        div().text_xs().text_color(colors.muted_foreground).child(
+                                            crate::t!("settings.pet.activity_scope").to_string(),
+                                        ),
+                                    )
+                                    .child(
+                                        h_flex().gap_2().children([
+                                            scope_button(
+                                                "settings-pet-scope-all",
+                                                crate::t!("settings.pet.activity_scope_all")
+                                                    .to_string(),
+                                                PetActivityScope::AllRepositories,
+                                            ),
+                                            scope_button(
+                                                "settings-pet-scope-current",
+                                                crate::t!("settings.pet.activity_scope_current")
+                                                    .to_string(),
+                                                PetActivityScope::CurrentRepository,
+                                            ),
+                                        ]),
+                                    ),
+                            )
+                            .child(
+                                Switch::new("settings-pet-weekend-freeze")
+                                    .checked(pet_settings.weekend_streak_freeze)
+                                    .label(crate::t!("settings.pet.weekend_freeze").to_string())
+                                    .on_click({
+                                        let on_set_weekend_freeze = on_set_weekend_freeze.clone();
+                                        move |next, _, cx| on_set_weekend_freeze(*next, cx)
+                                    }),
+                            )
+                        })
                 })
                 .keywords([
-                    crate::t!("settings.progress_pet").to_string(),
+                    crate::t!("settings.pet.title").to_string(),
                     "pet".to_owned(),
+                    "companion".to_owned(),
                     "cat".to_owned(),
                     "dog".to_owned(),
-                    "rocket".to_owned(),
-                    "progress".to_owned(),
+                    "fox".to_owned(),
+                    "shiba".to_owned(),
+                    "dino".to_owned(),
                     "宠物".to_owned(),
+                    "桌面宠物".to_owned(),
                     "小猫".to_owned(),
                     "小狗".to_owned(),
-                    "火箭".to_owned(),
+                    "小狐狸".to_owned(),
+                    "柴犬".to_owned(),
+                    "小恐龙".to_owned(),
                 ]),
             )
     };
@@ -981,8 +1136,8 @@ pub(crate) fn render(
         .default_open(true)
         .resettable(false)
         .group(appearance_group)
-        .group(progress_pet_group)
         .group(language_group)
+        .group(desktop_pet_group)
         .group(branch_grouping_group)
         .group(custom_commands_group)
         .group(auto_refresh_group)

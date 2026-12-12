@@ -1582,24 +1582,21 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
     assert!(
         cx.debug_bounds("titlebar-nprogress-bar").is_none(),
-        "titlebar progress bar should be hidden while idle"
+        "titlebar progress bar has been removed in favor of status-bar pet"
     );
-    assert!(
-        cx.debug_bounds("titlebar-nprogress-pet").is_none(),
-        "titlebar pet should be hidden while idle"
-    );
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
     assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
     let settings_before = cx.update(|window, _| window.find("titlebar-settings").bounds());
 
-    // 1. Branch switch (tab.busy) triggers bottom progress bar + pet follower, keeping settings static.
+    // 1. Branch switch (tab.busy) switches status-bar pet into Busy motion without shifting settings.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1611,34 +1608,20 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
-    assert!(
-        cx.debug_bounds("titlebar-nprogress-spinner").is_none(),
-        "settings icon must no longer spin during nprogress"
-    );
-    let titlebar = cx
-        .debug_bounds("app-titlebar")
-        .expect("app titlebar bounds");
-    let bar = cx
-        .debug_bounds("titlebar-nprogress-bar")
-        .expect("nprogress bar must render at bottom of titlebar");
-    let pet = cx
-        .debug_bounds("titlebar-nprogress-pet")
-        .expect("nprogress pet must render along the progress bar");
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    });
     let settings_during = cx.update(|window, _| window.find("titlebar-settings").bounds());
     assert_eq!(
         settings_during, settings_before,
-        "settings button bounds must not shift when progress activates"
-    );
-    assert!(
-        (f32::from(bar.bottom()) - (f32::from(titlebar.bottom()) - 1.0)).abs() <= 0.5,
-        "nprogress bar should align to y=37..39px (1px above titlebar bottom): bar={bar:?}, titlebar={titlebar:?}"
-    );
-    assert!(
-        pet.bottom() <= bar.top() + gpui_kit::px(0.5),
-        "nprogress pet should sit above the progress bar: pet={pet:?}, bar={bar:?}"
+        "settings button bounds must not shift when busy activates"
     );
 
-    // 2. Completing operation hides the nprogress bar & spinner after finish hold.
+    // 2. Completing operation returns pet to non-busy motion.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1648,15 +1631,13 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(!rt.is_busy);
+        assert_ne!(rt.motion, githunk_pet::PetMotion::Busy);
+    });
 
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
-
-    // 3. Background/automatic refreshing alone does NOT trigger titlebar progress.
+    // 3. Background/automatic refreshing alone does NOT trigger busy motion.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1668,8 +1649,9 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1680,7 +1662,7 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
-    // 4. Manual refreshing, Pull, and Push activate the same titlebar nprogress UI.
+    // 4. Manual refreshing, Pull, and Push activate pet busy motion.
     for (op, busy_label, manual_refreshing) in [
         (None, None, true),
         (
@@ -1706,8 +1688,13 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-        assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
+        assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+        assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
+        app.read_with(cx, |app, cx| {
+            let rt = &app.pet_controller.read(cx).runtime;
+            assert!(rt.is_busy);
+            assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+        });
 
         app.update(cx, |app, cx| {
             let tab = app.active_tab().expect("active repository tab");
@@ -1721,12 +1708,11 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.background_executor
-            .advance_clock(std::time::Duration::from_millis(200));
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-        assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
+        app.read_with(cx, |app, cx| {
+            let rt = &app.pet_controller.read(cx).runtime;
+            assert!(!rt.is_busy);
+            assert_ne!(rt.motion, githunk_pet::PetMotion::Busy);
+        });
     }
 }
 
@@ -1781,10 +1767,6 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(
         cx.debug_bounds("tabbar-ws-group-underline").is_some(),
@@ -1803,21 +1785,16 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
-    let titlebar = cx
-        .debug_bounds("app-titlebar")
-        .expect("app titlebar bounds");
-    let bar = cx
-        .debug_bounds("titlebar-nprogress-bar")
-        .expect("nprogress bar must render when busy");
-    assert_eq!(bar.size.height, gpui_kit::px(2.0));
-    assert!((f32::from(bar.bottom()) - (f32::from(titlebar.bottom()) - 1.0)).abs() <= 0.5);
-    let underline = cx
-        .debug_bounds("tabbar-ws-group-underline")
-        .expect("workspace group underline should stay visible while progress bar is active");
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
     assert!(
-        (f32::from(bar.bottom()) - f32::from(underline.bottom())).abs() <= 0.5,
-        "nprogress bar and workspace group underline must align vertically: bar={bar:?}, underline={underline:?}"
+        cx.debug_bounds("tabbar-ws-group-underline").is_some(),
+        "workspace group underline stays visible while busy"
     );
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    });
 
     app.update(cx, |app, cx| {
         if let Some(tab) = app.active_tab() {
@@ -1829,16 +1806,12 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(
-        cx.debug_bounds("tabbar-ws-group-underline").is_some(),
-        "workspace group underline should return once progress bar finishes"
-    );
+    assert!(cx.debug_bounds("tabbar-ws-group-underline").is_some());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
 }
 
 #[gpui_kit::test]
@@ -1875,16 +1848,20 @@ fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
 
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
 }
 
 #[gpui_kit::test]
-fn titlebar_nprogress_is_isolated_per_tab_across_tab_switches(cx: &mut gpui_kit::TestAppContext) {
+fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit::TestAppContext) {
     let repo1 = test_repo();
     let repo2 = test_repo();
     cx.update(|cx| {
@@ -1915,6 +1892,9 @@ fn titlebar_nprogress_is_isolated_per_tab_across_tab_switches(cx: &mut gpui_kit:
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
+    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+
     app.update(cx, |app, cx| {
         let tab1 = app.repository_tab(tab1_id, cx).expect("tab1");
         tab1.update(cx, |tab, cx| {
@@ -1924,139 +1904,35 @@ fn titlebar_nprogress_is_isolated_per_tab_across_tab_switches(cx: &mut gpui_kit:
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(320));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    let progress_before_switch = app.read_with(cx, |app, _| {
-        let state = app
-            .titlebar_progress
-            .get(&tab1_id)
-            .expect("tab1 progress state");
-        assert!(state.active && !state.finishing);
-        assert!(state.progress > 0.15 && state.progress < 0.95);
-        state.progress
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
     });
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
 
-    // Switching to an idle tab hides the bar without completing tab1's progress.
+    // Switching to an idle tab clears busy motion for the active view.
     app.update(cx, |app, cx| app.activate_app_tab(tab2_index, cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
-    app.read_with(cx, |app, _| {
-        let state = app
-            .titlebar_progress
-            .get(&tab1_id)
-            .expect("tab1 progress preserved while inactive");
-        assert!(state.active);
-        assert!(!state.finishing);
-        assert!(state.progress >= progress_before_switch && state.progress < 1.0);
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(!rt.is_busy);
+        assert_ne!(rt.motion, githunk_pet::PetMotion::Busy);
     });
 
-    // Switching back resumes tab1's progress cleanly rather than restarting from 0.08.
+    // Switching back resumes busy motion because tab1 is still busy.
     app.update(cx, |app, cx| app.activate_app_tab(tab1_index, cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
-    app.read_with(cx, |app, _| {
-        let state = app
-            .titlebar_progress
-            .get(&tab1_id)
-            .expect("tab1 progress active on return");
-        assert!(state.active && !state.finishing);
-        assert!(state.progress >= progress_before_switch);
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
     });
 }
 
 #[gpui_kit::test]
-fn titlebar_nprogress_fades_in_glides_and_fades_out_smoothly(cx: &mut gpui_kit::TestAppContext) {
-    let repo = test_repo();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-    });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
-    app.update(cx, |app, cx| {
-        app.open_repository(repo.path.clone(), cx);
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-
-    // Start operation: fades in from partial opacity and low initial progress.
-    app.update(cx, |app, cx| {
-        let tab = app.active_tab().expect("active tab");
-        tab.update(cx, |tab, cx| {
-            tab.busy = Some("Pulling…".to_owned());
-            cx.notify();
-        });
-        cx.notify();
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let initial_progress = app.read_with(cx, |app, _| {
-        let state = app.titlebar_progress.get(&tab_id).expect("initial state");
-        assert!(state.active && !state.finishing);
-        assert!(state.opacity >= 0.35 && state.opacity < 1.0);
-        assert!(state.progress <= 0.1);
-        state.progress
-    });
-
-    // After 80ms (five 16ms frames), opacity reaches 1.0 and progress advances smoothly.
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(80));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, _| {
-        let state = app.titlebar_progress.get(&tab_id).expect("active state");
-        assert!((state.opacity - 1.0).abs() < 0.001);
-        assert!(state.progress > initial_progress);
-    });
-
-    // Completing operation glides progress toward 1.0, then fades opacity out before removal.
-    app.update(cx, |app, cx| {
-        let tab = app.active_tab().expect("active tab");
-        tab.update(cx, |tab, cx| {
-            tab.busy = None;
-            cx.notify();
-        });
-        cx.notify();
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(96));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, _| {
-        let state = app
-            .titlebar_progress
-            .get(&tab_id)
-            .expect("still fading out");
-        assert!(state.finishing);
-        assert!((state.progress - 1.0).abs() < 0.001);
-        assert!(state.opacity < 1.0 && state.opacity > 0.0);
-    });
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(100));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, _| {
-        assert!(app.titlebar_progress.get(&tab_id).is_none());
-    });
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-}
-
-#[gpui_kit::test]
-fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -2064,7 +1940,7 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
     });
     let (app, cx) = cx.add_window_view(GitHunk::new);
     let path = std::env::temp_dir().join(format!(
-        "githunk-progress-pet-{}-{}.json",
+        "githunk-desktop-pet-{}-{}.json",
         std::process::id(),
         NEXT_REPO.fetch_add(1, Ordering::Relaxed)
     ));
@@ -2076,65 +1952,33 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
 
-    cx.update(|window, cx| window.click("settings-progress-pet-rocket", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    with_app(cx, |cx| {
-        let app = app.read(cx);
-        assert_eq!(
-            app.settings_form.settings.progress_pet,
-            crate::settings::ProgressPet::Rocket
-        );
-        assert!(app.titlebar_progress_preview.active);
-    });
-    assert!(
-        cx.debug_bounds("titlebar-nprogress-bar").is_some(),
-        "selecting a pet in settings should preview the titlebar progress bar"
-    );
-    assert!(
-        cx.debug_bounds("titlebar-nprogress-pet").is_some(),
-        "selecting rocket in settings should preview the pet along the bar"
-    );
-    assert_eq!(
-        crate::settings::AppSettings::load(&path).progress_pet,
-        crate::settings::ProgressPet::Rocket
-    );
-
-    // Mid-preview (~600ms): bar and pet remain visible and progress advances.
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(600));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
-
-    // After ~1.8s total: top titlebar preview auto-hides, while the inline
-    // persistent preview stage below the buttons remains visible.
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(1200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        cx.debug_bounds("titlebar-nprogress-bar").is_none(),
-        "settings titlebar progress preview should auto-hide after ~1.6s"
-    );
-    assert!(
-        cx.debug_bounds("settings-progress-pet-preview").is_some(),
-        "inline persistent preview stage should stay visible in settings"
-    );
-    assert!(
-        cx.debug_bounds("settings-progress-pet-preview-pet").is_some(),
-        "inline persistent preview pet should stay visible when rocket is selected"
-    );
-
-    cx.update(|window, cx| window.click("settings-progress-pet-none", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
-    assert!(cx.debug_bounds("settings-progress-pet-preview").is_some());
-    assert!(cx.debug_bounds("settings-progress-pet-preview-pet").is_none());
+    // Switch species to Dog and verify preview stage + persistence.
     app.update(cx, |app, cx| {
+        app.set_pet_species(crate::settings::PetSpecies::Dog, cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("settings-pet-preview-stage").is_some());
+    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
+    assert_eq!(
+        crate::settings::AppSettings::load(&path).pet.species,
+        crate::settings::PetSpecies::Dog
+    );
+
+    // Undock to FreeRoam: status bar slot hides and whole-app overlay mounts.
+    app.update(cx, |app, cx| {
+        app.set_pet_habitat(crate::settings::PetHabitatMode::FreeRoam, cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("status-bar-pet-slot").is_none());
+    assert!(cx.debug_bounds("pet-roam-hit-box").is_some());
+    assert_eq!(
+        crate::settings::AppSettings::load(&path).pet.habitat,
+        crate::settings::PetHabitatMode::FreeRoam
+    );
+
+    // Disable pet: when busy, status bar falls back to minimal busy indicator.
+    app.update(cx, |app, cx| {
+        app.set_pet_species(crate::settings::PetSpecies::None, cx);
         let index = app
             .app_tab_index(AppTabId::Repository(1))
             .expect("repository tab index");
@@ -2147,46 +1991,14 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+    assert!(cx.debug_bounds("status-bar-pet-slot").is_none());
+    assert!(cx.debug_bounds("pet-roam-hit-box").is_none());
     assert!(
-        cx.debug_bounds("titlebar-nprogress-pet").is_none(),
-        "pet must be hidden when ProgressPet::None is selected"
+        cx.debug_bounds("status-bar-pet-busy-fallback").is_some(),
+        "minimal status-bar busy indicator must show when pet is None and busy"
     );
 
-    app.update(cx, |app, cx| {
-        app.set_progress_pet(crate::settings::ProgressPet::Dog, cx);
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let bar = cx
-        .debug_bounds("titlebar-nprogress-bar")
-        .expect("nprogress bar bounds");
-    let dog = cx
-        .debug_bounds("titlebar-nprogress-pet")
-        .expect("dog pet bounds");
-    assert!(
-        dog.bottom() <= bar.top() + gpui_kit::px(0.5),
-        "dog pet should sit on top of the progress bar: dog={dog:?}, bar={bar:?}"
-    );
-
-    app.update(cx, |app, cx| {
-        app.set_progress_pet(crate::settings::ProgressPet::Rocket, cx);
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    let rocket = cx
-        .debug_bounds("titlebar-nprogress-pet")
-        .expect("rocket pet bounds");
-    assert!(
-        f32::from(rocket.size.width) >= 24.0 && f32::from(rocket.size.height) >= 16.0,
-        "rocket pet should be larger than default icon size: rocket={rocket:?}"
-    );
-    let bar_center_y = (f32::from(bar.top()) + f32::from(bar.bottom())) * 0.5;
-    let rocket_center_y = (f32::from(rocket.top()) + f32::from(rocket.bottom())) * 0.5;
-    assert!(
-        (rocket_center_y - bar_center_y).abs() <= 1.0,
-        "rocket pet should vertically align with progress bar centerline: rocket={rocket:?}, bar={bar:?}"
-    );
-
-    fs::remove_file(path).expect("remove progress pet settings fixture");
+    fs::remove_file(path).expect("remove desktop pet settings fixture");
 }
 
 #[gpui_kit::test]
@@ -2198,26 +2010,25 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     });
     let (app, cx) = cx.add_window_view(GitHunk::new);
 
-    // 1. Opening a repository immediately activates titlebar progress while `tab.loading` is true.
+    // 1. Opening a repository immediately activates pet busy motion while `tab.loading` is true.
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        cx.debug_bounds("titlebar-nprogress-bar").is_some(),
-        "titlebar progress must appear while initial repository load is in flight"
-    );
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    });
 
-    // Once initial load settles and finish fade completes, progress hides.
+    // Once initial load settles, pet returns to non-busy state.
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
 
-    // 2. Head-only bootstrap (working_tree_loading + local/remote refs loading) keeps progress active
+    // 2. Head-only bootstrap (working_tree_loading + local/remote refs loading) keeps busy active
     // until all three concurrent scans finish.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active tab");
@@ -2229,7 +2040,9 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+    app.read_with(cx, |app, cx| {
+        assert!(app.pet_controller.read(cx).runtime.is_busy);
+    });
 
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active tab");
@@ -2247,13 +2060,11 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
 
-    // 3. Full-repo file tree scan (`repo_files_loading`) activates titlebar progress.
+    // 3. Full-repo file tree scan (`repo_files_loading`) activates pet busy motion.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active tab");
         tab.update(cx, |tab, cx| {
@@ -2264,7 +2075,9 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+    app.read_with(cx, |app, cx| {
+        assert!(app.pet_controller.read(cx).runtime.is_busy);
+    });
 
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active tab");
@@ -2276,11 +2089,9 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+    app.read_with(cx, |app, cx| {
+        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    });
 }
 
 #[gpui_kit::test]
@@ -2302,7 +2113,7 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
     cx.run_until_parked();
 
     let tab = cx.read(|cx| app.read(cx).active_tab().expect("active tab"));
-    let tab_id = cx.read(|cx| tab.read(cx).id);
+    let _tab_id = cx.read(|cx| tab.read(cx).id);
 
     // Ensure progress is idle before switching branches.
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -2321,16 +2132,11 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
         "switch_branch must immediately activate titlebar progress"
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let initial_gen = cx.read(|cx| {
-        app.read(cx)
-            .titlebar_progress
-            .get(&tab_id)
-            .map(|state| state.generation)
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
     });
-    assert!(
-        initial_gen.is_some(),
-        "titlebar progress state must be created for branch switch"
-    );
 
     // When `refresh_tab` runs right after an operation finishes, it must keep
     // `shows_titlebar_progress()` active (no false gap before history reload).
@@ -2342,20 +2148,14 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
     });
     assert!(
         cx.read(|cx| tab.read(cx).shows_titlebar_progress()),
-        "post-operation refresh_tab must keep titlebar progress continuous"
+        "post-operation refresh_tab must keep busy state continuous"
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let during_refresh = cx.read(|cx| {
-        app.read(cx)
-            .titlebar_progress
-            .get(&tab_id)
-            .map(|state| (state.active, state.finishing, state.generation))
+    app.read_with(cx, |app, cx| {
+        let rt = &app.pet_controller.read(cx).runtime;
+        assert!(rt.is_busy);
+        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
     });
-    assert_eq!(
-        during_refresh,
-        Some((true, false, initial_gen.unwrap())),
-        "titlebar progress must not enter finishing or restart with a new generation"
-    );
 
     cx.run_until_parked();
 }

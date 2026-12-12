@@ -1182,6 +1182,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::CommitSuccess, cx);
                     if push_after_commit {
                         app.run_toolbar_git_operation_with_kind(
                             current.clone(),
@@ -1195,6 +1196,8 @@ impl GitHunk {
                     } else {
                         app.refresh_tab(current, cx);
                     }
+                } else {
+                    app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
                 }
             });
         })
@@ -2837,26 +2840,19 @@ impl GitHunk {
                             .when(is_local_branch && !current_branch.is_empty(), |container| {
                                 let hint_key = format!("{key_prefix}.tracking_hint");
                                 container.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(
-                                            t!(
-                                                hint_key,
-                                                remote = &current_remote,
-                                                branch = &current_branch,
-                                                local = &local_branch
-                                            )
-                                            .to_string(),
-                                        ),
+                                    div().text_xs().text_color(colors.muted_foreground).child(
+                                        t!(
+                                            hint_key,
+                                            remote = &current_remote,
+                                            branch = &current_branch,
+                                            local = &local_branch
+                                        )
+                                        .to_string(),
+                                    ),
                                 )
                             })
                             .when_some(error_message, |container, message| {
-                                container.child(
-                                    div()
-                                        .text_color(colors.danger)
-                                        .child(message),
-                                )
+                                container.child(div().text_color(colors.danger).child(message))
                             }),
                     )
                     .footer(
@@ -3129,6 +3125,15 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push)) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::PushSuccess, cx);
+                    } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pull)) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::PullUpdated, cx);
+                    } else if log_detail.starts_with("merge") {
+                        app.pet_git_event(githunk_pet::PetGitEvent::MergeSuccess, cx);
+                    } else if log_detail.starts_with("checkout") {
+                        app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
+                    }
                     if matches!(
                         toolbar_op,
                         Some(
@@ -3142,6 +3147,12 @@ impl GitHunk {
                     }
                 } else if failed {
                     if let Err(error) = &result {
+                        let lower = error.to_string().to_lowercase();
+                        if lower.contains("conflict") || lower.contains("冲突") {
+                            app.pet_git_event(githunk_pet::PetGitEvent::MergeConflict, cx);
+                        } else {
+                            app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+                        }
                         if log_detail == "push"
                             && githunk_git_core::is_push_rejected_non_fast_forward(error)
                         {

@@ -86,6 +86,23 @@ impl GitHunk {
                 .custom_command_subscriptions
                 .extend(subscriptions);
         }
+        let initial_nickname = self.settings_form.settings.pet.nickname.clone();
+        let pet_nickname_input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("settings.pet.nickname_placeholder").to_string());
+            if !initial_nickname.is_empty() {
+                input.set_value(initial_nickname, window, cx);
+            }
+            input
+        });
+        let pet_nickname_sub = cx.subscribe(&pet_nickname_input, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().to_string();
+                app.set_pet_nickname(value, cx);
+            }
+        });
+        self.settings_form.pet_nickname_input = Some(pet_nickname_input);
+        self.settings_form._pet_nickname_subscription = Some(pet_nickname_sub);
     }
 
     pub(crate) fn add_branch_grouping_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -129,15 +146,6 @@ impl GitHunk {
         apply_theme(theme, None, cx);
         self.save_settings();
         cx.notify();
-    }
-
-    pub(crate) fn set_progress_pet(&mut self, pet: settings::ProgressPet, cx: &mut Context<Self>) {
-        if self.settings_form.settings.progress_pet != pet {
-            self.settings_form.settings.progress_pet = pet;
-            self.save_settings();
-        }
-        self.settings_form.pet_preview_tick = 8;
-        self.preview_titlebar_progress(cx);
     }
 
     pub(crate) fn set_language(
@@ -188,10 +196,23 @@ impl GitHunk {
                 );
             });
         }
+        if let Some(input) = &self.settings_form.pet_nickname_input {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(
+                    t!("settings.pet.nickname_placeholder").to_string(),
+                    window,
+                    cx,
+                );
+            });
+        }
         if let Some(view) = self.activity_view.clone() {
             let labels = Self::activity_labels();
             view.update(cx, |view, cx| view.set_labels(labels, window, cx));
         }
+        let pet_labels = Self::pet_labels();
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.set_labels(pet_labels, cx);
+        });
         self.save_settings();
         cx.notify();
     }
@@ -703,6 +724,14 @@ impl GitHunk {
         self.settings_form.author_alias_group_subscriptions.clear();
         self.settings_form.custom_command_inputs.clear();
         self.settings_form.custom_command_subscriptions.clear();
+        if let Some(input) = &self.settings_form.pet_nickname_input {
+            input.update(cx, |input, cx| {
+                input.set_value(String::new(), window, cx);
+            });
+        }
+        self.sync_pet_controller_settings(cx);
+        self.recompute_pet_growth(cx);
+        self.restart_auto_refresh_timer(cx);
 
         apply_ui_zoom_to_window(defaults.ui_zoom, window, cx);
         apply_theme(defaults.theme, Some(window), cx);
@@ -740,7 +769,6 @@ impl GitHunk {
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         githunk_git_core::oplog::set_retention_days(defaults.log_retention_days);
-        self.restart_auto_refresh_timer(cx);
         self.save_settings();
         self.refresh_settings_storage_summaries(cx);
         cx.notify();
@@ -876,10 +904,7 @@ impl GitHunk {
             let tab = tab.read(cx);
             let conflict_state = tab.merge_head().is_some()
                 || tab.changes().iter().any(|c| c.is_conflict())
-                || tab
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.rebase_in_progress);
+                || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress);
             (tab.id, tab.error.clone(), conflict_state)
         };
         let Some(error) = error else {
@@ -904,8 +929,10 @@ impl GitHunk {
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {
+            self.pet_git_event(githunk_pet::PetGitEvent::MergeConflict, cx);
             return;
         }
+        self.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
         let directories = self.active_tab_log_directories(cx);
         let entries = githunk_git_core::oplog::entries_for_directories(&directories);
         let failed_entry_id = entries

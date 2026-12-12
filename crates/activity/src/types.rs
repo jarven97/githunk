@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use githunk_git_core::{ActivityBranchScope, GitCli};
 use githunk_review_ledger::ReviewRecord;
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::{App, Entity, SharedString, Window};
 
 use crate::model::{
     ActivityDateBasis, ActivityMetric, ActivityTimeRange, ActivityWeekStart, AuthorAliasGroupConfig,
@@ -76,6 +76,7 @@ pub type UpdatePreferencesFn = Rc<dyn Fn(ActivityPreferences, &mut Window, &mut 
 pub type ExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type PetActivitySummaryFn = Rc<dyn Fn(githunk_pet::PetActivitySummary, &mut App)>;
 
 #[derive(Clone)]
 pub struct ActivityHost {
@@ -92,6 +93,8 @@ pub struct ActivityHost {
     pub on_export_file: ExportFileFn,
     pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
+    pub pet_controller: Option<Entity<githunk_pet::PetController>>,
+    pub on_pet_activity_summary: Option<PetActivitySummaryFn>,
 }
 
 #[derive(Clone)]
@@ -211,6 +214,7 @@ pub struct ActivityLabels {
     pub format_review_counts: Rc<dyn Fn(u32, u32, u32) -> String>,
     pub format_year_label: Rc<dyn Fn(i32) -> String>,
     pub format_files_reviewed: Rc<dyn Fn(u32, u32, u64, u64) -> String>,
+    pub pet_labels: githunk_pet::PetLabels,
 }
 
 impl ActivityLabels {
@@ -342,6 +346,7 @@ impl ActivityLabels {
             format_files_reviewed: Rc::new(|done, total, ins, del| {
                 format!("{done}/{total} files · +{ins} / -{del}")
             }),
+            pet_labels: githunk_pet::PetLabels::english_defaults(),
         }
     }
 

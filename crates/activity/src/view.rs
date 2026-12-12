@@ -44,7 +44,7 @@ use crate::model::{
     ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityLeaderboardSort, ActivityMetric,
     ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver,
     MonthlyReport, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
-    build_monthly_report, collect_day_commits,
+    build_monthly_report, build_pet_activity_summary, collect_day_commits,
 };
 use crate::monthly_report::{
     MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportTableDelegate, render_monthly_report,
@@ -124,6 +124,7 @@ pub struct ActivityView {
     sidebar_search_query: String,
     _sidebar_search_subscription: Subscription,
     heatmap_focus_handle: FocusHandle,
+    pet_growth_card: Option<Entity<githunk_pet::PetGrowthCardView>>,
 }
 
 impl Focusable for ActivityView {
@@ -245,9 +246,7 @@ impl ActivityView {
                         cx.notify();
                     }
                 }
-                TableEvent::ColumnWidthsChanged(widths)
-                    if widths.len() == REPORT_COLUMN_COUNT =>
-                {
+                TableEvent::ColumnWidthsChanged(widths) if widths.len() == REPORT_COLUMN_COUNT => {
                     let mut next = view.report_column_widths;
                     for (i, w) in widths.iter().enumerate() {
                         next[i] = f32::from(*w)
@@ -266,6 +265,11 @@ impl ActivityView {
             .filter(|w| w.is_finite() && *w > 0.0)
             .map(px)
             .unwrap_or_else(|| rems(ACTIVITY_SIDEBAR_DEFAULT_WIDTH).to_pixels(rem_size));
+
+        let pet_growth_card = host
+            .pet_controller
+            .as_ref()
+            .map(|ctrl| cx.new(|cx| githunk_pet::PetGrowthCardView::new(ctrl.clone(), cx)));
 
         Self {
             prefs,
@@ -323,6 +327,7 @@ impl ActivityView {
             sidebar_search_query: String::new(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
+            pet_growth_card,
         }
     }
 
@@ -1063,6 +1068,12 @@ impl ActivityView {
                 today,
             },
         );
+
+        if let Some(on_pet_summary) = &self.host.on_pet_activity_summary {
+            let pet_summary =
+                build_pet_activity_summary(&inputs, &resolver, self.prefs.date_basis, None);
+            on_pet_summary(pet_summary, cx);
+        }
 
         let needs_backfill = !agg.line_stats_complete
             && matches!(self.scan_progress.phase, ScanPhase::Ready)
@@ -1960,9 +1971,7 @@ impl ActivityView {
                                     v.selected_monthly_member = member.clone();
                                     v.monthly_detail_tab = 0;
                                     v.report_table.update(cx, |state, cx| {
-                                        state
-                                            .delegate_mut()
-                                            .set_selected_member(member.as_deref());
+                                        state.delegate_mut().set_selected_member(member.as_deref());
                                         if let Some(id) = member.as_deref() {
                                             if let Some(ix) = state.delegate().row_index_of(id) {
                                                 state.set_selected_row(ix, cx);
@@ -2017,6 +2026,7 @@ impl ActivityView {
                 })
         });
 
+        let pet_growth_card = self.pet_growth_card.clone();
         let kpi_strip = self.render_kpi_strip(&agg, cx);
         let heatmap_card = self.render_heatmap_card(&agg, grid_arc, cx);
         let analytics_card = render_analytics_charts(
@@ -2055,6 +2065,7 @@ impl ActivityView {
                     .overflow_y_scrollbar()
                     .p_4()
                     .gap_4()
+                    .when_some(pet_growth_card, |col, card| col.child(card))
                     .child(kpi_strip)
                     .child(heatmap_card)
                     .when(agg.total_commits == 0, |col| {

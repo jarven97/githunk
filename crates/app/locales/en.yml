@@ -41,12 +41,105 @@ settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
-settings.progress_pet: Progress pet
-settings.progress_pet.description: Choose an animated companion that follows the titlebar loading progress bar.
-settings.progress_pet.cat: Running cat
-settings.progress_pet.dog: Running dog
-settings.progress_pet.rocket: Rocket
-settings.progress_pet.none: Off
+settings.pet.title: Desktop pet
+settings.pet.description: An activity-driven companion that lives in the status bar or roams freely across the window and animates during Git operations.
+settings.pet.species: Companion
+settings.pet.nickname: Nickname
+settings.pet.nickname_placeholder: Optional custom name (max 16 chars)
+settings.pet.accessory: Accessory
+settings.pet.accessory_locked: "Locked — unlock via activity milestones"
+settings.pet.habitat: Placement
+settings.pet.habitat_docked: Docked in status bar
+settings.pet.habitat_roam: Free roam in window
+settings.pet.allow_wander: Allow autonomous wandering
+settings.pet.allow_wander_desc: When roaming in the window, occasionally stroll to safe spots away from your cursor.
+settings.pet.wander_zone: Roaming area
+settings.pet.wander_zone_edges: Edges & corners preferred
+settings.pet.wander_zone_full: Full window
+settings.pet.activity_scope: Activity scope
+settings.pet.activity_scope_all: All repositories
+settings.pet.activity_scope_current: Current repository only
+settings.pet.weekend_freeze: Weekend streak freeze
+settings.pet.weekend_freeze_desc: Skipping commits on Saturday and Sunday will not break your streak or make your pet sleepy.
+pet.species.cat: Cat
+pet.species.dog: Dog
+pet.species.fox: Fox
+pet.species.shiba: Shiba
+pet.species.dino: Dino
+pet.species.none: Off
+pet.stage.baby: Baby
+pet.stage.junior: Junior
+pet.stage.adult: Adult
+pet.stage.legend: Legend
+pet.mood.on_fire: On fire
+pet.mood.chill: Chill
+pet.mood.sleepy: Sleepy
+pet.mood.hibernate: Hibernating
+pet.accessory.none: None
+pet.accessory.coffee_cup: Coffee Cup
+pet.accessory.star_hat: Star Hat
+pet.accessory.scarf: Red Scarf
+pet.accessory.cape: Mini Cape
+pet.accessory.goggles: Goggles
+pet.accessory.halo: Halo
+pet.accessory.crown: Crown
+pet.action.undock: Let out to roam
+pet.action.dock: Return to status bar
+pet.action.toggle_wander: Allow autonomous wandering
+pet.action.open_card: View growth card
+pet.action.open_settings: Pet settings…
+pet.action.hide: Hide pet
+pet.dock_hint: Drop to dock in status bar
+pet.click_to_pet_hint: Click to pet
+pet.busy_fallback_tooltip: Working…
+pet.streak_label: Streak
+pet.today_commits_label: Today
+pet.xp_to_next_label: XP to next stage
+pet.max_stage_label: Max stage reached
+pet.petted_today: "%{count} commits today!"
+pet.petted_idle: Ready to code!
+pet.celebrate_default: Nice work!
+pet.stumble_default: Oops, check the error!
+pet.weather.auto: "Weather: Auto"
+pet.weather.sunny: "Weather: Sunny"
+pet.weather.rainy: "Weather: Rainy"
+pet.weather.thunder: "Weather: Thunder"
+pet.weather.snowy: "Weather: Snowy"
+pet.scene.stroll: Go for a stroll
+pet.scene.beach: "Scene: Beach sunbathe"
+pet.scene.night_sleep: "Scene: Lights-off nap"
+pet.scene.mischief: "Scene: Be mischievous"
+pet.scene_bubble.beach: Soaking up the beach sun~
+pet.scene_bubble.night_sleep: Lights out, Zzz…
+pet.scene_bubble.mischief: Hehe, time for mischief!
+pet.action.throw_toy: Toss a toy
+pet.menu.scenes: Scenes
+pet.menu.weather: Weather
+pet.weather_short.auto: Auto
+pet.weather_short.sunny: Sunny
+pet.weather_short.rainy: Rainy
+pet.weather_short.thunder: Thunder
+pet.weather_short.snowy: Snowy
+pet.scene_short.beach: Beach sunbathe
+pet.scene_short.night_sleep: Lights-off nap
+pet.scene_short.mischief: Be mischievous
+pet.rub_purr: Purring happily~
+pet.combo_delight: Best friends forever!
+pet.toy_play: Got it!
+pet.event.commit: Fresh commit!
+pet.event.push: Shipped it!
+pet.event.pull: All caught up!
+pet.event.merge: Clean merge!
+pet.event.branch_switch: New branch, new vibes!
+pet.event.conflict: Whoa, merge conflict!
+pet.event.level_up: Leveled up!
+pet.event.unlock: New reward unlocked!
+pet.preview.idle: Idle
+pet.preview.busy: Busy
+pet.preview.celebrate: Celebrate
+pet.preview.sleep: Sleep
+pet.preview.rain: Rainy
+pet.preview.hint: Hover, rub head, or click to pet
 settings.language: Language
 settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto

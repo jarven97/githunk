@@ -6,8 +6,8 @@ pub(crate) use diff_trees::{
 };
 mod git_ops;
 mod history;
+mod pet;
 mod render;
-pub(crate) use render::{progress_bar_gradient, render_progress_pet_canvas};
 pub(crate) mod review;
 mod settings_panels;
 mod snapshot;
@@ -54,10 +54,10 @@ use githunk_git_core::{
     delete_tag, edit_remote, fetch_remote, head_commit_message, load_commit_files,
     load_commit_pair_files, load_commit_patch, load_history_at_head_with_visibility,
     load_history_page_with_visibility, load_history_with_visibility, load_snapshot_with_parents,
-    load_working_tree_snapshot, merge_branch,
-    pull, pull_branch, pull_with_mode, push, push_branch, remove_remote, remove_worktree,
-    rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher, stage_file,
-    stash_apply, stash_drop, stash_pop, stash_push, unstage_file, update_submodule,
+    load_working_tree_snapshot, merge_branch, pull, pull_branch, pull_with_mode, push, push_branch,
+    remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit, rewrite,
+    set_upstream, spawn_watcher, stage_file, stash_apply, stash_drop, stash_pop, stash_push,
+    unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
@@ -66,10 +66,10 @@ use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
     AppSettings, AuthorAliasGroup, LanguagePreference, TabBarDisplayMode, ThemePreference,
 };
-use crate::workspaces::{self, WorkspaceColor, WorkspaceStore};
 use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
+use crate::workspaces::{self, WorkspaceColor, WorkspaceStore};
 use githunk_review_model::layout_graph_with_wip_and_colors;
 
 use crate::{
@@ -443,7 +443,9 @@ impl FileTreeDiffState {
             if !already_selected {
                 let app_weak = cx.weak_entity();
                 cx.defer(move |cx| {
-                    app_weak.update(cx, |app, cx| app.select_path(path, staged, cx)).ok();
+                    app_weak
+                        .update(cx, |app, cx| app.select_path(path, staged, cx))
+                        .ok();
                 });
             }
         });
@@ -476,7 +478,9 @@ impl FileTreeDiffState {
             if !already_selected {
                 let app_weak = cx.weak_entity();
                 cx.defer(move |cx| {
-                    app_weak.update(cx, |app, cx| app.select_path(path, staged, cx)).ok();
+                    app_weak
+                        .update(cx, |app, cx| app.select_path(path, staged, cx))
+                        .ok();
                 });
             }
         });
@@ -508,7 +512,9 @@ impl FileTreeDiffState {
             if !already_selected {
                 let app_weak = cx.weak_entity();
                 cx.defer(move |cx| {
-                    app_weak.update(cx, |app, cx| app.select_commit_path(path, cx)).ok();
+                    app_weak
+                        .update(cx, |app, cx| app.select_commit_path(path, cx))
+                        .ok();
                 });
             }
         });
@@ -542,33 +548,34 @@ impl FileTreeDiffState {
             if !already_selected {
                 let app_weak = cx.weak_entity();
                 cx.defer(move |cx| {
-                    app_weak.update(cx, |app, cx| app.select_comparison_path(path, cx)).ok();
+                    app_weak
+                        .update(cx, |app, cx| app.select_comparison_path(path, cx))
+                        .ok();
                 });
             }
         });
         let repo_file_tree = cx.new(|cx| TreeState::new(cx));
-        let _repo_tree_subscription =
-            cx.subscribe(&repo_file_tree, |app, _, event, cx| {
-                match event {
-                    TreeEvent::Expanded(id) => {
-                        app.file_tree_diff
-                            .repo_file_expanded_items
-                            .insert(id.clone());
-                    }
-                    TreeEvent::Collapsed(id) => {
-                        app.file_tree_diff.repo_file_expanded_items.remove(id);
-                        app.file_tree_diff.repo_files_all_expanded = false;
-                        return;
-                    }
+        let _repo_tree_subscription = cx.subscribe(&repo_file_tree, |app, _, event, cx| {
+            match event {
+                TreeEvent::Expanded(id) => {
+                    app.file_tree_diff
+                        .repo_file_expanded_items
+                        .insert(id.clone());
                 }
-                if let Some(tab) = app.active_tab() {
-                    app.file_tree_diff.repo_files_all_expanded =
-                        githunk_file_tree::repo_items_all_expanded(
-                            tab.read(cx).repo_files(),
-                            &app.file_tree_diff.repo_file_expanded_items,
-                        );
+                TreeEvent::Collapsed(id) => {
+                    app.file_tree_diff.repo_file_expanded_items.remove(id);
+                    app.file_tree_diff.repo_files_all_expanded = false;
+                    return;
                 }
-            });
+            }
+            if let Some(tab) = app.active_tab() {
+                app.file_tree_diff.repo_files_all_expanded =
+                    githunk_file_tree::repo_items_all_expanded(
+                        tab.read(cx).repo_files(),
+                        &app.file_tree_diff.repo_file_expanded_items,
+                    );
+            }
+        });
         let file_preview_diff_state =
             cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
         cx.observe(&file_preview_diff_state, |_, _, cx| cx.notify())
@@ -986,8 +993,8 @@ pub(crate) struct SettingsFormState {
     pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
     pub(crate) storage_summary_generation: u64,
     pub(crate) storage_summary_loaded: bool,
-    pub(crate) pet_preview_tick: u32,
-    pub(crate) pet_preview_running: bool,
+    pub(crate) pet_nickname_input: Option<Entity<InputState>>,
+    pub(crate) _pet_nickname_subscription: Option<Subscription>,
 }
 
 impl SettingsFormState {
@@ -1008,8 +1015,8 @@ impl SettingsFormState {
             log_storage_summary: githunk_logger::LogStorageSummary::default(),
             storage_summary_generation: 0,
             storage_summary_loaded: false,
-            pet_preview_tick: 0,
-            pet_preview_running: false,
+            pet_nickname_input: None,
+            _pet_nickname_subscription: None,
         }
     }
 }
@@ -1032,20 +1039,15 @@ pub(crate) struct PendingRemoteBranchPrompt {
     pub(crate) kind: RemoteBranchPromptKind,
 }
 
-#[derive(Default)]
-pub(crate) struct TitlebarProgressState {
-    pub(crate) active: bool,
-    pub(crate) progress: f32,
-    pub(crate) opacity: f32,
-    pub(crate) frame_tick: u32,
-    pub(crate) finishing: bool,
-    pub(crate) generation: u64,
-}
-
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
-    pub(crate) titlebar_progress: HashMap<u64, TitlebarProgressState>,
-    pub(crate) titlebar_progress_preview: TitlebarProgressState,
+    pub(crate) pet_controller: Entity<githunk_pet::PetController>,
+    pub(crate) pet_status_bar_view: Entity<githunk_pet::PetStatusBarView>,
+    pub(crate) pet_roam_overlay_view: Entity<githunk_pet::PetRoamOverlayView>,
+    pub(crate) pet_preview_stage_view: Entity<githunk_pet::PetPreviewStageView>,
+    pub(crate) _pet_controller_subscription: Subscription,
+    pub(crate) pet_growth: githunk_pet::PetGrowthSnapshot,
+    pub(crate) pet_activity_summary: githunk_pet::PetActivitySummary,
     pub(crate) graph_ui: CommitGraphUiState,
     pub(crate) file_tree_diff: FileTreeDiffState,
     pub(crate) search_inputs: SearchInputState,
@@ -1250,7 +1252,11 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.light_theme = default_light.clone();
         theme.dark_theme = default_dark.clone();
-        let active = if target_dark { &default_dark } else { &default_light };
+        let active = if target_dark {
+            &default_dark
+        } else {
+            &default_light
+        };
         theme.apply_config(active);
         apply_app_theme_defaults(theme, zoom);
     });
@@ -1487,10 +1493,51 @@ impl GitHunk {
                 githunk_review_ledger::default_reviews_dir(),
             )
         };
+        let pet_growth = githunk_pet::compute_pet_growth(
+            &githunk_pet::PetActivitySummary::default(),
+            &settings_form.settings.pet,
+            chrono::Local::now().date_naive(),
+        );
+        let pet_controller = cx.new(|_| {
+            githunk_pet::PetController::new(
+                settings_form.settings.pet.clone(),
+                pet_growth.clone(),
+                Self::pet_labels(),
+            )
+        });
+        let pet_status_bar_view =
+            cx.new(|cx| githunk_pet::PetStatusBarView::new(pet_controller.clone(), cx));
+        let pet_roam_overlay_view =
+            cx.new(|cx| githunk_pet::PetRoamOverlayView::new(pet_controller.clone(), cx));
+        let pet_preview_stage_view =
+            cx.new(|cx| githunk_pet::PetPreviewStageView::new(pet_controller.clone(), cx));
+        let _pet_controller_subscription = cx.subscribe_in(
+            &pet_controller,
+            window,
+            |app, _, event: &githunk_pet::PetControllerEvent, window, cx| match event {
+                githunk_pet::PetControllerEvent::SettingsChanged(next) => {
+                    if app.settings_form.settings.pet != *next {
+                        app.settings_form.settings.pet = next.clone();
+                        app.save_settings();
+                    }
+                }
+                githunk_pet::PetControllerEvent::OpenGrowthCard => {
+                    app.open_activity(None, window, cx);
+                }
+                githunk_pet::PetControllerEvent::OpenSettings => {
+                    app.open_settings_section(SettingsSection::General, cx);
+                }
+            },
+        );
         let mut app = Self {
             tab_state: TabState::new_with(recent_repositories, workspaces),
-            titlebar_progress: HashMap::new(),
-            titlebar_progress_preview: TitlebarProgressState::default(),
+            pet_controller,
+            pet_status_bar_view,
+            pet_roam_overlay_view,
+            pet_preview_stage_view,
+            _pet_controller_subscription,
+            pet_growth,
+            pet_activity_summary: githunk_pet::PetActivitySummary::default(),
             graph_ui,
             file_tree_diff,
             search_inputs,
@@ -1520,244 +1567,11 @@ impl GitHunk {
         app
     }
 
-    pub(crate) fn sync_all_titlebar_progress(&mut self, cx: &mut Context<Self>) {
-        let repo_tabs: Vec<(u64, bool)> = self
-            .tab_state
-            .tabs
-            .iter()
-            .filter_map(|app_tab| {
-                let repo = app_tab.repository.as_ref()?.read(cx);
-                Some((repo.id, repo.shows_titlebar_progress()))
-            })
-            .collect();
-        self.titlebar_progress
-            .retain(|tab_id, _| repo_tabs.iter().any(|(id, _)| id == tab_id));
-        for (tab_id, should_be_active) in repo_tabs {
-            self.sync_titlebar_progress_for_tab(tab_id, should_be_active, cx);
-        }
-    }
-
-    pub(crate) fn sync_titlebar_progress_for_tab(
-        &mut self,
-        tab_id: u64,
-        should_be_active: bool,
-        cx: &mut Context<Self>,
-    ) {
-        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
-        if should_be_active {
-            let (spawn_ticker, generation) = {
-                let state = self.titlebar_progress.entry(tab_id).or_default();
-                if !state.active || state.finishing {
-                    state.active = true;
-                    state.finishing = false;
-                    if state.progress < 0.04 || state.progress >= 1.0 {
-                        state.progress = 0.04;
-                    }
-                    state.opacity = state.opacity.max(0.35);
-                    state.generation += 1;
-                    (true, state.generation)
-                } else {
-                    (false, state.generation)
-                }
-            };
-            if spawn_ticker {
-                cx.spawn(async move |app, cx| {
-                    loop {
-                        cx.background_executor().timer(FRAME_INTERVAL).await;
-                        let keep_going = app
-                            .update(cx, |app, cx| {
-                                let Some(state) = app.titlebar_progress.get_mut(&tab_id) else {
-                                    return false;
-                                };
-                                if state.generation != generation
-                                    || !state.active
-                                    || state.finishing
-                                {
-                                    return false;
-                                }
-                                state.frame_tick = state.frame_tick.wrapping_add(1);
-                                state.opacity = (state.opacity + 0.14).min(1.0);
-                                let remaining = (0.92 - state.progress).max(0.0);
-                                let step = (remaining * 0.028).max(0.0012);
-                                state.progress = (state.progress + step).min(0.92);
-                                if app
-                                    .active_tab()
-                                    .is_some_and(|tab| tab.read(cx).id == tab_id)
-                                {
-                                    cx.notify();
-                                }
-                                true
-                            })
-                            .unwrap_or(false);
-                        if !keep_going {
-                            break;
-                        }
-                    }
-                })
-                .detach();
-            }
-        } else if let Some(state) = self.titlebar_progress.get_mut(&tab_id)
-            && state.active
-            && !state.finishing
-        {
-            state.finishing = true;
-            state.generation += 1;
-            let generation = state.generation;
-            cx.spawn(async move |app, cx| {
-                loop {
-                    cx.background_executor().timer(FRAME_INTERVAL).await;
-                    let keep_going = app
-                        .update(cx, |app, cx| {
-                            let Some(state) = app.titlebar_progress.get_mut(&tab_id) else {
-                                return false;
-                            };
-                            if state.generation != generation || !state.finishing {
-                                return false;
-                            }
-                            state.frame_tick = state.frame_tick.wrapping_add(1);
-                            if state.progress < 1.0 {
-                                state.opacity = (state.opacity + 0.25).min(1.0);
-                                let step = ((1.0 - state.progress) * 0.45).max(0.08);
-                                state.progress = (state.progress + step).min(1.0);
-                            } else {
-                                state.opacity = (state.opacity - 0.22).max(0.0);
-                            }
-                            let done = state.progress >= 1.0 && state.opacity <= 0.001;
-                            if done {
-                                app.titlebar_progress.remove(&tab_id);
-                            }
-                            if app
-                                .active_tab()
-                                .is_some_and(|tab| tab.read(cx).id == tab_id)
-                            {
-                                cx.notify();
-                            }
-                            !done
-                        })
-                        .unwrap_or(false);
-                    if !keep_going {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-    }
-
-    /// Runs a lightweight ~30fps loop while the Settings tab is active to drive
-    /// the persistent pet preview stage below the pet selector buttons.
-    pub(crate) fn sync_settings_pet_preview(
-        &mut self,
-        is_settings_active: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if !is_settings_active || self.settings_form.pet_preview_running {
-            return;
-        }
-        self.settings_form.pet_preview_running = true;
-        cx.spawn(async move |app, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(32))
-                    .await;
-                let keep_going = app
-                    .update(cx, |app, cx| {
-                        let on_settings = app
-                            .active_app_tab()
-                            .is_some_and(|tab| tab.id == AppTabId::Settings);
-                        if !on_settings {
-                            app.settings_form.pet_preview_running = false;
-                            return false;
-                        }
-                        app.settings_form.pet_preview_tick =
-                            app.settings_form.pet_preview_tick.wrapping_add(1);
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// Plays a ~1.6s preview of the titlebar progress bar & selected pet on the
-    /// Settings tab so users can immediately see how each pet looks in motion.
-    pub(crate) fn preview_titlebar_progress(&mut self, cx: &mut Context<Self>) {
-        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
-        const PREVIEW_ACTIVE_TICKS: u32 = 85;
-        let state = &mut self.titlebar_progress_preview;
-        state.active = true;
-        state.finishing = false;
-        state.progress = 0.04;
-        state.opacity = 0.35;
-        state.frame_tick = 0;
-        state.generation += 1;
-        let generation = state.generation;
-        cx.notify();
-
-        cx.spawn(async move |app, cx| {
-            loop {
-                cx.background_executor().timer(FRAME_INTERVAL).await;
-                let keep_going = app
-                    .update(cx, |app, cx| {
-                        let state = &mut app.titlebar_progress_preview;
-                        if state.generation != generation || !state.active {
-                            return false;
-                        }
-                        state.frame_tick = state.frame_tick.wrapping_add(1);
-                        if !state.finishing {
-                            state.opacity = (state.opacity + 0.14).min(1.0);
-                            let remaining = (0.92 - state.progress).max(0.0);
-                            let step = (remaining * 0.032).max(0.004);
-                            state.progress = (state.progress + step).min(0.92);
-                            if state.frame_tick >= PREVIEW_ACTIVE_TICKS {
-                                state.finishing = true;
-                            }
-                        } else if state.progress < 1.0 {
-                            state.opacity = (state.opacity + 0.25).min(1.0);
-                            let step = ((1.0 - state.progress) * 0.45).max(0.08);
-                            state.progress = (state.progress + step).min(1.0);
-                        } else {
-                            state.opacity = (state.opacity - 0.18).max(0.0);
-                        }
-                        let done =
-                            state.finishing && state.progress >= 1.0 && state.opacity <= 0.001;
-                        if done {
-                            state.active = false;
-                            state.finishing = false;
-                            state.progress = 0.0;
-                            state.opacity = 0.0;
-                        }
-                        if app
-                            .active_app_tab()
-                            .is_some_and(|tab| tab.id == AppTabId::Settings)
-                        {
-                            cx.notify();
-                        }
-                        !done
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     pub(crate) fn ui_zoom(&self) -> f32 {
         settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
     }
 
-    pub(crate) fn set_ui_zoom(
-        &mut self,
-        next: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_ui_zoom(&mut self, next: f32, window: &mut Window, cx: &mut Context<Self>) {
         let prev = self.ui_zoom();
         let next = settings::sanitize_ui_zoom(next);
         if (next - prev).abs() < 0.001 {
@@ -1770,15 +1584,26 @@ impl GitHunk {
         let rem_size = window.rem_size();
         let min_sidebar = rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         let max_sidebar = rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
-        self.sidebar_expanded_width = (self.sidebar_expanded_width * ratio).clamp(min_sidebar, max_sidebar);
+        self.sidebar_expanded_width =
+            (self.sidebar_expanded_width * ratio).clamp(min_sidebar, max_sidebar);
         self.settings_form.settings.dock.left_width = Some(f32::from(self.sidebar_expanded_width));
         self.workspace_dock.scale_dock_sizes(ratio, window, cx);
-        for (ix, width) in self.graph_ui.commit_graph_column_widths.iter_mut().enumerate() {
+        for (ix, width) in self
+            .graph_ui
+            .commit_graph_column_widths
+            .iter_mut()
+            .enumerate()
+        {
             if ix != CommitGraphColumn::Description.index() && *width > 0.0 {
                 *width *= ratio;
             }
         }
-        if self.settings_form.settings.commit_graph_column_widths.is_some() {
+        if self
+            .settings_form
+            .settings
+            .commit_graph_column_widths
+            .is_some()
+        {
             self.settings_form.settings.commit_graph_column_widths =
                 Some(self.graph_ui.commit_graph_column_widths);
         }

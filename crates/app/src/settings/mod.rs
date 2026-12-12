@@ -830,15 +830,9 @@ pub(crate) enum TabBarDisplayMode {
     Flat,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ProgressPet {
-    #[default]
-    Cat,
-    Dog,
-    Rocket,
-    None,
-}
+pub(crate) use githunk_pet::{
+    PetAccessory, PetActivityScope, PetHabitatMode, PetSettings, PetSpecies, PetWanderZone,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
@@ -894,8 +888,11 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) tab_bar_display_mode: TabBarDisplayMode,
     #[serde(default)]
-    pub(crate) progress_pet: ProgressPet,
-    #[serde(default = "default_ui_zoom", skip_serializing_if = "is_default_ui_zoom")]
+    pub(crate) pet: PetSettings,
+    #[serde(
+        default = "default_ui_zoom",
+        skip_serializing_if = "is_default_ui_zoom"
+    )]
     pub(crate) ui_zoom: f32,
 }
 
@@ -949,7 +946,7 @@ struct AppSettingsWire {
     #[serde(default)]
     tab_bar_display_mode: TabBarDisplayMode,
     #[serde(default)]
-    progress_pet: ProgressPet,
+    pet: PetSettings,
     #[serde(default = "default_ui_zoom")]
     ui_zoom: f32,
 }
@@ -960,6 +957,8 @@ impl<'de> Deserialize<'de> for AppSettings {
         D: Deserializer<'de>,
     {
         let wire = AppSettingsWire::deserialize(deserializer)?;
+        let mut pet = wire.pet;
+        pet.sanitize();
         let branch_grouping_separator = wire
             .branch_grouping_rules
             .map(BranchGroupingRules::from_rules)
@@ -1000,7 +999,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
             auto_refresh_interval_secs: wire.auto_refresh_interval_secs.filter(|&secs| secs > 0),
             tab_bar_display_mode: wire.tab_bar_display_mode,
-            progress_pet: wire.progress_pet,
+            pet,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
         })
     }
@@ -1032,7 +1031,7 @@ impl Default for AppSettings {
             log_retention_days: None,
             auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
             tab_bar_display_mode: TabBarDisplayMode::default(),
-            progress_pet: ProgressPet::default(),
+            pet: PetSettings::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
         }
     }

@@ -12,8 +12,8 @@ pub mod view;
 pub use model::{
     ActivityDateBasis, ActivityDimension, ActivityLeaderboardSort, ActivityMetric,
     ActivityTimeRange, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
-    AuthorIdentityResolver, MonthlyReport, MonthlyReportSummary, parse_alias_emails,
-    validate_alias_groups,
+    AuthorIdentityResolver, MonthlyReport, MonthlyReportSummary, build_pet_activity_summary,
+    parse_alias_emails, validate_alias_groups,
 };
 pub use sidebar::render_navigation_rail;
 pub use types::{
