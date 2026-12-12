@@ -1248,9 +1248,9 @@ impl RepoTab {
                 .graph_layout
                 .as_ref()
                 .is_some_and(|layout| layout.wip_row.is_some());
-        let awaiting_stash_pop_history = !repointed_in_place
+        let awaiting_wip_insertion_history = !repointed_in_place
             && !self.review().history_loaded
-            && removed_visible_stash
+            && (removed_visible_stash || prev_head != next_head)
             && has_wip
             && !had_changes
             && had_merge_head.is_none()
@@ -1276,7 +1276,7 @@ impl RepoTab {
                 change_count: prev_change_count,
                 merge_head: had_merge_head,
             });
-        } else if awaiting_stash_pop_history {
+        } else if awaiting_wip_insertion_history {
             self.review_mut().pending_wip_transition = Some(PendingWipTransition::Suppress);
         } else if keep_existing_hold || keep_existing_suppress {
             // Preserve the in-flight transition across intermediate snapshot
