@@ -273,15 +273,15 @@ pub(crate) fn render_pane_parts(
             div()
                 .flex_shrink_0()
                 .w_full()
-                .flex()
-                .items_center()
+                .grid()
+                .grid_cols(2)
                 .gap_2()
                 .child(
                     Button::new(("commit", id))
                         .label(crate::t!("commit.commit_and_merge").to_string())
                         .primary()
                         .disabled(!props.can_commit)
-                        .flex_1()
+                        .w_full()
                         .on_click(on_commit),
                 )
                 .child(
@@ -289,6 +289,7 @@ pub(crate) fn render_pane_parts(
                         .label(crate::t!("conflict.abort_merge").to_string())
                         .danger()
                         .disabled(props.busy)
+                        .w_full()
                         .on_click(on_abort_merge),
                 )
                 .into_any_element()
