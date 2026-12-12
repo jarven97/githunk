@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_git_core::ConflictStages;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -98,8 +98,11 @@ pub(crate) enum ConflictSegment {
     Conflict(ConflictHunk),
 }
 
+static NEXT_CONFLICT_MODEL_ID: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ThreeWayConflictModel {
+    id: u64,
     pub(crate) segments: Vec<ConflictSegment>,
     pub(crate) trailing_newline: bool,
     pub(crate) has_base_stage: bool,
@@ -258,6 +261,7 @@ impl ThreeWayConflictModel {
 
         let active_hunk = (hunk_index > 0).then_some(0);
         Self {
+            id: NEXT_CONFLICT_MODEL_ID.fetch_add(1, Ordering::Relaxed),
             segments,
             trailing_newline,
             has_base_stage,
@@ -416,8 +420,46 @@ impl ThreeWayConflictModel {
     }
 
     pub(crate) fn is_ready_to_save(&self) -> bool {
-        let text = self.live_result();
-        !Self::has_conflict_markers(&text)
+        if let Some(text) = self.manual_override.as_deref() {
+            return !Self::has_conflict_markers(text);
+        }
+        let line_is_marker = |line: &str| {
+            let l = line.strip_suffix('\r').unwrap_or(line);
+            l.starts_with("<<<<<<<")
+                || (l.starts_with("=======") && l.trim_start_matches('=').trim().is_empty())
+                || l.starts_with(">>>>>>>")
+        };
+        for seg in &self.segments {
+            match seg {
+                ConflictSegment::Common { lines, .. } => {
+                    if lines.iter().any(|l| line_is_marker(l)) {
+                        return false;
+                    }
+                }
+                ConflictSegment::Conflict(hunk) => match hunk.choice {
+                    ConflictHunkChoice::Unresolved => return false,
+                    ConflictHunkChoice::Current => {
+                        if hunk.current_lines.iter().any(|l| line_is_marker(l)) {
+                            return false;
+                        }
+                    }
+                    ConflictHunkChoice::Incoming => {
+                        if hunk.incoming_lines.iter().any(|l| line_is_marker(l)) {
+                            return false;
+                        }
+                    }
+                    ConflictHunkChoice::BothCurrentFirst
+                    | ConflictHunkChoice::BothIncomingFirst => {
+                        if hunk.current_lines.iter().any(|l| line_is_marker(l))
+                            || hunk.incoming_lines.iter().any(|l| line_is_marker(l))
+                        {
+                            return false;
+                        }
+                    }
+                },
+            }
+        }
+        true
     }
 }
 
@@ -529,9 +571,11 @@ pub(crate) struct ConflictWorkspaceCallbacks {
 }
 
 struct CachedSideHighlighter {
-    key: (String, u8, usize, u64),
+    model_id: u64,
+    side_id: u8,
     highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
-    line_ranges: HashMap<usize, Range<usize>>,
+    line_ranges: Arc<HashMap<usize, Range<usize>>>,
+    max_line_no: usize,
 }
 
 thread_local! {
@@ -564,13 +608,30 @@ fn side_highlighter_for(
     model: &ThreeWayConflictModel,
 ) -> (
     Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
-    HashMap<usize, Range<usize>>,
+    Arc<HashMap<usize, Range<usize>>>,
     usize,
 ) {
+    let side_id: u8 = match side {
+        ConflictSide::Current => 0,
+        ConflictSide::Incoming => 1,
+    };
+    if model.id != 0 {
+        let hit = CONFLICT_HL_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .find(|e| e.model_id == model.id && e.side_id == side_id)
+                .map(|e| (e.highlighter.clone(), Arc::clone(&e.line_ranges), e.max_line_no))
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+
+    let lang = path.and_then(detect_conflict_language);
     let mut full_text = String::new();
     let mut line_ranges = HashMap::new();
     let mut max_line_no = 1usize;
-    let mut line_count = 0usize;
     for seg in &model.segments {
         match seg {
             ConflictSegment::Common {
@@ -585,12 +646,13 @@ fn side_highlighter_for(
                 for (offset, line) in lines.iter().enumerate() {
                     let line_no = start_no + offset;
                     max_line_no = max_line_no.max(line_no);
-                    let start = full_text.len();
-                    full_text.push_str(line);
-                    let end = full_text.len();
-                    full_text.push('\n');
-                    line_ranges.insert(line_no, start..end);
-                    line_count += 1;
+                    if lang.is_some() {
+                        let start = full_text.len();
+                        full_text.push_str(line);
+                        let end = full_text.len();
+                        full_text.push('\n');
+                        line_ranges.insert(line_no, start..end);
+                    }
                 }
             }
             ConflictSegment::Conflict(hunk) => {
@@ -601,49 +663,40 @@ fn side_highlighter_for(
                 for (offset, line) in lines.iter().enumerate() {
                     let line_no = start_no + offset;
                     max_line_no = max_line_no.max(line_no);
-                    let start = full_text.len();
-                    full_text.push_str(line);
-                    let end = full_text.len();
-                    full_text.push('\n');
-                    line_ranges.insert(line_no, start..end);
-                    line_count += 1;
+                    if lang.is_some() {
+                        let start = full_text.len();
+                        full_text.push_str(line);
+                        let end = full_text.len();
+                        full_text.push('\n');
+                        line_ranges.insert(line_no, start..end);
+                    }
                 }
             }
         }
     }
-    let Some(path) = path else {
-        return (None, line_ranges, max_line_no);
-    };
-    let Some(lang) = detect_conflict_language(path) else {
-        return (None, line_ranges, max_line_no);
-    };
-    let side_id: u8 = match side {
-        ConflictSide::Current => 0,
-        ConflictSide::Incoming => 1,
-    };
-    let mut hasher = DefaultHasher::new();
-    full_text.hash(&mut hasher);
-    let key = (path.display().to_string(), side_id, line_count, hasher.finish());
-    let (hl, cached_ranges) = CONFLICT_HL_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.iter().find(|e| e.key == key) {
-            return (entry.highlighter.clone(), entry.line_ranges.clone());
-        }
+    let hl = lang.map(|lang| {
         let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
         let rope = gpui_kit::component::Rope::from_str(&full_text);
         hl.update(None, &rope, None);
-        let hl = Some(Arc::new(hl));
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
-        cache.push(CachedSideHighlighter {
-            key,
-            highlighter: hl.clone(),
-            line_ranges: line_ranges.clone(),
-        });
-        (hl, line_ranges)
+        Arc::new(hl)
     });
-    (hl, cached_ranges, max_line_no)
+    let line_ranges = Arc::new(line_ranges);
+    if model.id != 0 {
+        CONFLICT_HL_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 4 {
+                cache.remove(0);
+            }
+            cache.push(CachedSideHighlighter {
+                model_id: model.id,
+                side_id,
+                highlighter: hl.clone(),
+                line_ranges: Arc::clone(&line_ranges),
+                max_line_no,
+            });
+        });
+    }
+    (hl, line_ranges, max_line_no)
 }
 
 struct CodeLineStyle<'a> {
