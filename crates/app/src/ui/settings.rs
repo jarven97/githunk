@@ -208,8 +208,6 @@ fn author_alias_group_row(
         .gap_2()
         .p_3()
         .rounded_md()
-        .border_1()
-        .border_color(colors.border)
         .bg(colors.sidebar)
         .child(
             h_flex()
@@ -352,7 +350,7 @@ pub(crate) fn render(
                                     let id = format!("settings-theme-{}", preference.as_str());
                                     Button::new(id)
                                         .when(selected, |button| button.primary())
-                                        .when(!selected, |button| button.outline())
+                                        .when(!selected, |button| button.ghost())
                                         .selected(selected)
                                         .toggled(selected)
                                         .child(
@@ -1052,7 +1050,7 @@ pub(crate) fn render(
                 .state(props.settings_state)
                 .sidebar_width(sidebar_width)
                 .sidebar_size_range(px(180.0)..px(320.0))
-                .with_group_variant(GroupBoxVariant::Outline)
+                .with_group_variant(GroupBoxVariant::Normal)
                 .page(general_page)
                 .page(activity_page),
         )
