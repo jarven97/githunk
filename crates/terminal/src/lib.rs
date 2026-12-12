@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as AlacEvent, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, State as EventLoopState};
@@ -42,11 +42,25 @@ use gpui_kit::{
 
 const DEFAULT_COLUMNS: usize = 80;
 const DEFAULT_ROWS: usize = 24;
+const DEFAULT_SCROLLBACK_LINES: usize = 3_000;
+const TERMINAL_FRAME_PACE: Duration = Duration::from_millis(16);
 const MIN_COLUMNS: u16 = 20;
 const MIN_ROWS: u16 = 2;
 const TERMINAL_PADDING_X: f32 = 8.0;
 const TERMINAL_PADDING_Y: f32 = 4.0;
 const LINE_HEIGHT_RATIO: f32 = 1.35;
+
+/// Computes how long the PTY event loop should wait before flushing the next
+/// batch of terminal events to GPUI. Interactive typing after idle flushes
+/// immediately (`0ms`), while continuous high-throughput output is paced to
+/// ~60fps (`16ms`) so GPUI is not flooded with per-chunk redraw notifications.
+#[cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
+fn next_terminal_flush_delay(last_flush: Option<Instant>, now: Instant) -> Duration {
+    let Some(last_flush) = last_flush else {
+        return Duration::ZERO;
+    };
+    TERMINAL_FRAME_PACE.saturating_sub(now.saturating_duration_since(last_flush))
+}
 
 use element::*;
 use keymap::*;
@@ -369,7 +383,12 @@ impl TerminalView {
                 {
                     let mut rx = rx;
                     self._event_task = Some(cx.spawn(async move |this, cx| {
+                        let mut last_flush: Option<Instant> = None;
                         while let Some(first) = rx.next().await {
+                            let delay = next_terminal_flush_delay(last_flush, Instant::now());
+                            if !delay.is_zero() {
+                                cx.background_executor().timer(delay).await;
+                            }
                             let mut batch = vec![first];
                             while let Ok(next) = rx.try_recv() {
                                 batch.push(next);
@@ -385,6 +404,7 @@ impl TerminalView {
                             if !updated {
                                 break;
                             }
+                            last_flush = Some(Instant::now());
                         }
                     }));
                 }

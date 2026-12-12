@@ -91,8 +91,12 @@ impl TerminalSession {
             columns: DEFAULT_COLUMNS,
             screen_lines: DEFAULT_ROWS,
         };
+        let term_config = Config {
+            scrolling_history: DEFAULT_SCROLLBACK_LINES,
+            ..Config::default()
+        };
         let term = Arc::new(FairMutex::new(Term::new(
-            Config::default(),
+            term_config,
             &dimensions,
             proxy.clone(),
         )));

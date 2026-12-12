@@ -175,3 +175,22 @@ fn terminal_emits_bell_and_exit_view_events(cx: &mut gpui_kit::TestAppContext) {
         vec![TerminalViewEvent::Bell, TerminalViewEvent::Exited(Some(0))]
     );
 }
+
+#[test]
+fn terminal_flush_delay_is_zero_when_idle_and_paces_high_throughput_bursts() {
+    let t0 = Instant::now();
+    assert_eq!(next_terminal_flush_delay(None, t0), Duration::ZERO);
+    assert_eq!(
+        next_terminal_flush_delay(Some(t0), t0 + Duration::from_millis(5)),
+        Duration::from_millis(11)
+    );
+    assert_eq!(
+        next_terminal_flush_delay(Some(t0), t0 + TERMINAL_FRAME_PACE),
+        Duration::ZERO
+    );
+    assert_eq!(
+        next_terminal_flush_delay(Some(t0), t0 + Duration::from_millis(50)),
+        Duration::ZERO
+    );
+    assert_eq!(DEFAULT_SCROLLBACK_LINES, 3_000);
+}
