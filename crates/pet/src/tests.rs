@@ -1611,3 +1611,94 @@ fn bond_progression_merges_v3_unlocks_and_synced_wags_warmer() {
     );
     assert!(rt_synced.physics.head_tilt.value > rt_acq.physics.head_tilt.value);
 }
+
+#[test]
+fn edge_perch_toy_rally_and_quiet_mode_behave_as_designed() {
+    let now = Instant::now();
+    let win = (1200.0, 800.0);
+
+    // 1. Dragging close to left safe margin snaps to EdgePerch facing right, and walk clears it.
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    rt.begin_roam_press((400.0, 400.0));
+    rt.update_pointer_move((44.0, 360.0), win, PetMood::Chill, now);
+    let outcome = rt.finish_pointer_up((44.0, 360.0), win, PetMood::Chill, now);
+    assert!(matches!(
+        outcome,
+        PetPointerReleaseOutcome::DroppedInWindow(_)
+    ));
+    assert_eq!(rt.edge_perch, Some(PetFacing::Right));
+    assert_eq!(rt.motion, PetMotion::EdgePerch);
+    assert_eq!(rt.facing, PetFacing::Right);
+
+    rt.trigger_stroll_now(
+        win,
+        1.0,
+        PetWanderZone::FullWindow,
+        None,
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.edge_perch, None);
+
+    // 2. Toy rally increments count and triggers ComboDelight at 3+ hits.
+    rt.throw_toy(win, 1.0, PetMood::Chill, now);
+    let r1 = rt.rally_toy(
+        win,
+        1.0,
+        "rally".into(),
+        "combo".into(),
+        PetMood::Chill,
+        now + Duration::from_millis(200),
+    );
+    let r2 = rt.rally_toy(
+        win,
+        1.0,
+        "rally".into(),
+        "combo".into(),
+        PetMood::Chill,
+        now + Duration::from_millis(400),
+    );
+    let r3 = rt.rally_toy(
+        win,
+        1.0,
+        "rally".into(),
+        "combo".into(),
+        PetMood::Chill,
+        now + Duration::from_millis(600),
+    );
+    assert_eq!((r1, r2, r3), (Some(1), Some(2), Some(3)));
+    assert_eq!(rt.motion, PetMotion::ComboDelight);
+
+    // 3. Quiet mode suppresses autonomous bubbles, wandering, and weather FX tick waking.
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        quiet_mode: true,
+        weather_mode: crate::PetWeatherMode::Rainy,
+        ..PetSettings::default()
+    };
+    let mut q_rt = PetRuntimeState::from_settings(&settings);
+    assert_eq!(
+        q_rt.desired_tick_interval(PetSpecies::Cat),
+        Some(IDLE_TICK_INTERVAL)
+    );
+    q_rt.next_wander_at = Some(now);
+    q_rt.trigger_git_event(
+        PetGitEvent::CommitSuccess,
+        Some("pushed".into()),
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(q_rt.active_speech_bubble(now), None);
+
+    q_rt.step(
+        0.1,
+        win,
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now + Duration::from_secs(5),
+    );
+    assert!(q_rt.target_norm.is_none());
+}

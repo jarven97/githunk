@@ -973,6 +973,25 @@ impl PetController {
         cx.notify();
     }
 
+    pub fn toggle_quiet_mode(&mut self, cx: &mut Context<Self>) {
+        let quiet = !self.settings.quiet_mode;
+        self.settings.quiet_mode = quiet;
+        self.runtime.quiet_mode = quiet;
+        if quiet {
+            self.runtime.clear_speech_bubble();
+            self.runtime.target_norm = None;
+            self.runtime.next_wander_at = None;
+            self.runtime.cursor_chase = false;
+            self.runtime.cursor_chase_until = None;
+            self.runtime.cursor_chase_moving = false;
+            self.runtime.motion = self
+                .runtime
+                .resolve_motion(self.growth.mood, Instant::now());
+        }
+        cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
+        cx.notify();
+    }
+
     pub fn set_weather_mode(&mut self, mode: PetWeatherMode, cx: &mut Context<Self>) {
         self.settings.weather_mode = mode;
         self.runtime.sync_weather_mode(mode, Instant::now());
@@ -1048,6 +1067,27 @@ impl PetController {
         self.award_bond(3, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
+    }
+
+    pub fn rally_toy(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        let rally_msg = self.companion_labels.toy_rally_message.to_string();
+        let combo_msg = self.labels.combo_delight_message.to_string();
+        if let Some(count) = self.runtime.rally_toy(
+            self.window_size_px,
+            self.rem_scale,
+            rally_msg,
+            combo_msg,
+            self.growth.mood,
+            now,
+        ) {
+            self.award_bond(if count >= 3 { 5 } else { 3 }, true, cx);
+            self.ensure_ticker(cx);
+            cx.notify();
+        }
     }
 
     pub fn hide_pet(&mut self, cx: &mut Context<Self>) {
