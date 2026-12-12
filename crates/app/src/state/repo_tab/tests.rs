@@ -1525,9 +1525,12 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
         head: Some(main_oid),
         truncated: false,
     };
-    let layout = githunk_review_model::layout_graph(history.commits.iter().map(|c| {
-        (&c.oid, c.parents.as_slice(), c.refs.as_slice())
-    }));
+    let layout = githunk_review_model::layout_graph(
+        history
+            .commits
+            .iter()
+            .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+    );
     tab.apply_history(history, layout);
     let initial_layout_ptr = Arc::as_ptr(tab.graph_layout().expect("layout"));
 
@@ -1567,5 +1570,8 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
     tab.apply_snapshot(snap);
     assert!(!tab.history_needs_load());
     let reattached = tab.history().expect("history");
-    assert_eq!(reattached.commits[0].refs, vec!["HEAD -> feature".to_owned()]);
+    assert_eq!(
+        reattached.commits[0].refs,
+        vec!["HEAD -> feature".to_owned()]
+    );
 }

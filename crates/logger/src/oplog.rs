@@ -1091,11 +1091,8 @@ fn sync_disk_cache<'a>(
         let Ok(meta) = std::fs::metadata(path) else {
             continue;
         };
-        let (mut bytes_read, mut lines_read) = cache
-            .file_states
-            .get(path)
-            .copied()
-            .unwrap_or((0, 0));
+        let (mut bytes_read, mut lines_read) =
+            cache.file_states.get(path).copied().unwrap_or((0, 0));
         if meta.len() <= bytes_read {
             continue;
         }
@@ -1129,7 +1126,9 @@ fn sync_disk_cache<'a>(
                 cache.repo_entries.push(entry);
             }
         }
-        cache.file_states.insert(path.clone(), (bytes_read, lines_read));
+        cache
+            .file_states
+            .insert(path.clone(), (bytes_read, lines_read));
     }
     cache.files = files;
     cache

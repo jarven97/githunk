@@ -147,8 +147,7 @@ impl WorkspaceColor {
             (Self::Orange, true) => hsla(24.0 / 360.0, 0.92, 0.66, 1.0),
             (Self::Orange, false) => hsla(24.0 / 360.0, 0.88, 0.48, 1.0),
             (Self::Custom(r, g, b), _) => {
-                let packed =
-                    ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xff;
+                let packed = ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xff;
                 gpui_kit::rgba(packed).into()
             }
         }
@@ -179,7 +178,6 @@ impl WorkspaceColor {
     }
 }
 
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Workspace {
     pub(crate) id: String,
@@ -207,7 +205,6 @@ impl Workspace {
             NEXT_WORKSPACE_ID.fetch_add(1, Ordering::Relaxed)
         )
     }
-
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -291,7 +288,6 @@ impl WorkspaceStore {
         self.workspaces.iter().find(|ws| ws.id == id)
     }
 
-
     /// Checks whether a workspace for `root` already exists. If it does, reuses
     /// it and merges any newly discovered repositories without creating a
     /// duplicate; otherwise creates a new workspace with an auto-assigned color.
@@ -339,12 +335,8 @@ impl WorkspaceStore {
         repositories: Vec<PathBuf>,
     ) -> String {
         let id = Workspace::new_id();
-        let normalized_repos = deduplicated_paths(
-            repositories
-                .into_iter()
-                .map(normalize_path)
-                .collect(),
-        );
+        let normalized_repos =
+            deduplicated_paths(repositories.into_iter().map(normalize_path).collect());
         // Remove assigned repos from other workspaces so each repo belongs to at most one workspace.
         for ws in &mut self.workspaces {
             ws.repositories
@@ -372,12 +364,8 @@ impl WorkspaceStore {
         let Some(index) = self.workspaces.iter().position(|ws| ws.id == id) else {
             return false;
         };
-        let normalized_repos = deduplicated_paths(
-            repositories
-                .into_iter()
-                .map(normalize_path)
-                .collect(),
-        );
+        let normalized_repos =
+            deduplicated_paths(repositories.into_iter().map(normalize_path).collect());
         for (i, ws) in self.workspaces.iter_mut().enumerate() {
             if i != index {
                 ws.repositories
@@ -566,7 +554,8 @@ mod tests {
         assert_eq!(store.workspaces().len(), 1);
         assert_eq!(store.get(&id1).unwrap().name, "ws-alpha");
 
-        let (id2, created2) = store.open_or_create_for_folder(&root, &[repo_a.clone(), repo_b.clone()]);
+        let (id2, created2) =
+            store.open_or_create_for_folder(&root, &[repo_a.clone(), repo_b.clone()]);
         assert!(!created2);
         assert_eq!(id1, id2);
         assert_eq!(store.workspaces().len(), 1);
@@ -580,13 +569,26 @@ mod tests {
         let repo2 = PathBuf::from("/repos/two");
         let repo3 = PathBuf::from("/repos/three");
 
-        let ws_a = store.create_workspace("Alpha".into(), WorkspaceColor::Blue, None, vec![repo1.clone()]);
-        let ws_b = store.create_workspace("Beta".into(), WorkspaceColor::Red, None, vec![repo2.clone()]);
+        let ws_a = store.create_workspace(
+            "Alpha".into(),
+            WorkspaceColor::Blue,
+            None,
+            vec![repo1.clone()],
+        );
+        let ws_b = store.create_workspace(
+            "Beta".into(),
+            WorkspaceColor::Red,
+            None,
+            vec![repo2.clone()],
+        );
 
         // Move repo1 from Alpha to Beta.
         assert!(store.assign_repo(&repo1, Some(&ws_b)));
         assert!(store.get(&ws_a).unwrap().repositories.is_empty());
-        assert_eq!(store.get(&ws_b).unwrap().repositories, vec![repo2.clone(), repo1.clone()]);
+        assert_eq!(
+            store.get(&ws_b).unwrap().repositories,
+            vec![repo2.clone(), repo1.clone()]
+        );
 
         let grouped = store.group_repositories(&[repo1.clone(), repo2.clone(), repo3.clone()]);
         assert_eq!(grouped.groups.len(), 2);

@@ -155,7 +155,10 @@ impl AccordionPaneStackState {
                 break;
             }
             if diff > 0.0 {
-                let growable_count = raw.iter().filter(|(_, h, _, max_h)| *h < *max_h - 0.5).count();
+                let growable_count = raw
+                    .iter()
+                    .filter(|(_, h, _, max_h)| *h < *max_h - 0.5)
+                    .count();
                 if growable_count == 0 {
                     break;
                 }
@@ -209,7 +212,13 @@ pub(crate) fn render_accordion_pane_stack(
         .iter()
         .map(|p| {
             let min_h = p.min_height * zoom;
-            (p.id, p.max_height.map(|h| h * zoom).unwrap_or(f32::INFINITY).max(min_h))
+            (
+                p.id,
+                p.max_height
+                    .map(|h| h * zoom)
+                    .unwrap_or(f32::INFINITY)
+                    .max(min_h),
+            )
         })
         .collect();
     let single_capped = expanded_count == 1
@@ -239,17 +248,13 @@ pub(crate) fn render_accordion_pane_stack(
                     .get(upper_id)
                     .copied()
                     .unwrap_or_else(|| min_heights.get(upper_id).copied().unwrap_or(140.0 * zoom));
-                let lower_h = computed_heights
-                    .get(pane_id)
-                    .copied()
-                    .unwrap_or(pane_min_h);
+                let lower_h = computed_heights.get(pane_id).copied().unwrap_or(pane_min_h);
                 let upper_min = min_heights.get(upper_id).copied().unwrap_or(120.0 * zoom);
                 let upper_max = max_heights.get(upper_id).copied().unwrap_or(f32::INFINITY);
                 let lower_min = pane_min_h;
                 let lower_max = max_heights.get(pane_id).copied().unwrap_or(f32::INFINITY);
                 let is_active = active_drag_lower == Some(pane_id);
-                let handle_group: SharedString =
-                    format!("{id}-handle-{upper_id}-{pane_id}").into();
+                let handle_group: SharedString = format!("{id}-handle-{upper_id}-{pane_id}").into();
 
                 div()
                     .id(ElementId::Name(

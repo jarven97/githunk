@@ -4055,7 +4055,11 @@ fn single_click_after_resize_handle_released_outside_still_selects_commit(
         scroll_bounds.top() + row_height * 1.5,
     );
     cx.update(|window, cx| {
-        window.click_at("commit-history-scroll", click_pos - scroll_bounds.origin, cx);
+        window.click_at(
+            "commit-history-scroll",
+            click_pos - scroll_bounds.origin,
+            cx,
+        );
     });
     cx.run_until_parked();
 

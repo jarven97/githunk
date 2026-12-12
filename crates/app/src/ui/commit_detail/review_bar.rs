@@ -339,12 +339,12 @@ fn render_comments_tab(
                     .rounded_sm()
                     .border_1()
                     .border_color(colors.border.opacity(0.7))
-                    .bg(colors.background.opacity(if comment.resolved { 0.35 } else { 0.65 }))
+                    .bg(colors
+                        .background
+                        .opacity(if comment.resolved { 0.35 } else { 0.65 }))
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
-                    .on_click(move |_, window, cx| {
-                        on_jump(comment_id_for_jump.clone(), window, cx)
-                    })
+                    .on_click(move |_, window, cx| on_jump(comment_id_for_jump.clone(), window, cx))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -361,11 +361,7 @@ fn render_comments_tab(
                                     .gap_1()
                                     .min_w_0()
                                     .child(
-                                        div()
-                                            .size_2()
-                                            .rounded_full()
-                                            .flex_shrink_0()
-                                            .bg(sev_color),
+                                        div().size_2().rounded_full().flex_shrink_0().bg(sev_color),
                                     )
                                     .child(
                                         div()
@@ -389,10 +385,12 @@ fn render_comments_tab(
                                         .ghost()
                                         .icon(Icon::new(AssetIconName::Check).size_3())
                                         .tooltip(resolve_tip)
-                                        .on_click(move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            on_resolve(id_for_resolve.clone(), cx);
-                                        }),
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                on_resolve(id_for_resolve.clone(), cx);
+                                            },
+                                        ),
                                     )
                                     .child(
                                         Button::new(ElementId::Name(
@@ -402,10 +400,12 @@ fn render_comments_tab(
                                         .ghost()
                                         .icon(Icon::new(AssetIconName::Pencil).size_3())
                                         .tooltip(crate::t!("review.comment_edit").to_string())
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            on_edit(id_for_edit.clone(), window, cx);
-                                        }),
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                on_edit(id_for_edit.clone(), window, cx);
+                                            },
+                                        ),
                                     )
                                     .child(
                                         Button::new(ElementId::Name(
@@ -415,10 +415,12 @@ fn render_comments_tab(
                                         .ghost()
                                         .icon(Icon::new(AssetIconName::Trash).size_3())
                                         .tooltip(crate::t!("review.comment_delete").to_string())
-                                        .on_click(move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            on_delete(id_for_delete.clone(), cx);
-                                        }),
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                on_delete(id_for_delete.clone(), cx);
+                                            },
+                                        ),
                                     ),
                             ),
                     )

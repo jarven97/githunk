@@ -53,9 +53,7 @@ pub(crate) use geometry::{
     available_table_width_for, reset_column_widths_for, resize_column_widths_for,
 };
 use ref_badges::*;
-pub(crate) use ref_badges::{
-    RefSlotMetadata, build_ref_slot_badges, compute_commit_branch_owners,
-};
+pub(crate) use ref_badges::{RefSlotMetadata, build_ref_slot_badges, compute_commit_branch_owners};
 pub(crate) use text_cache::format_date;
 use text_cache::*;
 use tooltip::*;
@@ -146,7 +144,11 @@ pub(crate) struct WipRowState {
     pub(crate) merge_parent: Option<MergeParentState>,
 }
 
-fn pick_unoccupied_wip_lane(layout: &GraphLayout, head_commit_index: usize, head_lane: LaneIndex) -> LaneIndex {
+fn pick_unoccupied_wip_lane(
+    layout: &GraphLayout,
+    head_commit_index: usize,
+    head_lane: LaneIndex,
+) -> LaneIndex {
     if head_commit_index == 0 || layout.lane_count == 0 {
         return head_lane;
     }
@@ -182,7 +184,11 @@ fn pick_unoccupied_wip_lane(layout: &GraphLayout, head_commit_index: usize, head
             }
         }
     });
-    if !occupied.get(usize::from(head_lane)).copied().unwrap_or(false) {
+    if !occupied
+        .get(usize::from(head_lane))
+        .copied()
+        .unwrap_or(false)
+    {
         return head_lane;
     }
     occupied

@@ -442,7 +442,10 @@ fn multi_row_stash_keeps_through_lanes_dashed_and_stops_at_base_commit_on_same_l
 
     assert!(layout.rows[0].is_stash);
     assert_eq!(layout.rows[0].lane, 0);
-    assert_eq!(layout.rows[0].dashed_outgoing_lanes(), lanes(&[0]).as_slice());
+    assert_eq!(
+        layout.rows[0].dashed_outgoing_lanes(),
+        lanes(&[0]).as_slice()
+    );
     assert_eq!(
         layout.rows[1].dashed_lanes(),
         lanes(&[0]).as_slice(),
@@ -503,10 +506,16 @@ fn first_stash_on_head_drops_straight_down_lane_zero_only_when_clean() {
 
     let clean = layout_graph_with_head(iter.clone(), Some(oid(3)), false, false);
     assert_eq!(clean.rows[0].lane, 0);
-    assert_eq!(clean.rows[0].dashed_outgoing_lanes(), lanes(&[0]).as_slice());
+    assert_eq!(
+        clean.rows[0].dashed_outgoing_lanes(),
+        lanes(&[0]).as_slice()
+    );
     assert_ne!(clean.rows[1].lane, 0);
     assert_eq!(clean.rows[2].lane, 0);
-    assert_eq!(clean.rows[2].dashed_incoming_lanes(), lanes(&[0, 1]).as_slice());
+    assert_eq!(
+        clean.rows[2].dashed_incoming_lanes(),
+        lanes(&[0, 1]).as_slice()
+    );
 
     let dirty = layout_graph_with_head(iter, Some(oid(3)), false, true);
     assert_ne!(dirty.rows[0].lane, 0);
@@ -605,7 +614,10 @@ fn deep_head_beyond_200_rows_still_reserves_clean_lane_zero_for_wip_connector() 
         true,
     );
 
-    assert_eq!(layout.rows[250].lane, 0, "HEAD must land on reserved lane 0");
+    assert_eq!(
+        layout.rows[250].lane, 0,
+        "HEAD must land on reserved lane 0"
+    );
     for (idx, row) in layout.rows[..250].iter().enumerate() {
         assert_ne!(
             row.lane, 0,
@@ -676,7 +688,10 @@ fn wip_commit_goes_straight_up_even_when_head_has_child_above() {
 
     let wip = layout.wip_row.as_ref().expect("wip_row must be present");
     assert_eq!(wip.lane, 0);
-    assert_eq!(layout.rows[1].lane, 0, "HEAD inherits lane 0 directly from WIP");
+    assert_eq!(
+        layout.rows[1].lane, 0,
+        "HEAD inherits lane 0 directly from WIP"
+    );
     assert_ne!(
         layout.rows[0].lane, 0,
         "child commit above HEAD moves off lane 0 so WIP stays straight"

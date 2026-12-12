@@ -201,7 +201,14 @@ pub fn load_history_first_page_fast(
     visibility: &HistoryVisibility,
 ) -> Result<CommitHistory, HistoryError> {
     let local_only = visibility.solo.is_empty() && visibility.hidden.is_empty();
-    load_history_limited(context, cli, Some(head), Some(limit), visibility, local_only)
+    load_history_limited(
+        context,
+        cli,
+        Some(head),
+        Some(limit),
+        visibility,
+        local_only,
+    )
 }
 
 fn resolve_head_oid_fast(
@@ -273,8 +280,7 @@ fn load_history_limited(
                 repo.head_id()
                     .ok()
                     .and_then(|id| id.detach().as_slice().try_into().ok())
-            })
-        {
+            }) {
             Some(head) => head,
             None => {
                 let output = cli.output_unchecked(
@@ -613,11 +619,7 @@ pub fn load_commit_files(
 /// its 3rd parent (`<oid>^3`) is a root commit whose tree holds the stashed
 /// untracked files. Checks parents in-process via `gix` so ordinary commits
 /// pay zero `git rev-list` / `git ls-tree` subprocess cost.
-fn append_stash_untracked_files(
-    context: &RepoContext,
-    oid: [u8; 20],
-    files: &mut Vec<FileChange>,
-) {
+fn append_stash_untracked_files(context: &RepoContext, oid: [u8; 20], files: &mut Vec<FileChange>) {
     let Ok(repo) = crate::open_repo_cached(&context.work_dir) else {
         return;
     };

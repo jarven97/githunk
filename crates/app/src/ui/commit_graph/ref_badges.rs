@@ -13,7 +13,8 @@ impl RefSlotMetadata {
             return Self::default();
         };
         let mut seen_remotes: HashSet<&str> = HashSet::with_capacity(snapshot.remotes.len());
-        let mut remote_names_longest_first: Vec<String> = Vec::with_capacity(snapshot.remotes.len());
+        let mut remote_names_longest_first: Vec<String> =
+            Vec::with_capacity(snapshot.remotes.len());
         for remote in &snapshot.remotes {
             if seen_remotes.insert(remote.name.as_str()) {
                 remote_names_longest_first.push(remote.name.clone());

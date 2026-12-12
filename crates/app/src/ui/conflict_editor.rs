@@ -1162,10 +1162,9 @@ fn render_side_pane(
         side_display_rows_for(side, show_base, model, &line_ranges);
     let line_digits = max_line_no.max(1).ilog10() as usize + 1;
     let line_number_width = font_size * 0.72 * line_digits as f32 + px(16.0 * zoom);
-    let content_width = (line_number_width
-        + px(48.0 * zoom)
-        + font_size * 0.64 * max_line_chars as f32)
-        .max(px(360.0 * zoom));
+    let content_width =
+        (line_number_width + px(48.0 * zoom) + font_size * 0.64 * max_line_chars as f32)
+            .max(px(360.0 * zoom));
 
     type SideLineSpans = Vec<(Range<usize>, Option<gpui_kit::Hsla>)>;
     let mut spans_by_line: HashMap<usize, SideLineSpans> = HashMap::new();
@@ -1918,9 +1917,8 @@ fn render_code_line(
             let pane_origin_x = Rc::clone(&style.pane_origin_x);
             let horizontal_scroll = style.horizontal_scroll.clone();
             let gutter_offset = style.line_number_width + px(3.0) + px(6.0);
-            d.cursor_text().on_mouse_down(
-                MouseButton::Left,
-                move |event, window, cx| {
+            d.cursor_text()
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     if let Some(cb) = on_click.as_ref() {
                         cb(side, line_no, window, cx);
                     }
@@ -1954,8 +1952,7 @@ fn render_code_line(
                             word_cb(side, line_no, word_start, word, window, cx);
                         }
                     }
-                },
-            )
+                })
         })
         .child(code_el);
 
@@ -2335,13 +2332,19 @@ mod tests {
     fn line_syntax_highlights_uses_line_relative_offsets_on_subsequent_lines() {
         let working = "fn alpha() {\n    let count = 42;\n<<<<<<< HEAD\n    let ours = true;\n=======\n    let theirs = false;\n>>>>>>> feat\n}\n";
         let model = ThreeWayConflictModel::parse(working, None);
-        let (hl, ranges, _) =
-            side_highlighter_for(Some(Path::new("src/sample.rs")), ConflictSide::Current, &model);
+        let (hl, ranges, _) = side_highlighter_for(
+            Some(Path::new("src/sample.rs")),
+            ConflictSide::Current,
+            &model,
+        );
         let hl = hl.expect("rust syntax highlighter should initialize");
         let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
         let line_2 = "    let count = 42;";
         let range_2 = ranges.get(&2).expect("line 2 range");
-        assert!(range_2.start > 0, "line 2 must have non-zero document offset");
+        assert!(
+            range_2.start > 0,
+            "line 2 must have non-zero document offset"
+        );
         let styles = line_syntax_highlights(line_2, Some(range_2), Some(hl.as_ref()), &theme);
         assert!(
             !styles.is_empty(),

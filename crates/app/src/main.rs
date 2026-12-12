@@ -61,9 +61,7 @@ fn register_system_fonts(cx: &mut App) {
         ("Menlo", "/System/Library/Fonts/Menlo.ttc"),
     ]
     .into_iter()
-    .filter_map(|(family, path)| {
-        (!available.iter().any(|name| name == family)).then_some(path)
-    })
+    .filter_map(|(family, path)| (!available.iter().any(|name| name == family)).then_some(path))
     .collect();
     if missing.is_empty() {
         return;

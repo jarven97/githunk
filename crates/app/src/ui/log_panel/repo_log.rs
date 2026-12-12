@@ -18,19 +18,10 @@ const OUTPUT_WRAP_CHARS: usize = 260;
 
 #[derive(Clone)]
 enum ExpandedDetailRow {
-    Meta {
-        entry_id: u64,
-        meta_text: String,
-    },
+    Meta { entry_id: u64, meta_text: String },
     CommandLine(String),
-    SectionHeader {
-        label: String,
-        is_error: bool,
-    },
-    OutputLine {
-        text: String,
-        is_error: bool,
-    },
+    SectionHeader { label: String, is_error: bool },
+    OutputLine { text: String, is_error: bool },
     FallbackReason(String),
 }
 
@@ -445,7 +436,14 @@ fn render_inline_detail_row(
             .text_xs()
             .font_family(crate::ui::MONO_FONT_FAMILY)
             .text_color(colors.foreground)
-            .child(div().flex_1().w_full().min_w_0().truncate().child(line.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .child(line.clone()),
+            )
             .into_any_element(),
         ExpandedDetailRow::SectionHeader { label, is_error } => base
             .text_xs()
@@ -455,7 +453,14 @@ fn render_inline_detail_row(
             } else {
                 colors.muted_foreground
             })
-            .child(div().flex_1().w_full().min_w_0().truncate().child(label.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .child(label.clone()),
+            )
             .into_any_element(),
         ExpandedDetailRow::OutputLine { text, is_error } => base
             .when(*is_error, |d| d.bg(colors.danger.opacity(0.08)))
@@ -466,13 +471,27 @@ fn render_inline_detail_row(
             } else {
                 colors.foreground
             })
-            .child(div().flex_1().w_full().min_w_0().truncate().child(text.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .child(text.clone()),
+            )
             .into_any_element(),
         ExpandedDetailRow::FallbackReason(reason) => base
             .bg(colors.danger.opacity(0.08))
             .text_xs()
             .text_color(colors.danger)
-            .child(div().flex_1().w_full().min_w_0().truncate().child(reason.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .child(reason.clone()),
+            )
             .into_any_element(),
     }
 }
@@ -540,7 +559,8 @@ impl Element for StickyExpandedHeader {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let row_height = f32::from(gpui_kit::rems(LOG_ROW_HEIGHT_REMS).to_pixels(window.rem_size()));
+        let row_height =
+            f32::from(gpui_kit::rems(LOG_ROW_HEIGHT_REMS).to_pixels(window.rem_size()));
         let offset_y = self.sticky_offset_y(row_height)?;
         let sticky_height = self.sticky_rows as f32 * row_height;
         let available = size(

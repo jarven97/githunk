@@ -10,7 +10,10 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Hsla, Render, SharedString, Window, div, px, rems};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Hsla, Render, SharedString, Window, div,
+    px, rems,
+};
 
 #[derive(Clone)]
 struct DraggedHubRepo {
@@ -38,7 +41,11 @@ impl Render for DraggedHubRepoPreview {
             .shadow_md()
             .text_xs()
             .font_medium()
-            .child(Icon::new(IconName::FolderGit2).size_3p5().text_color(colors.primary))
+            .child(
+                Icon::new(IconName::FolderGit2)
+                    .size_3p5()
+                    .text_color(colors.primary),
+            )
             .child(self.name.clone())
     }
 }
@@ -311,11 +318,7 @@ fn render_repo_grid(
         .into_any_element()
 }
 
-pub(crate) fn render(
-    props: HubProps<'_>,
-    callbacks: HubCallbacks,
-    cx: &App,
-) -> AnyElement {
+pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElement {
     let theme = cx.theme().clone();
     let colors = theme.colors;
     let is_dark = theme.is_dark();
@@ -395,15 +398,9 @@ pub(crate) fn render(
                                 .font_semibold()
                                 .child(ws.name.clone()),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(
-                                    crate::t!("workspace.repo_count", count = repo_count)
-                                        .to_string(),
-                                ),
-                        ),
+                        .child(div().text_xs().text_color(colors.muted_foreground).child(
+                            crate::t!("workspace.repo_count", count = repo_count).to_string(),
+                        )),
                 )
                 .child(
                     h_flex()
@@ -452,9 +449,11 @@ pub(crate) fn render(
                 .border_color(colors.border)
                 .overflow_hidden()
                 .drag_over::<DraggedHubRepo>(move |style, _, _, cx| {
-                    style
-                        .border_color(cx.theme().colors.drag_border)
-                        .bg(cx.theme().colors.accent.opacity(0.18))
+                    style.border_color(cx.theme().colors.drag_border).bg(cx
+                        .theme()
+                        .colors
+                        .accent
+                        .opacity(0.18))
                 })
                 .on_drop(move |dragged: &DraggedHubRepo, _window, cx| {
                     on_drop_assign(dragged.path.clone(), Some(drop_ws_id.clone()), cx);
@@ -500,9 +499,11 @@ pub(crate) fn render(
                 .border_color(colors.border)
                 .overflow_hidden()
                 .drag_over::<DraggedHubRepo>(move |style, _, _, cx| {
-                    style
-                        .border_color(cx.theme().colors.drag_border)
-                        .bg(cx.theme().colors.accent.opacity(0.18))
+                    style.border_color(cx.theme().colors.drag_border).bg(cx
+                        .theme()
+                        .colors
+                        .accent
+                        .opacity(0.18))
                 })
                 .on_drop(move |dragged: &DraggedHubRepo, _window, cx| {
                     on_drop_ungrouped(dragged.path.clone(), None, cx);
@@ -524,18 +525,9 @@ pub(crate) fn render(
                                 .text_color(colors.muted_foreground)
                                 .child(crate::t!("workspace.ungrouped").to_string()),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(
-                                    crate::t!(
-                                        "workspace.repo_count",
-                                        count = ungrouped_count
-                                    )
-                                    .to_string(),
-                                ),
-                        ),
+                        .child(div().text_xs().text_color(colors.muted_foreground).child(
+                            crate::t!("workspace.repo_count", count = ungrouped_count).to_string(),
+                        )),
                 )
                 .child(div().p_2().child(render_repo_grid(
                     "hub-ungrouped",
@@ -674,13 +666,9 @@ pub(crate) fn render(
                                                         .min_w_0()
                                                         .gap(px(2.0))
                                                         .child(
-                                                            div()
-                                                                .text_lg()
-                                                                .font_semibold()
-                                                                .child(
-                                                                    crate::t!("hub.title")
-                                                                        .to_string(),
-                                                                ),
+                                                            div().text_lg().font_semibold().child(
+                                                                crate::t!("hub.title").to_string(),
+                                                            ),
                                                         )
                                                         .child(
                                                             div()
@@ -790,9 +778,7 @@ pub(crate) fn render(
                                                     div()
                                                         .text_sm()
                                                         .font_semibold()
-                                                        .child(
-                                                            crate::t!("hub.recent").to_string(),
-                                                        ),
+                                                        .child(crate::t!("hub.recent").to_string()),
                                                 )
                                                 .when_some(single_workspace_chip, |row, chip| {
                                                     row.child(chip)

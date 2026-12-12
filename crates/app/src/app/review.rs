@@ -300,7 +300,9 @@ impl GitHunk {
                         None => format!("{b}..{t}"),
                     })
                 }
-                ReviewTarget::PullRequest { number, title, .. } => Some(format!("#{number} {title}")),
+                ReviewTarget::PullRequest { number, title, .. } => {
+                    Some(format!("#{number} {title}"))
+                }
             });
         let comments = draft
             .map(|draft| draft.comments.clone())
@@ -1079,16 +1081,15 @@ impl GitHunk {
                     (parse_oid_hex(base_oid), parse_oid_hex(target_oid))
                 {
                     is_range = true;
-                    self.review.branch_context = branch_name.as_ref().map(|branch| {
-                        BranchReviewContext {
+                    self.review.branch_context =
+                        branch_name.as_ref().map(|branch| BranchReviewContext {
                             common_dir: common_dir.clone(),
                             branch_ref: format!("refs/heads/{branch}"),
                             branch_name: branch.clone(),
                             base_branch: None,
                             base_oid: base,
                             target_oid: target,
-                        }
-                    });
+                        });
                     self.select_commit_for_comparison(base, cx);
                     self.select_commit_for_comparison(target, cx);
                 }
@@ -1121,7 +1122,9 @@ impl GitHunk {
             verdict: Some(record.verdict),
             updated_at: record.updated_at,
         };
-        self.review.drafts.insert(context.key.clone(), restored_draft);
+        self.review
+            .drafts
+            .insert(context.key.clone(), restored_draft);
         self.review.editing_record_id = Some(record.id.clone());
         self.review.editing_record_created_at = Some(record.created_at);
         self.review.update_existing_record = true;
@@ -1130,8 +1133,12 @@ impl GitHunk {
         self.review.editing_comment_id = None;
         self.commit_box_collapsed = false;
 
-        let target_file = first_path
-            .or_else(|| record.comments.first().map(|comment| PathBuf::from(&comment.path)));
+        let target_file = first_path.or_else(|| {
+            record
+                .comments
+                .first()
+                .map(|comment| PathBuf::from(&comment.path))
+        });
         if let Some(path) = target_file {
             if is_range {
                 self.select_comparison_path(path, cx);
@@ -1587,11 +1594,7 @@ pub(crate) fn extract_code_excerpt_from_rows(
     }
 }
 
-pub(crate) fn export_markdown_bytes_to_downloads(
-    filename: String,
-    bytes: Vec<u8>,
-    cx: &mut App,
-) {
+pub(crate) fn export_markdown_bytes_to_downloads(filename: String, bytes: Vec<u8>, cx: &mut App) {
     let initial_dir = default_export_directory();
     let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
     cx.spawn(async move |cx| {

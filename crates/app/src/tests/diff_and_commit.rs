@@ -1391,8 +1391,11 @@ fn abort_merge_clears_commit_summary_and_description() {
         let cli = GitCli::default();
         let parent_hex = githunk_git_core::oid_hex(&repo.history.commits[1].oid);
 
-        cli.run(&repo.path, &["switch", "-c", "feature/conflict", &parent_hex])
-            .expect("create feature branch from parent");
+        cli.run(
+            &repo.path,
+            &["switch", "-c", "feature/conflict", &parent_hex],
+        )
+        .expect("create feature branch from parent");
         fs::write(repo.path.join("notes.txt"), "feature conflict line\n")
             .expect("write feature conflict");
         cli.run(&repo.path, &["add", "notes.txt"])

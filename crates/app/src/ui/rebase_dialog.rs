@@ -195,39 +195,31 @@ pub(crate) fn open_interactive_rebase_dialog(
                                                         });
                                                     }),
                                             )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_0p5()
-                                                    .children(actions.into_iter().map(
-                                                        |(label, act)| {
-                                                            let active = item.action == act;
-                                                            let disabled = ix == 0
-                                                                && matches!(
-                                                                    act,
-                                                                    RebaseAction::Squash
-                                                                        | RebaseAction::Fixup
-                                                                );
-                                                            let st = state_for_rows.clone();
-                                                            Button::new(format!(
-                                                                "rebase-act-{label}-{ix}"
-                                                            ))
-                                                            .label(label)
-                                                            .when(active, |b| b.secondary())
-                                                            .when(!active, |b| b.ghost())
-                                                            .toggled(active)
-                                                            .compact()
-                                                            .disabled(disabled)
-                                                            .on_click(move |_, _, cx| {
-                                                                st.update(cx, |s, cx| {
-                                                                    s.set_action(ix, act);
-                                                                    cx.notify();
-                                                                });
-                                                            })
-                                                        },
-                                                    )),
-                                            )
+                                            .child(div().flex().items_center().gap_0p5().children(
+                                                actions.into_iter().map(|(label, act)| {
+                                                    let active = item.action == act;
+                                                    let disabled = ix == 0
+                                                        && matches!(
+                                                            act,
+                                                            RebaseAction::Squash
+                                                                | RebaseAction::Fixup
+                                                        );
+                                                    let st = state_for_rows.clone();
+                                                    Button::new(format!("rebase-act-{label}-{ix}"))
+                                                        .label(label)
+                                                        .when(active, |b| b.secondary())
+                                                        .when(!active, |b| b.ghost())
+                                                        .toggled(active)
+                                                        .compact()
+                                                        .disabled(disabled)
+                                                        .on_click(move |_, _, cx| {
+                                                            st.update(cx, |s, cx| {
+                                                                s.set_action(ix, act);
+                                                                cx.notify();
+                                                            });
+                                                        })
+                                                }),
+                                            ))
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
@@ -252,13 +244,9 @@ pub(crate) fn open_interactive_rebase_dialog(
                                     )
                                     .when(needs_msg, |row| {
                                         row.when_some(msg_input, |row, input| {
-                                            row.child(
-                                                div().pl_8().child(
-                                                    Input::new(&input)
-                                                        .id(("rebase-msg", ix))
-                                                        .w_full(),
-                                                ),
-                                            )
+                                            row.child(div().pl_8().child(
+                                                Input::new(&input).id(("rebase-msg", ix)).w_full(),
+                                            ))
                                         })
                                     })
                             })),

@@ -968,8 +968,8 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         cx: &mut Context<Self>,
     ) {
-        let Some((id, worktree, history, reserve_wip_lane, merge_head, pinned_colors)) =
-            tab.update(cx, |tab, _| {
+        let Some((id, worktree, history, reserve_wip_lane, merge_head, pinned_colors)) = tab
+            .update(cx, |tab, _| {
                 let (history, reserve_wip_lane, merge_head, pinned_colors) =
                     tab.take_pending_wip_relayout()?;
                 Some((
@@ -987,10 +987,8 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let history_for_task = Arc::clone(&history);
-            let Some(layout) = run_git_task(
-                cx,
-                githunk_executor::GitExecutorPool::RepoLoad,
-                move || {
+            let Some(layout) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     layout_history_graph_with_colors(
                         &history_for_task,
                         history_for_task.is_complete(),
@@ -998,9 +996,8 @@ impl GitHunk {
                         merge_head,
                         pinned_colors.as_deref(),
                     )
-                },
-            )
-            .await
+                })
+                .await
             else {
                 return;
             };
@@ -1032,9 +1029,7 @@ impl GitHunk {
         let deferred_search = {
             let tab_ref = current.read(cx);
             let q = tab_ref.commit_search_query();
-            let huge = tab_ref
-                .history()
-                .is_some_and(|h| h.commits.len() > 5_000);
+            let huge = tab_ref.history().is_some_and(|h| h.commits.len() > 5_000);
             (!cfg!(test) && huge && !q.trim().is_empty()).then(|| q.to_owned())
         };
         if let Some(query) = deferred_search {
@@ -1175,9 +1170,8 @@ impl GitHunk {
                         return;
                     }
                     app.search_inputs.commit_search_last_synced_query = query.clone();
-                    let oid = active.update(cx, |tab, _| {
-                        tab.apply_commit_search_matches(query, matches)
-                    });
+                    let oid =
+                        active.update(cx, |tab, _| tab.apply_commit_search_matches(query, matches));
                     app.activate_commit_search_match(active, oid, cx);
                 })
                 .ok();
@@ -1490,7 +1484,11 @@ impl GitHunk {
                 };
                 let active_scope = {
                     let tab = active.read(cx);
-                    (tab.id, tab.active_worktree.clone(), app.active_sidebar_group())
+                    (
+                        tab.id,
+                        tab.active_worktree.clone(),
+                        app.active_sidebar_group(),
+                    )
                 };
                 if active_scope != scope {
                     return;

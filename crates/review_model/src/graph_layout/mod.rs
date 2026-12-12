@@ -429,8 +429,8 @@ fn find_head_reservation(
     reserved_head: Option<[u8; 20]>,
     reserve_wip_lane: bool,
 ) -> HeadReservation {
-    let head_row_index = reserved_head
-        .and_then(|head_oid| commits.iter().position(|(oid, _, _)| **oid == head_oid));
+    let head_row_index =
+        reserved_head.and_then(|head_oid| commits.iter().position(|(oid, _, _)| **oid == head_oid));
     let reserve_lane_zero = head_row_index.is_some_and(|idx| idx > 0);
     let first_head_stash_index = (!reserve_wip_lane)
         .then(|| {
@@ -637,34 +637,36 @@ fn layout_graph_with_options<'a>(
     // until the line reaches the commit it branches from.
     let mut dashed_lanes: HashSet<usize> = HashSet::new();
 
-    let wip_row = wip_parents.filter(|parents| !parents.is_empty()).map(|parents| {
-        let lane = allocator.pop_or_alloc();
-        allocator.free_lanes.push(Reverse(lane));
-        let lane_color = pinned_colors
-            .and_then(|colors| colors.get(&parents[0]).copied())
-            .map(|color| color % GRAPH_COLOR_COUNT)
-            .unwrap_or(allocator.lane_colors[lane]);
-        let (outgoing_lanes, outgoing_colors) = allocator.route_parents(
-            lane,
-            lane_color,
-            parents,
-            keep_missing_parents,
-            &known_commits,
-            pinned_colors,
-            &mut parent_lanes,
-        );
-        let dashed = update_dashed_lanes(&mut dashed_lanes, &[], &outgoing_lanes, lane, true);
-        GraphRow {
-            lane: lane as LaneIndex,
-            color: lane_color as LaneIndex,
-            incoming_lanes: LaneList::new(),
-            incoming_colors: LaneList::new(),
-            outgoing_lanes,
-            outgoing_colors,
-            dashed,
-            is_stash: false,
-        }
-    });
+    let wip_row = wip_parents
+        .filter(|parents| !parents.is_empty())
+        .map(|parents| {
+            let lane = allocator.pop_or_alloc();
+            allocator.free_lanes.push(Reverse(lane));
+            let lane_color = pinned_colors
+                .and_then(|colors| colors.get(&parents[0]).copied())
+                .map(|color| color % GRAPH_COLOR_COUNT)
+                .unwrap_or(allocator.lane_colors[lane]);
+            let (outgoing_lanes, outgoing_colors) = allocator.route_parents(
+                lane,
+                lane_color,
+                parents,
+                keep_missing_parents,
+                &known_commits,
+                pinned_colors,
+                &mut parent_lanes,
+            );
+            let dashed = update_dashed_lanes(&mut dashed_lanes, &[], &outgoing_lanes, lane, true);
+            GraphRow {
+                lane: lane as LaneIndex,
+                color: lane_color as LaneIndex,
+                incoming_lanes: LaneList::new(),
+                incoming_colors: LaneList::new(),
+                outgoing_lanes,
+                outgoing_colors,
+                dashed,
+                is_stash: false,
+            }
+        });
 
     for (row_index, (oid, parents, refs)) in commits.iter().enumerate() {
         if row_index % THROUGH_CHECKPOINT_STRIDE == 0 {
