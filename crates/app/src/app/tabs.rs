@@ -1130,6 +1130,7 @@ impl GitHunk {
             return;
         }
         self.reset_blame_view();
+        self.reset_code_pointer_state();
         self.review.active_popover = None;
         self.review.pending_jump_popover = None;
         self.tab_state.active_tab = Some(index);
