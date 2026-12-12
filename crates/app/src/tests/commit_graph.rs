@@ -774,12 +774,26 @@ fn solo_banner_exits_solo_in_one_click() {
             cx.debug_bounds("graph-solo-banner").is_none(),
             "the banner only shows while solo is active"
         );
+        let header_before = cx
+            .debug_bounds("commit-graph-column-header")
+            .expect("graph column header laid out before solo");
 
         right_click_graph_row(cx, 1);
         enter_solo(cx, "feature/solo");
+        let banner_bounds = cx
+            .debug_bounds("graph-solo-banner")
+            .expect("entering solo shows the floating pill");
+        let header_after = cx
+            .debug_bounds("commit-graph-column-header")
+            .expect("graph column header laid out after solo");
+        assert_eq!(
+            header_after.top(),
+            header_before.top(),
+            "floating solo pill must not shift the commit graph header downward"
+        );
         assert!(
-            cx.debug_bounds("graph-solo-banner").is_some(),
-            "entering solo shows the banner"
+            banner_bounds.top() > header_after.bottom(),
+            "floating solo pill should sit below the graph header near the bottom"
         );
 
         cx.update(|window, cx| window.click("graph-solo-exit", cx));
