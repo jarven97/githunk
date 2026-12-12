@@ -243,13 +243,9 @@ pub fn render_changed_files(
 
                             if let Some(section) = section_from_group_id(&id) {
                                 let count = section_counts[section as usize];
-                                let (label, accent) = match section {
-                                    ChangeSection::Unstaged => {
-                                        (labels.unstaged.clone(), colors.warning)
-                                    }
-                                    ChangeSection::Staged => {
-                                        (labels.staged.clone(), colors.success)
-                                    }
+                                let label = match section {
+                                    ChangeSection::Unstaged => labels.unstaged.clone(),
+                                    ChangeSection::Staged => labels.staged.clone(),
                                 };
                                 let mut actions =
                                     div().flex_shrink_0().flex().items_center().gap_1();
@@ -300,13 +296,6 @@ pub fn render_changed_files(
                                             .gap_1p5()
                                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                             .child(disclosure)
-                                            .child(
-                                                div()
-                                                    .size_1p5()
-                                                    .flex_shrink_0()
-                                                    .rounded_full()
-                                                    .bg(accent),
-                                            )
                                             .child(div().flex_1().min_w_0().truncate().child(label))
                                             .child(
                                                 div()
@@ -448,15 +437,6 @@ pub fn render_changed_files(
                                     );
                                 }
                                 contents = contents.child(trailing);
-                            } else if let Some(section) = section
-                                && let Some(count) = index.folder_counts(section).get(&id).copied()
-                            {
-                                contents = contents.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_color(colors.muted_foreground)
-                                        .child(count.to_string()),
-                                );
                             }
                             let accessibility = if file_path.is_some() {
                                 labels.open_file.clone()
@@ -796,9 +776,9 @@ pub fn render_change_section_pane(
     let index = Arc::clone(&props.index);
     let count = index.section_count(section);
 
-    let (label, accent) = match section {
-        ChangeSection::Unstaged => (props.labels.unstaged.clone(), colors.warning),
-        ChangeSection::Staged => (props.labels.staged.clone(), colors.success),
+    let label = match section {
+        ChangeSection::Unstaged => props.labels.unstaged.clone(),
+        ChangeSection::Staged => props.labels.staged.clone(),
     };
     let mut actions = div().flex_shrink_0().flex().items_center().gap_1();
     if count > 0 {
@@ -859,7 +839,6 @@ pub fn render_change_section_pane(
             .flex_shrink_0()
             .text_color(colors.muted_foreground),
         )
-        .child(div().size_1p5().flex_shrink_0().rounded_full().bg(accent))
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(
             div()
@@ -1024,13 +1003,6 @@ pub fn render_change_section_pane(
                     );
                 }
                 contents = contents.child(trailing);
-            } else if let Some(folder_count) = index.folder_counts(section).get(&id).copied() {
-                contents = contents.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(colors.muted_foreground)
-                        .child(folder_count.to_string()),
-                );
             }
             let accessibility = if file_path.is_some() {
                 labels.open_file.clone()
