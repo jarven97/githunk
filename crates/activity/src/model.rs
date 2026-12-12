@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike, Weekday};
 use githunk_git_core::{CommitLineStats, RepoActivityHeaderScan};
+use githunk_pet::{PetActivityDay, PetActivitySummary};
 use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewVerdict};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1769,6 +1770,102 @@ pub fn build_monthly_report(
         days_in_range,
         summary,
         rows,
+    }
+}
+
+/// Aggregates the authenticated user's non-merge commits across repositories
+/// into a lightweight `PetActivitySummary` for the `githunk-pet` growth engine.
+pub fn build_pet_activity_summary(
+    inputs: &[RepoActivityInput<'_>],
+    resolver: &AuthorIdentityResolver,
+    date_basis: ActivityDateBasis,
+    selected_repos: Option<&HashSet<PathBuf>>,
+) -> PetActivitySummary {
+    let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
+    let mut day_map: BTreeMap<NaiveDate, PetActivityDay> = BTreeMap::new();
+    let mut weekly_repos: HashMap<(i32, u32), HashSet<&Path>> = HashMap::new();
+    let mut early_bird_commits: u32 = 0;
+    let mut night_owl_commits: u32 = 0;
+
+    for input in inputs {
+        if let Some(selected) = selected_repos
+            && !selected.contains(input.common_dir)
+        {
+            continue;
+        }
+        let author_is_me: Vec<bool> = input
+            .scan
+            .authors
+            .iter()
+            .map(|raw| resolver.resolve(&raw.name, &raw.email).is_me)
+            .collect();
+        let any_me = author_is_me.iter().any(|&v| v);
+
+        for commit in &input.scan.commits {
+            if commit.is_merge {
+                continue;
+            }
+            if any_me
+                && !author_is_me
+                    .get(commit.author_ix as usize)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            let ts = match date_basis {
+                ActivityDateBasis::AuthorDate => commit.authored_ts,
+                ActivityDateBasis::CommitterDate => commit.committed_ts,
+            };
+            let Some(dt) = DateTime::from_timestamp(ts.saturating_add(local_offset_secs), 0) else {
+                continue;
+            };
+            let date = dt.date_naive();
+            let hour = dt.hour();
+            let minute = dt.minute();
+
+            let (ins, del) = input
+                .line_stats
+                .get(&commit.oid)
+                .map(|s| (u64::from(s.insertions), u64::from(s.deletions)))
+                .unwrap_or((0, 0));
+
+            day_map
+                .entry(date)
+                .and_modify(|d| {
+                    d.commits = d.commits.saturating_add(1);
+                    d.insertions = d.insertions.saturating_add(ins);
+                    d.deletions = d.deletions.saturating_add(del);
+                })
+                .or_insert(PetActivityDay {
+                    date,
+                    commits: 1,
+                    insertions: ins,
+                    deletions: del,
+                });
+
+            if (hour == 6) || (hour == 7) || (hour == 8 && minute <= 30) {
+                early_bird_commits = early_bird_commits.saturating_add(1);
+            }
+            if !(3..23).contains(&hour) {
+                night_owl_commits = night_owl_commits.saturating_add(1);
+            }
+
+            let iso = date.iso_week();
+            weekly_repos
+                .entry((iso.year(), iso.week()))
+                .or_default()
+                .insert(input.common_dir);
+        }
+    }
+
+    let max_weekly_repos = weekly_repos.values().map(HashSet::len).max().unwrap_or(0);
+
+    PetActivitySummary {
+        days: day_map.into_values().collect(),
+        early_bird_commits,
+        night_owl_commits,
+        max_weekly_repos,
     }
 }
 

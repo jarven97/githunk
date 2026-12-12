@@ -12,6 +12,7 @@ githunk-external-apps = { path = "../external_apps" }
 githunk-file-tree = { path = "../file_tree" }
 githunk-git-core = { path = "../git_core" }
 githunk-logger = { path = "../logger" }
+githunk-pet = { path = "../pet" }
 githunk-review-ledger = { path = "../review_ledger" }
 githunk-review-model = { path = "../review_model" }
 githunk-terminal = { path = "../terminal" }

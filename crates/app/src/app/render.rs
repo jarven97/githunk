@@ -8,7 +8,8 @@ fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<u
     }
     let locale = rust_i18n::locale();
     CACHE.with(|cache| {
-        if let Some((cached_locale, cached_total, cached_reviewed, labels)) = cache.borrow().as_ref()
+        if let Some((cached_locale, cached_total, cached_reviewed, labels)) =
+            cache.borrow().as_ref()
             && cached_locale.as_str() == &*locale
             && *cached_total == total
             && *cached_reviewed == reviewed_count
@@ -614,7 +615,8 @@ impl GitHunk {
             on_mouse_down: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |shift, _, cx| {
-                    app.update(cx, |app, _| app.begin_code_text_drag(shift)).ok();
+                    app.update(cx, |app, _| app.begin_code_text_drag(shift))
+                        .ok();
                 }
             }),
             on_mouse_up: std::rc::Rc::new(move |released_inside, window, cx| {
@@ -755,8 +757,8 @@ impl GitHunk {
                 let column_order = self.graph_ui.commit_graph_column_order;
                 let hidden_columns = self.graph_ui.commit_graph_hidden_columns.clone();
                 let column_drag_indicator = self.graph_ui.commit_graph_column_drag_indicator;
-                let is_resizing = self.graph_ui.commit_graph_resize_origin.is_some()
-                    && cx.has_active_drag();
+                let is_resizing =
+                    self.graph_ui.commit_graph_resize_origin.is_some() && cx.has_active_drag();
                 let commit_search_input = self.search_inputs.commit_search_input.clone();
                 let commit_search_open = self.search_inputs.commit_search_open;
                 let bisect_banner = self.render_bisect_banner(&tab, cx);
@@ -1025,8 +1027,7 @@ impl GitHunk {
                     self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
                 }
                 let showing_structured_conflict = is_text_conflict
-                    && self.file_tree_diff.conflict_view_mode
-                        != settings::ConflictViewMode::Inline
+                    && self.file_tree_diff.conflict_view_mode != settings::ConflictViewMode::Inline
                     && self.file_tree_diff.conflict_model.is_some();
                 let (span_highlights, mut decorations, search_overlays, search_open) =
                     if showing_structured_conflict
@@ -1056,8 +1057,8 @@ impl GitHunk {
                     );
                 }
                 let selected_range = self.active_code_selection_range(cx);
-                let conflict_result_textarea = is_text_conflict
-                    .then(|| self.ensure_conflict_result_textarea(window, cx));
+                let conflict_result_textarea =
+                    is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
                 let conflict_cursor = self.active_code_cursor(cx).and_then(|pos| {
@@ -1065,7 +1066,10 @@ impl GitHunk {
                         DiffSide::Original => ui::ConflictSide::Current,
                         DiffSide::Modified => ui::ConflictSide::Incoming,
                     };
-                    (selected_path.as_ref().map(|p| p.display().to_string()).as_deref()
+                    (selected_path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .as_deref()
                         == Some(pos.path().as_str()))
                     .then_some((conflict_side, pos.line()))
                 });
@@ -1585,10 +1589,8 @@ impl GitHunk {
                 on_show_in_finder: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |path, cx| {
-                        app.update(cx, |app, cx| {
-                            app.open_worktree_path_default(path, true, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
+                            .ok();
                     }
                 }),
                 on_copy_path: std::rc::Rc::new({
@@ -1746,8 +1748,10 @@ impl GitHunk {
                     start_line: Some(line),
                     end_line: Some(line),
                 };
-                app.update(cx, |app, cx| app.begin_review_comment(selection, window, cx))
-                    .ok();
+                app.update(cx, |app, cx| {
+                    app.begin_review_comment(selection, window, cx)
+                })
+                .ok();
             }
         });
         let on_edit: ui::EditAnnotationCallback = std::rc::Rc::new({
@@ -1815,7 +1819,10 @@ impl GitHunk {
         })
     }
 
-    fn render_review_bar_pane_parts(&self, cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement)> {
+    fn render_review_bar_pane_parts(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, AnyElement)> {
         let state = self.review_panel_state(cx)?;
         let app_weak = cx.weak_entity();
         let on_set_finish_tab: ui::ReviewBoolCallback = std::rc::Rc::new({
@@ -2238,9 +2245,7 @@ impl GitHunk {
                 let app_weak = app_weak.clone();
                 std::rc::Rc::new(move |kind, _window, cx| {
                     app_weak
-                        .update(cx, |app, cx| {
-                            app.apply_conventional_commit_preset(kind, cx)
-                        })
+                        .update(cx, |app, cx| app.apply_conventional_commit_preset(kind, cx))
                         .ok();
                 })
             },
@@ -3062,11 +3067,7 @@ impl GitHunk {
                 .map(|snapshot| {
                     if let Some(root) = snapshot.context.parent_stack.first() {
                         root.clone()
-                    } else if let Some(main_wt) = snapshot
-                        .worktrees
-                        .iter()
-                        .find(|wt| wt.is_main)
-                    {
+                    } else if let Some(main_wt) = snapshot.worktrees.iter().find(|wt| wt.is_main) {
                         main_wt.path.clone()
                     } else if snapshot
                         .context
@@ -3260,38 +3261,720 @@ impl Render for GitHunk {
             },
             cx,
         );
-        let colors = cx.theme().colors;
-        let (busy, busy_message, refreshing, manual_refreshing, active_op, pulling, pushing) = self
-            .active_tab()
-            .map(|tab| {
-                let tab = tab.read(cx);
-                (
-                    tab.busy.is_some(),
-                    tab.busy.clone(),
-                    tab.refreshing,
-                    tab.manual_refreshing,
-                    tab.active_toolbar_op,
-                    tab.is_pulling(),
-                    tab.is_pushing(),
-                )
-            })
-            .unwrap_or((false, None, false, false, None, false, false));
-        self.sync_all_titlebar_progress(cx);
-        let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
+        self.sync_pet_runtime(window, cx);
         let active = self.active_app_tab().map(|tab| tab.id);
-        self.sync_settings_pet_preview(active == Some(AppTabId::Settings), cx);
-        let (nprogress_active, nprogress_value, nprogress_opacity, nprogress_frame) =
-            if let Some(id) = active_repo_tab_id {
-                self.titlebar_progress
-                    .get(&id)
-                    .map(|state| (state.active, state.progress, state.opacity, state.frame_tick))
-                    .unwrap_or((false, 0.0, 0.0, 0))
-            } else if active == Some(AppTabId::Settings) && self.titlebar_progress_preview.active {
-                let state = &self.titlebar_progress_preview;
-                (state.active, state.progress, state.opacity, state.frame_tick)
-            } else {
-                (false, 0.0, 0.0, 0)
+        let colors = cx.theme().colors;
+
+        self.sync_repo_error_to_console(window, cx);
+        let has_repository_tab = self.active_tab().is_some();
+        let has_commit_selection = self.active_tab().is_some_and(|tab| {
+            let tab = tab.read(cx);
+            tab.selected_commit().is_some()
+                || tab.comparison_target().is_some()
+                || !tab.selected_commits().is_empty()
+        });
+        if has_repository_tab
+            && has_commit_selection
+            && (self
+                .search_inputs
+                .commit_summary_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+                || self
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window))
+        {
+            self.focus_handle.focus(window, cx);
+        }
+
+        let titlebar = self.render_titlebar(active, window, cx);
+        let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
+        let main_body = if !has_repository_tab {
+            let page = match active {
+                Some(AppTabId::Activity) => {
+                    self.ensure_activity_view(window, cx).into_any_element()
+                }
+                Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
+                _ => self.render_hub_page(window, cx),
             };
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(page)
+                .into_any_element()
+        } else {
+            self.render_repository_workspace(window, cx)
+        };
+        let status_bar = self.render_status_bar(active, has_repository_tab, cx);
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .track_focus(&self.focus_handle)
+            .key_context("GitHunk")
+            .on_action(
+                cx.listener(|app, _: &OpenRepository, window, cx| app.open_picker(window, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &OpenActivity, window, cx| {
+                    app.open_activity(None, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|app, _: &OpenCommandPalette, window, cx| {
+                app.open_command_palette(window, cx)
+            }))
+            .on_action(cx.listener(|app, _: &Refresh, _, cx| {
+                if let Some(tab) = app.active_tab() {
+                    app.refresh_tab_with_fetch(tab, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &CommitActive, _, cx| app.commit_active(cx)))
+            .on_action(cx.listener(|app, _: &CloseDiff, window, cx| {
+                let dismissed = app
+                    .sidebar_view
+                    .update(cx, |view, cx| view.dismiss_context_menu(cx));
+                if dismissed {
+                    return;
+                }
+                if app.review.active_popover.is_some() || app.review.pending.is_some() {
+                    app.close_review_popover(cx);
+                    return;
+                }
+                if app.is_showing_text_diff(cx) {
+                    if app.search_inputs.diff_search.is_any_open() {
+                        app.close_all_diff_searches(window, cx);
+                        return;
+                    }
+                    if app.search_inputs.diff_search.has_multi_selection() {
+                        app.clear_diff_multi_selection(cx);
+                        return;
+                    }
+                    if app.file_tree_diff.diff_blame_enabled {
+                        app.reset_blame_view();
+                        cx.notify();
+                        return;
+                    }
+                }
+                if let Some(tab) = app.active_tab() {
+                    let tab_ref = tab.read(cx);
+                    if matches!(
+                        tab_ref.center_view(),
+                        CenterView::Diff | CenterView::FilePreview
+                    ) {
+                        app.show_graph(cx);
+                    } else if tab_ref.selected_commit().is_some()
+                        || tab_ref.comparison_target().is_some()
+                        || !tab_ref.selected_commits().is_empty()
+                    {
+                        app.select_working_tree(cx);
+                    }
+                }
+            }))
+            .on_action(cx.listener(|app, _: &FocusCommitSearch, window, cx| {
+                if app.is_left_sidebar_search_context(window, cx) {
+                    app.focus_left_sidebar_search(window, cx);
+                } else if app.is_showing_text_diff(cx) {
+                    app.open_diff_search(window, cx);
+                } else {
+                    app.focus_commit_search(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &FocusBranchSearch, window, cx| {
+                app.focus_branch_search(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &NextDiffSearchMatch, window, cx| {
+                app.step_focused_diff_search(true, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &PreviousDiffSearchMatch, window, cx| {
+                app.step_focused_diff_search(false, window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &CloseDiffSearch, window, cx| {
+                app.close_focused_diff_search(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
+                app.diff_select_next_occurrence(cx);
+            }))
+            .on_action(cx.listener(|app, _: &CodeCursorUp, window, cx| {
+                if !app.step_code_cursor(-1, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &CodeCursorDown, window, cx| {
+                if !app.step_code_cursor(1, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ZoomIn, window, cx| {
+                app.zoom_in(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomOut, window, cx| {
+                app.zoom_out(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomReset, window, cx| {
+                app.zoom_reset(window, cx);
+            }))
+            .child(titlebar)
+            .when_some(command_toolbar, |this, bar| this.child(bar))
+            .child(main_body)
+            .child(status_bar)
+            .on_mouse_move(
+                cx.listener(|app, event: &gpui_kit::MouseMoveEvent, window, cx| {
+                    app.handle_pet_window_mouse_move(event.position, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, event: &gpui_kit::MouseUpEvent, window, cx| {
+                    app.handle_pet_window_mouse_up(event.position, window, cx);
+                }),
+            )
+            .child(self.pet_roam_overlay_view.clone())
+    }
+}
+
+impl GitHunk {
+    #[inline(never)]
+    fn render_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_settings_form_initialized(window, cx);
+        let app_entity = cx.weak_entity();
+        let branch_grouping_rules = self
+            .settings_form
+            .branch_grouping_rule_inputs
+            .iter()
+            .map(|rule| ui::BranchGroupingRuleRowProps {
+                id: rule.id().to_owned(),
+                pattern: rule.pattern().clone(),
+                error: self
+                    .settings_form
+                    .settings
+                    .branch_grouping_separator
+                    .error(rule.id())
+                    .map(str::to_owned),
+            })
+            .collect();
+        let custom_commands = self
+            .settings_form
+            .custom_command_inputs
+            .iter()
+            .map(|row| ui::CustomCommandRowProps {
+                id: row.id().to_owned(),
+                name: row.name().clone(),
+                program: row.program().clone(),
+                args: row.args().clone(),
+            })
+            .collect();
+        let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
+            .settings_form
+            .settings
+            .activity
+            .author_alias_groups
+            .iter()
+            .map(|group| githunk_activity::AuthorAliasGroupConfig {
+                id: group.id.clone(),
+                display_name: group.display_name.clone(),
+                emails: group.emails.clone(),
+            })
+            .collect();
+        let alias_conflicts = githunk_activity::validate_alias_groups(&alias_configs);
+        let author_alias_groups = self
+            .settings_form
+            .author_alias_group_inputs
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| {
+                let parsed_emails = alias_configs
+                    .get(ix)
+                    .map(|cfg| cfg.emails.clone())
+                    .unwrap_or_default();
+                let conflicts = alias_conflicts
+                    .iter()
+                    .filter(|conflict| conflict.group_id == row.id())
+                    .map(|conflict| {
+                        t!(
+                            "settings.activity.alias_conflict",
+                            email = conflict.email,
+                            group = conflict.winning_group_name
+                        )
+                        .to_string()
+                    })
+                    .collect();
+                ui::AuthorAliasGroupRowProps {
+                    id: row.id().to_owned(),
+                    display_name: row.display_name().clone(),
+                    emails: row.emails().clone(),
+                    parsed_emails,
+                    conflicts,
+                }
+            })
+            .collect();
+        if !self.settings_form.storage_summary_loaded {
+            self.refresh_settings_storage_summaries(cx);
+        }
+        let cache_summary = self.settings_form.activity_cache_summary;
+        let log_storage_summary = self.settings_form.log_storage_summary;
+        let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
+        let pet_labels = self.pet_controller.read(cx).labels.clone();
+        ui::render_settings(
+            ui::SettingsProps {
+                settings_state: self
+                    .settings_form
+                    .settings_view_state
+                    .as_ref()
+                    .expect("settings_view_state initialized"),
+                current_theme: self.settings_form.settings.theme,
+                pet_settings: &self.settings_form.settings.pet,
+                pet_growth: &self.pet_growth,
+                pet_nickname_input: self.settings_form.pet_nickname_input.clone(),
+                pet_preview_stage: self.pet_preview_stage_view.clone(),
+                pet_labels,
+                current_language: self.settings_form.settings.language,
+                branch_grouping_rules,
+                custom_commands,
+                activity_settings: &self.settings_form.settings.activity,
+                author_alias_groups,
+                cache_summary,
+                auto_refresh_interval_secs: self.settings_form.settings.auto_refresh_interval_secs,
+                log_retention_days: self.settings_form.settings.log_retention_days,
+                log_storage_summary,
+                has_log_directory,
+            },
+            ui::SettingsCallbacks {
+                on_set_section: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |section, cx| {
+                        app.update(cx, |app, cx| app.set_settings_section(section, cx))
+                            .ok();
+                    }
+                }),
+                on_set_theme: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |pref, cx| {
+                        app.update(cx, |app, cx| app.set_theme(pref, cx)).ok();
+                    }
+                }),
+                on_set_pet_species: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |species, cx| {
+                        app.update(cx, |app, cx| app.set_pet_species(species, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_accessory: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |acc, cx| {
+                        app.update(cx, |app, cx| app.set_pet_accessory(acc, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_habitat: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |mode, cx| {
+                        app.update(cx, |app, cx| app.set_pet_habitat(mode, cx)).ok();
+                    }
+                }),
+                on_set_pet_allow_wander: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |allow, cx| {
+                        app.update(cx, |app, cx| app.set_pet_allow_wander(allow, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_wander_zone: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |zone, cx| {
+                        app.update(cx, |app, cx| app.set_pet_wander_zone(zone, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_activity_scope: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |scope, cx| {
+                        app.update(cx, |app, cx| app.set_pet_activity_scope(scope, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_weekend_freeze: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |freeze, cx| {
+                        app.update(cx, |app, cx| app.set_pet_weekend_freeze(freeze, cx))
+                            .ok();
+                    }
+                }),
+                on_set_language: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |pref, window, cx| {
+                        app.update(cx, |app, cx| app.set_language(pref, window, cx))
+                            .ok();
+                    }
+                }),
+                on_add_branch_rule: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.add_branch_grouping_rule(window, cx))
+                            .ok();
+                    }
+                }),
+                on_remove_branch_rule: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |id, cx| {
+                        app.update(cx, |app, cx| app.remove_branch_grouping_rule(&id, cx))
+                            .ok();
+                    }
+                }),
+                on_add_custom_command: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.add_custom_command(window, cx))
+                            .ok();
+                    }
+                }),
+                on_remove_custom_command: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |id, cx| {
+                        app.update(cx, |app, cx| app.remove_custom_command(&id, cx))
+                            .ok();
+                    }
+                }),
+                on_set_activity_branch_scope: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |scope, cx| {
+                        app.update(cx, |app, cx| app.set_activity_branch_scope(scope, cx))
+                            .ok();
+                    }
+                }),
+                on_set_activity_include_merges: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |include, cx| {
+                        app.update(cx, |app, cx| app.set_activity_include_merges(include, cx))
+                            .ok();
+                    }
+                }),
+                on_set_activity_use_mailmap: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |use_mailmap, cx| {
+                        app.update(cx, |app, cx| app.set_activity_use_mailmap(use_mailmap, cx))
+                            .ok();
+                    }
+                }),
+                on_set_activity_week_start: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |week_start, cx| {
+                        app.update(cx, |app, cx| app.set_activity_week_start(week_start, cx))
+                            .ok();
+                    }
+                }),
+                on_set_activity_date_basis: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |basis, cx| {
+                        app.update(cx, |app, cx| app.set_activity_date_basis(basis, cx))
+                            .ok();
+                    }
+                }),
+                on_set_activity_threshold: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |threshold, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_activity_large_commit_threshold(threshold, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_add_alias_group: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.add_author_alias_group(window, cx))
+                            .ok();
+                    }
+                }),
+                on_remove_alias_group: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |id, cx| {
+                        app.update(cx, |app, cx| app.remove_author_alias_group(&id, cx))
+                            .ok();
+                    }
+                }),
+                on_clear_activity_cache: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.clear_activity_cache(cx)).ok();
+                    }
+                }),
+                on_set_auto_refresh_interval: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |secs, cx| {
+                        app.update(cx, |app, cx| app.set_auto_refresh_interval_secs(secs, cx))
+                            .ok();
+                    }
+                }),
+                on_set_log_retention_days: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |days, cx| {
+                        app.update(cx, |app, cx| app.set_log_retention_days(days, cx))
+                            .ok();
+                    }
+                }),
+                on_clear_disk_logs: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.clear_disk_logs(cx)).ok();
+                    }
+                }),
+                on_open_log_directory: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, _| app.open_log_directory()).ok();
+                    }
+                }),
+                on_reset_defaults: std::rc::Rc::new(move |window, cx| {
+                    app_entity
+                        .update(cx, |app, cx| app.reset_settings_to_defaults(window, cx))
+                        .ok();
+                }),
+            },
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    #[inline(never)]
+    fn render_status_bar(
+        &mut self,
+        active: Option<AppTabId>,
+        has_repository_tab: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        let is_activity_tab = active == Some(AppTabId::Activity);
+        div()
+            .debug_selector(|| "app-status-bar".into())
+            .py_0p5()
+            .flex_shrink_0()
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .border_t_1()
+            .border_color(colors.border)
+            .bg(colors.sidebar)
+            .child(
+                div()
+                    .when(has_repository_tab, |left| {
+                        let collapsed = self
+                            .active_tab()
+                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                        let label = if collapsed {
+                            t!("sidebar.expand").to_string()
+                        } else {
+                            t!("sidebar.collapse").to_string()
+                        };
+                        left.debug_selector(|| "status-bar-sidebar-toggle".into())
+                            .child(
+                                Button::new("status-bar-sidebar-toggle")
+                                    .icon(
+                                        Icon::new(if collapsed {
+                                            AssetIconName::PanelLeftOpen
+                                        } else {
+                                            AssetIconName::PanelLeftClose
+                                        })
+                                        .size_3p5(),
+                                    )
+                                    .small()
+                                    .when(collapsed, |button| button.ghost())
+                                    .when(!collapsed, |button| button.secondary())
+                                    .selected(!collapsed)
+                                    .toggled(!collapsed)
+                                    .tooltip(label.clone())
+                                    .accessibility_label(label)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        let collapsed = app
+                                            .active_tab()
+                                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                                        app.set_sidebar_collapsed(!collapsed, window, cx);
+                                    })),
+                            )
+                    })
+                    .when(is_activity_tab, |left| {
+                        let collapsed = self
+                            .activity_view
+                            .as_ref()
+                            .map(|view| view.read(cx).is_sidebar_collapsed())
+                            .unwrap_or(self.settings_form.settings.activity.sidebar_collapsed);
+                        let label = if collapsed {
+                            t!("sidebar.expand").to_string()
+                        } else {
+                            t!("sidebar.collapse").to_string()
+                        };
+                        left.debug_selector(|| "status-bar-sidebar-toggle".into())
+                            .child(
+                                Button::new("status-bar-sidebar-toggle")
+                                    .icon(
+                                        Icon::new(if collapsed {
+                                            AssetIconName::PanelLeftOpen
+                                        } else {
+                                            AssetIconName::PanelLeftClose
+                                        })
+                                        .size_3p5(),
+                                    )
+                                    .small()
+                                    .when(collapsed, |button| button.ghost())
+                                    .when(!collapsed, |button| button.secondary())
+                                    .selected(!collapsed)
+                                    .toggled(!collapsed)
+                                    .tooltip(label.clone())
+                                    .accessibility_label(label)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        let view = app.ensure_activity_view(window, cx);
+                                        let collapsed = view.read(cx).is_sidebar_collapsed();
+                                        view.update(cx, |view, cx| {
+                                            view.set_sidebar_collapsed(!collapsed, window, cx);
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
+                    }),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.pet_status_bar_view.clone())
+                    .child({
+                        let zoom = self.ui_zoom();
+                        let zoom_percent = settings::ui_zoom_percent(zoom);
+                        let can_zoom_out = zoom > settings::UI_ZOOM_MIN + 0.005;
+                        let can_zoom_in = zoom < settings::UI_ZOOM_MAX - 0.005;
+                        let is_default = (zoom - settings::UI_ZOOM_DEFAULT).abs() < 0.005;
+                        div()
+                            .debug_selector(|| "status-bar-zoom-control".into())
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .when(has_repository_tab, |el| {
+                                el.pr_1().border_r_1().border_color(colors.border)
+                            })
+                            .child(
+                                Button::new("status-bar-zoom-out")
+                                    .debug_selector(|| "status-bar-zoom-out".into())
+                                    .icon(Icon::new(AssetIconName::Minus).size_3())
+                                    .small()
+                                    .ghost()
+                                    .disabled(!can_zoom_out)
+                                    .tooltip(t!("zoom.out").to_string())
+                                    .accessibility_label(t!("zoom.out").to_string())
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.zoom_out(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("status-bar-zoom-reset")
+                                    .debug_selector(|| "status-bar-zoom-reset".into())
+                                    .label(format!("{zoom_percent}%"))
+                                    .small()
+                                    .when(is_default, |btn| btn.ghost())
+                                    .when(!is_default, |btn| btn.secondary())
+                                    .tooltip(t!("zoom.reset").to_string())
+                                    .accessibility_label(
+                                        t!("zoom.label", percent = zoom_percent).to_string(),
+                                    )
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.zoom_reset(window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("status-bar-zoom-in")
+                                    .debug_selector(|| "status-bar-zoom-in".into())
+                                    .icon(Icon::new(AssetIconName::Plus).size_3())
+                                    .small()
+                                    .ghost()
+                                    .disabled(!can_zoom_in)
+                                    .tooltip(t!("zoom.in").to_string())
+                                    .accessibility_label(t!("zoom.in").to_string())
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.zoom_in(window, cx);
+                                    })),
+                            )
+                    })
+                    .when(has_repository_tab, |right| {
+                        let open = self.bottom_panel.log_panel_open;
+                        right.child(
+                            div()
+                                .debug_selector(|| "status-bar-log-toggle".into())
+                                .child(
+                                    Button::new("status-bar-log-toggle")
+                                        .icon(Icon::new(AssetIconName::Terminal).size_3p5())
+                                        .small()
+                                        .when(open, |button| button.secondary())
+                                        .when(!open, |button| button.ghost())
+                                        .selected(open)
+                                        .toggled(open)
+                                        .tooltip(t!("log_panel.tooltip").to_string())
+                                        .accessibility_label(t!("log_panel.tooltip").to_string())
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            app.toggle_log_panel(window, cx)
+                                        })),
+                                ),
+                        )
+                    })
+                    .when(has_repository_tab, |right| {
+                        right.child(
+                            div()
+                                .debug_selector(|| "status-bar-inspector-toggle".into())
+                                .child({
+                                    let collapsed = self.inspector_collapsed;
+                                    let label = if collapsed {
+                                        t!("inspector.expand").to_string()
+                                    } else {
+                                        t!("inspector.collapse").to_string()
+                                    };
+                                    Button::new("status-bar-inspector-toggle")
+                                        .icon(
+                                            Icon::new(if collapsed {
+                                                AssetIconName::PanelRightOpen
+                                            } else {
+                                                AssetIconName::PanelRightClose
+                                            })
+                                            .size_3p5(),
+                                        )
+                                        .small()
+                                        .when(collapsed, |button| button.ghost())
+                                        .when(!collapsed, |button| button.secondary())
+                                        .selected(!collapsed)
+                                        .toggled(!collapsed)
+                                        .tooltip(label.clone())
+                                        .accessibility_label(label)
+                                        .on_click(cx.listener(|app, _, window, cx| {
+                                            let collapsed = app.inspector_collapsed;
+                                            app.set_inspector_collapsed(!collapsed, window, cx);
+                                        }))
+                                }),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    #[inline(never)]
+    fn render_titlebar(
+        &mut self,
+        active: Option<AppTabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
         let repo_tab_count = self
             .tab_state
             .tabs
@@ -3379,9 +4062,7 @@ impl Render for GitHunk {
                     .when(hub_selected, |btn| {
                         btn.bg(colors.accent).text_color(colors.accent_foreground)
                     })
-                    .when(!hub_selected, |btn| {
-                        btn.text_color(colors.muted_foreground)
-                    })
+                    .when(!hub_selected, |btn| btn.text_color(colors.muted_foreground))
                     .tooltip(t!("hub.tab").to_string())
                     .accessibility_label(t!("hub.tab").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_hub(cx))),
@@ -3415,227 +4096,252 @@ impl Render for GitHunk {
                             .flex()
                             .flex_row()
                             .items_end()
-                    .gap_1()
-                    .overflow_x_scroll()
-                    .lock_scroll_axis()
-                    .track_scroll(&self.tab_state.tab_bar_scroll)
-                    .on_drag_move::<AppTabId>(cx.listener(
-                        |app, event: &DragMoveEvent<AppTabId>, _, cx| {
-                            app.update_app_tab_drag_auto_scroll(
-                                event.event.position,
-                                event.bounds,
-                                cx,
-                            );
-                        },
-                    ))
-                    .on_scroll(move |event, window, cx| {
-                        let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
-                            return;
-                        };
-                        if lines.x != 0.0 || lines.y == 0.0 {
-                            return;
-                        }
-                        let delta = lines.y * window.line_height();
-                        let content =
-                            gpui_kit::base::ScrollbarHandle::content_size(&tab_bar_scroll);
-                        let viewport =
-                            gpui_kit::base::ScrollbarHandle::viewport_bounds(&tab_bar_scroll);
-                        let max_offset =
-                            (content.width - viewport.size.width).max(gpui_kit::px(0.0));
-                        let current = tab_bar_scroll
-                            .offset()
-                            .x
-                            .clamp(-max_offset, gpui_kit::px(0.0));
-                        let next = (current + delta).clamp(-max_offset, gpui_kit::px(0.0));
-                        if next != current {
-                            tab_bar_scroll.set_offset(gpui_kit::point(next, gpui_kit::px(0.0)));
-                            tab_bar_app.update(cx, |_, cx| cx.notify()).ok();
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    })
-                    .children({
-                        let total_tabs = scrollable_tabs.len();
-                        let tab_drag_indicator = self.tab_state.tab_drag_indicator;
-                        let tab_min_w = rems(8.).to_pixels(window.rem_size());
-                        let tab_max_w = rems(16.).to_pixels(window.rem_size());
-                        let open_in_app_id = selected_open_in_app.id;
-                        let open_in_app_label = open_in::display_label(&selected_open_in_app);
-                        let menu_app = cx.weak_entity();
-                        let ws_list_for_tabs: std::rc::Rc<[(String, String)]> =
-                            if workspaces_slice.is_empty() {
-                                std::rc::Rc::from([])
-                            } else {
-                                std::rc::Rc::from(
-                                    workspaces_slice
-                                        .iter()
-                                        .map(|ws| (ws.id.clone(), ws.name.clone()))
-                                        .collect::<Vec<_>>(),
-                                )
-                            };
-
-                        let mut ordered_entries: Vec<(Option<crate::workspaces::Workspace>, Vec<(usize, AppTabId, String, Option<PathBuf>)>)> = Vec::new();
-                        if should_group_tabs {
-                            let mut remaining = scrollable_tabs;
-                            for ws in workspaces_slice {
-                                let mut grouped_for_ws = Vec::new();
-                                let mut next_remaining = Vec::new();
-                                for entry in remaining {
-                                    let belongs = entry.3.as_deref().is_some_and(|p| {
-                                        self.tab_state
-                                            .workspaces
-                                            .workspace_for_repo(p)
-                                            .is_some_and(|found| found.id == ws.id)
-                                    });
-                                    if belongs {
-                                        grouped_for_ws.push(entry);
-                                    } else {
-                                        next_remaining.push(entry);
-                                    }
-                                }
-                                remaining = next_remaining;
-                                if !grouped_for_ws.is_empty() {
-                                    ordered_entries.push((Some(ws.clone()), grouped_for_ws));
-                                }
-                            }
-                            if !remaining.is_empty() {
-                                ordered_entries.push((None, remaining));
-                            }
-                        } else {
-                            ordered_entries.push((None, scrollable_tabs));
-                        }
-
-                        let pending_scroll_target = self.tab_state.pending_tab_bar_scroll.take();
-                        let tab_bar_scroll_for_reveal = self.tab_state.tab_bar_scroll.clone();
-                        let make_reveal_probe = move || {
-                            let scroll = tab_bar_scroll_for_reveal.clone();
-                            gpui_kit::canvas(
-                                |_, _, _| (),
-                                move |tab_bounds, _, window, _| {
-                                    let viewport = gpui_kit::base::ScrollbarHandle::viewport_bounds(&scroll);
-                                    if viewport.size.width <= px(0.0) || tab_bounds.size.width <= px(0.0) {
-                                        return;
-                                    }
-                                    let pad = px(8.0);
-                                    let delta = if tab_bounds.left() < viewport.left() {
-                                        viewport.left() - tab_bounds.left() + pad
-                                    } else if tab_bounds.right() > viewport.right() {
-                                        viewport.right() - tab_bounds.right() - pad
-                                    } else {
-                                        return;
-                                    };
-                                    let content = gpui_kit::base::ScrollbarHandle::content_size(&scroll);
-                                    let max_offset = (content.width - viewport.size.width).max(px(0.0));
-                                    let current_x = scroll.offset().x.clamp(-max_offset, px(0.0));
-                                    let next_x = (current_x + delta).clamp(-max_offset, px(0.0));
-                                    if (next_x - current_x).abs() > px(0.5) {
-                                        scroll.set_offset(gpui_kit::point(next_x, px(0.0)));
-                                        window.refresh();
-                                    }
+                            .gap_1()
+                            .overflow_x_scroll()
+                            .lock_scroll_axis()
+                            .track_scroll(&self.tab_state.tab_bar_scroll)
+                            .on_drag_move::<AppTabId>(cx.listener(
+                                |app, event: &DragMoveEvent<AppTabId>, _, cx| {
+                                    app.update_app_tab_drag_auto_scroll(
+                                        event.event.position,
+                                        event.bounds,
+                                        cx,
+                                    );
                                 },
-                            )
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                        };
-                        let mut rendered_elements: Vec<AnyElement> = Vec::new();
-                        for (group_ws, entries) in ordered_entries {
-                            let group_accent = group_ws.as_ref().map(|ws| ws.color.accent(is_dark));
-                            let mut group_elements: Vec<AnyElement> = Vec::new();
-                            if let Some(ws) = &group_ws {
-                                let ws_id = ws.id.clone();
-                                let ws_name = ws.name.clone();
-                                let ws_color = ws.color;
-                                let collapsed = ws.collapsed_in_tabbar;
-                                let member_count = entries.len();
-                                let accent = ws_color.accent(is_dark);
-                                let pill_fg = ws_color.pill_fg(is_dark);
-                                let toggle_id = ws_id.clone();
-                                let menu_ws_id = ws_id.clone();
-                                let pill_menu_app = menu_app.clone();
-                                let pill_label = if collapsed {
-                                    format!("{ws_name} ({member_count})")
-                                } else {
-                                    ws_name.clone()
+                            ))
+                            .on_scroll(move |event, window, cx| {
+                                let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
+                                    return;
                                 };
-                                let pill = div()
-                                    .id(SharedString::from(format!("tabbar-ws-group:{ws_id}")))
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .h_6()
-                                    .px_2()
-                                    .rounded_md()
-                                    .bg(accent)
-                                    .text_color(pill_fg)
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .cursor_pointer()
-                                    .child(pill_label)
-                                    .on_mouse_down(
-                                        gpui_kit::MouseButton::Left,
-                                        cx.listener(move |app, _, _, cx| {
-                                            app.toggle_workspace_tabbar_collapsed(&toggle_id, cx);
-                                        }),
+                                if lines.x != 0.0 || lines.y == 0.0 {
+                                    return;
+                                }
+                                let delta = lines.y * window.line_height();
+                                let content =
+                                    gpui_kit::base::ScrollbarHandle::content_size(&tab_bar_scroll);
+                                let viewport = gpui_kit::base::ScrollbarHandle::viewport_bounds(
+                                    &tab_bar_scroll,
+                                );
+                                let max_offset =
+                                    (content.width - viewport.size.width).max(gpui_kit::px(0.0));
+                                let current = tab_bar_scroll
+                                    .offset()
+                                    .x
+                                    .clamp(-max_offset, gpui_kit::px(0.0));
+                                let next = (current + delta).clamp(-max_offset, gpui_kit::px(0.0));
+                                if next != current {
+                                    tab_bar_scroll
+                                        .set_offset(gpui_kit::point(next, gpui_kit::px(0.0)));
+                                    tab_bar_app.update(cx, |_, cx| cx.notify()).ok();
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                }
+                            })
+                            .children({
+                                let total_tabs = scrollable_tabs.len();
+                                let tab_drag_indicator = self.tab_state.tab_drag_indicator;
+                                let tab_min_w = rems(8.).to_pixels(window.rem_size());
+                                let tab_max_w = rems(16.).to_pixels(window.rem_size());
+                                let open_in_app_id = selected_open_in_app.id;
+                                let open_in_app_label =
+                                    open_in::display_label(&selected_open_in_app);
+                                let menu_app = cx.weak_entity();
+                                let ws_list_for_tabs: std::rc::Rc<[(String, String)]> =
+                                    if workspaces_slice.is_empty() {
+                                        std::rc::Rc::from([])
+                                    } else {
+                                        std::rc::Rc::from(
+                                            workspaces_slice
+                                                .iter()
+                                                .map(|ws| (ws.id.clone(), ws.name.clone()))
+                                                .collect::<Vec<_>>(),
+                                        )
+                                    };
+
+                                let mut ordered_entries: Vec<(
+                                    Option<crate::workspaces::Workspace>,
+                                    Vec<(usize, AppTabId, String, Option<PathBuf>)>,
+                                )> = Vec::new();
+                                if should_group_tabs {
+                                    let mut remaining = scrollable_tabs;
+                                    for ws in workspaces_slice {
+                                        let mut grouped_for_ws = Vec::new();
+                                        let mut next_remaining = Vec::new();
+                                        for entry in remaining {
+                                            let belongs = entry.3.as_deref().is_some_and(|p| {
+                                                self.tab_state
+                                                    .workspaces
+                                                    .workspace_for_repo(p)
+                                                    .is_some_and(|found| found.id == ws.id)
+                                            });
+                                            if belongs {
+                                                grouped_for_ws.push(entry);
+                                            } else {
+                                                next_remaining.push(entry);
+                                            }
+                                        }
+                                        remaining = next_remaining;
+                                        if !grouped_for_ws.is_empty() {
+                                            ordered_entries
+                                                .push((Some(ws.clone()), grouped_for_ws));
+                                        }
+                                    }
+                                    if !remaining.is_empty() {
+                                        ordered_entries.push((None, remaining));
+                                    }
+                                } else {
+                                    ordered_entries.push((None, scrollable_tabs));
+                                }
+
+                                let pending_scroll_target =
+                                    self.tab_state.pending_tab_bar_scroll.take();
+                                let tab_bar_scroll_for_reveal =
+                                    self.tab_state.tab_bar_scroll.clone();
+                                let make_reveal_probe = move || {
+                                    let scroll = tab_bar_scroll_for_reveal.clone();
+                                    gpui_kit::canvas(
+                                        |_, _, _| (),
+                                        move |tab_bounds, _, window, _| {
+                                            let viewport =
+                                                gpui_kit::base::ScrollbarHandle::viewport_bounds(
+                                                    &scroll,
+                                                );
+                                            if viewport.size.width <= px(0.0)
+                                                || tab_bounds.size.width <= px(0.0)
+                                            {
+                                                return;
+                                            }
+                                            let pad = px(8.0);
+                                            let delta = if tab_bounds.left() < viewport.left() {
+                                                viewport.left() - tab_bounds.left() + pad
+                                            } else if tab_bounds.right() > viewport.right() {
+                                                viewport.right() - tab_bounds.right() - pad
+                                            } else {
+                                                return;
+                                            };
+                                            let content =
+                                                gpui_kit::base::ScrollbarHandle::content_size(
+                                                    &scroll,
+                                                );
+                                            let max_offset =
+                                                (content.width - viewport.size.width).max(px(0.0));
+                                            let current_x =
+                                                scroll.offset().x.clamp(-max_offset, px(0.0));
+                                            let next_x =
+                                                (current_x + delta).clamp(-max_offset, px(0.0));
+                                            if (next_x - current_x).abs() > px(0.5) {
+                                                scroll.set_offset(gpui_kit::point(next_x, px(0.0)));
+                                                window.refresh();
+                                            }
+                                        },
                                     )
-                                    .context_menu(move |mut menu, _window, _cx| {
-                                        let app_edit = pill_menu_app.clone();
-                                        let id_edit = menu_ws_id.clone();
-                                        let app_toggle = pill_menu_app.clone();
-                                        let id_toggle = menu_ws_id.clone();
-                                        let app_close = pill_menu_app.clone();
-                                        let id_close = menu_ws_id.clone();
-                                        let app_delete = pill_menu_app.clone();
-                                        let id_delete = menu_ws_id.clone();
-                                        menu = menu.item(
-                                            PopupMenuItem::new(t!("workspace.edit").to_string())
-                                                .icon(AssetIconName::Settings)
-                                                .on_click(move |_, window, cx| {
-                                                    app_edit
-                                                        .update(cx, |app, cx| {
-                                                            app.open_edit_workspace_dialog(
-                                                                id_edit.clone(),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        })
-                                                        .ok();
+                                    .absolute()
+                                    .inset_0()
+                                    .size_full()
+                                };
+                                let mut rendered_elements: Vec<AnyElement> = Vec::new();
+                                for (group_ws, entries) in ordered_entries {
+                                    let group_accent =
+                                        group_ws.as_ref().map(|ws| ws.color.accent(is_dark));
+                                    let mut group_elements: Vec<AnyElement> = Vec::new();
+                                    if let Some(ws) = &group_ws {
+                                        let ws_id = ws.id.clone();
+                                        let ws_name = ws.name.clone();
+                                        let ws_color = ws.color;
+                                        let collapsed = ws.collapsed_in_tabbar;
+                                        let member_count = entries.len();
+                                        let accent = ws_color.accent(is_dark);
+                                        let pill_fg = ws_color.pill_fg(is_dark);
+                                        let toggle_id = ws_id.clone();
+                                        let menu_ws_id = ws_id.clone();
+                                        let pill_menu_app = menu_app.clone();
+                                        let pill_label = if collapsed {
+                                            format!("{ws_name} ({member_count})")
+                                        } else {
+                                            ws_name.clone()
+                                        };
+                                        let pill = div()
+                                            .id(SharedString::from(format!(
+                                                "tabbar-ws-group:{ws_id}"
+                                            )))
+                                            .flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_1()
+                                            .h_6()
+                                            .px_2()
+                                            .rounded_md()
+                                            .bg(accent)
+                                            .text_color(pill_fg)
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .cursor_pointer()
+                                            .child(pill_label)
+                                            .on_mouse_down(
+                                                gpui_kit::MouseButton::Left,
+                                                cx.listener(move |app, _, _, cx| {
+                                                    app.toggle_workspace_tabbar_collapsed(
+                                                        &toggle_id, cx,
+                                                    );
                                                 }),
-                                        );
-                                        menu = menu.separator();
-                                        for color in WorkspaceColor::ALL {
-                                            let app_color = pill_menu_app.clone();
-                                            let id_color = menu_ws_id.clone();
-                                            menu = menu.item(
-                                                PopupMenuItem::new(color.label())
-                                                    .checked(color == ws_color)
-                                                    .on_click(move |_, _, cx| {
-                                                        app_color
+                                            )
+                                            .context_menu(move |mut menu, _window, _cx| {
+                                                let app_edit = pill_menu_app.clone();
+                                                let id_edit = menu_ws_id.clone();
+                                                let app_toggle = pill_menu_app.clone();
+                                                let id_toggle = menu_ws_id.clone();
+                                                let app_close = pill_menu_app.clone();
+                                                let id_close = menu_ws_id.clone();
+                                                let app_delete = pill_menu_app.clone();
+                                                let id_delete = menu_ws_id.clone();
+                                                menu = menu.item(
+                                                    PopupMenuItem::new(
+                                                        t!("workspace.edit").to_string(),
+                                                    )
+                                                    .icon(AssetIconName::Settings)
+                                                    .on_click(move |_, window, cx| {
+                                                        app_edit
                                                             .update(cx, |app, cx| {
-                                                                app.set_workspace_color(
-                                                                    &id_color,
-                                                                    color,
+                                                                app.open_edit_workspace_dialog(
+                                                                    id_edit.clone(),
+                                                                    window,
                                                                     cx,
                                                                 );
                                                             })
                                                             .ok();
                                                     }),
-                                            );
-                                        }
-                                        menu = menu
-                                            .separator()
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    if collapsed {
-                                                        t!("workspace.expand_group")
-                                                    } else {
-                                                        t!("workspace.collapse_group")
-                                                    }
-                                                    .to_string(),
-                                                )
-                                                .on_click(move |_, _, cx| {
-                                                    app_toggle
+                                                );
+                                                menu = menu.separator();
+                                                for color in WorkspaceColor::ALL {
+                                                    let app_color = pill_menu_app.clone();
+                                                    let id_color = menu_ws_id.clone();
+                                                    menu = menu.item(
+                                                        PopupMenuItem::new(color.label())
+                                                            .checked(color == ws_color)
+                                                            .on_click(move |_, _, cx| {
+                                                                app_color
+                                                                    .update(cx, |app, cx| {
+                                                                        app.set_workspace_color(
+                                                                            &id_color, color, cx,
+                                                                        );
+                                                                    })
+                                                                    .ok();
+                                                            }),
+                                                    );
+                                                }
+                                                menu = menu
+                                                    .separator()
+                                                    .item(
+                                                        PopupMenuItem::new(
+                                                            if collapsed {
+                                                                t!("workspace.expand_group")
+                                                            } else {
+                                                                t!("workspace.collapse_group")
+                                                            }
+                                                            .to_string(),
+                                                        )
+                                                        .on_click(move |_, _, cx| {
+                                                            app_toggle
                                                         .update(cx, |app, cx| {
                                                             app.toggle_workspace_tabbar_collapsed(
                                                                 &id_toggle,
@@ -3643,81 +4349,88 @@ impl Render for GitHunk {
                                                             );
                                                         })
                                                         .ok();
-                                                }),
-                                            )
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    t!("workspace.close_group_tabs").to_string(),
-                                                )
-                                                .on_click(move |_, _, cx| {
-                                                    app_close
-                                                        .update(cx, |app, cx| {
-                                                            app.close_workspace_tabs(&id_close, cx);
-                                                        })
-                                                        .ok();
-                                                }),
-                                            )
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    t!("workspace.delete").to_string(),
-                                                )
-                                                .on_click(move |_, _, cx| {
-                                                    app_delete
-                                                        .update(cx, |app, cx| {
-                                                            app.delete_workspace(&id_delete, cx);
-                                                        })
-                                                        .ok();
-                                                }),
-                                            );
-                                        menu
-                                    });
-                                let group_has_pending_target = pending_scroll_target
-                                    .is_some_and(|target| entries.iter().any(|(_, id, _, _)| *id == target));
-                                if collapsed {
-                                    let pill_el = if group_has_pending_target {
-                                        div()
-                                            .relative()
-                                            .flex_shrink_0()
-                                            .child(pill)
-                                            .child(make_reveal_probe())
-                                            .into_any_element()
-                                    } else {
-                                        pill.into_any_element()
-                                    };
-                                    rendered_elements.push(pill_el);
-                                    continue;
-                                }
-                                group_elements.push(pill.into_any_element());
-                            }
-                            for (index, id, name, path) in entries {
-                                let selected = active == Some(id);
-                                let key = id.key();
-                                let element_kind = match id {
-                                    AppTabId::Repository(_) => "repo-tab",
-                                    _ => "tool-tab",
-                                };
-                                let container_kind = match id {
-                                    AppTabId::Repository(_) => "repo-tab-container",
-                                    _ => "tool-tab-container",
-                                };
-                                let hover_group =
-                                    gpui_kit::SharedString::from(format!("app-tab-{key}"));
-                                let drag_label = name.clone();
-                                let indicator_side = tab_drag_indicator
-                                    .filter(|&(target, _)| target == id)
-                                    .map(|(_, side)| side);
-                                let menu_app = menu_app.clone();
-                                let menu_path = path.clone();
-                                let menu_open_in_label = open_in_app_label.clone();
-                                let menu_ws_list = std::rc::Rc::clone(&ws_list_for_tabs);
-                                let current_repo_ws_id = path.as_deref().and_then(|p| {
-                                    self.tab_state
-                                        .workspaces
-                                        .workspace_for_repo(p)
-                                        .map(|ws| ws.id.clone())
-                                });
-                                let only_hub_tab = total_tabs == 1 && id == AppTabId::Hub;
-                                let tab_el = div()
+                                                        }),
+                                                    )
+                                                    .item(
+                                                        PopupMenuItem::new(
+                                                            t!("workspace.close_group_tabs")
+                                                                .to_string(),
+                                                        )
+                                                        .on_click(move |_, _, cx| {
+                                                            app_close
+                                                                .update(cx, |app, cx| {
+                                                                    app.close_workspace_tabs(
+                                                                        &id_close, cx,
+                                                                    );
+                                                                })
+                                                                .ok();
+                                                        }),
+                                                    )
+                                                    .item(
+                                                        PopupMenuItem::new(
+                                                            t!("workspace.delete").to_string(),
+                                                        )
+                                                        .on_click(move |_, _, cx| {
+                                                            app_delete
+                                                                .update(cx, |app, cx| {
+                                                                    app.delete_workspace(
+                                                                        &id_delete, cx,
+                                                                    );
+                                                                })
+                                                                .ok();
+                                                        }),
+                                                    );
+                                                menu
+                                            });
+                                        let group_has_pending_target = pending_scroll_target
+                                            .is_some_and(|target| {
+                                                entries.iter().any(|(_, id, _, _)| *id == target)
+                                            });
+                                        if collapsed {
+                                            let pill_el = if group_has_pending_target {
+                                                div()
+                                                    .relative()
+                                                    .flex_shrink_0()
+                                                    .child(pill)
+                                                    .child(make_reveal_probe())
+                                                    .into_any_element()
+                                            } else {
+                                                pill.into_any_element()
+                                            };
+                                            rendered_elements.push(pill_el);
+                                            continue;
+                                        }
+                                        group_elements.push(pill.into_any_element());
+                                    }
+                                    for (index, id, name, path) in entries {
+                                        let selected = active == Some(id);
+                                        let key = id.key();
+                                        let element_kind = match id {
+                                            AppTabId::Repository(_) => "repo-tab",
+                                            _ => "tool-tab",
+                                        };
+                                        let container_kind = match id {
+                                            AppTabId::Repository(_) => "repo-tab-container",
+                                            _ => "tool-tab-container",
+                                        };
+                                        let hover_group =
+                                            gpui_kit::SharedString::from(format!("app-tab-{key}"));
+                                        let drag_label = name.clone();
+                                        let indicator_side = tab_drag_indicator
+                                            .filter(|&(target, _)| target == id)
+                                            .map(|(_, side)| side);
+                                        let menu_app = menu_app.clone();
+                                        let menu_path = path.clone();
+                                        let menu_open_in_label = open_in_app_label.clone();
+                                        let menu_ws_list = std::rc::Rc::clone(&ws_list_for_tabs);
+                                        let current_repo_ws_id = path.as_deref().and_then(|p| {
+                                            self.tab_state
+                                                .workspaces
+                                                .workspace_for_repo(p)
+                                                .map(|ws| ws.id.clone())
+                                        });
+                                        let only_hub_tab = total_tabs == 1 && id == AppTabId::Hub;
+                                        let tab_el = div()
                                     .id((container_kind, key))
                                     .group(hover_group.clone())
                                     .relative()
@@ -4065,89 +4778,92 @@ impl Render for GitHunk {
                                                 ),
                                         )
                                     });
-                                let tab_el = if pending_scroll_target == Some(id) {
-                                    div()
-                                        .relative()
-                                        .flex_shrink_0()
-                                        .child(tab_el)
-                                        .child(make_reveal_probe())
-                                        .into_any_element()
-                                } else {
-                                    tab_el.into_any_element()
-                                };
-                                if group_ws.is_some() {
-                                    group_elements.push(tab_el);
-                                } else {
-                                    rendered_elements.push(tab_el);
-                                }
-                            }
-                            if let Some(accent) = group_accent {
-                                rendered_elements.push(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .flex_shrink_0()
-                                        .h_9()
-                                        .items_center()
-                                        .relative()
-                                        .gap_1()
-                                        .children(group_elements)
-                                        .child(
+                                        let tab_el = if pending_scroll_target == Some(id) {
                                             div()
-                                                .debug_selector(|| {
-                                                    "tabbar-ws-group-underline".into()
-                                                })
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .bottom_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
-                                        .into_any_element(),
-                                );
-                            }
-                        }
-                        rendered_elements
-                    })
-                    .when_some(last_app_tab_id, |viewport, last_id| {
-                        viewport.child(
-                            div()
-                                .id("app-tabs-trailing-drop")
-                                .flex_1()
-                                .min_w(px(24.0))
-                                .h_full()
-                                .on_drag_move::<AppTabId>(cx.listener(
-                                    move |app, event: &DragMoveEvent<AppTabId>, _, cx| {
-                                        let pos = event.event.position;
-                                        let in_y = pos.y >= event.bounds.top() - px(8.0)
-                                            && pos.y <= event.bounds.bottom() + px(8.0);
-                                        let in_trailing = in_y
-                                            && pos.x >= event.bounds.left() - px(4.0)
-                                            && pos.x <= event.bounds.right() + px(64.0);
-                                        if in_trailing {
-                                            let dragged = *event.drag(cx);
-                                            let next = (dragged != last_id)
-                                                .then_some((last_id, DragInsertSide::After));
-                                            if app.tab_state.tab_drag_indicator != next {
-                                                app.tab_state.tab_drag_indicator = next;
-                                                cx.notify();
-                                            }
-                                        } else if (!in_y || pos.x > event.bounds.right() + px(64.0))
-                                            && app.tab_state.tab_drag_indicator
-                                                == Some((last_id, DragInsertSide::After))
-                                        {
-                                            app.tab_state.tab_drag_indicator = None;
-                                            cx.notify();
+                                                .relative()
+                                                .flex_shrink_0()
+                                                .child(tab_el)
+                                                .child(make_reveal_probe())
+                                                .into_any_element()
+                                        } else {
+                                            tab_el.into_any_element()
+                                        };
+                                        if group_ws.is_some() {
+                                            group_elements.push(tab_el);
+                                        } else {
+                                            rendered_elements.push(tab_el);
                                         }
-                                    },
-                                ))
-                                .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {
-                                    app.drop_app_tab_at_indicator(*dragged, cx);
-                                })),
-                        )
-                    }),
-                ),
+                                    }
+                                    if let Some(accent) = group_accent {
+                                        rendered_elements.push(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .flex_shrink_0()
+                                                .h_9()
+                                                .items_center()
+                                                .relative()
+                                                .gap_1()
+                                                .children(group_elements)
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            "tabbar-ws-group-underline".into()
+                                                        })
+                                                        .absolute()
+                                                        .left_0()
+                                                        .right_0()
+                                                        .bottom_0()
+                                                        .h(px(2.0))
+                                                        .bg(accent),
+                                                )
+                                                .into_any_element(),
+                                        );
+                                    }
+                                }
+                                rendered_elements
+                            })
+                            .when_some(last_app_tab_id, |viewport, last_id| {
+                                viewport.child(
+                                    div()
+                                        .id("app-tabs-trailing-drop")
+                                        .flex_1()
+                                        .min_w(px(24.0))
+                                        .h_full()
+                                        .on_drag_move::<AppTabId>(cx.listener(
+                                            move |app, event: &DragMoveEvent<AppTabId>, _, cx| {
+                                                let pos = event.event.position;
+                                                let in_y = pos.y >= event.bounds.top() - px(8.0)
+                                                    && pos.y <= event.bounds.bottom() + px(8.0);
+                                                let in_trailing = in_y
+                                                    && pos.x >= event.bounds.left() - px(4.0)
+                                                    && pos.x <= event.bounds.right() + px(64.0);
+                                                if in_trailing {
+                                                    let dragged = *event.drag(cx);
+                                                    let next = (dragged != last_id).then_some((
+                                                        last_id,
+                                                        DragInsertSide::After,
+                                                    ));
+                                                    if app.tab_state.tab_drag_indicator != next {
+                                                        app.tab_state.tab_drag_indicator = next;
+                                                        cx.notify();
+                                                    }
+                                                } else if (!in_y
+                                                    || pos.x > event.bounds.right() + px(64.0))
+                                                    && app.tab_state.tab_drag_indicator
+                                                        == Some((last_id, DragInsertSide::After))
+                                                {
+                                                    app.tab_state.tab_drag_indicator = None;
+                                                    cx.notify();
+                                                }
+                                            },
+                                        ))
+                                        .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {
+                                            app.drop_app_tab_at_indicator(*dragged, cx);
+                                        })),
+                                )
+                            }),
+                    ),
             );
         let show_tab_mode_toggle = self.tab_state.workspaces.should_group();
         let tab_mode_grouped =
@@ -4233,16 +4949,32 @@ impl Render for GitHunk {
                     })
                     .child(tab_bar)
                     .child(titlebar_actions),
-            )
-            .when(nprogress_active, |bar| {
-                bar.child(render_titlebar_nprogress_bar(
-                    nprogress_value,
-                    nprogress_opacity,
-                    nprogress_frame,
-                    self.settings_form.settings.progress_pet,
-                    colors.primary,
-                ))
-            });
+            );
+        titlebar.into_any_element()
+    }
+
+    #[inline(never)]
+    fn render_command_toolbar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        let (busy, busy_message, refreshing, manual_refreshing, active_op, pulling, pushing) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                (
+                    tab.busy.is_some(),
+                    tab.busy.clone(),
+                    tab.refreshing,
+                    tab.manual_refreshing,
+                    tab.active_toolbar_op,
+                    tab.is_pulling(),
+                    tab.is_pushing(),
+                )
+            })
+            .unwrap_or((false, None, false, false, None, false, false));
         let pill_divider = || {
             div()
                 .h_3p5()
@@ -4522,6 +5254,9 @@ impl Render for GitHunk {
                         ),
                     )
                     .child(pill_group().child({
+                        let selected_open_in_app = open_in::resolve_selected_app_nonblocking(
+                            self.settings_form.settings.open_in_app.as_deref(),
+                        );
                         let selected_app = &selected_open_in_app;
                         let selected_id = selected_app.id;
                         let selected_label = open_in::display_label(selected_app);
@@ -4598,1497 +5333,339 @@ impl Render for GitHunk {
                             .disabled(!has_active_tab)
                     })),
             );
-
-        self.sync_repo_error_to_console(window, cx);
-        let has_repository_tab = self.active_tab().is_some();
-        let has_commit_selection = self.active_tab().is_some_and(|tab| {
-            let tab = tab.read(cx);
-            tab.selected_commit().is_some()
-                || tab.comparison_target().is_some()
-                || !tab.selected_commits().is_empty()
-        });
-        if has_repository_tab
-            && has_commit_selection
-            && (self
-                .search_inputs
-                .commit_summary_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-                || self
-                    .search_inputs
-                    .commit_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .is_focused(window))
-        {
-            self.focus_handle.focus(window, cx);
-        }
-
         div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(colors.background)
-            .text_color(colors.foreground)
-            .track_focus(&self.focus_handle)
-            .key_context("GitHunk")
-            .on_action(
-                cx.listener(|app, _: &OpenRepository, window, cx| app.open_picker(window, cx)),
-            )
-            .on_action(
-                cx.listener(|app, _: &OpenActivity, window, cx| {
-                    app.open_activity(None, window, cx)
+            .debug_selector(|| "app-command-toolbar".into())
+            .h_10()
+            .flex_shrink_0()
+            .bg(colors.sidebar)
+            .border_b_1()
+            .border_color(colors.border)
+            .child(toolbar)
+            .into_any_element()
+    }
+
+    #[inline(never)]
+    fn render_hub_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let recent = self.tab_state.recent_repositories.paths();
+        let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
+        let should_group = self.tab_state.workspaces.should_group();
+        let grouped = self.tab_state.workspaces.group_repositories(&recent);
+        let open_error = self.tab_state.open_error.clone();
+        let open_busy = self.tab_state.open_busy.clone();
+        if self.tab_state.hub_section == HubSection::Activity {
+            self.ensure_activity_view(window, cx).into_any_element()
+        } else {
+            let app_handle = cx.weak_entity();
+            let app_nav_activity = app_handle.clone();
+            let activity_labels = Self::activity_labels();
+            let navigation_rail = githunk_activity::render_navigation_rail(
+                true,
+                githunk_activity::ActivityDimension::AllRepositories,
+                false,
+                &activity_labels,
+                std::rc::Rc::new(|_, _| {}),
+                std::rc::Rc::new(move |dim, window, cx| {
+                    app_nav_activity
+                        .update(cx, |app, cx| {
+                            app.tab_state.hub_section = HubSection::Activity;
+                            let view = app.ensure_activity_view(window, cx);
+                            view.update(cx, |view, cx| {
+                                view.select_dimension(dim, window, cx);
+                                view.refresh(false, cx);
+                            });
+                            cx.notify();
+                        })
+                        .ok();
                 }),
+                cx,
+            );
+            let app_open_picker = app_handle.clone();
+            let app_clone_repo = app_handle.clone();
+            let app_init_repo = app_handle.clone();
+            let app_open_workspace = app_handle.clone();
+            let app_create_workspace = app_handle.clone();
+            let app_open_repo = app_handle.clone();
+            let app_toggle_ws = app_handle.clone();
+            let app_open_ws_all = app_handle.clone();
+            let app_edit_ws = app_handle.clone();
+            let app_delete_ws = app_handle.clone();
+            let app_assign_repo = app_handle.clone();
+            let app_remove_repo = app_handle.clone();
+            let app_open_in_app = app_handle.clone();
+            let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
+            ui::render_hub(
+                ui::HubProps {
+                    navigation_rail,
+                    recent,
+                    workspaces: workspaces_list,
+                    should_group,
+                    grouped,
+                    open_error: open_error.as_deref(),
+                    busy_message: open_busy.as_deref(),
+                    open_in_app: open_in_app_pref,
+                },
+                ui::HubCallbacks {
+                    on_open_picker: std::rc::Rc::new(move |_, window, cx| {
+                        app_open_picker
+                            .update(cx, |app, cx| app.open_picker(window, cx))
+                            .ok();
+                    }),
+                    on_clone_repo: std::rc::Rc::new(move |_, window, cx| {
+                        app_clone_repo
+                            .update(cx, |app, cx| app.open_clone_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_init_repo: std::rc::Rc::new(move |_, window, cx| {
+                        app_init_repo
+                            .update(cx, |app, cx| app.open_init_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_open_workspace: std::rc::Rc::new(move |_, window, cx| {
+                        app_open_workspace
+                            .update(cx, |app, cx| app.open_workspace_picker(window, cx))
+                            .ok();
+                    }),
+                    on_create_workspace: std::rc::Rc::new(move |_, window, cx| {
+                        app_create_workspace
+                            .update(cx, |app, cx| app.open_create_workspace_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_open_repo: std::rc::Rc::new(move |path, _, cx| {
+                        app_open_repo
+                            .update(cx, |app, cx| app.open_repository(path, cx))
+                            .ok();
+                    }),
+                    on_open_in_app: std::rc::Rc::new(move |path, app_id, cx| {
+                        app_open_in_app
+                            .update(cx, |app, _| {
+                                app.open_path_in_app(&path, app_id);
+                            })
+                            .ok();
+                    }),
+                    on_toggle_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
+                        app_toggle_ws
+                            .update(cx, |app, cx| {
+                                app.toggle_workspace_home_collapsed(&ws_id, cx)
+                            })
+                            .ok();
+                    }),
+                    on_open_workspace_all: std::rc::Rc::new(move |ws_id, _, cx| {
+                        app_open_ws_all
+                            .update(cx, |app, cx| app.open_workspace_repositories(&ws_id, cx))
+                            .ok();
+                    }),
+                    on_edit_workspace: std::rc::Rc::new(move |ws_id, window, cx| {
+                        app_edit_ws
+                            .update(cx, |app, cx| {
+                                app.open_edit_workspace_dialog(ws_id, window, cx)
+                            })
+                            .ok();
+                    }),
+                    on_delete_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
+                        app_delete_ws
+                            .update(cx, |app, cx| app.delete_workspace(&ws_id, cx))
+                            .ok();
+                    }),
+                    on_assign_repo: std::rc::Rc::new(move |path, ws_id, cx| {
+                        app_assign_repo
+                            .update(cx, |app, cx| {
+                                app.assign_repo_to_workspace(&path, ws_id.as_deref(), cx)
+                            })
+                            .ok();
+                    }),
+                    on_remove_repo: std::rc::Rc::new(move |path, cx| {
+                        app_remove_repo
+                            .update(cx, |app, cx| app.remove_repository_from_hub(&path, cx))
+                            .ok();
+                    }),
+                },
+                cx,
             )
-            .on_action(cx.listener(|app, _: &OpenCommandPalette, window, cx| {
-                app.open_command_palette(window, cx)
-            }))
-            .on_action(cx.listener(|app, _: &Refresh, _, cx| {
-                if let Some(tab) = app.active_tab() {
-                    app.refresh_tab_with_fetch(tab, cx);
-                }
-            }))
-            .on_action(cx.listener(|app, _: &CommitActive, _, cx| app.commit_active(cx)))
-            .on_action(cx.listener(|app, _: &CloseDiff, window, cx| {
-                let dismissed = app
-                    .sidebar_view
-                    .update(cx, |view, cx| view.dismiss_context_menu(cx));
-                if dismissed {
-                    return;
-                }
-                if app.review.active_popover.is_some() || app.review.pending.is_some() {
-                    app.close_review_popover(cx);
-                    return;
-                }
-                if app.is_showing_text_diff(cx) {
-                    if app.search_inputs.diff_search.is_any_open() {
-                        app.close_all_diff_searches(window, cx);
-                        return;
+        }
+    }
+
+    #[inline(never)]
+    fn render_repository_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_tab = self.active_tab();
+        let sidebar_collapsed = active_tab
+            .as_ref()
+            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+        let sidebar_view = self.sidebar_view.clone();
+        let dock = self.workspace_dock.clone();
+        let app_weak = cx.weak_entity();
+        let rail_host = self.sidebar_host.clone();
+        let active_panel = self.active_sidebar_panel;
+        let show_repo_files =
+            !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree;
+        let repo_files = if show_repo_files {
+            active_tab
+                .as_ref()
+                .map(|t| t.read(cx).repo_files_arc())
+                .unwrap_or_else(|| Arc::from([]))
+        } else {
+            Arc::from([])
+        };
+        let repo_status_maps = if show_repo_files {
+            self.ensure_repo_files_status_maps(cx)
+        } else {
+            Arc::default()
+        };
+        let repo_all_expanded = self.file_tree_diff.repo_files_all_expanded;
+        let repo_tree = self.file_tree_diff.repo_file_tree.clone();
+        let repo_search_input = self.search_inputs.repo_files_search_input.clone();
+        let repo_view = self.file_tree_diff.repo_file_tree_view;
+        let repo_files_loading = active_tab
+            .as_ref()
+            .is_some_and(|t| t.read(cx).repo_files_loading());
+        let repo_busy = active_tab.as_ref().is_some_and(|t| {
+            let t = t.read(cx);
+            t.busy.is_some() || t.repo_files_loading()
+        });
+        let repo_app = app_weak.clone();
+        dock.render(
+            ui::WorkspaceDockRenderProps {
+                sidebar_collapsed,
+                sidebar_expanded_width: self.sidebar_expanded_width,
+                sidebar_panel: active_panel,
+                activity_tooltips: [
+                    t!("sidebar.branches").to_string(),
+                    t!("sidebar.stashes").to_string(),
+                    t!("sidebar.tags").to_string(),
+                    t!("sidebar.worktrees").to_string(),
+                    t!("sidebar.submodules").to_string(),
+                    t!("sidebar.activity_file_tree").to_string(),
+                ],
+                log_panel_open: self.bottom_panel.log_panel_open,
+                log_panel_minimized: self.bottom_panel.log_panel_minimized,
+                inspector_collapsed: self.inspector_collapsed,
+                on_notify: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |_, cx| cx.notify()).ok();
                     }
-                    if app.search_inputs.diff_search.has_multi_selection() {
-                        app.clear_diff_multi_selection(cx);
-                        return;
+                }),
+                on_commit_sidebar_width: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |live, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.commit_sidebar_live_width(live, window, cx);
+                        })
+                        .ok();
                     }
-                    if app.file_tree_diff.diff_blame_enabled {
-                        app.reset_blame_view();
-                        cx.notify();
-                        return;
+                }),
+                on_select_sidebar_panel: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |panel, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.select_sidebar_panel(panel, window, cx);
+                        })
+                        .ok();
                     }
-                }
-                if let Some(tab) = app.active_tab() {
-                    let tab_ref = tab.read(cx);
-                    if matches!(
-                        tab_ref.center_view(),
-                        CenterView::Diff | CenterView::FilePreview
-                    ) {
-                        app.show_graph(cx);
-                    } else if tab_ref.selected_commit().is_some()
-                        || tab_ref.comparison_target().is_some()
-                        || !tab_ref.selected_commits().is_empty()
-                    {
-                        app.select_working_tree(cx);
+                }),
+                on_sidebar_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |hovered, cx| {
+                        app.update(cx, |app, _| {
+                            app.search_inputs.pointer_in_left_sidebar = hovered;
+                        })
+                        .ok();
                     }
-                }
-            }))
-            .on_action(cx.listener(|app, _: &FocusCommitSearch, window, cx| {
-                if app.is_left_sidebar_search_context(window, cx) {
-                    app.focus_left_sidebar_search(window, cx);
-                } else if app.is_showing_text_diff(cx) {
-                    app.open_diff_search(window, cx);
-                } else {
-                    app.focus_commit_search(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|app, _: &FocusBranchSearch, window, cx| {
-                app.focus_branch_search(window, cx);
-            }))
-            .on_action(cx.listener(|app, _: &NextDiffSearchMatch, window, cx| {
-                app.step_focused_diff_search(true, window, cx);
-            }))
-            .on_action(cx.listener(|app, _: &PreviousDiffSearchMatch, window, cx| {
-                app.step_focused_diff_search(false, window, cx);
-            }))
-            .on_action(cx.listener(|app, _: &CloseDiffSearch, window, cx| {
-                app.close_focused_diff_search(window, cx);
-            }))
-            .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
-                app.diff_select_next_occurrence(cx);
-            }))
-            .on_action(cx.listener(|app, _: &CodeCursorUp, window, cx| {
-                if !app.step_code_cursor(-1, window, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|app, _: &CodeCursorDown, window, cx| {
-                if !app.step_code_cursor(1, window, cx) {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|app, _: &ZoomIn, window, cx| {
-                app.zoom_in(window, cx);
-            }))
-            .on_action(cx.listener(|app, _: &ZoomOut, window, cx| {
-                app.zoom_out(window, cx);
-            }))
-            .on_action(cx.listener(|app, _: &ZoomReset, window, cx| {
-                app.zoom_reset(window, cx);
-            }))
-            .child(titlebar)
-            .when(has_repository_tab, move |this| {
-                this.child(
-                    div()
-                        .debug_selector(|| "app-command-toolbar".into())
-                        .h_10()
-                        .flex_shrink_0()
-                        .bg(colors.sidebar)
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .child(toolbar),
-                )
-            })
-            .child(if !has_repository_tab {
-                let page = match self.active_app_tab().map(|tab| tab.id) {
-                    Some(AppTabId::Activity) => {
-                        self.ensure_activity_view(window, cx).into_any_element()
-                    }
-                    Some(AppTabId::Settings) => {
-                        self.ensure_settings_form_initialized(window, cx);
-                        let app_entity = cx.weak_entity();
-                        let branch_grouping_rules = self
-                            .settings_form
-                            .branch_grouping_rule_inputs
-                            .iter()
-                            .map(|rule| ui::BranchGroupingRuleRowProps {
-                                id: rule.id().to_owned(),
-                                pattern: rule.pattern().clone(),
-                                error: self
-                                    .settings_form
-                                    .settings
-                                    .branch_grouping_separator
-                                    .error(rule.id())
-                                    .map(str::to_owned),
-                            })
-                            .collect();
-                        let custom_commands = self
-                            .settings_form
-                            .custom_command_inputs
-                            .iter()
-                            .map(|row| ui::CustomCommandRowProps {
-                                id: row.id().to_owned(),
-                                name: row.name().clone(),
-                                program: row.program().clone(),
-                                args: row.args().clone(),
-                            })
-                            .collect();
-                        let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
-                            .settings_form
-                            .settings
-                            .activity
-                            .author_alias_groups
-                            .iter()
-                            .map(|group| githunk_activity::AuthorAliasGroupConfig {
-                                id: group.id.clone(),
-                                display_name: group.display_name.clone(),
-                                emails: group.emails.clone(),
-                            })
-                            .collect();
-                        let alias_conflicts =
-                            githunk_activity::validate_alias_groups(&alias_configs);
-                        let author_alias_groups = self
-                            .settings_form
-                            .author_alias_group_inputs
-                            .iter()
-                            .enumerate()
-                            .map(|(ix, row)| {
-                                let parsed_emails = alias_configs
-                                    .get(ix)
-                                    .map(|cfg| cfg.emails.clone())
-                                    .unwrap_or_default();
-                                let conflicts = alias_conflicts
-                                    .iter()
-                                    .filter(|conflict| conflict.group_id == row.id())
-                                    .map(|conflict| {
-                                        t!(
-                                            "settings.activity.alias_conflict",
-                                            email = conflict.email,
-                                            group = conflict.winning_group_name
-                                        )
-                                        .to_string()
-                                    })
-                                    .collect();
-                                ui::AuthorAliasGroupRowProps {
-                                    id: row.id().to_owned(),
-                                    display_name: row.display_name().clone(),
-                                    emails: row.emails().clone(),
-                                    parsed_emails,
-                                    conflicts,
-                                }
-                            })
-                            .collect();
-                        if !self.settings_form.storage_summary_loaded {
-                            self.refresh_settings_storage_summaries(cx);
-                        }
-                        let cache_summary = self.settings_form.activity_cache_summary;
-                        let log_storage_summary = self.settings_form.log_storage_summary;
-                        let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
-                        ui::render_settings(
-                            ui::SettingsProps {
-                                settings_state: self
-                                    .settings_form
-                                    .settings_view_state
-                                    .as_ref()
-                                    .expect("settings_view_state initialized"),
-                                current_theme: self.settings_form.settings.theme,
-                                current_progress_pet: self.settings_form.settings.progress_pet,
-                                progress_pet_preview_tick: self.settings_form.pet_preview_tick,
-                                current_language: self.settings_form.settings.language,
-                                branch_grouping_rules,
-                                custom_commands,
-                                activity_settings: &self.settings_form.settings.activity,
-                                author_alias_groups,
-                                cache_summary,
-                                auto_refresh_interval_secs: self
-                                    .settings_form
-                                    .settings
-                                    .auto_refresh_interval_secs,
-                                log_retention_days: self.settings_form.settings.log_retention_days,
-                                log_storage_summary,
-                                has_log_directory,
-                            },
-                            ui::SettingsCallbacks {
-                                on_set_section: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |section, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_settings_section(section, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_theme: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |pref, cx| {
-                                        app.update(cx, |app, cx| app.set_theme(pref, cx)).ok();
-                                    }
-                                }),
-                                on_set_progress_pet: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |pet, cx| {
-                                        app.update(cx, |app, cx| app.set_progress_pet(pet, cx))
-                                            .ok();
-                                    }
-                                }),
-                                on_set_language: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |pref, window, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_language(pref, window, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_add_branch_rule: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |window, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.add_branch_grouping_rule(window, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_remove_branch_rule: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |id, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.remove_branch_grouping_rule(&id, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_add_custom_command: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |window, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.add_custom_command(window, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_remove_custom_command: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |id, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.remove_custom_command(&id, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_activity_branch_scope: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |scope, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_activity_branch_scope(scope, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_activity_include_merges: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |include, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_activity_include_merges(include, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_activity_use_mailmap: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |use_mailmap, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_activity_use_mailmap(use_mailmap, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_activity_week_start: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |week_start, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_activity_week_start(week_start, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_activity_date_basis: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |basis, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_activity_date_basis(basis, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_activity_threshold: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |threshold, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_activity_large_commit_threshold(threshold, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_add_alias_group: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |window, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.add_author_alias_group(window, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_remove_alias_group: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |id, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.remove_author_alias_group(&id, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_clear_activity_cache: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |cx| {
-                                        app.update(cx, |app, cx| app.clear_activity_cache(cx)).ok();
-                                    }
-                                }),
-                                on_set_auto_refresh_interval: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |secs, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_auto_refresh_interval_secs(secs, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_set_log_retention_days: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |days, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.set_log_retention_days(days, cx)
-                                        })
-                                        .ok();
-                                    }
-                                }),
-                                on_clear_disk_logs: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |cx| {
-                                        app.update(cx, |app, cx| app.clear_disk_logs(cx)).ok();
-                                    }
-                                }),
-                                on_open_log_directory: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |cx| {
-                                        app.update(cx, |app, _| app.open_log_directory()).ok();
-                                    }
-                                }),
-                                on_reset_defaults: std::rc::Rc::new(move |window, cx| {
-                                    app_entity
-                                        .update(cx, |app, cx| {
-                                            app.reset_settings_to_defaults(window, cx)
-                                        })
-                                        .ok();
-                                }),
-                            },
-                            window,
-                            cx,
-                        )
-                        .into_any_element()
-                    }
-                    _ => {
-                        let recent = self.tab_state.recent_repositories.paths();
-                        let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
-                        let should_group = self.tab_state.workspaces.should_group();
-                        let grouped = self.tab_state.workspaces.group_repositories(&recent);
-                        let open_error = self.tab_state.open_error.clone();
-                        let open_busy = self.tab_state.open_busy.clone();
-                        if self.tab_state.hub_section == HubSection::Activity {
-                            self.ensure_activity_view(window, cx).into_any_element()
-                        } else {
-                        let app_handle = cx.weak_entity();
-                        let app_nav_activity = app_handle.clone();
-                        let activity_labels = Self::activity_labels();
-                        let navigation_rail = githunk_activity::render_navigation_rail(
-                            true,
-                            githunk_activity::ActivityDimension::AllRepositories,
-                            false,
-                            &activity_labels,
-                            std::rc::Rc::new(|_, _| {}),
-                            std::rc::Rc::new(move |dim, window, cx| {
-                                app_nav_activity
-                                    .update(cx, |app, cx| {
-                                        app.tab_state.hub_section = HubSection::Activity;
-                                        let view = app.ensure_activity_view(window, cx);
-                                        view.update(cx, |view, cx| {
-                                            view.select_dimension(dim, window, cx);
-                                            view.refresh(false, cx);
-                                        });
-                                        cx.notify();
+                }),
+            },
+            move |window, cx| {
+                if !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree {
+                    githunk_file_tree::render_repo_files(
+                        githunk_file_tree::RepoFilesProps {
+                            files: &repo_files,
+                            status_maps: Arc::clone(&repo_status_maps),
+                            all_expanded: repo_all_expanded,
+                            tree: repo_tree.clone(),
+                            search_input: repo_search_input.clone(),
+                            view: repo_view,
+                            busy: repo_busy,
+                            refreshing: repo_files_loading,
+                            labels: cached_repo_files_labels(),
+                        },
+                        githunk_file_tree::RepoFilesCallbacks {
+                            on_refresh: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |cx| {
+                                    app.update(cx, |app, cx| {
+                                        if let Some(tab) = app.active_tab() {
+                                            app.load_repo_files(tab, cx);
+                                        }
                                     })
                                     .ok();
+                                }
                             }),
-                            cx,
-                        );
-                        let app_open_picker = app_handle.clone();
-                        let app_clone_repo = app_handle.clone();
-                        let app_init_repo = app_handle.clone();
-                        let app_open_workspace = app_handle.clone();
-                        let app_create_workspace = app_handle.clone();
-                        let app_open_repo = app_handle.clone();
-                        let app_toggle_ws = app_handle.clone();
-                        let app_open_ws_all = app_handle.clone();
-                        let app_edit_ws = app_handle.clone();
-                        let app_delete_ws = app_handle.clone();
-                        let app_assign_repo = app_handle.clone();
-                        let app_remove_repo = app_handle.clone();
-                        let app_open_in_app = app_handle.clone();
-                        let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
-                        ui::render_hub(
-                            ui::HubProps {
-                                navigation_rail,
-                                recent,
-                                workspaces: workspaces_list,
-                                should_group,
-                                grouped,
-                                open_error: open_error.as_deref(),
-                                busy_message: open_busy.as_deref(),
-                                open_in_app: open_in_app_pref,
-                            },
-                            ui::HubCallbacks {
-                                on_open_picker: std::rc::Rc::new(move |_, window, cx| {
-                                    app_open_picker
-                                        .update(cx, |app, cx| app.open_picker(window, cx))
+                            on_set_view: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |view, cx| {
+                                    app.update(cx, |app, cx| app.set_repo_file_tree_view(view, cx))
                                         .ok();
-                                }),
-                                on_clone_repo: std::rc::Rc::new(move |_, window, cx| {
-                                    app_clone_repo
-                                        .update(cx, |app, cx| app.open_clone_dialog(window, cx))
-                                        .ok();
-                                }),
-                                on_init_repo: std::rc::Rc::new(move |_, window, cx| {
-                                    app_init_repo
-                                        .update(cx, |app, cx| app.open_init_dialog(window, cx))
-                                        .ok();
-                                }),
-                                on_open_workspace: std::rc::Rc::new(move |_, window, cx| {
-                                    app_open_workspace
-                                        .update(cx, |app, cx| {
-                                            app.open_workspace_picker(window, cx)
-                                        })
-                                        .ok();
-                                }),
-                                on_create_workspace: std::rc::Rc::new(move |_, window, cx| {
-                                    app_create_workspace
-                                        .update(cx, |app, cx| {
-                                            app.open_create_workspace_dialog(window, cx)
-                                        })
-                                        .ok();
-                                }),
-                                on_open_repo: std::rc::Rc::new(move |path, _, cx| {
-                                    app_open_repo
-                                        .update(cx, |app, cx| app.open_repository(path, cx))
-                                        .ok();
-                                }),
-                                on_open_in_app: std::rc::Rc::new(move |path, app_id, cx| {
-                                    app_open_in_app
-                                        .update(cx, |app, _| {
-                                            app.open_path_in_app(&path, app_id);
-                                        })
-                                        .ok();
-                                }),
-                                on_toggle_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
-                                    app_toggle_ws
-                                        .update(cx, |app, cx| {
-                                            app.toggle_workspace_home_collapsed(&ws_id, cx)
-                                        })
-                                        .ok();
-                                }),
-                                on_open_workspace_all: std::rc::Rc::new(move |ws_id, _, cx| {
-                                    app_open_ws_all
-                                        .update(cx, |app, cx| {
-                                            app.open_workspace_repositories(&ws_id, cx)
-                                        })
-                                        .ok();
-                                }),
-                                on_edit_workspace: std::rc::Rc::new(move |ws_id, window, cx| {
-                                    app_edit_ws
-                                        .update(cx, |app, cx| {
-                                            app.open_edit_workspace_dialog(ws_id, window, cx)
-                                        })
-                                        .ok();
-                                }),
-                                on_delete_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
-                                    app_delete_ws
-                                        .update(cx, |app, cx| app.delete_workspace(&ws_id, cx))
-                                        .ok();
-                                }),
-                                on_assign_repo: std::rc::Rc::new(move |path, ws_id, cx| {
-                                    app_assign_repo
-                                        .update(cx, |app, cx| {
-                                            app.assign_repo_to_workspace(
-                                                &path,
-                                                ws_id.as_deref(),
-                                                cx,
-                                            )
-                                        })
-                                        .ok();
-                                }),
-                                on_remove_repo: std::rc::Rc::new(move |path, cx| {
-                                    app_remove_repo
-                                        .update(cx, |app, cx| {
-                                            app.remove_repository_from_hub(&path, cx)
-                                        })
-                                        .ok();
-                                }),
-                            },
-                            cx,
-                        )
-                        }
-                    }
-                };
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .child(page)
-                    .into_any_element()
-            } else {
-                let active_tab = self.active_tab();
-                let sidebar_collapsed = active_tab
-                    .as_ref()
-                    .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                let sidebar_view = self.sidebar_view.clone();
-                let dock = self.workspace_dock.clone();
-                let app_weak = cx.weak_entity();
-                let rail_host = self.sidebar_host.clone();
-                let active_panel = self.active_sidebar_panel;
-                let show_repo_files =
-                    !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree;
-                let repo_files = if show_repo_files {
-                    active_tab
-                        .as_ref()
-                        .map(|t| t.read(cx).repo_files_arc())
-                        .unwrap_or_else(|| Arc::from([]))
-                } else {
-                    Arc::from([])
-                };
-                let repo_status_maps = if show_repo_files {
-                    self.ensure_repo_files_status_maps(cx)
-                } else {
-                    Arc::default()
-                };
-                let repo_all_expanded = self.file_tree_diff.repo_files_all_expanded;
-                let repo_tree = self.file_tree_diff.repo_file_tree.clone();
-                let repo_search_input = self.search_inputs.repo_files_search_input.clone();
-                let repo_view = self.file_tree_diff.repo_file_tree_view;
-                let repo_files_loading = active_tab
-                    .as_ref()
-                    .is_some_and(|t| t.read(cx).repo_files_loading());
-                let repo_busy = active_tab.as_ref().is_some_and(|t| {
-                    let t = t.read(cx);
-                    t.busy.is_some() || t.repo_files_loading()
-                });
-                let repo_app = app_weak.clone();
-                dock.render(
-                    ui::WorkspaceDockRenderProps {
-                        sidebar_collapsed,
-                        sidebar_expanded_width: self.sidebar_expanded_width,
-                        sidebar_panel: active_panel,
-                        activity_tooltips: [
-                            t!("sidebar.branches").to_string(),
-                            t!("sidebar.stashes").to_string(),
-                            t!("sidebar.tags").to_string(),
-                            t!("sidebar.worktrees").to_string(),
-                            t!("sidebar.submodules").to_string(),
-                            t!("sidebar.activity_file_tree").to_string(),
-                        ],
-                        log_panel_open: self.bottom_panel.log_panel_open,
-                        log_panel_minimized: self.bottom_panel.log_panel_minimized,
-                        inspector_collapsed: self.inspector_collapsed,
-                        on_notify: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |cx| {
-                                app.update(cx, |_, cx| cx.notify()).ok();
-                            }
-                        }),
-                        on_commit_sidebar_width: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |live, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.commit_sidebar_live_width(live, window, cx);
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_select_sidebar_panel: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |panel, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.select_sidebar_panel(panel, window, cx);
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_sidebar_hover: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |hovered, cx| {
-                                app.update(cx, |app, _| {
-                                    app.search_inputs.pointer_in_left_sidebar = hovered;
-                                })
-                                .ok();
-                            }
-                        }),
-                    },
-                    move |window, cx| {
-                        if !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree {
-                            githunk_file_tree::render_repo_files(
-                                githunk_file_tree::RepoFilesProps {
-                                    files: &repo_files,
-                                    status_maps: Arc::clone(&repo_status_maps),
-                                    all_expanded: repo_all_expanded,
-                                    tree: repo_tree.clone(),
-                                    search_input: repo_search_input.clone(),
-                                    view: repo_view,
-                                    busy: repo_busy,
-                                    refreshing: repo_files_loading,
-                                    labels: cached_repo_files_labels(),
-                                },
-                                githunk_file_tree::RepoFilesCallbacks {
-                                    on_refresh: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |cx| {
-                                            app.update(cx, |app, cx| {
-                                                if let Some(tab) = app.active_tab() {
-                                                    app.load_repo_files(tab, cx);
-                                                }
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                                    on_set_view: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |view, cx| {
-                                            app.update(cx, |app, cx| {
-                                                app.set_repo_file_tree_view(view, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                                    on_set_all_expanded: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |expanded, cx| {
-                                            app.update(cx, |app, cx| {
-                                                app.set_all_repo_file_items_expanded(expanded, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                                    on_select_file: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |path, cx| {
-                                            app.update(cx, |app, cx| app.open_repo_file(path, cx))
-                                                .ok();
-                                        }
-                                    }),
-                                    on_open_default: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |path, cx| {
-                                            app.update(cx, |app, cx| {
-                                                app.open_worktree_path_default(path, false, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                                    on_show_in_finder: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |path, cx| {
-                                            app.update(cx, |app, cx| {
-                                                app.open_worktree_path_default(path, true, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                                    on_copy_path: std::rc::Rc::new({
-                                        let app = repo_app.clone();
-                                        move |path, cx| {
-                                            app.update(cx, |app, cx| {
-                                                app.copy_worktree_path(path, cx)
-                                            })
-                                            .ok();
-                                        }
-                                    }),
-                                },
-                                cx,
-                            )
-                            .into_any_element()
-                        } else {
-                            ui::sidebar::render_collapsed(
-                                &sidebar_view,
-                                active_tab.clone(),
-                                rail_host.clone(),
-                                window,
-                                cx,
-                            )
-                            .into_any_element()
-                        }
-                    },
-                    window,
-                    cx,
-                )
-            })
-            .child(
-                div()
-                    .debug_selector(|| "app-status-bar".into())
-                    .py_0p5()
-                    .flex_shrink_0()
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .bg(colors.sidebar)
-                    .child({
-                        let is_activity_tab = active == Some(AppTabId::Activity);
-                        div()
-                            .when(has_repository_tab, |left| {
-                                let collapsed = self
-                                    .active_tab()
-                                    .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                                let label = if collapsed {
-                                    t!("sidebar.expand").to_string()
-                                } else {
-                                    t!("sidebar.collapse").to_string()
-                                };
-                                left.debug_selector(|| "status-bar-sidebar-toggle".into())
-                                    .child(
-                                        Button::new("status-bar-sidebar-toggle")
-                                            .icon(
-                                                Icon::new(if collapsed {
-                                                    AssetIconName::PanelLeftOpen
-                                                } else {
-                                                    AssetIconName::PanelLeftClose
-                                                })
-                                                .size_3p5(),
-                                            )
-                                            .small()
-                                            .when(collapsed, |button| button.ghost())
-                                            .when(!collapsed, |button| button.secondary())
-                                            .selected(!collapsed)
-                                            .toggled(!collapsed)
-                                            .tooltip(label.clone())
-                                            .accessibility_label(label)
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                let collapsed =
-                                                    app.active_tab().is_some_and(|tab| {
-                                                        tab.read(cx).is_sidebar_collapsed()
-                                                    });
-                                                app.set_sidebar_collapsed(!collapsed, window, cx);
-                                            })),
-                                    )
-                            })
-                            .when(is_activity_tab, |left| {
-                                let collapsed = self
-                                    .activity_view
-                                    .as_ref()
-                                    .map(|view| view.read(cx).is_sidebar_collapsed())
-                                    .unwrap_or(
-                                        self.settings_form.settings.activity.sidebar_collapsed,
-                                    );
-                                let label = if collapsed {
-                                    t!("sidebar.expand").to_string()
-                                } else {
-                                    t!("sidebar.collapse").to_string()
-                                };
-                                left.debug_selector(|| "status-bar-sidebar-toggle".into())
-                                    .child(
-                                        Button::new("status-bar-sidebar-toggle")
-                                            .icon(
-                                                Icon::new(if collapsed {
-                                                    AssetIconName::PanelLeftOpen
-                                                } else {
-                                                    AssetIconName::PanelLeftClose
-                                                })
-                                                .size_3p5(),
-                                            )
-                                            .small()
-                                            .when(collapsed, |button| button.ghost())
-                                            .when(!collapsed, |button| button.secondary())
-                                            .selected(!collapsed)
-                                            .toggled(!collapsed)
-                                            .tooltip(label.clone())
-                                            .accessibility_label(label)
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                let view = app.ensure_activity_view(window, cx);
-                                                let collapsed =
-                                                    view.read(cx).is_sidebar_collapsed();
-                                                view.update(cx, |view, cx| {
-                                                    view.set_sidebar_collapsed(
-                                                        !collapsed, window, cx,
-                                                    );
-                                                });
-                                                cx.notify();
-                                            })),
-                                    )
-                            })
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child({
-                                let zoom = self.ui_zoom();
-                                let zoom_percent = settings::ui_zoom_percent(zoom);
-                                let can_zoom_out = zoom > settings::UI_ZOOM_MIN + 0.005;
-                                let can_zoom_in = zoom < settings::UI_ZOOM_MAX - 0.005;
-                                let is_default = (zoom - settings::UI_ZOOM_DEFAULT).abs() < 0.005;
-                                div()
-                                    .debug_selector(|| "status-bar-zoom-control".into())
-                                    .flex()
-                                    .items_center()
-                                    .gap_0p5()
-                                    .when(has_repository_tab, |el| {
-                                        el.pr_1()
-                                            .border_r_1()
-                                            .border_color(colors.border)
+                                }
+                            }),
+                            on_set_all_expanded: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |expanded, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.set_all_repo_file_items_expanded(expanded, cx)
                                     })
-                                    .child(
-                                        Button::new("status-bar-zoom-out")
-                                            .debug_selector(|| "status-bar-zoom-out".into())
-                                            .icon(Icon::new(AssetIconName::Minus).size_3())
-                                            .small()
-                                            .ghost()
-                                            .disabled(!can_zoom_out)
-                                            .tooltip(t!("zoom.out").to_string())
-                                            .accessibility_label(t!("zoom.out").to_string())
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.zoom_out(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("status-bar-zoom-reset")
-                                            .debug_selector(|| "status-bar-zoom-reset".into())
-                                            .label(format!("{zoom_percent}%"))
-                                            .small()
-                                            .when(is_default, |btn| btn.ghost())
-                                            .when(!is_default, |btn| btn.secondary())
-                                            .tooltip(t!("zoom.reset").to_string())
-                                            .accessibility_label(
-                                                t!("zoom.label", percent = zoom_percent)
-                                                    .to_string(),
-                                            )
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.zoom_reset(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("status-bar-zoom-in")
-                                            .debug_selector(|| "status-bar-zoom-in".into())
-                                            .icon(Icon::new(AssetIconName::Plus).size_3())
-                                            .small()
-                                            .ghost()
-                                            .disabled(!can_zoom_in)
-                                            .tooltip(t!("zoom.in").to_string())
-                                            .accessibility_label(t!("zoom.in").to_string())
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.zoom_in(window, cx);
-                                            })),
-                                    )
-                            })
-                            .when(has_repository_tab, |right| {
-                                let open = self.bottom_panel.log_panel_open;
-                                right.child(
-                                    div()
-                                        .debug_selector(|| "status-bar-log-toggle".into())
-                                        .child(
-                                            Button::new("status-bar-log-toggle")
-                                                .icon(Icon::new(AssetIconName::Terminal).size_3p5())
-                                                .small()
-                                                .when(open, |button| button.secondary())
-                                                .when(!open, |button| button.ghost())
-                                                .selected(open)
-                                                .toggled(open)
-                                                .tooltip(t!("log_panel.tooltip").to_string())
-                                                .accessibility_label(
-                                                    t!("log_panel.tooltip").to_string(),
-                                                )
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    app.toggle_log_panel(window, cx)
-                                                })),
-                                        ),
-                                )
-                            })
-                            .when(has_repository_tab, |right| {
-                                right.child(
-                                    div()
-                                        .debug_selector(|| "status-bar-inspector-toggle".into())
-                                        .child({
-                                            let collapsed = self.inspector_collapsed;
-                                            let label = if collapsed {
-                                                t!("inspector.expand").to_string()
-                                            } else {
-                                                t!("inspector.collapse").to_string()
-                                            };
-                                            Button::new("status-bar-inspector-toggle")
-                                                .icon(
-                                                    Icon::new(if collapsed {
-                                                        AssetIconName::PanelRightOpen
-                                                    } else {
-                                                        AssetIconName::PanelRightClose
-                                                    })
-                                                    .size_3p5(),
-                                                )
-                                                .small()
-                                                .when(collapsed, |button| button.ghost())
-                                                .when(!collapsed, |button| button.secondary())
-                                                .selected(!collapsed)
-                                                .toggled(!collapsed)
-                                                .tooltip(label.clone())
-                                                .accessibility_label(label)
-                                                .on_click(cx.listener(|app, _, window, cx| {
-                                                    let collapsed = app.inspector_collapsed;
-                                                    app.set_inspector_collapsed(
-                                                        !collapsed, window, cx,
-                                                    );
-                                                }))
-                                        }),
-                                )
+                                    .ok();
+                                }
                             }),
-                    ),
-            )
+                            on_select_file: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |path, cx| {
+                                    app.update(cx, |app, cx| app.open_repo_file(path, cx)).ok();
+                                }
+                            }),
+                            on_open_default: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |path, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.open_worktree_path_default(path, false, cx)
+                                    })
+                                    .ok();
+                                }
+                            }),
+                            on_show_in_finder: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |path, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.open_worktree_path_default(path, true, cx)
+                                    })
+                                    .ok();
+                                }
+                            }),
+                            on_copy_path: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |path, cx| {
+                                    app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                                        .ok();
+                                }
+                            }),
+                        },
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    ui::sidebar::render_collapsed(
+                        &sidebar_view,
+                        active_tab.clone(),
+                        rail_host.clone(),
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
+                }
+            },
+            window,
+            cx,
+        )
     }
-}
-
-pub(crate) fn progress_bar_gradient(
-    pet: crate::settings::ProgressPet,
-    primary: gpui_kit::Hsla,
-) -> gpui_kit::Background {
-    let rgb = |hex: u32| gpui_kit::Hsla::from(gpui_kit::rgb(hex));
-    let (track_start, track_end) = match pet {
-        crate::settings::ProgressPet::Rocket => (rgb(0xEF4444), rgb(0xFACC15)),
-        crate::settings::ProgressPet::Cat => (rgb(0xFB7185), rgb(0xFBBF24)),
-        crate::settings::ProgressPet::Dog => (rgb(0x34D399), rgb(0xFBBF24)),
-        crate::settings::ProgressPet::None => (primary.opacity(0.55), primary),
-    };
-    gpui_kit::linear_gradient(
-        90.0,
-        gpui_kit::linear_color_stop(track_start, 0.0),
-        gpui_kit::linear_color_stop(track_end, 1.0),
-    )
-}
-
-#[inline(never)]
-fn render_titlebar_nprogress_bar(
-    progress: f32,
-    opacity: f32,
-    frame_tick: u32,
-    pet: crate::settings::ProgressPet,
-    primary: gpui_kit::Hsla,
-) -> gpui_kit::AnyElement {
-    let clamped_opacity = opacity.clamp(0.0, 1.0);
-    let bar_gradient = progress_bar_gradient(pet, primary);
-    let (pet_w, pet_h, pet_right, pet_bottom) = match pet {
-        crate::settings::ProgressPet::Rocket => (px(28.0), px(18.0), px(-14.0), px(-8.0)),
-        crate::settings::ProgressPet::Cat | crate::settings::ProgressPet::Dog => {
-            (px(20.0), px(16.0), px(-2.0), px(2.0))
-        }
-        crate::settings::ProgressPet::None => (px(0.0), px(0.0), px(0.0), px(0.0)),
-    };
-    gpui_kit::deferred(
-        div()
-            .id("titlebar-nprogress-bar")
-            .debug_selector(|| "titlebar-nprogress-bar".into())
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(px(1.0))
-            .h(px(2.0))
-            .opacity(clamped_opacity)
-            .child(
-                div()
-                    .relative()
-                    .h_full()
-                    .w(relative(progress.clamp(0.0, 1.0)))
-                    .rounded_r_full()
-                    .bg(bar_gradient)
-                    .when(pet != crate::settings::ProgressPet::None, |fill| {
-                        fill.child(
-                            div()
-                                .id("titlebar-nprogress-pet")
-                                .debug_selector(|| "titlebar-nprogress-pet".into())
-                                .absolute()
-                                .right(pet_right)
-                                .bottom(pet_bottom)
-                                .w(pet_w)
-                                .h(pet_h)
-                                .child(render_progress_pet_canvas(
-                                    pet,
-                                    frame_tick,
-                                    clamped_opacity,
-                                )),
-                        )
-                    }),
-            ),
-    )
-    .with_priority(1)
-    .into_any_element()
-}
-
-#[inline(never)]
-pub(crate) fn render_progress_pet_canvas(
-    pet: crate::settings::ProgressPet,
-    frame_tick: u32,
-    opacity: f32,
-) -> gpui_kit::AnyElement {
-    let stride = (frame_tick / 7) % 2;
-    gpui_kit::canvas(
-        move |_, _, _| {},
-        move |bounds, _, window, _| {
-            let x0 = f32::from(bounds.left());
-            let y0 = f32::from(bounds.top());
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            let base_h = if pet == crate::settings::ProgressPet::Rocket {
-                18.0
-            } else {
-                16.0
-            };
-            let dot_scale = (h / base_h).max(0.5);
-            let pt = |nx: f32, ny: f32| gpui_kit::point(px(x0 + nx * w), px(y0 + ny * h));
-            let col = |hex: u32, alpha: f32| {
-                gpui_kit::Hsla::from(gpui_kit::rgb(hex)).opacity((alpha * opacity).clamp(0.0, 1.0))
-            };
-            let paint_poly = |window: &mut gpui_kit::Window, points: &[(f32, f32)], fill: gpui_kit::Hsla| {
-                if let Some((&(fx, fy), rest)) = points.split_first() {
-                    let mut path = gpui_kit::PathBuilder::fill();
-                    path.move_to(pt(fx, fy));
-                    for &(px_n, py_n) in rest {
-                        path.line_to(pt(px_n, py_n));
-                    }
-                    path.close();
-                    if let Ok(built) = path.build() {
-                        window.paint_path(built, fill);
-                    }
-                }
-            };
-            let paint_dot = |window: &mut gpui_kit::Window, cx: f32, cy: f32, r: f32, fill: gpui_kit::Hsla| {
-                let sr = r * dot_scale;
-                let d = sr * 2.0;
-                let dot_bounds = gpui_kit::Bounds::new(
-                    gpui_kit::point(px(x0 + cx * w - sr), px(y0 + cy * h - sr)),
-                    gpui_kit::size(px(d), px(d)),
-                );
-                window.paint_quad(
-                    gpui_kit::fill(dot_bounds, fill).corner_radii(gpui_kit::Corners::all(px(sr))),
-                );
-            };
-            let bob = if stride == 1 { -0.05 } else { 0.0 };
-
-            match pet {
-                crate::settings::ProgressPet::Cat => {
-                    let orange = col(0xFB923C, 1.0);
-                    let stripe = col(0xC2410C, 0.9);
-                    let cream = col(0xFEF3C7, 1.0);
-                    let pink = col(0xFDA4AF, 1.0);
-                    let dark = col(0x1E293B, 1.0);
-
-                    // Back legs
-                    if stride == 0 {
-                        paint_poly(
-                            window,
-                            &[
-                                (0.24, 0.64 + bob),
-                                (0.34, 0.64 + bob),
-                                (0.20, 0.94),
-                                (0.11, 0.90),
-                            ],
-                            stripe,
-                        );
-                        paint_poly(
-                            window,
-                            &[
-                                (0.68, 0.64 + bob),
-                                (0.78, 0.64 + bob),
-                                (0.90, 0.92),
-                                (0.80, 0.94),
-                            ],
-                            orange,
-                        );
-                    } else {
-                        paint_poly(
-                            window,
-                            &[
-                                (0.26, 0.64 + bob),
-                                (0.36, 0.64 + bob),
-                                (0.42, 0.94),
-                                (0.32, 0.94),
-                            ],
-                            stripe,
-                        );
-                        paint_poly(
-                            window,
-                            &[
-                                (0.64, 0.64 + bob),
-                                (0.74, 0.64 + bob),
-                                (0.70, 0.94),
-                                (0.60, 0.94),
-                            ],
-                            orange,
-                        );
-                    }
-                    // Curving tail
-                    let tail_y = if stride == 0 { 0.30 } else { 0.22 };
-                    paint_poly(
-                        window,
-                        &[
-                            (0.24, 0.54 + bob),
-                            (0.11, tail_y + bob),
-                            (0.04, tail_y + 0.08 + bob),
-                            (0.20, 0.64 + bob),
-                        ],
-                        orange,
-                    );
-                    // Main rounded body & head
-                    paint_poly(
-                        window,
-                        &[
-                            (0.22, 0.50 + bob),
-                            (0.64, 0.48 + bob),
-                            (0.68, 0.28 + bob),
-                            (0.66, 0.08 + bob),
-                            (0.76, 0.24 + bob),
-                            (0.86, 0.08 + bob),
-                            (0.90, 0.30 + bob),
-                            (0.97, 0.42 + bob),
-                            (0.88, 0.56 + bob),
-                            (0.76, 0.72 + bob),
-                            (0.28, 0.72 + bob),
-                            (0.18, 0.62 + bob),
-                        ],
-                        orange,
-                    );
-                    // Cream belly & cheek
-                    paint_poly(
-                        window,
-                        &[
-                            (0.32, 0.62 + bob),
-                            (0.72, 0.62 + bob),
-                            (0.68, 0.72 + bob),
-                            (0.34, 0.72 + bob),
-                        ],
-                        cream,
-                    );
-                    // Pink inner ear
-                    paint_poly(
-                        window,
-                        &[
-                            (0.69, 0.16 + bob),
-                            (0.73, 0.25 + bob),
-                            (0.68, 0.26 + bob),
-                        ],
-                        pink,
-                    );
-                    // Tabby stripes on back
-                    paint_poly(
-                        window,
-                        &[
-                            (0.38, 0.49 + bob),
-                            (0.45, 0.49 + bob),
-                            (0.43, 0.58 + bob),
-                            (0.36, 0.58 + bob),
-                        ],
-                        stripe,
-                    );
-                    paint_poly(
-                        window,
-                        &[
-                            (0.50, 0.49 + bob),
-                            (0.56, 0.49 + bob),
-                            (0.54, 0.58 + bob),
-                            (0.48, 0.58 + bob),
-                        ],
-                        stripe,
-                    );
-                    // Eye & pink nose
-                    paint_dot(window, 0.83, 0.37 + bob, 1.35, dark);
-                    paint_dot(window, 0.94, 0.43 + bob, 1.0, col(0xF43F5E, 1.0));
-                }
-                crate::settings::ProgressPet::Dog => {
-                    let coat = col(0xF59E0B, 1.0);
-                    let ear = col(0x92400E, 1.0);
-                    let cream = col(0xFEF3C7, 1.0);
-                    let collar = col(0xEF4444, 1.0);
-                    let dark = col(0x1E293B, 1.0);
-
-                    // Legs
-                    if stride == 0 {
-                        paint_poly(
-                            window,
-                            &[
-                                (0.24, 0.62 + bob),
-                                (0.34, 0.62 + bob),
-                                (0.18, 0.94),
-                                (0.09, 0.88),
-                            ],
-                            ear,
-                        );
-                        paint_poly(
-                            window,
-                            &[
-                                (0.66, 0.62 + bob),
-                                (0.76, 0.62 + bob),
-                                (0.88, 0.92),
-                                (0.78, 0.94),
-                            ],
-                            coat,
-                        );
-                    } else {
-                        paint_poly(
-                            window,
-                            &[
-                                (0.26, 0.62 + bob),
-                                (0.36, 0.62 + bob),
-                                (0.40, 0.94),
-                                (0.30, 0.94),
-                            ],
-                            ear,
-                        );
-                        paint_poly(
-                            window,
-                            &[
-                                (0.62, 0.62 + bob),
-                                (0.72, 0.62 + bob),
-                                (0.68, 0.94),
-                                (0.58, 0.94),
-                            ],
-                            coat,
-                        );
-                    }
-                    // Wagging tail
-                    let tail_x = if stride == 0 { 0.06 } else { 0.12 };
-                    paint_poly(
-                        window,
-                        &[
-                            (0.22, 0.50 + bob),
-                            (tail_x, 0.28 + bob),
-                            (tail_x + 0.08, 0.26 + bob),
-                            (0.26, 0.56 + bob),
-                        ],
-                        coat,
-                    );
-                    // Body + head + snout
-                    paint_poly(
-                        window,
-                        &[
-                            (0.20, 0.48 + bob),
-                            (0.62, 0.46 + bob),
-                            (0.68, 0.24 + bob),
-                            (0.82, 0.22 + bob),
-                            (0.90, 0.34 + bob),
-                            (0.98, 0.38 + bob),
-                            (0.96, 0.50 + bob),
-                            (0.80, 0.52 + bob),
-                            (0.74, 0.70 + bob),
-                            (0.24, 0.70 + bob),
-                            (0.18, 0.60 + bob),
-                        ],
-                        coat,
-                    );
-                    // Cream belly & snout tip
-                    paint_poly(
-                        window,
-                        &[
-                            (0.32, 0.60 + bob),
-                            (0.70, 0.60 + bob),
-                            (0.66, 0.70 + bob),
-                            (0.34, 0.70 + bob),
-                        ],
-                        cream,
-                    );
-                    paint_poly(
-                        window,
-                        &[
-                            (0.86, 0.40 + bob),
-                            (0.96, 0.40 + bob),
-                            (0.95, 0.50 + bob),
-                            (0.84, 0.50 + bob),
-                        ],
-                        cream,
-                    );
-                    // Floppy brown ear
-                    let ear_lift = if stride == 0 { -0.04 } else { 0.02 };
-                    paint_poly(
-                        window,
-                        &[
-                            (0.68, 0.26 + bob),
-                            (0.76, 0.28 + bob),
-                            (0.70, 0.48 + bob + ear_lift),
-                            (0.61, 0.42 + bob + ear_lift),
-                        ],
-                        ear,
-                    );
-                    // Red collar
-                    paint_poly(
-                        window,
-                        &[
-                            (0.64, 0.46 + bob),
-                            (0.78, 0.48 + bob),
-                            (0.76, 0.55 + bob),
-                            (0.63, 0.53 + bob),
-                        ],
-                        collar,
-                    );
-                    // Eye & black nose
-                    paint_dot(window, 0.82, 0.33 + bob, 1.35, dark);
-                    paint_dot(window, 0.96, 0.40 + bob, 1.2, dark);
-                }
-                crate::settings::ProgressPet::Rocket => {
-                    let body_white = col(0xF8FAFC, 1.0);
-                    let body_shade = col(0xCBD5E1, 1.0);
-                    let red = col(0xEF4444, 1.0);
-                    let red_dark = col(0xDC2626, 1.0);
-                    let window_ring = col(0x0284C7, 1.0);
-                    let window_blue = col(0x38BDF8, 1.0);
-                    let flame_outer = col(0xF97316, 0.95);
-                    let flame_inner = col(0xFEF08A, 1.0);
-
-                    // Flickering cartoon exhaust flame (aligns with progress bar center y=0.50)
-                    let outer_tip = if stride == 0 { 0.01 } else { 0.08 };
-                    let inner_tip = if stride == 0 { 0.09 } else { 0.14 };
-                    paint_poly(
-                        window,
-                        &[
-                            (0.28, 0.34),
-                            (outer_tip, 0.50),
-                            (0.28, 0.66),
-                        ],
-                        flame_outer,
-                    );
-                    paint_poly(
-                        window,
-                        &[
-                            (0.28, 0.41),
-                            (inner_tip, 0.50),
-                            (0.28, 0.59),
-                        ],
-                        flame_inner,
-                    );
-
-                    // Top & bottom red fins
-                    paint_poly(
-                        window,
-                        &[(0.28, 0.30), (0.46, 0.28), (0.20, 0.08), (0.26, 0.34)],
-                        red,
-                    );
-                    paint_poly(
-                        window,
-                        &[(0.28, 0.70), (0.46, 0.72), (0.20, 0.92), (0.26, 0.66)],
-                        red_dark,
-                    );
-
-                    // Nozzle base
-                    paint_poly(
-                        window,
-                        &[(0.25, 0.35), (0.31, 0.35), (0.31, 0.65), (0.25, 0.65)],
-                        col(0x64748B, 1.0),
-                    );
-
-                    // White fuselage + soft lower shading
-                    paint_poly(
-                        window,
-                        &[
-                            (0.30, 0.28),
-                            (0.68, 0.24),
-                            (0.78, 0.32),
-                            (0.78, 0.68),
-                            (0.68, 0.76),
-                            (0.30, 0.72),
-                        ],
-                        body_white,
-                    );
-                    paint_poly(
-                        window,
-                        &[
-                            (0.30, 0.56),
-                            (0.78, 0.56),
-                            (0.78, 0.68),
-                            (0.68, 0.76),
-                            (0.30, 0.72),
-                        ],
-                        body_shade,
-                    );
-
-                    // Red nose cone
-                    paint_poly(
-                        window,
-                        &[(0.74, 0.29), (0.98, 0.50), (0.74, 0.71)],
-                        red,
-                    );
-
-                    // Round sky-blue porthole window + white highlight
-                    paint_dot(window, 0.56, 0.50, 3.6, window_ring);
-                    paint_dot(window, 0.56, 0.50, 2.5, window_blue);
-                    paint_dot(window, 0.53, 0.45, 0.9, body_white);
-                }
-                crate::settings::ProgressPet::None => {}
-            }
-        },
-    )
-    .size_full()
-    .into_any_element()
 }

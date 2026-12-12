@@ -830,6 +830,7 @@ impl GitHunk {
                 )
                 .to_string()
             }),
+            pet_labels: Self::pet_labels(),
         }
     }
 
@@ -999,6 +1000,16 @@ impl GitHunk {
             on_notify_toast: std::rc::Rc::new(move |msg, _, _| {
                 app_log::info("activity", "notice", msg);
             }),
+            pet_controller: Some(self.pet_controller.clone()),
+            on_pet_activity_summary: Some(std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |summary, cx| {
+                    app.update(cx, |app, cx| {
+                        app.update_pet_activity_summary(summary, cx);
+                    })
+                    .ok();
+                }
+            })),
         };
 
         let prefs = self
@@ -1109,8 +1120,7 @@ impl GitHunk {
             if has_history {
                 self.restore_review_record(record, first_path, cx);
             } else {
-                self.graph_ui.pending_review_restore =
-                    Some((tab_id, record.clone(), first_path));
+                self.graph_ui.pending_review_restore = Some((tab_id, record.clone(), first_path));
             }
         }
     }
@@ -2175,12 +2185,11 @@ impl GitHunk {
                 let cache_path = self.tab_state.shell_environment_path.clone();
                 cx.spawn(async move |_, cx| {
                     let shell_for_capture = shell.clone();
-                    let Some(environment) = run_git_task(
-                        cx,
-                        githunk_executor::GitExecutorPool::RepoLoad,
-                        move || capture_login_shell_environment(&shell_for_capture),
-                    )
-                    .await
+                    let Some(environment) =
+                        run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
+                            capture_login_shell_environment(&shell_for_capture)
+                        })
+                        .await
                     else {
                         return;
                     };

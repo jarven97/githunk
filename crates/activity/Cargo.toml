@@ -10,6 +10,7 @@ chrono.workspace = true
 futures.workspace = true
 githunk-git-core = { path = "../git_core" }
 githunk-logger = { path = "../logger" }
+githunk-pet = { path = "../pet" }
 githunk-review-ledger = { path = "../review_ledger" }
 gpui-kit.workspace = true
 jiff = "1.1.0"

@@ -156,7 +156,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     log_retention_days: None,
                     auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
                     tab_bar_display_mode: TabBarDisplayMode::default(),
-                    progress_pet: ProgressPet::default(),
+                    pet: PetSettings::default(),
                     ui_zoom: UI_ZOOM_DEFAULT,
                 };
                 save(&path, &settings).expect("save settings");
@@ -257,7 +257,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         log_retention_days: None,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
-        progress_pet: ProgressPet::default(),
+        pet: PetSettings::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
     };
 
@@ -426,7 +426,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         log_retention_days: None,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
-        progress_pet: ProgressPet::default(),
+        pet: PetSettings::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
     };
     save(&path, &expected).expect("save custom commands");
@@ -743,4 +743,24 @@ fn ui_zoom_steps_sanitization_and_round_trip() {
 
     fs::write(&path, r#"{"version":1,"ui_zoom":9.5}"#).expect("write out-of-range ui_zoom");
     assert_eq!(AppSettings::load(&path).ui_zoom, UI_ZOOM_MAX);
+}
+
+#[test]
+fn pet_settings_round_trip() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    let mut expected = AppSettings::default();
+    expected.pet.species = PetSpecies::Dog;
+    expected.pet.nickname = "Biscuit".to_owned();
+    expected.pet.habitat = PetHabitatMode::FreeRoam;
+    expected.pet.roam_pos = (0.42, 0.73);
+    expected.pet.allow_wander = false;
+    expected.pet.wander_zone = PetWanderZone::FullWindow;
+    expected.pet.activity_scope = PetActivityScope::CurrentRepository;
+    expected.pet.weekend_streak_freeze = false;
+    expected.pet.unlocked_accessories = vec![PetAccessory::Scarf];
+    expected.pet.accessory = Some(PetAccessory::Scarf);
+    save(&path, &expected).expect("save pet settings");
+    assert_eq!(AppSettings::load(&path), expected);
 }
