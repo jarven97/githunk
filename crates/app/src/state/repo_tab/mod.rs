@@ -259,7 +259,7 @@ impl WorktreeReview {
         }
     }
 
-    fn evict_reloadable_caches(&mut self, evict_history: bool) {
+    fn evict_reloadable_caches(&mut self, evict_history: bool, preserve_history: bool) {
         self.diff = None;
         self.diff_target = None;
         self.diff_request = None;
@@ -276,11 +276,12 @@ impl WorktreeReview {
         self.commit_index_by_oid = OnceLock::new();
         self.branch_owners_cache.clear();
         let initial_window = self.initial_history_window();
-        if evict_history
-            || self
-                .history
-                .as_ref()
-                .is_some_and(|history| history.commits.len() > initial_window)
+        if !preserve_history
+            && (evict_history
+                || self
+                    .history
+                    .as_ref()
+                    .is_some_and(|history| history.commits.len() > initial_window))
         {
             self.history = None;
             self.graph_layout = None;
@@ -866,11 +867,14 @@ impl RepoTab {
             return false;
         }
         self.operation_generation += 1;
+        let keeping_as_ancestor = parent_stack
+            .iter()
+            .any(|ancestor| ancestor == &self.active_worktree);
         {
             let review = self.review_mut();
             review.history_loading = false;
             review.history_generation += 1;
-            review.evict_reloadable_caches(false);
+            review.evict_reloadable_caches(false, keeping_as_ancestor);
         }
         if let Some(snapshot) = self.snapshot.take() {
             self.snapshot_cache
@@ -896,9 +900,10 @@ impl RepoTab {
 
     pub(crate) fn evict_inactive_review_histories(&mut self) {
         let active = self.active_worktree.clone();
+        let ancestors = self.parent_stack.clone();
         for (path, review) in &mut self.reviews {
-            if path != &active {
-                review.evict_reloadable_caches(true);
+            if path != &active && !ancestors.iter().any(|ancestor| ancestor == path) {
+                review.evict_reloadable_caches(true, false);
             }
         }
     }

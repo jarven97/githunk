@@ -68,6 +68,15 @@ impl MutationGate {
         f()
     }
 
+    /// Attempts to execute `f` while holding a shared read lock for `common_dir`
+    /// without blocking if an exclusive writer currently holds the lock.
+    pub fn try_with_read<R>(&self, common_dir: &Path, f: impl FnOnce() -> R) -> Option<R> {
+        let lock = self.lock_for(common_dir);
+        let _guard = lock.try_read()?;
+        self.read_acquisitions.fetch_add(1, Ordering::Relaxed);
+        Some(f())
+    }
+
     /// Executes `f` while holding an exclusive write lock for `common_dir`.
     /// Serializes mutations against both other mutations and read scans.
     pub fn with_write<R>(&self, common_dir: &Path, f: impl FnOnce() -> R) -> R {
@@ -194,5 +203,32 @@ mod tests {
         h1.join().unwrap();
         h2.join().unwrap();
         assert_eq!(gate.metrics().tracked_repositories, 2);
+    }
+
+    #[test]
+    fn try_with_read_returns_none_while_write_lock_is_held_and_succeeds_on_other_repo() {
+        let gate = Arc::new(MutationGate::new());
+        let parent_repo = PathBuf::from("/tmp/githunk-gate-parent");
+        let submodule_repo = PathBuf::from("/tmp/githunk-gate-parent/.git/modules/sub");
+        let entered_write = Arc::new(Barrier::new(2));
+        let release_write = Arc::new(Barrier::new(2));
+
+        let g_write = Arc::clone(&gate);
+        let p_write = parent_repo.clone();
+        let entered = Arc::clone(&entered_write);
+        let release = Arc::clone(&release_write);
+        let writer = thread::spawn(move || {
+            g_write.with_write(&p_write, || {
+                entered.wait();
+                release.wait();
+            });
+        });
+
+        entered_write.wait();
+        assert!(gate.try_with_read(&parent_repo, || 1).is_none());
+        assert_eq!(gate.try_with_read(&submodule_repo, || 42), Some(42));
+        release_write.wait();
+        writer.join().unwrap();
+        assert_eq!(gate.try_with_read(&parent_repo, || 7), Some(7));
     }
 }

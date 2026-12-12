@@ -1700,3 +1700,36 @@ fn begin_context_switch_evicts_heavy_caches_and_oversized_history() {
     );
     assert_eq!(review_a.history_target_limit, Some(2));
 }
+
+#[test]
+fn entering_submodule_preserves_parent_history_for_instant_return() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-parent"));
+    tab.set_initial_history_window(2);
+    tab.apply_snapshot(snapshot("/repo-parent", "main.rs"));
+    tab.apply_history(search_history(), GraphLayout::default());
+    assert!(tab.history().is_some());
+
+    // Enter submodule: parent stays in parent_stack and keeps its history + snapshot.
+    assert!(tab.begin_context_switch(
+        PathBuf::from("/repo-parent/sub"),
+        vec![PathBuf::from("/repo-parent")],
+    ));
+    tab.evict_inactive_review_histories();
+
+    let parent_review = tab
+        .reviews
+        .get(Path::new("/repo-parent"))
+        .expect("parent review");
+    assert!(
+        parent_review.history.is_some(),
+        "parent repo history must be preserved while inside a submodule"
+    );
+    assert!(parent_review.graph_layout.is_some());
+
+    // Returning to parent restores snapshot and history without dropping into skeleton state.
+    assert!(tab.begin_context_switch(PathBuf::from("/repo-parent"), Vec::new()));
+    assert!(tab.snapshot.is_some());
+    assert!(!tab.loading);
+    assert!(tab.history().is_some());
+    assert!(tab.graph_layout().is_some());
+}
