@@ -25,6 +25,8 @@ use chrono::NaiveDate;
 
 const LIVE_COMMAND_OUTPUT_LIMIT: usize = 64 * 1024;
 const FALLBACK_MEMORY_LIMIT: usize = 8192;
+const DISK_CACHE_MAX_ENTRIES: usize = 3_000;
+const DISK_CACHE_MAX_TAIL_BYTES: u64 = 6 * 1024 * 1024;
 const ACTIVE_ID_FLAG: u64 = 1 << 63;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,8 +90,8 @@ struct DiskLogCache {
     directory: PathBuf,
     files: Vec<PathBuf>,
     file_states: HashMap<PathBuf, (u64, u64)>,
-    repo_entries: Vec<OpLogEntry>,
-    app_entries: Vec<crate::app_log::AppLogEntry>,
+    repo_entries: VecDeque<OpLogEntry>,
+    app_entries: VecDeque<crate::app_log::AppLogEntry>,
     canonical_dirs: HashMap<PathBuf, PathBuf>,
 }
 
@@ -99,11 +101,18 @@ impl DiskLogCache {
             directory,
             files: Vec::new(),
             file_states: HashMap::new(),
-            repo_entries: Vec::new(),
-            app_entries: Vec::new(),
+            repo_entries: VecDeque::new(),
+            app_entries: VecDeque::new(),
             canonical_dirs: HashMap::new(),
         }
     }
+}
+
+fn push_bounded<T>(queue: &mut VecDeque<T>, value: T, max_len: usize) {
+    while queue.len() >= max_len {
+        queue.pop_front();
+    }
+    queue.push_back(value);
 }
 
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
@@ -1060,11 +1069,33 @@ pub(crate) fn sorted_log_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Releases any cached parsed disk log entries from memory.
+pub fn release_disk_cache() {
+    *lock(disk_cache()) = None;
+}
+
+fn select_tail_log_files(directory: &Path) -> Vec<PathBuf> {
+    let all = sorted_log_files(directory);
+    let mut selected = Vec::new();
+    let mut acc_bytes = 0u64;
+    for path in all.into_iter().rev() {
+        let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+        if selected.is_empty() || acc_bytes.saturating_add(len) <= DISK_CACHE_MAX_TAIL_BYTES {
+            acc_bytes = acc_bytes.saturating_add(len);
+            selected.push(path);
+        } else {
+            break;
+        }
+    }
+    selected.reverse();
+    selected
+}
+
 fn sync_disk_cache<'a>(
     slot: &'a mut Option<DiskLogCache>,
     directory: &Path,
 ) -> &'a mut DiskLogCache {
-    let files = sorted_log_files(directory);
+    let files = select_tail_log_files(directory);
     let needs_reset = match slot.as_ref() {
         None => true,
         Some(cache) => {
@@ -1099,10 +1130,23 @@ fn sync_disk_cache<'a>(
         let Ok(mut file) = File::open(path) else {
             continue;
         };
-        if bytes_read > 0 && file.seek(SeekFrom::Start(bytes_read)).is_err() {
+        let mut seek_offset = bytes_read;
+        let mut discard_first_partial = false;
+        if seek_offset == 0 && meta.len() > DISK_CACHE_MAX_TAIL_BYTES {
+            seek_offset = meta.len() - DISK_CACHE_MAX_TAIL_BYTES;
+            discard_first_partial = true;
+        }
+        if seek_offset > 0 && file.seek(SeekFrom::Start(seek_offset)).is_err() {
             continue;
         }
+        bytes_read = seek_offset;
         let mut reader = BufReader::new(file);
+        if discard_first_partial {
+            line_buf.clear();
+            if let Ok(skipped) = reader.read_line(&mut line_buf) {
+                bytes_read = bytes_read.saturating_add(skipped as u64);
+            }
+        }
         loop {
             line_buf.clear();
             let Ok(read) = reader.read_line(&mut line_buf) else {
@@ -1120,10 +1164,10 @@ fn sync_disk_cache<'a>(
             let id = ((file_idx as u64 + 1) << 32) | lines_read;
             if rest.starts_with("[app][") {
                 if let Some(entry) = crate::app_log::parse_disk_line(id, timestamp, rest) {
-                    cache.app_entries.push(entry);
+                    push_bounded(&mut cache.app_entries, entry, DISK_CACHE_MAX_ENTRIES);
                 }
             } else if let Some(entry) = parse_repo_disk_line(id, timestamp, rest) {
-                cache.repo_entries.push(entry);
+                push_bounded(&mut cache.repo_entries, entry, DISK_CACHE_MAX_ENTRIES);
             }
         }
         cache
@@ -1142,7 +1186,7 @@ pub(crate) fn stream_app_entries_from_disk(
     let mut guard = lock(disk_cache());
     let cache = sync_disk_cache(&mut guard, directory);
     match watermark {
-        None => cache.app_entries.clone(),
+        None => cache.app_entries.iter().cloned().collect(),
         Some(wm) => cache
             .app_entries
             .iter()
@@ -1548,5 +1592,37 @@ mod tests {
 
         let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
         assert_eq!(format_captured_output(png), "<binary output: 16 bytes>");
+    }
+
+    #[test]
+    fn disk_cache_caps_entries_and_releases_memory() {
+        let root = temp_dir("cap");
+        let repo_dir = temp_dir("cap-repo");
+        let log_file = root.join(format!("githunk-{}.log", today()));
+        let total = DISK_CACHE_MAX_ENTRIES + 50;
+        let mut content = String::new();
+        for i in 0..total {
+            let sec = (i / 1000) % 60;
+            let ms = i % 1000;
+            content.push_str(&format!(
+                "2026-12-10 09:00:{sec:02}.{ms:03} +0800 [action] dir={} step {i}\n",
+                repo_dir.display()
+            ));
+        }
+        std::fs::write(&log_file, content).unwrap();
+
+        let targets = normalized_targets(std::slice::from_ref(&repo_dir));
+        let entries = stream_entries_from_disk(&root, &targets);
+        assert_eq!(entries.len(), DISK_CACHE_MAX_ENTRIES);
+
+        release_disk_cache();
+        assert!(
+            lock(disk_cache())
+                .as_ref()
+                .is_none_or(|cache| cache.directory != root)
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(repo_dir).unwrap();
     }
 }

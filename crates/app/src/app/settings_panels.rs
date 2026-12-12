@@ -876,19 +876,24 @@ impl GitHunk {
         self.bottom_panel.fallback_terminal_sessions.active_index = 0;
     }
 
+    fn release_hidden_log_caches(&mut self) {
+        self.bottom_panel.log_panel_cache = None;
+        self.bottom_panel.repo_log_loading = false;
+        self.bottom_panel.repo_log_loading_key = None;
+        self.bottom_panel.app_log_cache = None;
+        self.bottom_panel.app_log_loading = false;
+        self.bottom_panel.app_log_loading_key = None;
+        githunk_git_core::oplog::release_disk_cache();
+    }
+
     pub(crate) fn force_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_all_terminal_sessions();
         self.bottom_panel.log_panel_open = false;
         self.bottom_panel.log_panel_minimized = false;
         self.bottom_panel.log_panel_expanded_entry = None;
         self.bottom_panel.log_panel_last_revision = 0;
-        self.bottom_panel.log_panel_cache = None;
-        self.bottom_panel.repo_log_loading = false;
-        self.bottom_panel.repo_log_loading_key = None;
         self.bottom_panel.app_log_last_revision = 0;
-        self.bottom_panel.app_log_cache = None;
-        self.bottom_panel.app_log_loading = false;
-        self.bottom_panel.app_log_loading_key = None;
+        self.release_hidden_log_caches();
         self.workspace_dock
             .set_bottom_state(false, false, window, cx);
         cx.notify();
@@ -1166,7 +1171,9 @@ impl GitHunk {
         self.bottom_panel.log_panel_minimized = minimized;
         self.workspace_dock
             .set_bottom_state(true, minimized, window, cx);
-        if !minimized {
+        if minimized {
+            self.release_hidden_log_caches();
+        } else {
             match self.bottom_panel.bottom_panel_tab {
                 BottomPanelTab::Terminal => {
                     let terminal = self.active_terminal_view(cx);
@@ -1208,12 +1215,22 @@ impl GitHunk {
         }
         match tab {
             BottomPanelTab::Terminal => {
+                self.release_hidden_log_caches();
                 let terminal = self.active_terminal_view(cx);
                 window.focus(&terminal.read(cx).focus_handle(cx), cx);
             }
-            BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
-            BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
-            BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
+            BottomPanelTab::Reflog => {
+                self.release_hidden_log_caches();
+                self.ensure_reflog_loaded(false, cx);
+            }
+            BottomPanelTab::RepoLog => {
+                self.bottom_panel.app_log_cache = None;
+                self.ensure_repo_log_loaded(cx);
+            }
+            BottomPanelTab::AppLog => {
+                self.bottom_panel.log_panel_cache = None;
+                self.ensure_app_log_loaded(cx);
+            }
         }
         cx.notify();
     }
