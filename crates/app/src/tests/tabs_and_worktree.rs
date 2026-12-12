@@ -3281,3 +3281,76 @@ fn run_entering_submodule_preserves_top_level_tab_id_and_restores_root_repo(
 
     let _ = fs::remove_file(record_path);
 }
+
+#[test]
+fn activity_host_callbacks_do_not_reentrantly_update_githunk() {
+    with_test_context(
+        "activity_host_callbacks_do_not_reentrantly_update_githunk",
+        run_activity_host_callbacks_do_not_reentrantly_update_githunk,
+    );
+}
+
+fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (app, cx) = mount_empty(cx);
+
+    // 1. Switching from Hub to an Activity dimension invokes `select_dimension`
+    //    while `&mut GitHunk` is leased (which calls both `persist_preferences`
+    //    and `recompute_aggregation`).
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.tab_state.hub_section = crate::HubSection::Activity;
+            let view = app.ensure_activity_view(window, cx);
+            view.update(cx, |view, cx| {
+                view.select_dimension(githunk_activity::ActivityDimension::Author, window, cx);
+                view.refresh(false, cx);
+            });
+            cx.notify();
+        });
+    });
+
+    // 2. Toggling the Activity sidebar from the status bar invokes
+    //    `set_sidebar_collapsed` while `&mut GitHunk` is leased.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            let view = app.ensure_activity_view(window, cx);
+            view.update(cx, |view, cx| {
+                view.set_sidebar_collapsed(true, window, cx);
+            });
+        });
+    });
+
+    // The deferred `on_update_preferences` callback must have flushed once the
+    // outer `app.update` completed, syncing the preference back to `GitHunk`.
+    app.read_with(cx, |app, _| {
+        assert!(app.settings_form.settings.activity.sidebar_collapsed);
+    });
+
+    // 3. `open_activity` with a launch target invokes `open_target` ->
+    //    `recompute_aggregation` -> `on_pet_activity_summary` while `&mut GitHunk`
+    //    is leased.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_activity(
+                Some(githunk_activity::ActivityLaunchTarget::AllRepositories),
+                window,
+                cx,
+            );
+        });
+    });
+
+    // 4. `sync_activity_view_preferences` invokes `update_preferences` ->
+    //    `recompute_aggregation` -> `on_pet_activity_summary` while `&mut GitHunk`
+    //    is leased.
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.activity.sidebar_collapsed = false;
+        app.sync_activity_view_preferences(cx);
+    });
+    cx.run_until_parked();
+
+    app.read_with(cx, |app, cx| {
+        let view = app.activity_view.as_ref().expect("activity view mounted");
+        assert!(!view.read(cx).is_sidebar_collapsed());
+    });
+}

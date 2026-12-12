@@ -886,15 +886,21 @@ impl GitHunk {
             on_update_preferences: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |prefs, _, cx| {
-                    app.update(cx, |app, cx| {
-                        app.settings_form
-                            .settings
-                            .activity
-                            .apply_activity_preferences(&prefs);
-                        app.save_settings();
-                        cx.notify();
-                    })
-                    .ok();
+                    let app = app.clone();
+                    // Defer so ActivityView methods called synchronously from
+                    // inside `&mut GitHunk` (e.g. `select_dimension`,
+                    // `set_sidebar_collapsed`) never re-entrantly lease `GitHunk`.
+                    cx.defer(move |cx| {
+                        app.update(cx, |app, cx| {
+                            app.settings_form
+                                .settings
+                                .activity
+                                .apply_activity_preferences(&prefs);
+                            app.save_settings();
+                            cx.notify();
+                        })
+                        .ok();
+                    });
                 }
             }),
             on_export_file: std::rc::Rc::new({
@@ -939,10 +945,16 @@ impl GitHunk {
             on_pet_activity_summary: Some(std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |summary, cx| {
-                    app.update(cx, |app, cx| {
-                        app.update_pet_activity_summary(summary, cx);
-                    })
-                    .ok();
+                    let app = app.clone();
+                    // Defer so ActivityView recomputations triggered from inside
+                    // `&mut GitHunk` (e.g. `select_dimension`, `open_target`,
+                    // `update_preferences`) never re-entrantly lease `GitHunk`.
+                    cx.defer(move |cx| {
+                        app.update(cx, |app, cx| {
+                            app.update_pet_activity_summary(summary, cx);
+                        })
+                        .ok();
+                    });
                 }
             })),
         };
