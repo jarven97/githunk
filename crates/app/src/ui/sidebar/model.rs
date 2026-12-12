@@ -457,6 +457,7 @@ pub(crate) type SidebarRunGitActionFn =
     Rc<dyn Fn(Entity<RepoTab>, SidebarGitAction, PathBuf, &mut Window, &mut App)>;
 pub(crate) type SidebarTabPathFn = Rc<dyn Fn(u64, PathBuf, &mut App)>;
 pub(crate) type SidebarRevealCommitFn = Rc<dyn Fn(u64, [u8; 20], &mut App)>;
+pub(crate) type SidebarToggleCommitFn = Rc<dyn Fn(u64, [u8; 20], &mut Window, &mut App)>;
 pub(crate) type SidebarPathFn = Rc<dyn Fn(PathBuf, &mut App)>;
 pub(crate) type SidebarAddRemoteFn =
     Rc<dyn Fn(Entity<RepoTab>, String, String, Option<String>, &mut App)>;
@@ -476,6 +477,7 @@ pub(crate) struct SidebarHost {
     pub(crate) on_run_git_action: SidebarRunGitActionFn,
     pub(crate) on_switch_worktree: SidebarTabPathFn,
     pub(crate) on_reveal_commit: SidebarRevealCommitFn,
+    pub(crate) on_toggle_commit: SidebarToggleCommitFn,
     pub(crate) on_enter_submodule: SidebarTabPathFn,
     pub(crate) on_open_repository: SidebarPathFn,
     pub(crate) on_add_remote: SidebarAddRemoteFn,
