@@ -1486,3 +1486,66 @@ fn diff_auto_collapses_expanded_sidebar_and_restores_on_exit() {
     tab.show_graph();
     assert!(tab.is_sidebar_collapsed());
 }
+
+#[test]
+fn switching_branch_repoints_history_head_in_place_without_relayout() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/tmp/repo"));
+    let main_oid = [1u8; 20];
+    let feature_oid = [2u8; 20];
+    let mut snap = snapshot("/tmp/repo", "a.rs");
+    snap.branch = "main".to_owned();
+    snap.head = Some(main_oid);
+    snap.refs_fingerprint = 42;
+    tab.apply_snapshot(snap.clone());
+
+    let history = CommitHistory {
+        commits: vec![
+            CommitInfo {
+                oid: feature_oid,
+                parents: vec![main_oid].into(),
+                author_name: "Dev".into(),
+                author_email: "dev@example.com".into(),
+                authored_at: "2026-12-08T10:00:00Z".into(),
+                subject: "feature work".into(),
+                body: String::new(),
+                refs: vec!["feature".into()],
+            },
+            CommitInfo {
+                oid: main_oid,
+                parents: Vec::new().into(),
+                author_name: "Dev".into(),
+                author_email: "dev@example.com".into(),
+                authored_at: "2026-12-08T09:00:00Z".into(),
+                subject: "init".into(),
+                body: String::new(),
+                refs: vec!["HEAD -> main".into()],
+            },
+        ],
+        head: Some(main_oid),
+        truncated: false,
+    };
+    let layout = githunk_review_model::layout_graph(history.commits.iter().map(|c| {
+        (&c.oid, c.parents.as_slice(), c.refs.as_slice())
+    }));
+    tab.apply_history(history, layout);
+    let initial_layout_ptr = Arc::as_ptr(tab.graph_layout().expect("layout"));
+
+    // Switch HEAD to `feature` with unchanged refs_fingerprint.
+    snap.branch = "feature".to_owned();
+    snap.head = Some(feature_oid);
+    tab.apply_snapshot(snap);
+
+    assert!(
+        !tab.history_needs_load(),
+        "branch switch with unchanged refs must not trigger a full history reload"
+    );
+    assert_eq!(
+        Arc::as_ptr(tab.graph_layout().expect("layout")),
+        initial_layout_ptr,
+        "graph layout must stay identical without relayout on branch switch"
+    );
+    let updated = tab.history().expect("history");
+    assert_eq!(updated.head, Some(feature_oid));
+    assert_eq!(updated.commits[0].refs, vec!["HEAD -> feature".to_owned()]);
+    assert_eq!(updated.commits[1].refs, vec!["main".to_owned()]);
+}

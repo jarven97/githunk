@@ -919,7 +919,13 @@ impl RepoTab {
             &snapshot.remotes,
             &snapshot.tags,
         );
-        if self.review().history_loaded
+        let repointed_in_place = self.try_repoint_history_head_in_place(
+            snapshot.head,
+            &snapshot.branch,
+            snapshot.refs_fingerprint,
+        );
+        if !repointed_in_place
+            && self.review().history_loaded
             && (self.review().history_head != snapshot.head
                 || self.review().history_refs != Some(snapshot.refs_fingerprint)
                 || self.review().loaded_history_visibility.as_ref()
@@ -932,7 +938,8 @@ impl RepoTab {
             review.history_loaded = false;
             review.history_loading = false;
             review.history_generation += 1;
-        } else if self.review().history_loading
+        } else if !repointed_in_place
+            && self.review().history_loading
             && (self.review().history_head != snapshot.head
                 || self.review().history_refs != Some(snapshot.refs_fingerprint))
         {
