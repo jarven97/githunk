@@ -65,6 +65,7 @@ pub(crate) struct RepoTab {
     collapsed_sidebar_folders: HashSet<SidebarFolderId>,
     reviews: HashMap<PathBuf, WorktreeReview>,
     pub(crate) last_active_seq: u64,
+    pub(crate) last_active_at: std::time::Instant,
 }
 
 type CommitAuthorOids = Arc<HashMap<String, Arc<HashSet<[u8; 20]>>>>;
@@ -623,6 +624,7 @@ impl RepoTab {
             collapsed_sidebar_folders: HashSet::new(),
             reviews: HashMap::new(),
             last_active_seq: 0,
+            last_active_at: std::time::Instant::now(),
         }
     }
 

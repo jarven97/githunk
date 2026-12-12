@@ -3040,3 +3040,68 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
     });
     cx.run_until_parked();
 }
+
+#[gpui_kit::test]
+fn idle_ttl_parks_expired_inactive_tabs_without_touching_active_or_recent_tabs(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+    let repo_c = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo_a.path.clone(), cx);
+        app.open_repository(repo_b.path.clone(), cx);
+        app.open_repository(repo_c.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    let (tab_a, tab_b, tab_c) = app.read_with(cx, |app, cx| {
+        let mut ids = app.repository_tabs().map(|t| t.read(cx).id);
+        (
+            ids.next().expect("tab a"),
+            ids.next().expect("tab b"),
+            ids.next().expect("tab c"),
+        )
+    });
+
+    // Simulate: tab_a expired beyond TTL, tab_b is recently inactive, tab_c is active (even if old).
+    let base = std::time::Instant::now();
+    let future = base + crate::app::WARM_INACTIVE_REPO_IDLE_TTL + std::time::Duration::from_secs(5);
+    app.update(cx, |app, cx| {
+        app.repository_tab(tab_a, cx)
+            .unwrap()
+            .update(cx, |t, _| t.last_active_at = base);
+        app.repository_tab(tab_b, cx)
+            .unwrap()
+            .update(cx, |t, _| {
+                t.last_active_at = base + std::time::Duration::from_secs(60);
+            });
+        app.repository_tab(tab_c, cx)
+            .unwrap()
+            .update(cx, |t, _| t.last_active_at = base);
+
+        let parked = app.park_idle_inactive_repositories(future, cx);
+        assert_eq!(parked, 1, "only expired inactive tab_a should be parked");
+    });
+
+    app.read_with(cx, |app, cx| {
+        assert!(
+            app.repository_tab(tab_a, cx).unwrap().read(cx).is_parked(),
+            "expired inactive tab_a must be parked"
+        );
+        assert!(
+            !app.repository_tab(tab_b, cx).unwrap().read(cx).is_parked(),
+            "recent inactive tab_b must stay warm"
+        );
+        assert!(
+            !app.repository_tab(tab_c, cx).unwrap().read(cx).is_parked(),
+            "active tab_c must never be parked by idle TTL"
+        );
+    });
+}
