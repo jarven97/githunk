@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
 
 const INLINE_TIMESTAMP_CAPACITY: usize = 30;
 
@@ -309,5 +310,179 @@ impl PartialEq<&[String]> for CommitRefs {
 impl Hash for CommitRefs {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.as_slice().hash(state);
+    }
+}
+
+fn empty_subject_arena() -> &'static Arc<String> {
+    static EMPTY: OnceLock<Arc<String>> = OnceLock::new();
+    EMPTY.get_or_init(|| Arc::new(String::new()))
+}
+
+fn truncate_to_u32_char_boundary(value: &str) -> &str {
+    let Ok(_) = u32::try_from(value.len()) else {
+        let mut end = u32::MAX as usize;
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        return &value[..end];
+    };
+    value
+}
+
+/// Commit subject slice backed by a shared per-history `Arc<String>` arena so
+/// loading 100k+ commits avoids 100k separate small heap allocations while
+/// keeping `CommitInfo` at 168 bytes (`size_of::<CompactSubject>() == 16`).
+#[derive(Clone, Debug, Eq)]
+pub struct CompactSubject {
+    arena: Arc<String>,
+    start: u32,
+    len: u32,
+}
+
+impl CompactSubject {
+    pub(crate) fn empty_arena() -> Arc<String> {
+        Arc::clone(empty_subject_arena())
+    }
+
+    pub(crate) fn from_arena(arena: Arc<String>, start: u32, len: u32) -> Self {
+        Self { arena, start, len }
+    }
+
+    pub(crate) fn set_arena(&mut self, arena: Arc<String>) {
+        self.arena = arena;
+    }
+
+    pub(crate) fn has_slice(&self) -> bool {
+        self.len > 0
+    }
+
+    pub fn as_str(&self) -> &str {
+        if self.len == 0 {
+            return "";
+        }
+        let start = self.start as usize;
+        let Some(end) = start.checked_add(self.len as usize) else {
+            return "";
+        };
+        self.arena.get(start..end).unwrap_or("")
+    }
+
+    pub fn arena_ptr(&self) -> *const String {
+        Arc::as_ptr(&self.arena)
+    }
+
+    pub fn arena_capacity(&self) -> usize {
+        self.arena.capacity()
+    }
+}
+
+impl Default for CompactSubject {
+    fn default() -> Self {
+        Self {
+            arena: Self::empty_arena(),
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
+impl From<&str> for CompactSubject {
+    fn from(value: &str) -> Self {
+        let value = truncate_to_u32_char_boundary(value);
+        if value.is_empty() {
+            return Self::default();
+        }
+        let len = value.len() as u32;
+        Self {
+            arena: Arc::new(value.to_owned()),
+            start: 0,
+            len,
+        }
+    }
+}
+
+impl From<String> for CompactSubject {
+    fn from(mut value: String) -> Self {
+        if value.is_empty() {
+            return Self::default();
+        }
+        let clipped = truncate_to_u32_char_boundary(&value).len();
+        if clipped < value.len() {
+            value.truncate(clipped);
+        }
+        let len = value.len() as u32;
+        Self {
+            arena: Arc::new(value),
+            start: 0,
+            len,
+        }
+    }
+}
+
+impl From<Box<str>> for CompactSubject {
+    fn from(value: Box<str>) -> Self {
+        Self::from(value.into_string())
+    }
+}
+
+impl Deref for CompactSubject {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for CompactSubject {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for CompactSubject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq for CompactSubject {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl PartialEq<str> for CompactSubject {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for CompactSubject {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<String> for CompactSubject {
+    fn eq(&self, other: &String) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Ord for CompactSubject {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for CompactSubject {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for CompactSubject {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
     }
 }

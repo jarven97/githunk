@@ -270,3 +270,47 @@ pub(crate) struct RepoUndoEntry {
     pub(crate) label: String,
     pub(crate) action: RepoUndoAction,
 }
+
+#[inline]
+fn oid_prefix_key(oid: &[u8; 20]) -> u64 {
+    u64::from_be_bytes([
+        oid[0], oid[1], oid[2], oid[3], oid[4], oid[5], oid[6], oid[7],
+    ])
+}
+
+/// Compact 4-byte-per-commit sorted OID lookup table (`Box<[u32]>`), saving ~8 MB
+/// over `HashMap<[u8; 20], usize>` on a 128k-commit repository while preserving
+/// exact `O(log n)` lookup via binary search against `history.commits`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CompactOidIndex(Box<[u32]>);
+
+impl CompactOidIndex {
+    pub(crate) fn build(commits: &[githunk_git_core::CommitInfo]) -> Self {
+        let mut entries: Vec<(u64, u32)> = commits
+            .iter()
+            .enumerate()
+            .map(|(idx, commit)| (oid_prefix_key(&commit.oid), idx as u32))
+            .collect();
+        entries.sort_unstable_by(|&(pa, ia), &(pb, ib)| {
+            pa.cmp(&pb)
+                .then_with(|| commits[ia as usize].oid.cmp(&commits[ib as usize].oid))
+        });
+        Self(entries.into_iter().map(|(_, idx)| idx).collect())
+    }
+
+    pub(crate) fn get(
+        &self,
+        commits: &[githunk_git_core::CommitInfo],
+        oid: [u8; 20],
+    ) -> Option<usize> {
+        self.0
+            .binary_search_by(|&idx| commits[idx as usize].oid.cmp(&oid))
+            .ok()
+            .map(|pos| self.0[pos] as usize)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.0.len() * std::mem::size_of::<u32>()
+    }
+}

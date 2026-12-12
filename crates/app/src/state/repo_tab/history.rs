@@ -266,7 +266,7 @@ impl RepoTab {
         history: CommitHistory,
         graph_layout: GraphLayout,
         authors: Arc<Vec<CommitAuthor>>,
-        commit_index: HashMap<[u8; 20], usize>,
+        commit_index: CompactOidIndex,
         loaded_limit: Option<usize>,
     ) {
         self.apply_history_inner(
@@ -294,7 +294,7 @@ impl RepoTab {
         history: CommitHistory,
         graph_layout: GraphLayout,
         authors: Arc<Vec<CommitAuthor>>,
-        commit_index: HashMap<[u8; 20], usize>,
+        commit_index: CompactOidIndex,
     ) {
         self.apply_history_inner(
             history,
@@ -478,7 +478,7 @@ impl RepoTab {
         history: CommitHistory,
         graph_layout: GraphLayout,
         precomputed_authors: Option<Arc<Vec<CommitAuthor>>>,
-        precomputed_index: Option<HashMap<[u8; 20], usize>>,
+        precomputed_index: Option<CompactOidIndex>,
         loaded_limit: Option<usize>,
     ) {
         let preferred_search_oid = self.commit_search_match_oid();

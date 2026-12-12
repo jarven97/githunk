@@ -1409,6 +1409,39 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
 }
 
 #[test]
+fn compact_oid_index_resolves_colliding_prefixes_misses_and_stays_4_bytes_per_commit() {
+    let make_commit = |oid: [u8; 20], subject: &str, author: &str| CommitInfo {
+        oid,
+        parents: Default::default(),
+        author_name: author.into(),
+        author_email: format!("{author}@example.com").into(),
+        authored_at: "2026-12-06T00:00:00Z".into(),
+        subject: subject.into(),
+        body: Default::default(),
+        refs: Default::default(),
+    };
+    let oid_a = [
+        0xaa, 0xbb, 0xcc, 0xdd, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+    ];
+    let oid_b = [
+        0xaa, 0xbb, 0xcc, 0xdd, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+    ];
+    let oid_c = [0x10; 20];
+    let oid_missing = [0xff; 20];
+    let commits = vec![
+        make_commit(oid_a, "a", "Alice"),
+        make_commit(oid_b, "b", "Bob"),
+        make_commit(oid_c, "c", "Carol"),
+    ];
+    let index = CompactOidIndex::build(&commits);
+    assert_eq!(index.heap_bytes(), 3 * std::mem::size_of::<u32>());
+    assert_eq!(index.get(&commits, oid_a), Some(0));
+    assert_eq!(index.get(&commits, oid_b), Some(1));
+    assert_eq!(index.get(&commits, oid_c), Some(2));
+    assert_eq!(index.get(&commits, oid_missing), None);
+}
+
+#[test]
 fn active_toolbar_operation_tracks_pull_and_push_and_clears_on_lifecycle_transitions() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
     assert!(!tab.is_pulling());

@@ -18,8 +18,9 @@ use lru::LruCache;
 
 use types::commit_author_identity;
 pub(crate) use types::{
-    ActiveDiff, ActiveToolbarOperation, CenterView, CheckoutTarget, CommitAuthor, Comparison,
-    RepoUndoAction, RepoUndoEntry, SidebarFolderId, SidebarGroup, compute_commit_authors,
+    ActiveDiff, ActiveToolbarOperation, CenterView, CheckoutTarget, CommitAuthor, CompactOidIndex,
+    Comparison, RepoUndoAction, RepoUndoEntry, SidebarFolderId, SidebarGroup,
+    compute_commit_authors,
 };
 
 #[derive(Clone, Debug)]
@@ -150,7 +151,7 @@ struct WorktreeReview {
     commit_author_matches: Arc<HashSet<[u8; 20]>>,
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
     commit_author_oids: OnceLock<CommitAuthorOids>,
-    commit_index_by_oid: OnceLock<HashMap<[u8; 20], usize>>,
+    commit_index_by_oid: OnceLock<CompactOidIndex>,
     branch_owners_cache: BranchOwnersCache,
     wip_relayout_pending: bool,
     repo_files: Arc<[PathBuf]>,
@@ -229,20 +230,17 @@ impl Default for WorktreeReview {
 }
 
 impl WorktreeReview {
-    fn commit_index_map(&self) -> Option<&HashMap<[u8; 20], usize>> {
+    fn commit_index_map(&self) -> Option<(&[githunk_git_core::CommitInfo], &CompactOidIndex)> {
         let history = self.history.as_ref()?;
-        Some(self.commit_index_by_oid.get_or_init(|| {
-            history
-                .commits
-                .iter()
-                .enumerate()
-                .map(|(index, commit)| (commit.oid, index))
-                .collect()
-        }))
+        let index = self
+            .commit_index_by_oid
+            .get_or_init(|| CompactOidIndex::build(&history.commits));
+        Some((&history.commits, index))
     }
 
     fn commit_index(&self, oid: [u8; 20]) -> Option<usize> {
-        self.commit_index_map()?.get(&oid).copied()
+        let (commits, index) = self.commit_index_map()?;
+        index.get(commits, oid)
     }
 }
 
