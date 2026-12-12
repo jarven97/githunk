@@ -512,6 +512,7 @@ impl LaneAllocator {
         keep_missing_parents: bool,
         known_commits: &HashSet<[u8; 20]>,
         pinned_colors: Option<&HashMap<[u8; 20], usize>>,
+        stash_lanes: &HashSet<usize>,
         parent_lanes: &mut HashMap<[u8; 20], Vec<(usize, usize)>>,
     ) -> (LaneList, LaneList, LaneList) {
         let mut outgoing_lanes = LaneList::new();
@@ -521,12 +522,15 @@ impl LaneAllocator {
             if !keep_missing_parents && !known_commits.contains(parent) {
                 continue;
             }
+            // Never merge a secondary parent edge into a stash-only lane so
+            // stash history stays visually separate from real merge commits.
             if parent_index_in_commit > 0
                 && let Some(&(existing_lane, existing_color)) = parent_lanes
                     .get(parent)
                     .and_then(|entries| {
                         entries
                             .iter()
+                            .filter(|&&(candidate, _)| !stash_lanes.contains(&candidate))
                             .min_by_key(|&&(candidate, _)| (candidate.abs_diff(lane), candidate))
                     })
             {
@@ -567,21 +571,24 @@ impl LaneAllocator {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_dashed_lanes(
     dashed_lanes: &mut HashSet<usize>,
+    stash_lanes: &mut HashSet<usize>,
     incoming_entries: &[(usize, usize)],
     outgoing_lanes: &LaneList,
     reused_lanes: &LaneList,
     lane: usize,
-    is_stash: bool,
+    is_dashed_origin: bool,
+    is_stash_commit: bool,
 ) -> Option<Box<DashedRowLanes>> {
-    if dashed_lanes.is_empty() && !is_stash {
+    if dashed_lanes.is_empty() && !is_dashed_origin {
         return None;
     }
-    // A stash is history the user set aside, so its line is drawn dashed.
-    // The dash starts on the stash commit's outgoing edges, follows every
-    // through-row along those lanes, and stops cleanly when entering the
-    // commit it joins (even if both share the same lane).
+    // A stash or WIP node is uncommitted/set-aside history, so its line is drawn dashed.
+    // The dash starts on its outgoing edges, follows every through-row along those lanes,
+    // and stops cleanly when entering the commit it joins or when a real commit joins
+    // that lane (e.g., a merge commit joining HEAD's WIP lane).
     let mut row_dashed_lanes = LaneList::new();
     let mut dashed_incoming_lanes = LaneList::new();
     let mut dashed_outgoing_lanes = LaneList::new();
@@ -594,6 +601,7 @@ fn update_dashed_lanes(
     }
     for &(incoming, _) in incoming_entries {
         dashed_lanes.remove(&incoming);
+        stash_lanes.remove(&incoming);
     }
     for &active_dashed in dashed_lanes.iter() {
         let active_lane = active_dashed as LaneIndex;
@@ -601,7 +609,7 @@ fn update_dashed_lanes(
             row_dashed_lanes.push(active_lane);
         }
     }
-    if is_stash {
+    if is_dashed_origin {
         if !row_dashed_lanes.contains(&(lane as LaneIndex)) {
             row_dashed_lanes.push(lane as LaneIndex);
         }
@@ -613,8 +621,21 @@ fn update_dashed_lanes(
                 if !row_dashed_lanes.contains(&outgoing) {
                     row_dashed_lanes.push(outgoing);
                 }
-                dashed_lanes.insert(usize::from(outgoing));
+                let outgoing_lane = usize::from(outgoing);
+                dashed_lanes.insert(outgoing_lane);
+                if is_stash_commit {
+                    stash_lanes.insert(outgoing_lane);
+                }
             }
+        }
+    } else {
+        // Once a real commit emits a solid edge into an active dashed lane
+        // (such as a merge commit joining HEAD's WIP lane), the segment from
+        // this row downward carries real commit history and must render solid.
+        for &outgoing in outgoing_lanes {
+            let outgoing_lane = usize::from(outgoing);
+            dashed_lanes.remove(&outgoing_lane);
+            stash_lanes.remove(&outgoing_lane);
         }
     }
     if row_dashed_lanes.is_empty()
@@ -657,6 +678,9 @@ fn layout_graph_with_options<'a>(
     // mark travels down with the lane (across both incoming and through-lanes)
     // until the line reaches the commit it branches from.
     let mut dashed_lanes: HashSet<usize> = HashSet::new();
+    // Subset of `dashed_lanes` belonging specifically to stash commits (not WIP),
+    // kept separate from non-stash commit lanes.
+    let mut stash_lanes: HashSet<usize> = HashSet::new();
 
     let wip_row = wip_parents
         .filter(|parents| !parents.is_empty())
@@ -674,15 +698,18 @@ fn layout_graph_with_options<'a>(
                 keep_missing_parents,
                 &known_commits,
                 pinned_colors,
+                &stash_lanes,
                 &mut parent_lanes,
             );
             let dashed = update_dashed_lanes(
                 &mut dashed_lanes,
+                &mut stash_lanes,
                 &[],
                 &outgoing_lanes,
                 &reused_lanes,
                 lane,
                 true,
+                false,
             );
             GraphRow {
                 lane: lane as LaneIndex,
@@ -713,8 +740,9 @@ fn layout_graph_with_options<'a>(
                 || reservation.first_head_stash_index == Some(row_index));
         let lane = if force_lane_zero {
             0
-        } else if let Some(&(min_incoming, _)) =
-            incoming_entries.iter().min_by_key(|(lane, _)| *lane)
+        } else if let Some(&(min_incoming, _)) = incoming_entries
+            .iter()
+            .min_by_key(|&&(lane, _)| (stash_lanes.contains(&lane), lane))
         {
             min_incoming
         } else {
@@ -745,16 +773,19 @@ fn layout_graph_with_options<'a>(
             keep_missing_parents,
             &known_commits,
             pinned_colors,
+            &stash_lanes,
             &mut parent_lanes,
         );
 
         let is_stash = refs.iter().any(|reference| is_stash_ref(reference));
         let dashed = update_dashed_lanes(
             &mut dashed_lanes,
+            &mut stash_lanes,
             &incoming_entries,
             &outgoing_lanes,
             &reused_lanes,
             lane,
+            is_stash,
             is_stash,
         );
 

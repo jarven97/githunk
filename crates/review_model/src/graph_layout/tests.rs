@@ -775,3 +775,134 @@ fn merge_second_parent_reuses_existing_active_lane_without_rightward_detour() {
     assert_eq!(layout.rows[3].lane, 1);
     assert_eq!(layout.rows[3].incoming_lanes, lanes(&[1]));
 }
+
+#[test]
+fn stash_and_merge_on_wip_head_keep_stash_dashed_and_turn_head_lane_solid_below_merge() {
+    let head = oid(10);
+    let commits = [
+        (oid(20), vec![head], refs(&["refs/stash"])),
+        (oid(30), vec![oid(31), head], refs(&["main"])),
+        (oid(40), vec![oid(31)], refs(&["other"])),
+        (head, vec![oid(99)], refs(&["HEAD -> feature"])),
+        (oid(31), vec![oid(99)], refs(&[])),
+        (oid(99), vec![], refs(&[])),
+    ];
+    let wip_parents = [head];
+    let layout = layout_graph_with_wip_and_colors(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        false,
+        Some(&wip_parents),
+        None,
+    );
+
+    let wip = layout.wip_row.as_ref().expect("WIP row should be present");
+    assert_eq!(wip.lane, 0);
+    assert_eq!(wip.dashed_outgoing_lanes(), lanes(&[0]).as_slice());
+
+    // Stash gets its own separate dashed lane rather than sharing HEAD's WIP lane.
+    let stash_row = &layout.rows[0];
+    let stash_lane = stash_row.lane;
+    assert!(stash_row.is_stash);
+    assert_ne!(stash_lane, 0);
+    assert_eq!(
+        stash_row.dashed_outgoing_lanes(),
+        lanes(&[stash_lane]).as_slice()
+    );
+
+    // Merge commit must join HEAD's lane 0 (NOT the stash lane) with a solid edge.
+    let merge_row = &layout.rows[1];
+    assert!(
+        merge_row.outgoing_lanes.contains(&0),
+        "merge commit should reuse HEAD's lane 0"
+    );
+    assert!(
+        !merge_row.outgoing_lanes.contains(&stash_lane),
+        "merge commit must NOT reuse the stash's dashed lane"
+    );
+    assert!(merge_row.dashed_outgoing_lanes().is_empty());
+    // On the merge row itself, lane 0 still carries the dashed WIP line above the merge
+    // and the stash lane passes through dashed.
+    assert!(merge_row.dashed_lanes().contains(&0));
+    assert!(merge_row.dashed_lanes().contains(&stash_lane));
+
+    // Below the merge commit, lane 0 is now solid while the stash lane stays dashed.
+    let intermediate_row = &layout.rows[2];
+    assert!(
+        !intermediate_row.dashed_lanes().contains(&0),
+        "segment on HEAD's lane between merge and HEAD must be solid"
+    );
+    assert!(
+        intermediate_row.dashed_lanes().contains(&stash_lane),
+        "stash lane must remain dashed on intermediate rows"
+    );
+
+    // HEAD sits on lane 0, receiving solid from lane 0 and dashed from the stash lane.
+    let head_row = &layout.rows[3];
+    assert_eq!(head_row.lane, 0);
+    assert!(head_row.incoming_lanes.contains(&0));
+    assert!(head_row.incoming_lanes.contains(&stash_lane));
+    assert_eq!(
+        head_row.dashed_incoming_lanes(),
+        lanes(&[stash_lane]).as_slice(),
+        "only the stash incoming edge into HEAD should be dashed"
+    );
+    assert!(head_row.dashed_outgoing_lanes().is_empty());
+}
+
+#[test]
+fn stash_and_merge_on_non_head_commit_use_separate_lanes_without_sharing_dashed_segment() {
+    let target = oid(10);
+    let commits = [
+        (oid(20), vec![target], refs(&["refs/stash"])),
+        (oid(30), vec![oid(31), target], refs(&["main"])),
+        (oid(40), vec![oid(31)], refs(&["other"])),
+        (target, vec![oid(99)], refs(&["feature"])),
+        (oid(31), vec![oid(99)], refs(&[])),
+        (oid(99), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    let stash_row = &layout.rows[0];
+    let stash_lane = stash_row.lane;
+    assert!(stash_row.is_stash);
+    assert_eq!(
+        stash_row.dashed_outgoing_lanes(),
+        lanes(&[stash_lane]).as_slice()
+    );
+
+    // Merge commit must allocate its own solid lane instead of merging into the stash lane.
+    let merge_row = &layout.rows[1];
+    assert!(
+        !merge_row.outgoing_lanes.contains(&stash_lane),
+        "merge commit must NOT reuse a stash-only lane"
+    );
+    let merge_target_lane = merge_row.outgoing_lanes[1];
+    assert_ne!(merge_target_lane, stash_lane);
+    assert!(merge_row.dashed_outgoing_lanes().is_empty());
+
+    // On the intermediate row, stash lane is dashed and merge target lane is solid.
+    let intermediate_row = &layout.rows[2];
+    assert!(intermediate_row.dashed_lanes().contains(&stash_lane));
+    assert!(
+        !intermediate_row.dashed_lanes().contains(&merge_target_lane),
+        "merge target lane must remain solid down to the merged commit"
+    );
+
+    // Target commit sits on the solid merge branch lane, while stash curves dashed into it.
+    let target_row = &layout.rows[3];
+    assert_eq!(target_row.lane, merge_target_lane);
+    assert!(target_row.incoming_lanes.contains(&stash_lane));
+    assert!(target_row.incoming_lanes.contains(&merge_target_lane));
+    assert_eq!(
+        target_row.dashed_incoming_lanes(),
+        lanes(&[stash_lane]).as_slice(),
+        "only the stash incoming edge should be dashed"
+    );
+    assert!(target_row.dashed_outgoing_lanes().is_empty());
+}
