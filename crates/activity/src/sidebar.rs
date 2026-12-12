@@ -17,8 +17,8 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Element, ElementId, Empty, Entity, GlobalElementId,
-    InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Render, Style, Window, div,
-    px, rems,
+    InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Render, Style,
+    UniformListScrollHandle, Window, div, px, rems,
 };
 
 use crate::model::{ActivityDimension, CanonicalAuthorInfo};
@@ -52,6 +52,8 @@ pub struct SidebarProps<'a> {
     pub sidebar_collapsed: bool,
     pub sidebar_expanded_width: Pixels,
     pub drag: Rc<RefCell<ActivitySidebarDragState>>,
+    pub repo_list_scroll: &'a UniformListScrollHandle,
+    pub author_list_scroll: &'a UniformListScrollHandle,
     pub loading: bool,
     pub repos: &'a [ActivityRepoEntry],
     pub repo_commit_counts: &'a HashMap<PathBuf, u64>,
@@ -478,28 +480,35 @@ impl Element for ActivitySidebarResizeTracker {
     }
 }
 
-fn render_repo_multi_list(
-    props: &SidebarProps<'_>,
-    callbacks: &SidebarCallbacks,
-    query: &str,
-    cx: &App,
-) -> AnyElement {
-    let colors = cx.theme().colors;
-    let on_toggle_all = callbacks.on_select_all_repos.clone();
-    let ready_count = props
-        .repos
-        .iter()
-        .filter(|entry| matches!(entry.status, ActivityRepoStatus::Ready { .. }))
-        .count();
-    let selected_count = match props.selected_repos {
-        None => ready_count,
-        Some(set) => set.len().min(ready_count),
-    };
-    let all_selected = ready_count > 0 && selected_count >= ready_count;
-    let some_selected = selected_count > 0 && selected_count < ready_count;
+const REPO_ROW_HEIGHT_REMS: f32 = 1.75;
+const AUTHOR_ROW_HEIGHT_REMS: f32 = 2.625;
 
-    let rows = props
-        .repos
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FilteredRepoRow {
+    common_dir: PathBuf,
+    name: String,
+    available: bool,
+    checked: bool,
+    commit_count: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FilteredAuthorRow {
+    canonical_id: String,
+    display_name: String,
+    subtitle: String,
+    is_me: bool,
+    checked: bool,
+    commit_count: u64,
+}
+
+fn filter_repo_rows(
+    repos: &[ActivityRepoEntry],
+    repo_commit_counts: &HashMap<PathBuf, u64>,
+    selected_repos: &Option<HashSet<PathBuf>>,
+    query: &str,
+) -> Vec<FilteredRepoRow> {
+    repos
         .iter()
         .filter_map(|entry| {
             let (common_dir, name, available) = match &entry.status {
@@ -530,107 +539,79 @@ fn render_repo_multi_list(
             if !query.is_empty() && !contains_case_insensitive(&name, query) {
                 return None;
             }
-            let checked = props
-                .selected_repos
+            let checked = selected_repos
                 .as_ref()
                 .is_none_or(|set| set.contains(&common_dir));
-            let count = props
-                .repo_commit_counts
-                .get(&common_dir)
-                .copied()
-                .unwrap_or(0);
-            let toggle_dir = common_dir.clone();
-            let on_toggle = callbacks.on_toggle_repo.clone();
-            let row_id =
-                ElementId::Name(format!("activity-repo-check:{}", common_dir.display()).into());
-            let cb_id =
-                ElementId::Name(format!("activity-repo-cb:{}", common_dir.display()).into());
-            let label_id =
-                ElementId::Name(format!("activity-repo-label:{}", common_dir.display()).into());
-
-            Some(
-                h_flex()
-                    .id(row_id)
-                    .w_full()
-                    .min_w_0()
-                    .items_center()
-                    .justify_between()
-                    .gap_1p5()
-                    .px_1p5()
-                    .py_1()
-                    .rounded_sm()
-                    .hover(|s| s.bg(colors.list_hover))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .gap_1p5()
-                            .when(available, |row| {
-                                let toggle_dir_cb = toggle_dir.clone();
-                                let on_toggle_cb = on_toggle.clone();
-                                let toggle_dir_label = toggle_dir.clone();
-                                let on_toggle_label = on_toggle.clone();
-                                row.child(
-                                    Checkbox::new(cb_id)
-                                        .small()
-                                        .flex_shrink_0()
-                                        .checked(checked)
-                                        .accessibility_label(name.clone())
-                                        .on_click(move |next, window, cx| {
-                                            on_toggle_cb(toggle_dir_cb.clone(), *next, window, cx);
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id(label_id)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .truncate()
-                                        .cursor_pointer()
-                                        .on_click(move |_, window, cx| {
-                                            on_toggle_label(
-                                                toggle_dir_label.clone(),
-                                                !checked,
-                                                window,
-                                                cx,
-                                            );
-                                        })
-                                        .child(name.clone()),
-                                )
-                            })
-                            .when(!available, |row| {
-                                row.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .truncate()
-                                        .child(name.clone()),
-                                )
-                                .child(
-                                    Tag::warning()
-                                        .small()
-                                        .flex_shrink_0()
-                                        .child(props.labels.missing_repo_badge.clone()),
-                                )
-                            }),
-                    )
-                    .when(available && count > 0, |row| {
-                        row.child(
-                            div()
-                                .text_xs()
-                                .flex_shrink_0()
-                                .text_color(colors.muted_foreground)
-                                .child(count.to_string()),
-                        )
-                    }),
-            )
+            let commit_count = repo_commit_counts.get(&common_dir).copied().unwrap_or(0);
+            Some(FilteredRepoRow {
+                common_dir,
+                name,
+                available,
+                checked,
+                commit_count,
+            })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn filter_author_rows(
+    all_authors: &[CanonicalAuthorInfo],
+    selected_authors: &HashSet<String>,
+    query: &str,
+) -> Vec<FilteredAuthorRow> {
+    all_authors
+        .iter()
+        .filter(|author| {
+            if query.is_empty() {
+                return true;
+            }
+            contains_case_insensitive(&author.display_name, query)
+                || author
+                    .emails
+                    .iter()
+                    .any(|email| contains_case_insensitive(email, query))
+        })
+        .map(|author| FilteredAuthorRow {
+            canonical_id: author.canonical_id.clone(),
+            display_name: author.display_name.clone(),
+            subtitle: author.emails.first().cloned().unwrap_or_default(),
+            is_me: author.is_me,
+            checked: selected_authors.contains(&author.canonical_id),
+            commit_count: author.commit_count,
+        })
+        .collect()
+}
+
+fn render_repo_multi_list(
+    props: &SidebarProps<'_>,
+    callbacks: &SidebarCallbacks,
+    query: &str,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let on_toggle_all = callbacks.on_select_all_repos.clone();
+    let ready_count = props
+        .repos
+        .iter()
+        .filter(|entry| matches!(entry.status, ActivityRepoStatus::Ready { .. }))
+        .count();
+    let selected_count = match props.selected_repos {
+        None => ready_count,
+        Some(set) => set.len().min(ready_count),
+    };
+    let all_selected = ready_count > 0 && selected_count >= ready_count;
+    let some_selected = selected_count > 0 && selected_count < ready_count;
+
+    let filtered_rows = filter_repo_rows(
+        props.repos,
+        props.repo_commit_counts,
+        props.selected_repos,
+        query,
+    );
+    let row_count = filtered_rows.len();
+    let on_toggle_repo = callbacks.on_toggle_repo.clone();
+    let missing_repo_badge = props.labels.missing_repo_badge.clone();
+    let repo_scroll = props.repo_list_scroll;
 
     v_flex()
         .flex_1()
@@ -661,8 +642,129 @@ fn render_repo_multi_list(
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .overflow_y_scrollbar()
-                .child(v_flex().w_full().pl_2p5().pr_3p5().gap_0p5().children(rows)),
+                .relative()
+                .overflow_hidden()
+                .child(
+                    gpui_kit::uniform_list("activity-repo-multi-list", row_count, move |range, _, _| {
+                        range
+                            .map(|ix| {
+                                let item = &filtered_rows[ix];
+                                let common_dir = item.common_dir.clone();
+                                let name = item.name.clone();
+                                let available = item.available;
+                                let checked = item.checked;
+                                let count = item.commit_count;
+                                let on_toggle = on_toggle_repo.clone();
+                                let missing_badge = missing_repo_badge.clone();
+                                let row_id = ElementId::Name(
+                                    format!("activity-repo-check:{}", common_dir.display()).into(),
+                                );
+                                let cb_id = ElementId::Name(
+                                    format!("activity-repo-cb:{}", common_dir.display()).into(),
+                                );
+                                let label_id = ElementId::Name(
+                                    format!("activity-repo-label:{}", common_dir.display()).into(),
+                                );
+
+                                div()
+                                    .w_full()
+                                    .h(rems(REPO_ROW_HEIGHT_REMS))
+                                    .pl_2p5()
+                                    .pr_3p5()
+                                    .py(px(1.0))
+                                    .child(
+                                        h_flex()
+                                            .id(row_id)
+                                            .size_full()
+                                            .min_w_0()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_1p5()
+                                            .px_1p5()
+                                            .rounded_sm()
+                                            .hover(|s| s.bg(colors.list_hover))
+                                            .child(
+                                                h_flex()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .when(available, |row| {
+                                                        let toggle_dir_cb = common_dir.clone();
+                                                        let on_toggle_cb = on_toggle.clone();
+                                                        let toggle_dir_label = common_dir.clone();
+                                                        let on_toggle_label = on_toggle.clone();
+                                                        row.child(
+                                                            Checkbox::new(cb_id)
+                                                                .small()
+                                                                .flex_shrink_0()
+                                                                .checked(checked)
+                                                                .accessibility_label(name.clone())
+                                                                .on_click(move |next, window, cx| {
+                                                                    on_toggle_cb(
+                                                                        toggle_dir_cb.clone(),
+                                                                        *next,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id(label_id)
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .text_xs()
+                                                                .truncate()
+                                                                .cursor_pointer()
+                                                                .on_click(move |_, window, cx| {
+                                                                    on_toggle_label(
+                                                                        toggle_dir_label.clone(),
+                                                                        !checked,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                })
+                                                                .child(name.clone()),
+                                                        )
+                                                    })
+                                                    .when(!available, |row| {
+                                                        row.child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .text_xs()
+                                                                .text_color(colors.muted_foreground)
+                                                                .truncate()
+                                                                .child(name.clone()),
+                                                        )
+                                                        .child(
+                                                            Tag::warning()
+                                                                .small()
+                                                                .flex_shrink_0()
+                                                                .child(missing_badge),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(available && count > 0, |row| {
+                                                row.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .flex_shrink_0()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(count.to_string()),
+                                                )
+                                            }),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect()
+                    })
+                    .size_full()
+                    .track_scroll(repo_scroll),
+                )
+                .vertical_scrollbar(repo_scroll),
         )
         .into_any_element()
 }
@@ -683,106 +785,11 @@ fn render_author_multi_list(
         && props.selected_authors.len() == props.me_canonical_ids.len();
     let on_toggle_me = callbacks.on_toggle_me.clone();
 
-    let rows = props
-        .all_authors
-        .iter()
-        .filter(|author| {
-            if query.is_empty() {
-                return true;
-            }
-            contains_case_insensitive(&author.display_name, query)
-                || author
-                    .emails
-                    .iter()
-                    .any(|email| contains_case_insensitive(email, query))
-        })
-        .map(|author| {
-            let checked = props.selected_authors.contains(&author.canonical_id);
-            let id = author.canonical_id.clone();
-            let toggle_id = id.clone();
-            let on_toggle = callbacks.on_toggle_author.clone();
-            let subtitle = author.emails.first().cloned().unwrap_or_default();
-
-            h_flex()
-                .id(ElementId::Name(format!("activity-author-row:{id}").into()))
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .justify_between()
-                .gap_1p5()
-                .px_1p5()
-                .py_1()
-                .rounded_sm()
-                .hover(|s| s.bg(colors.list_hover))
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            Checkbox::new(ElementId::Name(
-                                format!("activity-author-cb:{id}").into(),
-                            ))
-                            .small()
-                            .flex_shrink_0()
-                            .checked(checked)
-                            .accessibility_label(author.display_name.clone())
-                            .on_click(move |next, window, cx| {
-                                on_toggle(toggle_id.clone(), *next, window, cx);
-                            }),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(
-                                    h_flex()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .text_xs()
-                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                                .truncate()
-                                                .child(author.display_name.clone()),
-                                        )
-                                        .when(author.is_me, |row| {
-                                            row.child(
-                                                Tag::primary()
-                                                    .small()
-                                                    .flex_shrink_0()
-                                                    .child(props.labels.me_chip.clone()),
-                                            )
-                                        }),
-                                )
-                                .when(!subtitle.is_empty(), |col| {
-                                    col.child(
-                                        div()
-                                            .min_w_0()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .truncate()
-                                            .child(subtitle),
-                                    )
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .flex_shrink_0()
-                        .text_color(colors.muted_foreground)
-                        .child(author.commit_count.to_string()),
-                )
-        })
-        .collect::<Vec<_>>();
+    let filtered_rows = filter_author_rows(props.all_authors, props.selected_authors, query);
+    let row_count = filtered_rows.len();
+    let on_toggle_author = callbacks.on_toggle_author.clone();
+    let me_chip_label = props.labels.me_chip.clone();
+    let author_scroll = props.author_list_scroll;
 
     let total_authors = props.all_authors.len();
     let selected_author_count = props
@@ -840,8 +847,135 @@ fn render_author_multi_list(
                 .flex_1()
                 .min_h_0()
                 .w_full()
-                .overflow_y_scrollbar()
-                .child(v_flex().w_full().pl_2p5().pr_3p5().gap_0p5().children(rows)),
+                .relative()
+                .overflow_hidden()
+                .child(
+                    gpui_kit::uniform_list(
+                        "activity-author-multi-list",
+                        row_count,
+                        move |range, _, _| {
+                            range
+                                .map(|ix| {
+                                    let author = &filtered_rows[ix];
+                                    let id = author.canonical_id.clone();
+                                    let toggle_id = id.clone();
+                                    let on_toggle = on_toggle_author.clone();
+                                    let display_name = author.display_name.clone();
+                                    let subtitle = author.subtitle.clone();
+                                    let is_me = author.is_me;
+                                    let checked = author.checked;
+                                    let commit_count = author.commit_count;
+                                    let me_chip = me_chip_label.clone();
+
+                                    div()
+                                        .w_full()
+                                        .h(rems(AUTHOR_ROW_HEIGHT_REMS))
+                                        .pl_2p5()
+                                        .pr_3p5()
+                                        .py(px(1.0))
+                                        .child(
+                                            h_flex()
+                                                .id(ElementId::Name(
+                                                    format!("activity-author-row:{id}").into(),
+                                                ))
+                                                .size_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1p5()
+                                                .px_1p5()
+                                                .rounded_sm()
+                                                .hover(|s| s.bg(colors.list_hover))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            Checkbox::new(ElementId::Name(
+                                                                format!("activity-author-cb:{id}")
+                                                                    .into(),
+                                                            ))
+                                                            .small()
+                                                            .flex_shrink_0()
+                                                            .checked(checked)
+                                                            .accessibility_label(
+                                                                display_name.clone(),
+                                                            )
+                                                            .on_click(move |next, window, cx| {
+                                                                on_toggle(
+                                                                    toggle_id.clone(),
+                                                                    *next,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )
+                                                        .child(
+                                                            v_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .overflow_hidden()
+                                                                .justify_center()
+                                                                .child(
+                                                                    h_flex()
+                                                                        .min_w_0()
+                                                                        .overflow_hidden()
+                                                                        .items_center()
+                                                                        .gap_1()
+                                                                        .child(
+                                                                            div()
+                                                                                .flex_1()
+                                                                                .min_w_0()
+                                                                                .text_xs()
+                                                                                .font_weight(
+                                                                                    gpui_kit::FontWeight::MEDIUM,
+                                                                                )
+                                                                                .truncate()
+                                                                                .child(display_name),
+                                                                        )
+                                                                        .when(is_me, |row| {
+                                                                            row.child(
+                                                                                Tag::primary()
+                                                                                    .small()
+                                                                                    .flex_shrink_0()
+                                                                                    .child(me_chip),
+                                                                            )
+                                                                        }),
+                                                                )
+                                                                .when(!subtitle.is_empty(), |col| {
+                                                                    col.child(
+                                                                        div()
+                                                                            .min_w_0()
+                                                                            .text_xs()
+                                                                            .text_color(
+                                                                                colors.muted_foreground,
+                                                                            )
+                                                                            .truncate()
+                                                                            .child(subtitle),
+                                                                    )
+                                                                }),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .flex_shrink_0()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(commit_count.to_string()),
+                                                ),
+                                        )
+                                        .into_any_element()
+                                })
+                                .collect()
+                        },
+                    )
+                    .size_full()
+                    .track_scroll(author_scroll),
+                )
+                .vertical_scrollbar(author_scroll),
         )
         .when(has_selection, |col| {
             col.child(
@@ -890,7 +1024,8 @@ fn contains_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::contains_case_insensitive;
+    use super::*;
+    use githunk_git_core::{ActivityRepoEntry, ActivityRepoStatus, RepoContext};
 
     #[test]
     fn ascii_and_unicode_case_insensitive_search() {
@@ -901,5 +1036,82 @@ mod tests {
         assert!(!contains_case_insensitive("hi", "hello"));
         assert!(contains_case_insensitive("张三-Dev", "张三"));
         assert!(contains_case_insensitive("Über", "über"));
+    }
+
+    #[test]
+    fn filter_repo_rows_filters_and_preserves_counts_and_selection() {
+        let ready_dir = PathBuf::from("/tmp/githunk/.git");
+        let missing_dir = PathBuf::from("/tmp/snapit");
+        let repos = vec![
+            ActivityRepoEntry {
+                input_path: PathBuf::from("/tmp/githunk"),
+                status: ActivityRepoStatus::Ready {
+                    context: RepoContext {
+                        work_dir: PathBuf::from("/tmp/githunk"),
+                        git_dir: ready_dir.clone(),
+                        common_dir: ready_dir.clone(),
+                        parent_stack: Vec::new(),
+                    },
+                    display_name: "GitHunk".to_owned(),
+                    local_branches: Vec::new(),
+                },
+            },
+            ActivityRepoEntry {
+                input_path: missing_dir.clone(),
+                status: ActivityRepoStatus::Missing,
+            },
+        ];
+        let mut counts = HashMap::new();
+        counts.insert(ready_dir.clone(), 42);
+        let selected = Some(HashSet::from([ready_dir.clone()]));
+
+        let all = filter_repo_rows(&repos, &counts, &selected, "");
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].name, "GitHunk");
+        assert!(all[0].available);
+        assert!(all[0].checked);
+        assert_eq!(all[0].commit_count, 42);
+        assert_eq!(all[1].name, "snapit");
+        assert!(!all[1].available);
+        assert!(!all[1].checked);
+
+        let filtered = filter_repo_rows(&repos, &counts, &selected, "hunk");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "GitHunk");
+    }
+
+    #[test]
+    fn filter_author_rows_matches_name_and_email_for_virtual_list() {
+        let authors = vec![
+            CanonicalAuthorInfo {
+                canonical_id: "alice".to_owned(),
+                display_name: "Alice".to_owned(),
+                emails: vec!["alice@example.com".to_owned()],
+                is_me: true,
+                alias_group_id: None,
+                commit_count: 15,
+            },
+            CanonicalAuthorInfo {
+                canonical_id: "bob".to_owned(),
+                display_name: "Bob".to_owned(),
+                emails: vec!["bob@corp.dev".to_owned()],
+                is_me: false,
+                alias_group_id: None,
+                commit_count: 7,
+            },
+        ];
+        let selected = HashSet::from(["bob".to_owned()]);
+
+        let by_email = filter_author_rows(&authors, &selected, "corp.dev");
+        assert_eq!(by_email.len(), 1);
+        assert_eq!(by_email[0].canonical_id, "bob");
+        assert!(by_email[0].checked);
+        assert_eq!(by_email[0].subtitle, "bob@corp.dev");
+
+        let all = filter_author_rows(&authors, &selected, "");
+        assert_eq!(all.len(), 2);
+        assert!(all[0].is_me);
+        assert!(!all[0].checked);
+        assert_eq!(all[0].commit_count, 15);
     }
 }

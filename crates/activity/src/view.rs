@@ -30,7 +30,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
-    Pixels, SharedString, Subscription, Window, div, px, rems,
+    Pixels, SharedString, Subscription, UniformListScrollHandle, Window, div, px, rems,
 };
 
 use crate::cache::ActivityMemoryCache;
@@ -115,6 +115,8 @@ pub struct ActivityView {
     sidebar_collapsed: bool,
     sidebar_expanded_width: Pixels,
     sidebar_drag: Rc<RefCell<ActivitySidebarDragState>>,
+    repo_list_scroll: UniformListScrollHandle,
+    author_list_scroll: UniformListScrollHandle,
 
     aggregation: Option<Arc<AggregatedActivity>>,
     repo_commit_counts: HashMap<PathBuf, u64>,
@@ -322,6 +324,8 @@ impl ActivityView {
             sidebar_collapsed,
             sidebar_expanded_width,
             sidebar_drag: Rc::new(RefCell::new(ActivitySidebarDragState::default())),
+            repo_list_scroll: UniformListScrollHandle::new(),
+            author_list_scroll: UniformListScrollHandle::new(),
             aggregation: None,
             repo_commit_counts: HashMap::new(),
             me_canonical_ids: HashSet::new(),
@@ -2901,6 +2905,8 @@ impl Render for ActivityView {
                 sidebar_collapsed: self.sidebar_collapsed,
                 sidebar_expanded_width: self.sidebar_expanded_width,
                 drag: self.sidebar_drag.clone(),
+                repo_list_scroll: &self.repo_list_scroll,
+                author_list_scroll: &self.author_list_scroll,
                 loading: self.is_initial_loading(),
                 repos: &self.repos,
                 repo_commit_counts: &self.repo_commit_counts,
