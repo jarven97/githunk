@@ -1577,6 +1577,15 @@ fn detects_push_no_upstream_branch_error() {
         stderr: "fatal: could not read from remote repository.\n".to_owned(),
     };
     assert!(!is_push_no_upstream_branch(&unrelated));
+    assert!(!is_push_upstream_branch_mismatch(&unrelated));
+
+    let mismatch = CliError::Failed {
+        program: "git push".to_owned(),
+        status,
+        stderr: "fatal: The upstream branch of your current branch does not match\nthe name of your current branch.\n".to_owned(),
+    };
+    assert!(is_push_upstream_branch_mismatch(&mismatch));
+    assert!(!is_push_no_upstream_branch(&mismatch));
 }
 
 #[test]

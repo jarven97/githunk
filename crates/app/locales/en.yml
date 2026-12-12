@@ -329,6 +329,8 @@ push_no_upstream.branch_placeholder: e.g. main or feature/my-branch
 push_no_upstream.tracking_hint: "Will push '%{local}' to '%{remote}/%{branch}' and set it as upstream."
 push_no_upstream.branch_required: Enter a remote branch name.
 push_no_upstream.submit: Push & Set Upstream
+push_upstream_mismatch.title: Upstream Branch Name Mismatch
+push_upstream_mismatch.description: "Local branch '%{local}' is tracking '%{upstream}', which has a different name. Choose the remote and target branch to push to and update upstream."
 submodule_dialog.add_title: Add submodule
 submodule_dialog.url_label: Repository URL
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"
