@@ -2608,3 +2608,50 @@ fn command_palette_toggle_close_does_not_reentrantly_update_app(cx: &mut gpui_ki
         assert!(app.command_palette_dialog_id.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn pet_activity_summary_refreshes_without_opening_activity_view(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let cli = GitCli::default();
+    let self_email = "githunk-pet-test@example.invalid";
+    cli.run(&repo.path, &["config", "user.email", self_email])
+        .unwrap();
+    cli.run(&repo.path, &["config", "user.name", "Pet Test"])
+        .unwrap();
+    fs::write(repo.path.join("pet_commit.txt"), "today\n").unwrap();
+    cli.run(&repo.path, &["add", "pet_commit.txt"]).unwrap();
+    cli.run(&repo.path, &["commit", "-m", "Commit today for pet"])
+        .unwrap();
+
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+
+    app.update(cx, |app, cx| {
+        assert!(
+            app.activity_view.is_none(),
+            "ActivityView must remain uncreated"
+        );
+        app.refresh_pet_activity_summary(cx);
+    });
+    cx.run_until_parked();
+
+    app.read_with(cx, |app, cx| {
+        assert!(app.activity_view.is_none());
+        assert!(
+            app.pet_growth.total_commits >= 1,
+            "pet growth should reflect commits without opening ActivityView: {:?}",
+            app.pet_growth
+        );
+        assert!(
+            app.pet_growth.today_commits >= 1,
+            "pet growth should count today's commit: {:?}",
+            app.pet_growth
+        );
+        assert!(
+            app.pet_controller.read(cx).growth.total_commits >= 1,
+            "pet controller should receive updated growth snapshot"
+        );
+    });
+}

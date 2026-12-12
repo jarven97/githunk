@@ -1057,6 +1057,8 @@ impl GitHunk {
     pub(crate) fn invalidate_activity_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
+        } else {
+            self.refresh_pet_activity_summary(cx);
         }
     }
 
@@ -1156,6 +1158,11 @@ impl GitHunk {
                         tab.active_worktree.display().to_string()
                     });
                     app_log::info("app", "switch-tab", path);
+                    if self.settings_form.settings.pet.activity_scope
+                        == githunk_pet::PetActivityScope::CurrentRepository
+                    {
+                        self.refresh_pet_activity_summary(cx);
+                    }
                 }
             }
             AppTabId::Hub => app_log::info("app", "switch-tab", "hub"),
@@ -2274,6 +2281,7 @@ impl GitHunk {
         } else {
             self.show_initial_hub(cx);
         }
+        self.refresh_pet_activity_summary(cx);
     }
 }
 

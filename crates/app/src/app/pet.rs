@@ -165,6 +165,120 @@ impl GitHunk {
         self.recompute_pet_growth(cx);
     }
 
+    /// Refreshes the pet's commit activity summary in the background without
+    /// requiring the user to open the lazy `ActivityView` first.
+    pub(crate) fn refresh_pet_activity_summary(&mut self, cx: &mut Context<Self>) {
+        if self.settings_form.settings.pet.species == PetSpecies::None {
+            return;
+        }
+        let mut open_paths: Vec<PathBuf> = Vec::new();
+        for tab in self.repository_tabs() {
+            let tab_ref = tab.read(cx);
+            open_paths.push(Self::persisted_tab_path(tab_ref));
+            if !tab_ref.parent_stack.is_empty() {
+                open_paths.push(tab_ref.active_worktree.clone());
+            }
+        }
+        let recent_paths = self.tab_state.recent_repositories.paths();
+        if open_paths.is_empty() && recent_paths.is_empty() {
+            return;
+        }
+        let scope_repo = match self.settings_form.settings.pet.activity_scope {
+            PetActivityScope::AllRepositories => None,
+            PetActivityScope::CurrentRepository => self.active_tab().and_then(|tab| {
+                let tab_ref = tab.read(cx);
+                tab_ref.common_dir.clone().or_else(|| {
+                    tab_ref
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.context.common_dir.clone())
+                })
+            }),
+        };
+        let prefs = self
+            .settings_form
+            .settings
+            .activity
+            .to_activity_preferences();
+        let cli = self.cli.clone();
+        self.pet_activity_scan_gen = self.pet_activity_scan_gen.wrapping_add(1);
+        let scan_gen = self.pet_activity_scan_gen;
+        let app_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let Some(summary) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || {
+                    let batch = githunk_activity::scanner::resolve_repos_and_self_emails(
+                        &cli,
+                        &open_paths,
+                        &recent_paths,
+                    );
+                    let resolver = githunk_activity::AuthorIdentityResolver::new(
+                        &prefs.author_alias_groups,
+                        &batch.self_emails,
+                    );
+                    let mut scanned = Vec::new();
+                    for entry in batch.entries {
+                        let githunk_git_core::ActivityRepoStatus::Ready {
+                            context,
+                            display_name,
+                            ..
+                        } = entry.status
+                        else {
+                            continue;
+                        };
+                        if let Some(ref target) = scope_repo
+                            && &context.common_dir != target
+                        {
+                            continue;
+                        }
+                        let outcome = githunk_activity::scanner::scan_repo_headers_or_cached(
+                            &cli,
+                            &context,
+                            &prefs.branch_scope,
+                            prefs.use_mailmap,
+                            None,
+                        );
+                        if let Ok(Some(scan)) = outcome.result {
+                            scanned.push((context, display_name, scan));
+                        }
+                    }
+                    let empty_stats = HashMap::new();
+                    let inputs: Vec<githunk_activity::model::RepoActivityInput<'_>> = scanned
+                        .iter()
+                        .map(|(ctx, name, scan)| githunk_activity::model::RepoActivityInput {
+                            common_dir: ctx.common_dir.as_path(),
+                            work_dir: ctx.work_dir.as_path(),
+                            display_name: name.as_str(),
+                            scan,
+                            line_stats: &empty_stats,
+                        })
+                        .collect();
+                    let scope_set = scope_repo.map(|path| HashSet::from([path]));
+                    githunk_activity::build_pet_activity_summary(
+                        &inputs,
+                        &resolver,
+                        prefs.date_basis,
+                        scope_set.as_ref(),
+                    )
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app_weak
+                .update(cx, |app, cx| {
+                    if app.pet_activity_scan_gen == scan_gen {
+                        app.update_pet_activity_summary(summary, cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+
 
     pub(crate) fn sync_pet_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
@@ -227,9 +341,13 @@ impl GitHunk {
 
     pub(crate) fn set_pet_species(&mut self, species: PetSpecies, cx: &mut Context<Self>) {
         if self.settings_form.settings.pet.species != species {
+            let was_none = self.settings_form.settings.pet.species == PetSpecies::None;
             self.settings_form.settings.pet.species = species;
             self.save_settings();
             self.sync_pet_controller_settings(cx);
+            if was_none && species != PetSpecies::None {
+                self.refresh_pet_activity_summary(cx);
+            }
             cx.notify();
         }
     }
@@ -284,6 +402,7 @@ impl GitHunk {
             self.settings_form.settings.pet.activity_scope = scope;
             self.save_settings();
             self.sync_pet_controller_settings(cx);
+            self.refresh_pet_activity_summary(cx);
             cx.notify();
         }
     }
