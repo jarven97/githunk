@@ -1155,10 +1155,12 @@ impl GitHunk {
                                 app.update(cx, |app, cx| {
                                     app.build_conflict_context_menu(
                                         ds,
-                                        side,
-                                        line,
-                                        line_text,
-                                        hunk_index,
+                                        super::code_context_menu::ConflictLineMenuTarget {
+                                            side,
+                                            line_no: line,
+                                            line_text,
+                                            hunk_index,
+                                        },
                                         menu,
                                         window,
                                         cx,
