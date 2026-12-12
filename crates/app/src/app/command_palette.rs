@@ -34,10 +34,11 @@ impl GitHunk {
                 // re-entrantly borrow `GitHunk`.
                 window.defer(cx, move |_, cx| {
                     app_weak
-                        .update(cx, |app, _| {
+                        .update(cx, |app, cx| {
                             if target_id.is_none() || app.command_palette_dialog_id == target_id {
                                 app.command_palette_open = false;
                                 app.command_palette_dialog_id = None;
+                                cx.notify();
                             }
                         })
                         .ok();
