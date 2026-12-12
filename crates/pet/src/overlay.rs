@@ -566,6 +566,7 @@ pub struct PetFloatingWindowView {
     on_context_menu: PetFloatingContextMenuFn,
     to_main_pos: PetFloatingToMainPosFn,
     last_geom: Rc<Cell<PetFloatingGeometry>>,
+    was_rendered_visible: bool,
     _subscription: Subscription,
 }
 
@@ -576,20 +577,32 @@ impl PetFloatingWindowView {
         to_main_pos: PetFloatingToMainPosFn,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial_geom = {
+        let (initial_geom, initial_visible) = {
             let c = controller.read(cx);
-            compute_pet_floating_geometry(&c.runtime, c.window_size_px, c.rem_scale)
+            (
+                compute_pet_floating_geometry(&c.runtime, c.window_size_px, c.rem_scale),
+                Self::should_render_pet(c),
+            )
         };
-        let subscription = cx.observe(&controller, |_, _, cx| {
-            cx.notify();
+        let subscription = cx.observe(&controller, |this, controller, cx| {
+            let should_render = Self::should_render_pet(controller.read(cx));
+            if should_render || this.was_rendered_visible {
+                this.was_rendered_visible = should_render;
+                cx.notify();
+            }
         });
         Self {
             controller,
             on_context_menu,
             to_main_pos,
             last_geom: Rc::new(Cell::new(initial_geom)),
+            was_rendered_visible: initial_visible,
             _subscription: subscription,
         }
+    }
+
+    fn should_render_pet(ctrl: &PetController) -> bool {
+        ctrl.settings.species != PetSpecies::None && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
     }
 
     pub fn should_show_tooltip(ctrl: &PetController) -> bool {
