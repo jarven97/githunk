@@ -141,7 +141,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     diff_mode: DiffMode::Split,
                     diff_split_ratio: None,
                     diff_full_context: false,
-                    diff_char_inline: false,
+                    diff_inline_mode: DiffInlineMode::Words,
                     diff_markdown_preview: false,
                     conflict_view_mode: ConflictViewMode::default(),
                     conflict_show_base: false,
@@ -239,7 +239,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         diff_mode: DiffMode::Unified,
         diff_split_ratio: None,
         diff_full_context: false,
-        diff_char_inline: false,
+        diff_inline_mode: DiffInlineMode::Words,
         diff_markdown_preview: false,
         conflict_view_mode: ConflictViewMode::default(),
         conflict_show_base: false,
@@ -405,7 +405,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         diff_mode: DiffMode::Split,
         diff_split_ratio: None,
         diff_full_context: false,
-        diff_char_inline: false,
+        diff_inline_mode: DiffInlineMode::Words,
         diff_markdown_preview: false,
         conflict_view_mode: ConflictViewMode::default(),
         conflict_show_base: false,
@@ -636,4 +636,39 @@ fn log_retention_days_round_trips_and_sanitizes_zero() {
 
     fs::write(&path, r#"{"version":1,"log_retention_days":0}"#).expect("write zero retention");
     assert_eq!(AppSettings::load(&path).log_retention_days, None);
+}
+
+#[test]
+fn diff_inline_mode_persists_all_three_modes_and_migrates_legacy_bool() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    for mode in [
+        DiffInlineMode::Words,
+        DiffInlineMode::Characters,
+        DiffInlineMode::WholeLines,
+    ] {
+        let expected = AppSettings {
+            diff_inline_mode: mode,
+            ..AppSettings::default()
+        };
+        save(&path, &expected).expect("save diff_inline_mode");
+        assert_eq!(AppSettings::load(&path).diff_inline_mode, mode);
+    }
+
+    assert_eq!(
+        DiffInlineMode::Words.to_inline_unit(),
+        Some(gpui_kit::component::diff::DiffInlineUnit::Word)
+    );
+    assert_eq!(
+        DiffInlineMode::Characters.to_inline_unit(),
+        Some(gpui_kit::component::diff::DiffInlineUnit::Character)
+    );
+    assert_eq!(DiffInlineMode::WholeLines.to_inline_unit(), None);
+
+    fs::write(&path, r#"{"version":1,"diff_char_inline":true}"#).expect("write legacy bool");
+    assert_eq!(
+        AppSettings::load(&path).diff_inline_mode,
+        DiffInlineMode::Characters
+    );
 }

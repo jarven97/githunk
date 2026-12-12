@@ -1101,7 +1101,7 @@ impl GitHunk {
                         markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
                         split_ratio: self.file_tree_diff.diff_split_ratio,
                         full_context: self.file_tree_diff.diff_full_context,
-                        char_inline: self.file_tree_diff.diff_char_inline,
+                        inline_mode: self.file_tree_diff.diff_inline_mode,
                         search_open,
                         span_highlights,
                         decorations,
@@ -1143,11 +1143,13 @@ impl GitHunk {
                                     .ok();
                             }
                         }),
-                        on_toggle_inline_unit: std::rc::Rc::new({
+                        on_set_inline_mode: std::rc::Rc::new({
                             let app = app_weak.clone();
-                            move |state, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_inline_unit(&state, cx))
-                                    .ok();
+                            move |state, mode, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.set_diff_inline_mode(&state, mode, cx)
+                                })
+                                .ok();
                             }
                         }),
                         on_toggle_search: std::rc::Rc::new({

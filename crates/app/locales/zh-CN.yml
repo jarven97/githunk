@@ -135,6 +135,7 @@ diff.expand_context: 展开上下文
 diff.collapse_context: 收起上下文
 diff.inline_char: 按字符对比
 diff.inline_word: 按词对比
+diff.inline_lines: 整行对比
 diff.copy_patch: 复制补丁
 diff.copied_patch: 已复制补丁
 diff.submodule_title: 子模块提交
