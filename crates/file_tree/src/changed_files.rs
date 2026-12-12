@@ -872,23 +872,18 @@ pub fn render_changed_files_toolbar(
         .into_any_element()
 }
 
-pub fn render_change_section_pane(
+pub fn render_change_section_header(
     section: ChangeSection,
     expanded: bool,
     on_toggle_expanded: FileTreeActionCallback,
     props: &FileTreeProps<'_>,
-    tree_state: Entity<TreeState>,
     callbacks: &FileTreeCallbacks,
     cx: &App,
-) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
+) -> gpui_kit::AnyElement {
     let colors = cx.theme().colors;
     let busy = props.busy;
-    let working_tree_loading = props.working_tree_loading;
-    let viewed = Arc::clone(&props.reviewed_paths);
-    let index = Arc::clone(&props.index);
-    let count = index.section_count(section);
+    let count = props.index.section_count(section);
     let in_conflict = props.in_conflict;
-    let (conflicted_paths, conflicted_submodules) = conflict_sets(props.changes, props.submodules);
 
     let label = section_title(&props.labels, section, in_conflict);
     let mut actions = div().flex_shrink_0().flex().items_center().gap_1();
@@ -970,8 +965,25 @@ pub fn render_change_section_pane(
         )
         .child(actions)
         .into_any_element();
+    header
+}
 
-    let body = if working_tree_loading {
+pub fn render_change_section_body(
+    section: ChangeSection,
+    props: &FileTreeProps<'_>,
+    tree_state: Entity<TreeState>,
+    callbacks: &FileTreeCallbacks,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    let colors = cx.theme().colors;
+    let busy = props.busy;
+    let working_tree_loading = props.working_tree_loading;
+    let viewed = Arc::clone(&props.reviewed_paths);
+    let count = props.index.section_count(section);
+    let in_conflict = props.in_conflict;
+    let (conflicted_paths, conflicted_submodules) = conflict_sets(props.changes, props.submodules);
+
+    if working_tree_loading {
         file_list_skeleton().into_any_element()
     } else if count == 0 {
         let empty_label = section_empty_title(&props.labels, section, in_conflict);
@@ -1296,8 +1308,21 @@ pub fn render_change_section_pane(
         })
         .size_full()
         .into_any_element()
-    };
+    }
+}
 
+pub fn render_change_section_pane(
+    section: ChangeSection,
+    expanded: bool,
+    on_toggle_expanded: FileTreeActionCallback,
+    props: &FileTreeProps<'_>,
+    tree_state: Entity<TreeState>,
+    callbacks: &FileTreeCallbacks,
+    cx: &App,
+) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
+    let header =
+        render_change_section_header(section, expanded, on_toggle_expanded, props, callbacks, cx);
+    let body = render_change_section_body(section, props, tree_state, callbacks, cx);
     (header, body)
 }
 

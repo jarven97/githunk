@@ -74,6 +74,47 @@ impl Render for DiffCenterView {
     }
 }
 
+/// Cached Unstaged/Staged file tree pane isolated from Commit box edits.
+pub(crate) struct ChangedFilesSectionView {
+    app: WeakEntity<GitHunk>,
+    section: ui::ChangeSection,
+    last_key: Option<u64>,
+    _tree_observer: Subscription,
+}
+
+impl ChangedFilesSectionView {
+    pub(crate) fn new(
+        app: WeakEntity<GitHunk>,
+        section: ui::ChangeSection,
+        tree: Entity<TreeState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let _tree_observer = cx.observe(&tree, |_, _, cx| cx.notify());
+        Self {
+            app,
+            section,
+            last_key: None,
+            _tree_observer,
+        }
+    }
+
+    pub(crate) fn sync(&mut self, key: u64, cx: &mut Context<Self>) {
+        if self.last_key != Some(key) {
+            self.last_key = Some(key);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for ChangedFilesSectionView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.clone();
+        let section = self.section;
+        app.update(cx, |app, cx| app.render_changed_files_section_body(section, cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
     use std::cell::RefCell;
     type FileTreeLabelsCacheEntry = (String, usize, usize, std::rc::Rc<ui::FileTreeLabels>);
@@ -2419,7 +2460,274 @@ impl GitHunk {
             expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
             labels: cached_file_tree_labels(total, reviewed_count),
         };
-        let callbacks = ui::FileTreeCallbacks {
+        let callbacks = Self::build_changed_files_callbacks(app_weak.clone());
+
+        let toolbar = ui::render_changed_files_toolbar(&props, &callbacks, cx);
+
+        let unstaged_expanded = !self.file_tree_diff.wt_unstaged_collapsed;
+        let staged_expanded = !self.file_tree_diff.wt_staged_collapsed;
+        let commit_expanded = !self.commit_box_collapsed;
+
+        let unstaged_header = ui::render_change_section_header(
+            ui::ChangeSection::Unstaged,
+            unstaged_expanded,
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.wt_unstaged_collapsed =
+                            !app.file_tree_diff.wt_unstaged_collapsed;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            &props,
+            &callbacks,
+            cx,
+        );
+
+        let staged_header = ui::render_change_section_header(
+            ui::ChangeSection::Staged,
+            staged_expanded,
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.wt_staged_collapsed =
+                            !app.file_tree_diff.wt_staged_collapsed;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            &props,
+            &callbacks,
+            cx,
+        );
+
+        let section_key = self.changed_files_section_cache_key(&tab, in_conflict, cx);
+        let unstaged_view = self.file_tree_diff.unstaged_section_view.clone();
+        let staged_view = self.file_tree_diff.staged_section_view.clone();
+        unstaged_view.update(cx, |view, cx| view.sync(section_key, cx));
+        staged_view.update(cx, |view, cx| view.sync(section_key, cx));
+        let unstaged_body = unstaged_view
+            .cached(gpui_kit::StyleRefinement::default().size_full())
+            .into_any_element();
+        let staged_body = staged_view
+            .cached(gpui_kit::StyleRefinement::default().size_full())
+            .into_any_element();
+
+        let merge_in_progress = tab.read(cx).merge_head().is_some();
+        let commit_summary_input = self.search_inputs.commit_summary_input.clone();
+        let commit_input = self.search_inputs.commit_input.clone();
+        let (commit_header, commit_body) = ui::commit_box::render_pane_parts(
+            ui::CommitBoxProps {
+                tab_id: id,
+                commit_summary_input: &commit_summary_input,
+                commit_input: &commit_input,
+                can_commit,
+                no_verify,
+                amend,
+                can_amend,
+                push_after_commit,
+                staged,
+                busy,
+                committing: active_op == Some(state::ActiveToolbarOperation::Commit),
+                aborting_merge: active_op == Some(state::ActiveToolbarOperation::AbortMerge),
+                collapsed: !commit_expanded,
+                merge_in_progress,
+            },
+            cx.listener(|app, _: &ClickEvent, _, cx| {
+                app.toggle_commit_box_collapsed(cx);
+            }),
+            cx.listener(move |app, checked: &bool, _, cx| {
+                app.update_tab(
+                    id,
+                    |tab, cx| {
+                        tab.set_no_verify(*checked);
+                        cx.notify();
+                    },
+                    cx,
+                );
+            }),
+            cx.listener(move |app, checked: &bool, _, cx| {
+                app.set_amend(id, *checked, cx);
+                cx.notify();
+            }),
+            cx.listener(move |app, checked: &bool, _, cx| {
+                app.update_tab(
+                    id,
+                    |tab, cx| {
+                        tab.set_push_after_commit(*checked);
+                        cx.notify();
+                    },
+                    cx,
+                );
+            }),
+            {
+                let app_weak = app_weak.clone();
+                std::rc::Rc::new(move |kind, _window, cx| {
+                    app_weak
+                        .update(cx, |app, cx| app.apply_conventional_commit_preset(kind, cx))
+                        .ok();
+                })
+            },
+            cx.listener(|app, _: &ClickEvent, _, cx| app.load_commit_template_into_box(cx)),
+            cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
+            cx.listener(|app, _: &ClickEvent, _, cx| app.abort_merge(cx)),
+            cx,
+        );
+
+        let panes = vec![
+            ui::AccordionPane {
+                id: "wt-unstaged",
+                header: unstaged_header,
+                body: Some(unstaged_body),
+                expanded: unstaged_expanded,
+                min_height: 80.0,
+                max_height: None,
+            },
+            ui::AccordionPane {
+                id: "wt-staged",
+                header: staged_header,
+                body: Some(staged_body),
+                expanded: staged_expanded,
+                min_height: 80.0,
+                max_height: None,
+            },
+            ui::AccordionPane {
+                id: "wt-commit",
+                header: commit_header,
+                body: Some(commit_body),
+                expanded: commit_expanded,
+                min_height: 220.0,
+                max_height: None,
+            },
+        ];
+
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .children(merge_banner)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(ui::render_accordion_pane_stack(
+                        "working-tree-pane-stack",
+                        self.file_tree_diff.wt_pane_stack.clone(),
+                        panes,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn changed_files_section_cache_key(
+        &self,
+        tab: &Entity<RepoTab>,
+        in_conflict: bool,
+        cx: &App,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let tab_ref = tab.read(cx);
+        tab_ref.id.hash(&mut h);
+        tab_ref.active_worktree.hash(&mut h);
+        let changes = tab_ref.changes();
+        changes.len().hash(&mut h);
+        (changes.as_ptr() as usize).hash(&mut h);
+        tab_ref.reviewed_count().hash(&mut h);
+        let viewed = tab_ref.viewed_paths();
+        (Arc::as_ptr(viewed) as usize).hash(&mut h);
+        viewed.len().hash(&mut h);
+        tab_ref.busy.is_some().hash(&mut h);
+        tab_ref.is_working_tree_loading().hash(&mut h);
+        in_conflict.hash(&mut h);
+        tab_ref
+            .snapshot
+            .as_ref()
+            .map(|s| s.submodules.len())
+            .hash(&mut h);
+        let ftd = &self.file_tree_diff;
+        (Arc::as_ptr(&ftd.changed_files_index) as usize).hash(&mut h);
+        ftd.changed_files_index.unstaged_count.hash(&mut h);
+        ftd.changed_files_index.staged_count.hash(&mut h);
+        ftd.changed_files_index.all_expanded.hash(&mut h);
+        std::mem::discriminant(&ftd.file_tree_view).hash(&mut h);
+        ftd.tree_expansion_generation.hash(&mut h);
+        ftd.expanded_tree_items.len().hash(&mut h);
+        let theme = cx.theme();
+        std::mem::discriminant(&theme.mode).hash(&mut h);
+        theme.colors.primary.h.to_bits().hash(&mut h);
+        theme.colors.primary.l.to_bits().hash(&mut h);
+        theme.colors.sidebar.l.to_bits().hash(&mut h);
+        crate::i18n::current().hash(&mut h);
+        current_ui_zoom(cx).to_bits().hash(&mut h);
+        h.finish()
+    }
+
+    pub(crate) fn render_changed_files_section_body(
+        &self,
+        section: ui::ChangeSection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let tab_ref = tab.read(cx);
+        let changes = tab_ref.changes();
+        let reviewed_count = tab_ref.reviewed_count();
+        let reviewed_paths = tab_ref.viewed_paths();
+        let total = changes.len();
+        let busy = tab_ref.busy.is_some();
+        let active_op = tab_ref.active_toolbar_op;
+        let working_tree_loading = tab_ref.is_working_tree_loading();
+        let index = Arc::clone(&self.file_tree_diff.changed_files_index);
+        let submodules = tab_ref
+            .snapshot
+            .as_ref()
+            .map(|s| s.submodules.as_slice())
+            .unwrap_or(&[]);
+        let in_conflict = tab_ref.merge_head().is_some()
+            || tab_ref
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.rebase_in_progress)
+            || changes.iter().any(|c| c.is_conflict());
+        let app_weak = cx.weak_entity();
+        let props = ui::FileTreeProps {
+            changes,
+            submodules,
+            in_conflict,
+            index,
+            reviewed_paths: Arc::clone(reviewed_paths),
+            reviewed_count,
+            busy,
+            staging_all: active_op == Some(state::ActiveToolbarOperation::StageAll),
+            unstaging_all: active_op == Some(state::ActiveToolbarOperation::UnstageAll),
+            discarding_all: active_op == Some(state::ActiveToolbarOperation::DiscardAll),
+            working_tree_loading,
+            tree: self.file_tree_diff.file_tree.clone(),
+            view: self.file_tree_diff.file_tree_view,
+            expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+            labels: cached_file_tree_labels(total, reviewed_count),
+        };
+        let callbacks = Self::build_changed_files_callbacks(app_weak);
+        let tree_state = match section {
+            ui::ChangeSection::Unstaged => self.file_tree_diff.unstaged_file_tree.clone(),
+            ui::ChangeSection::Staged => self.file_tree_diff.staged_file_tree.clone(),
+        };
+        ui::render_change_section_body(section, &props, tree_state, &callbacks, cx)
+    }
+
+    fn build_changed_files_callbacks(app_weak: WeakEntity<GitHunk>) -> ui::FileTreeCallbacks {
+        ui::FileTreeCallbacks {
             on_refresh: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |cx| {
@@ -2533,7 +2841,7 @@ impl GitHunk {
                 }
             }),
             on_resolve_submodule_conflict: std::rc::Rc::new({
-                let app = app_weak.clone();
+                let app = app_weak;
                 move |path, resolution, cx| {
                     app.update(cx, |app, cx| {
                         app.resolve_submodule_conflict(path, resolution, cx);
@@ -2541,162 +2849,7 @@ impl GitHunk {
                     .ok();
                 }
             }),
-        };
-
-        let toolbar = ui::render_changed_files_toolbar(&props, &callbacks, cx);
-
-        let unstaged_expanded = !self.file_tree_diff.wt_unstaged_collapsed;
-        let staged_expanded = !self.file_tree_diff.wt_staged_collapsed;
-        let commit_expanded = !self.commit_box_collapsed;
-
-        let (unstaged_header, unstaged_body) = ui::render_change_section_pane(
-            ui::ChangeSection::Unstaged,
-            unstaged_expanded,
-            std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |cx| {
-                    app.update(cx, |app, cx| {
-                        app.file_tree_diff.wt_unstaged_collapsed =
-                            !app.file_tree_diff.wt_unstaged_collapsed;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            &props,
-            self.file_tree_diff.unstaged_file_tree.clone(),
-            &callbacks,
-            cx,
-        );
-
-        let (staged_header, staged_body) = ui::render_change_section_pane(
-            ui::ChangeSection::Staged,
-            staged_expanded,
-            std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |cx| {
-                    app.update(cx, |app, cx| {
-                        app.file_tree_diff.wt_staged_collapsed =
-                            !app.file_tree_diff.wt_staged_collapsed;
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }),
-            &props,
-            self.file_tree_diff.staged_file_tree.clone(),
-            &callbacks,
-            cx,
-        );
-
-        let merge_in_progress = tab.read(cx).merge_head().is_some();
-        let commit_summary_input = self.search_inputs.commit_summary_input.clone();
-        let commit_input = self.search_inputs.commit_input.clone();
-        let (commit_header, commit_body) = ui::commit_box::render_pane_parts(
-            ui::CommitBoxProps {
-                tab_id: id,
-                commit_summary_input: &commit_summary_input,
-                commit_input: &commit_input,
-                can_commit,
-                no_verify,
-                amend,
-                can_amend,
-                push_after_commit,
-                staged,
-                busy,
-                committing: active_op == Some(state::ActiveToolbarOperation::Commit),
-                aborting_merge: active_op == Some(state::ActiveToolbarOperation::AbortMerge),
-                collapsed: !commit_expanded,
-                merge_in_progress,
-            },
-            cx.listener(|app, _: &ClickEvent, _, cx| {
-                app.toggle_commit_box_collapsed(cx);
-            }),
-            cx.listener(move |app, checked: &bool, _, cx| {
-                app.update_tab(
-                    id,
-                    |tab, cx| {
-                        tab.set_no_verify(*checked);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            }),
-            cx.listener(move |app, checked: &bool, _, cx| {
-                app.set_amend(id, *checked, cx);
-                cx.notify();
-            }),
-            cx.listener(move |app, checked: &bool, _, cx| {
-                app.update_tab(
-                    id,
-                    |tab, cx| {
-                        tab.set_push_after_commit(*checked);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            }),
-            {
-                let app_weak = app_weak.clone();
-                std::rc::Rc::new(move |kind, _window, cx| {
-                    app_weak
-                        .update(cx, |app, cx| app.apply_conventional_commit_preset(kind, cx))
-                        .ok();
-                })
-            },
-            cx.listener(|app, _: &ClickEvent, _, cx| app.load_commit_template_into_box(cx)),
-            cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
-            cx.listener(|app, _: &ClickEvent, _, cx| app.abort_merge(cx)),
-            cx,
-        );
-
-        let panes = vec![
-            ui::AccordionPane {
-                id: "wt-unstaged",
-                header: unstaged_header,
-                body: Some(unstaged_body),
-                expanded: unstaged_expanded,
-                min_height: 80.0,
-                max_height: None,
-            },
-            ui::AccordionPane {
-                id: "wt-staged",
-                header: staged_header,
-                body: Some(staged_body),
-                expanded: staged_expanded,
-                min_height: 80.0,
-                max_height: None,
-            },
-            ui::AccordionPane {
-                id: "wt-commit",
-                header: commit_header,
-                body: Some(commit_body),
-                expanded: commit_expanded,
-                min_height: 220.0,
-                max_height: None,
-            },
-        ];
-
-        div()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(toolbar)
-            .children(merge_banner)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .child(ui::render_accordion_pane_stack(
-                        "working-tree-pane-stack",
-                        self.file_tree_diff.wt_pane_stack.clone(),
-                        panes,
-                        cx,
-                    )),
-            )
-            .into_any_element()
+        }
     }
 
     fn render_merge_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

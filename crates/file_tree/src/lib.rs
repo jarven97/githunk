@@ -7,8 +7,8 @@ pub mod tree_builder;
 pub use changed_files::{
     FileTreeActionCallback, FileTreeBoolCallback, FileTreeCallbacks, FileTreeLabels,
     FileTreePathCallback, FileTreePathFlagCallback, FileTreeProps, FileTreeStringCallback,
-    FileTreeViewCallback, render_change_section_pane, render_changed_files,
-    render_changed_files_toolbar,
+    FileTreeViewCallback, render_change_section_body, render_change_section_header,
+    render_change_section_pane, render_changed_files, render_changed_files_toolbar,
 };
 pub use file_order::{compare_file_names, compare_paths};
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
