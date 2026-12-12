@@ -613,13 +613,99 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
 
     let on_create_ws_header = callbacks.on_create_workspace.clone();
 
-    h_flex()
-        .id("hub")
-        .debug_selector(|| "hub".into())
-        .size_full()
-        .overflow_hidden()
-        .bg(colors.background)
-        .text_color(colors.foreground)
+    let header = h_flex()
+        .id("hub-header")
+        .h_11()
+        .flex_shrink_0()
+        .px_4()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .bg(colors.sidebar)
+        .border_b_1()
+        .border_color(colors.border)
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(
+                    Icon::new(IconName::LayoutDashboard)
+                        .size_4()
+                        .text_color(colors.primary),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(crate::t!("hub.title").to_string()),
+                )
+                .when_some(props.busy_message, |row, message| {
+                    row.child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .truncate()
+                            .child(message.to_owned()),
+                    )
+                }),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .flex_shrink_0()
+                .child(
+                    Button::new("hub-open")
+                        .small()
+                        .icon(Icon::new(IconName::FolderOpen))
+                        .label(crate::t!("hub.open").to_string())
+                        .primary()
+                        .disabled(busy)
+                        .on_click(move |e, w, cx| on_open_picker(e, w, cx)),
+                )
+                .child(
+                    Button::new("hub-open-workspace")
+                        .small()
+                        .icon(Icon::new(IconName::FolderGit2))
+                        .label(crate::t!("hub.open_workspace").to_string())
+                        .outline()
+                        .disabled(busy)
+                        .on_click(move |e, w, cx| on_open_workspace(e, w, cx)),
+                )
+                .child(
+                    Button::new("hub-new-workspace")
+                        .small()
+                        .icon(Icon::new(IconName::Plus))
+                        .label(crate::t!("workspace.new").to_string())
+                        .outline()
+                        .disabled(busy)
+                        .on_click(move |e, w, cx| on_create_workspace(e, w, cx)),
+                )
+                .child(
+                    Button::new("hub-clone")
+                        .small()
+                        .icon(Icon::new(IconName::Download))
+                        .label(crate::t!("hub.clone").to_string())
+                        .outline()
+                        .disabled(busy)
+                        .on_click(move |e, w, cx| on_clone_repo(e, w, cx)),
+                )
+                .child(
+                    Button::new("hub-init")
+                        .small()
+                        .icon(Icon::new(IconName::FolderPlus))
+                        .label(crate::t!("hub.init").to_string())
+                        .outline()
+                        .disabled(busy)
+                        .on_click(move |e, w, cx| on_init_repo(e, w, cx)),
+                ),
+        );
+
+    let body = h_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
         .child(props.navigation_rail)
         .child(
             v_flex()
@@ -635,141 +721,14 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                         .max_w(rems(68.0))
                         .mx_auto()
                         .px(rems(2.5))
-                        .py(rems(2.0))
-                        .gap(rems(1.75))
-                        .child(
-                            v_flex()
-                                .id("hub-intro")
-                                .gap(rems(1.0))
-                                .pb(rems(1.25))
-                                .border_b_1()
-                                .border_color(colors.border)
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(rems(1.0))
-                                        .child(
-                                            h_flex()
-                                                .items_center()
-                                                .gap_3()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .size(rems(2.75))
-                                                        .flex_shrink_0()
-                                                        .rounded(theme.radius_lg)
-                                                        .bg(colors.group_box)
-                                                        .text_color(colors.primary)
-                                                        .child(
-                                                            Icon::new(IconName::LayoutDashboard)
-                                                                .size_5(),
-                                                        ),
-                                                )
-                                                .child(
-                                                    v_flex()
-                                                        .min_w_0()
-                                                        .gap(px(2.0))
-                                                        .child(
-                                                            div().text_lg().font_semibold().child(
-                                                                crate::t!("hub.title").to_string(),
-                                                            ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(colors.muted_foreground)
-                                                                .child(
-                                                                    crate::t!("hub.subtitle")
-                                                                        .to_string(),
-                                                                ),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    Button::new("hub-open")
-                                                        .icon(Icon::new(IconName::FolderOpen))
-                                                        .label(crate::t!("hub.open").to_string())
-                                                        .primary()
-                                                        .disabled(busy)
-                                                        .on_click(move |e, w, cx| {
-                                                            on_open_picker(e, w, cx)
-                                                        }),
-                                                )
-                                                .child(
-                                                    Button::new("hub-open-workspace")
-                                                        .icon(Icon::new(IconName::FolderGit2))
-                                                        .label(
-                                                            crate::t!("hub.open_workspace")
-                                                                .to_string(),
-                                                        )
-                                                        .outline()
-                                                        .disabled(busy)
-                                                        .on_click(move |e, w, cx| {
-                                                            on_open_workspace(e, w, cx)
-                                                        }),
-                                                )
-                                                .child(
-                                                    Button::new("hub-new-workspace")
-                                                        .icon(Icon::new(IconName::Plus))
-                                                        .label(
-                                                            crate::t!("workspace.new").to_string(),
-                                                        )
-                                                        .outline()
-                                                        .disabled(busy)
-                                                        .on_click(move |e, w, cx| {
-                                                            on_create_workspace(e, w, cx)
-                                                        }),
-                                                )
-                                                .child(
-                                                    Button::new("hub-clone")
-                                                        .icon(Icon::new(IconName::Download))
-                                                        .label(crate::t!("hub.clone").to_string())
-                                                        .outline()
-                                                        .disabled(busy)
-                                                        .on_click(move |e, w, cx| {
-                                                            on_clone_repo(e, w, cx)
-                                                        }),
-                                                )
-                                                .child(
-                                                    Button::new("hub-init")
-                                                        .icon(Icon::new(IconName::FolderPlus))
-                                                        .label(crate::t!("hub.init").to_string())
-                                                        .outline()
-                                                        .disabled(busy)
-                                                        .on_click(move |e, w, cx| {
-                                                            on_init_repo(e, w, cx)
-                                                        }),
-                                                ),
-                                        ),
-                                )
-                                .when_some(props.busy_message, |this, message| {
-                                    this.child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap(rems(0.5))
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(message.to_owned()),
-                                    )
-                                })
-                                .when_some(props.open_error, |this, error| {
-                                    this.child(Alert::error(
-                                        "hub-open-error",
-                                        crate::t!("hub.open_error", error = error).to_string(),
-                                    ))
-                                }),
-                        )
+                        .py(rems(1.75))
+                        .gap(rems(1.25))
+                        .when_some(props.open_error, |this, error| {
+                            this.child(Alert::error(
+                                "hub-open-error",
+                                crate::t!("hub.open_error", error = error).to_string(),
+                            ))
+                        })
                         .child(
                             v_flex()
                                 .id("hub-recent")
@@ -829,6 +788,18 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                                 .child(repo_section),
                         ),
                 ),
-        )
+        );
+
+    v_flex()
+        .id("hub")
+        .debug_selector(|| "hub".into())
+        .flex_1()
+        .size_full()
+        .min_h_0()
+        .overflow_hidden()
+        .bg(colors.background)
+        .text_color(colors.foreground)
+        .child(header)
+        .child(body)
         .into_any_element()
 }
