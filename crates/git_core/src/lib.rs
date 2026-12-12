@@ -136,7 +136,7 @@ pub use rewrite::{
     execute_interactive_rebase, load_rebase_plan, rebase_in_progress, rewrite, skip_rebase,
 };
 pub use status::{ChangeKind, FileChange, list_changes, list_tracked_changes};
-pub use watcher::{WatchEvent, WatchScope, spawn_watcher};
+pub use watcher::{WatchEvent, WatchScope, spawn_watcher, spawn_watcher_with_callback};
 
 pub use activity::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,

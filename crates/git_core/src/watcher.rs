@@ -98,6 +98,18 @@ const IGNORED_BUILD_DIRS: &[&str] = &[
 
 pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Receiver<WatchEvent>) {
     let (event_tx, event_rx) = mpsc::channel();
+    let watcher = spawn_watcher_with_callback(paths, move |event| event_tx.send(event).is_ok());
+    (watcher, event_rx)
+}
+
+/// Spawns a recursive repository watcher and invokes `emit` whenever a
+/// debounced [`WatchEvent`] is ready. Returning `false` from `emit` stops the
+/// debounce thread cleanly (for example when an async receiver is dropped).
+pub fn spawn_watcher_with_callback(
+    paths: Vec<PathBuf>,
+    emit: impl Fn(WatchEvent) -> bool + Send + Sync + 'static,
+) -> Box<dyn Watcher + Send> {
+    let emit = std::sync::Arc::new(emit);
     let mut work_roots = Vec::new();
     let mut watch_paths = Vec::new();
     let mut metadata_paths = Vec::new();
@@ -127,7 +139,7 @@ pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Rec
     // Match the most specific metadata root first (e.g. `.git/worktrees/foo` before `.git`).
     metadata_paths.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
     let relevant_metadata = metadata_paths;
-    let handler_tx = event_tx.clone();
+    let handler_emit = std::sync::Arc::clone(&emit);
     let (debounce_tx, debounce_rx) = mpsc::channel::<WatchScope>();
     let handler = move |result: Result<notify::Event, notify::Error>| match result {
         Ok(event)
@@ -146,14 +158,14 @@ pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Rec
         }
         Ok(_) => {}
         Err(error) => {
-            let _ = handler_tx.send(WatchEvent::Failed(error.to_string()));
+            let _ = handler_emit(WatchEvent::Failed(error.to_string()));
         }
     };
     let mut watcher = RecommendedWatcher::new(handler, notify::Config::default())
         .expect("failed to create watcher");
     for path in watch_paths {
         if let Err(error) = watcher.watch(&path, RecursiveMode::Recursive) {
-            let _ = event_tx.send(WatchEvent::Failed(error.to_string()));
+            let _ = emit(WatchEvent::Failed(error.to_string()));
         }
     }
     std::thread::spawn(move || {
@@ -161,12 +173,12 @@ pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Rec
             while let Ok(next) = debounce_rx.recv_timeout(Duration::from_millis(200)) {
                 scope = scope.union(next);
             }
-            if event_tx.send(WatchEvent::Changed(scope)).is_err() {
+            if !emit(WatchEvent::Changed(scope)) {
                 break;
             }
         }
     });
-    (Box::new(watcher), event_rx)
+    Box::new(watcher)
 }
 
 fn is_ignored_build_path(path: &Path, work_roots: &[PathBuf]) -> bool {

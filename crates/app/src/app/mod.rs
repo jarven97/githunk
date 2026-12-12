@@ -17,7 +17,7 @@ mod types;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc::Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as AssetIconName;
@@ -56,7 +56,8 @@ use githunk_git_core::{
     load_history_page_with_visibility, load_history_with_visibility,
     load_working_tree_snapshot_with_options, merge_branch, pull, pull_branch, pull_with_mode, push,
     push_branch, remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit,
-    rewrite, set_upstream, spawn_watcher, stage_file, stash_apply, stash_drop, stash_pop,
+    rewrite, set_upstream, spawn_watcher_with_callback, stage_file, stash_apply, stash_drop,
+    stash_pop,
     stash_push, unstage_file, update_submodule,
 };
 
@@ -932,7 +933,7 @@ impl SearchInputState {
 #[derive(Default)]
 pub(crate) struct WatcherState {
     pub(crate) _watcher: Option<Box<dyn githunk_git_core::RepositoryWatcher + Send>>,
-    pub(crate) watch_receiver: Option<Receiver<WatchEvent>>,
+    pub(crate) watch_task: Option<Task<()>>,
     pub(crate) watched_worktree: Option<PathBuf>,
     pub(crate) watch_generation: u64,
     pub(crate) watch_suppress_until: Option<Instant>,
