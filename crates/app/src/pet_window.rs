@@ -114,6 +114,9 @@ pub(crate) struct PetFloatingWindowManager {
     last_frame: Option<(i32, i32, i32, i32)>,
     last_visible: bool,
     last_ignores_mouse: Option<bool>,
+    main_window_active: bool,
+    pet_window_active: bool,
+    restore_focus_scheduled: bool,
     sync_scheduled: bool,
     /// Live `PopupMenu` entities open in the main window (context menus,
     /// dropdowns, and the pet's own context menu). While any popup menu is
@@ -127,6 +130,7 @@ pub(crate) struct PetFloatingWindowManager {
     active_popup_menus: HashMap<EntityId, (u64, Subscription, Subscription)>,
     popup_menu_batch: u64,
     popup_batch_advance_scheduled: bool,
+    pet_window_activation_sub: Option<Subscription>,
     #[cfg(test)]
     test_apply_hook: Option<TestApplyHook>,
     _subscriptions: Vec<Subscription>,
@@ -303,11 +307,11 @@ impl PetFloatingWindowManager {
                     });
                 }));
 
-                let ctrl_for_act = pet_controller.clone();
+                let weak_for_act = weak_self.clone();
                 extra_subs.push(cx.observe_window_activation(window, move |_, window, cx| {
                     let active = window.is_window_active();
-                    ctrl_for_act.update(cx, |ctrl, cx| {
-                        ctrl.set_window_active(active, cx);
+                    let _ = weak_for_act.update(cx, |this, cx| {
+                        this.on_main_window_activation_changed(active, cx);
                     });
                 }));
 
@@ -331,6 +335,7 @@ impl PetFloatingWindowManager {
             });
             subscriptions.extend(extra_subs);
 
+            let initial_active = pet_controller.read(cx).is_window_active();
             let mut manager = Self {
                 main_window,
                 pet_controller,
@@ -342,10 +347,14 @@ impl PetFloatingWindowManager {
                 last_frame: None,
                 last_visible: false,
                 last_ignores_mouse: None,
+                main_window_active: initial_active,
+                pet_window_active: false,
+                restore_focus_scheduled: false,
                 sync_scheduled: false,
                 active_popup_menus: HashMap::new(),
                 popup_menu_batch: 0,
                 popup_batch_advance_scheduled: false,
+                pet_window_activation_sub: None,
                 #[cfg(test)]
                 test_apply_hook: None,
                 _subscriptions: subscriptions,
@@ -677,6 +686,7 @@ impl PetFloatingWindowManager {
         }
 
         self.pet_window = Some(pet_win);
+        self.attach_pet_window_activation_observer(pet_win, cx);
         self.last_visible = false;
         self.last_ignores_mouse = None;
         self.last_frame = None;
@@ -868,10 +878,75 @@ impl PetFloatingWindowManager {
         });
     }
 
+    fn on_main_window_activation_changed(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.main_window_active = active;
+        self.sync_controller_window_active(cx);
+    }
+
+    fn on_pet_window_activation_changed(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.pet_window_active = active;
+        self.sync_controller_window_active(cx);
+        if active {
+            self.schedule_restore_main_focus(cx);
+        }
+    }
+
+    fn sync_controller_window_active(&self, cx: &mut Context<Self>) {
+        let effective_active = self.main_window_active || self.pet_window_active;
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.set_window_active(effective_active, cx);
+        });
+    }
+
+    fn schedule_restore_main_focus(&mut self, cx: &mut Context<Self>) {
+        if self.restore_focus_scheduled {
+            return;
+        }
+        self.restore_focus_scheduled = true;
+        let main_window = self.main_window;
+        cx.spawn(async move |this, cx| {
+            yield_once().await;
+            let should_activate = this
+                .update(cx, |this, _| {
+                    this.restore_focus_scheduled = false;
+                    this.pet_window_active
+                })
+                .unwrap_or(false);
+            if should_activate {
+                let _ = cx.update_window(main_window.into(), |_, window, _| {
+                    window.activate_window();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn attach_pet_window_activation_observer(
+        &mut self,
+        pet_win: WindowHandle<gpui_kit::base::Root>,
+        cx: &mut Context<Self>,
+    ) {
+        let weak_self = cx.entity().downgrade();
+        let sub = pet_win
+            .update(cx, |_, pet_window, cx| {
+                cx.observe_window_activation(pet_window, move |_, pet_window, cx| {
+                    let active = pet_window.is_window_active();
+                    let _ = weak_self.update(cx, |this, cx| {
+                        this.on_pet_window_activation_changed(active, cx);
+                    });
+                })
+            })
+            .ok();
+        self.pet_window_activation_sub = sub;
+    }
+
     fn prepare_close_pet_window(&mut self, cx: &mut Context<Self>) -> Option<PendingPetSync> {
         self.last_frame = None;
         self.last_visible = false;
         self.last_ignores_mouse = None;
+        self.pet_window_active = false;
+        self.pet_window_activation_sub = None;
+        self.sync_controller_window_active(cx);
         self.set_overlay_floating(false, cx);
         let pet_win = self.pet_window.take()?;
         let mut native_ops = None;
@@ -1361,6 +1436,55 @@ mod tests {
                 manager.read(cx).sync_scheduled,
                 "position change must schedule a floating window frame sync"
             );
+            let _ = overlay.read(cx);
+        });
+    }
+
+    #[test]
+    fn pet_window_activation_keeps_controller_active_and_restores_main_focus() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        // Simulate clicking the floating pet window: main window loses activation
+        // and the floating pet window activates instead.
+        cx.update(|cx| {
+            manager.update(cx, |this, cx| {
+                this.on_main_window_activation_changed(false, cx);
+                this.on_pet_window_activation_changed(true, cx);
+            });
+            assert!(
+                controller.read(cx).is_window_active(),
+                "controller must stay active while floating pet window handles clicks"
+            );
+            assert!(
+                manager.read(cx).restore_focus_scheduled,
+                "activating the floating pet window must schedule restoring focus to main window"
+            );
+        });
+
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!manager.read(cx).restore_focus_scheduled);
             let _ = overlay.read(cx);
         });
     }

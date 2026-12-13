@@ -48,6 +48,7 @@ mod imp {
     use objc2::runtime::{AnyObject, Bool};
     use objc2_app_kit::{
         NSColor, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowOrderingMode,
+        NSWindowStyleMask,
     };
     use objc2_foundation::{NSInteger, NSPoint, NSRect, NSSize};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -216,6 +217,18 @@ mod imp {
                     | NSWindowCollectionBehavior::IgnoresCycle
                     | NSWindowCollectionBehavior::Transient
             ];
+            // Prevent clicking the floating pet window from stealing key-window
+            // focus from the main GitHunk window when backed by an NSPanel.
+            let sel_becomes_key = objc2::sel!(setBecomesKeyOnlyIfNeeded:);
+            let is_panel: Bool = msg_send![pet_ns_window, respondsToSelector: sel_becomes_key];
+            if is_panel == Bool::YES {
+                let _: () = msg_send![pet_ns_window, setBecomesKeyOnlyIfNeeded: Bool::YES];
+                let mask: NSWindowStyleMask = msg_send![pet_ns_window, styleMask];
+                let _: () = msg_send![
+                    pet_ns_window,
+                    setStyleMask: mask | NSWindowStyleMask::NonactivatingPanel
+                ];
+            }
             let main_level: NSInteger = msg_send![main_ns_window, level];
             let _: () = msg_send![pet_ns_window, setLevel: main_level];
         }
