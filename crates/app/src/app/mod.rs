@@ -31,7 +31,9 @@ use gpui_kit::component::diff::{
     DiffDecoration, DiffEvent, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     DiffState,
 };
-use gpui_kit::component::input::{EditorState, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{
+    EditorState, InputEvent, InputState, ShowCompletions, ShowHover, TextareaState,
+};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::toolbar::Toolbar;
@@ -326,6 +328,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) conflict_model_key: Option<(u64, PathBuf, PathBuf, u64)>,
     pub(crate) conflict_model: Option<ui::ThreeWayConflictModel>,
     pub(crate) conflict_result_textarea: Option<Entity<EditorState>>,
+    pub(crate) conflict_editor_language: std::rc::Rc<std::cell::RefCell<String>>,
     pub(crate) conflict_result_last_synced: String,
     pub(crate) conflict_current_scroll: ui::ConflictPaneScroll,
     pub(crate) conflict_incoming_scroll: ui::ConflictPaneScroll,
@@ -348,6 +351,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) file_history_expanded_oid: Option<[u8; 20]>,
     pub(crate) empty_diff_state: Entity<DiffState>,
     pub(crate) file_preview_editor: Option<Entity<EditorState>>,
+    pub(crate) file_preview_editor_language: std::rc::Rc<std::cell::RefCell<String>>,
     pub(crate) file_preview_editor_key: Option<(u64, PathBuf, PathBuf, usize, usize)>,
     pub(crate) image_view: ui::ImageViewState,
     pub(crate) comparison_diff_states:
@@ -655,6 +659,7 @@ impl FileTreeDiffState {
             conflict_model_key: None,
             conflict_model: None,
             conflict_result_textarea: None,
+            conflict_editor_language: std::rc::Rc::new(std::cell::RefCell::new("plain".to_owned())),
             conflict_result_last_synced: String::new(),
             conflict_current_scroll: ui::ConflictPaneScroll::new(),
             conflict_incoming_scroll: ui::ConflictPaneScroll::new(),
@@ -679,6 +684,7 @@ impl FileTreeDiffState {
             file_history_expanded_oid: None,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_editor: None,
+            file_preview_editor_language: std::rc::Rc::new(std::cell::RefCell::new("plain".to_owned())),
             file_preview_editor_key: None,
             image_view: ui::ImageViewState::default(),
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
@@ -1423,6 +1429,8 @@ impl GitHunk {
             KeyBinding::new("down", CodeCursorDown, Some("Diff")),
             KeyBinding::new("up", CodeCursorUp, Some("CodeCursorView")),
             KeyBinding::new("down", CodeCursorDown, Some("CodeCursorView")),
+            KeyBinding::new("ctrl-space", ShowCompletions, Some("Input && mode == editor")),
+            KeyBinding::new("alt-space", ShowHover, Some("Input && mode == editor")),
         ]);
         #[cfg(target_os = "macos")]
         cx.bind_keys([

@@ -30,6 +30,7 @@ rust-i18n = "4.2"
 tree-sitter = "0.27"
 arborium-vue = "2.18"
 arborium-scss = "2.18"
+lsp-types = "0.97"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

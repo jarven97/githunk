@@ -1274,16 +1274,22 @@ impl GitHunk {
         if let Some(editor) = self.file_tree_diff.conflict_result_textarea.clone() {
             return editor;
         }
+        let conflict_language = self.file_tree_diff.conflict_editor_language.clone();
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .soft_wrap(false)
                 .searchable(true);
             ui::configure_conflict_result_scrollbar(&mut state);
+            ui::configure_editor_intelligence(&mut state, conflict_language);
             state
         });
         let subscription = cx.subscribe(&editor, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
+                let lang = app.file_tree_diff.conflict_editor_language.borrow().clone();
+                input.update(cx, |editor_state, _cx| {
+                    ui::sync_editor_diagnostics(editor_state, &lang, true);
+                });
                 let value = input.read(cx).value().to_string();
                 if value != app.file_tree_diff.conflict_result_last_synced {
                     app.file_tree_diff.conflict_result_last_synced = value.clone();
@@ -1307,12 +1313,15 @@ impl GitHunk {
         if let Some(editor) = self.file_tree_diff.file_preview_editor.clone() {
             return editor;
         }
+        let preview_language = self.file_tree_diff.file_preview_editor_language.clone();
         let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .soft_wrap(false)
                 .searchable(true)
-                .context_menu(false)
+                .context_menu(false);
+            ui::configure_editor_intelligence(&mut state, preview_language);
+            state
         });
         self.file_tree_diff.file_preview_editor = Some(editor.clone());
         editor
@@ -1353,10 +1362,12 @@ impl GitHunk {
         let editor = self.ensure_file_preview_editor(window, cx);
         if self.file_tree_diff.file_preview_editor_key.as_ref() != Some(&key) {
             let lang = ui::detect_conflict_language(&path).unwrap_or_else(|| "plain".to_owned());
+            *self.file_tree_diff.file_preview_editor_language.borrow_mut() = lang.clone();
             let display_text = ensure_display_trailing_newline(text.as_str()).into_owned();
             editor.update(cx, |input, cx| {
-                input.set_highlighter(lang, cx);
+                input.set_highlighter(lang.clone(), cx);
                 input.set_value(display_text, window, cx);
+                ui::sync_editor_diagnostics(input, &lang, false);
             });
             self.file_tree_diff.file_preview_editor_key = Some(key);
         }
@@ -1446,10 +1457,12 @@ impl GitHunk {
             self.scroll_conflict_to_hunk(0);
         }
         let lang = ui::detect_conflict_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
+        *self.file_tree_diff.conflict_editor_language.borrow_mut() = lang.clone();
         let editor = self.ensure_conflict_result_textarea(window, cx);
         editor.update(cx, |input, cx| {
-            input.set_highlighter(lang, cx);
+            input.set_highlighter(lang.clone(), cx);
             input.set_value(initial_result, window, cx);
+            ui::sync_editor_diagnostics(input, &lang, true);
             if let Some(offset) = first_conflict_offset {
                 input.set_selected_range(offset..offset, cx);
             }
@@ -1467,9 +1480,11 @@ impl GitHunk {
         };
         if self.file_tree_diff.conflict_result_last_synced != text {
             self.file_tree_diff.conflict_result_last_synced = text.clone();
+            let lang = self.file_tree_diff.conflict_editor_language.borrow().clone();
             let textarea = self.ensure_conflict_result_textarea(window, cx);
             textarea.update(cx, |input, cx| {
                 input.replace_all(text, window, cx);
+                ui::sync_editor_diagnostics(input, &lang, true);
             });
         }
     }

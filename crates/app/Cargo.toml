@@ -32,6 +32,7 @@ image.workspace = true
 tree-sitter.workspace = true
 arborium-vue.workspace = true
 arborium-scss.workspace = true
+lsp-types.workspace = true
 tray-icon = { version = "0.27", default-features = false }
 raw-window-handle = "0.6"
 
