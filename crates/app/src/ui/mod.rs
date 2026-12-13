@@ -80,7 +80,8 @@ pub(crate) use diff_viewer::{
 };
 #[cfg(test)]
 pub(crate) use diff_viewer::{
-    build_review_decorations, build_review_gutter_markers, review_view_popover_header_label,
+    ReviewGutterMarkerKind, build_review_decorations, build_review_gutter_markers,
+    classify_review_gutter_marker, review_view_popover_header_label,
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{

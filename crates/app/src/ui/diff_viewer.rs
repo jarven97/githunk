@@ -3639,6 +3639,52 @@ fn review_severity_color(severity: ReviewSeverity, colors: ThemeColor) -> gpui_k
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewGutterMarkerKind {
+    Anchor {
+        count: usize,
+        continues_above: bool,
+        continues_below: bool,
+    },
+    RangeMiddle,
+    RangeEnd,
+}
+
+pub(crate) fn classify_review_gutter_marker(
+    pos: &DiffLinePosition,
+    comments: &[ReviewAnnotationData],
+    active_popover: Option<&crate::app::review::ActiveReviewPopover>,
+) -> ReviewGutterMarkerKind {
+    let line = pos.line();
+    let continues_above = comments
+        .iter()
+        .any(|c| c.line.min(c.end_line).max(1) < line);
+    let continues_below = comments.iter().any(|c| {
+        let start = c.line.min(c.end_line).max(1);
+        let end = c.line.max(c.end_line).max(start);
+        end > line
+    });
+    let is_compose_anchor = comments.is_empty()
+        || active_popover.is_some_and(|active| {
+            &active.anchor == pos && active.mode == crate::app::review::ReviewPopoverMode::Compose
+        });
+    let has_starting_comment = comments
+        .iter()
+        .any(|c| c.line.min(c.end_line).max(1) == line);
+
+    if is_compose_anchor || has_starting_comment {
+        ReviewGutterMarkerKind::Anchor {
+            count: comments.len(),
+            continues_above,
+            continues_below,
+        }
+    } else if continues_below {
+        ReviewGutterMarkerKind::RangeMiddle
+    } else {
+        ReviewGutterMarkerKind::RangeEnd
+    }
+}
+
 fn render_review_gutter_popover(
     pos: &DiffLinePosition,
     comments: &[ReviewAnnotationData],
@@ -3668,29 +3714,45 @@ fn render_review_gutter_popover(
         colors.muted_foreground
     };
 
-    let marker_count = comments.len();
-    let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
-    let trigger = Button::new(ElementId::Name(
-        format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
-    ))
-    .debug_selector(move || selector.clone())
-    .ghost()
-    .p_0()
-    .size(row_height)
-    .rounded_xs()
-    .child(
-        div()
+    let marker_kind = classify_review_gutter_marker(pos, comments, layer.active_popover.as_ref());
+    let bar_color = tint.opacity(if is_open { 0.95 } else { 0.55 });
+    let marker_visual: AnyElement = match marker_kind {
+        ReviewGutterMarkerKind::Anchor {
+            count,
+            continues_above,
+            continues_below,
+        } => div()
             .relative()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
+            .when(continues_above, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .w(px(2.5))
+                        .h(px(3.0))
+                        .bg(bar_color),
+                )
+            })
+            .when(continues_below, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .w(px(2.5))
+                        .h(px(3.0))
+                        .bg(bar_color),
+                )
+            })
             .child(
                 Icon::new(AssetIconName::MessageSquare)
                     .size_3()
                     .text_color(tint),
             )
-            .when(marker_count > 1, |el| {
+            .when(count > 1, |el| {
                 el.child(
                     div()
                         .absolute()
@@ -3702,10 +3764,59 @@ fn render_review_gutter_popover(
                         .text_color(colors.primary_foreground)
                         .text_size(px(8.0))
                         .line_height(px(9.0))
-                        .child(marker_count.to_string()),
+                        .child(count.to_string()),
                 )
-            }),
-    );
+            })
+            .into_any_element(),
+        ReviewGutterMarkerKind::RangeMiddle => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w(px(2.5)).h_full().bg(bar_color))
+            .into_any_element(),
+        ReviewGutterMarkerKind::RangeEnd => {
+            let endpoint_color = tint.opacity(if is_open { 1.0 } else { 0.85 });
+            div()
+                .relative()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(0.5))
+                        .ml(px(-1.25))
+                        .w(px(2.5))
+                        .h(relative(0.5))
+                        .bg(bar_color),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(relative(0.5))
+                        .mt(px(-1.25))
+                        .left(relative(0.5))
+                        .ml(px(-1.25))
+                        .w(px(7.5))
+                        .h(px(2.5))
+                        .rounded_bl_xs()
+                        .rounded_r_full()
+                        .bg(endpoint_color),
+                )
+                .into_any_element()
+        }
+    };
+
+    let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
+    let trigger = Button::new(ElementId::Name(
+        format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
+    ))
+    .debug_selector(move || selector.clone())
+    .ghost()
+    .p_0()
+    .size(row_height)
+    .rounded_xs()
+    .child(marker_visual);
 
     let on_toggle_popover = layer.on_toggle_popover.clone();
     let pos_for_open = pos.clone();
