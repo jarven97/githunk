@@ -1186,6 +1186,15 @@ pub struct PetInteractionLabels {
     pub chase_stop: SharedString,
     pub event_stash: SharedString,
     pub event_tag: SharedString,
+    pub click_quips: Vec<SharedString>,
+    pub click_celebrate: SharedString,
+    pub click_rainbow: SharedString,
+    pub click_mischief: SharedString,
+    pub click_stroll: SharedString,
+    pub click_micro_stretch: SharedString,
+    pub click_micro_yawn: SharedString,
+    pub click_micro_look: SharedString,
+    pub click_micro_paw: SharedString,
 }
 
 impl Default for PetInteractionLabels {
@@ -1211,6 +1220,22 @@ impl Default for PetInteractionLabels {
             chase_stop: "Phew, taking a breather~".into(),
             event_stash: "Tucked away safely in stash!".into(),
             event_tag: "Shiny new tag stamped!".into(),
+            click_quips: vec![
+                "Remember to sip some water~".into(),
+                "Zero-bug luck charm activated!".into(),
+                "Your code is looking super clean today~".into(),
+                "Time to relax your shoulders for 5 seconds!".into(),
+                "May all your tests pass on the first run!".into(),
+                "Boop! Right here cheering you on~".into(),
+            ],
+            click_celebrate: "Yay! High five!".into(),
+            click_rainbow: "Lucky rainbow! First-try green build incoming~".into(),
+            click_mischief: "Hehe, caught me scheming~".into(),
+            click_stroll: "Let's patrol around the window!".into(),
+            click_micro_stretch: "Biiig stretch~ loosen up those shoulders!".into(),
+            click_micro_yawn: "*Yawn*... still cheering you on!".into(),
+            click_micro_look: "Scanning the repo for sneaky bugs~".into(),
+            click_micro_paw: "Grooming paws~ staying sharp!".into(),
         }
     }
 }

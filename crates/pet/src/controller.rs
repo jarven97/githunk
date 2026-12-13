@@ -732,21 +732,7 @@ impl PetController {
     }
 
     pub fn handle_click(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.species.is_visible() {
-            return;
-        }
-        let now = Instant::now();
-        let msg = self.click_head_message(now);
-        self.runtime.trigger_zone_touch(
-            PetTouchZone::Head,
-            msg,
-            &self.interaction_labels,
-            self.growth.mood,
-            now,
-        );
-        self.award_bond(2, true, cx);
-        self.ensure_ticker(cx);
-        cx.notify();
+        self.handle_zone_click(PetTouchZone::Head, cx);
     }
 
     pub fn handle_zone_click(&mut self, zone: PetTouchZone, cx: &mut Context<Self>) {
@@ -754,9 +740,20 @@ impl PetController {
             return;
         }
         let now = Instant::now();
-        let msg = self.click_head_message(now);
-        self.runtime
-            .trigger_zone_touch(zone, msg, &self.interaction_labels, self.growth.mood, now);
+        let fallback_msg = self.click_head_message(now);
+        self.runtime.trigger_random_click_interaction(
+            zone,
+            self.settings.species,
+            fallback_msg,
+            &self.labels,
+            &self.interaction_labels,
+            self.window_size_px,
+            self.rem_scale,
+            self.settings.wander_zone,
+            self.cursor_px,
+            self.growth.mood,
+            now,
+        );
         self.award_bond(2, true, cx);
         self.ensure_ticker(cx);
         cx.notify();

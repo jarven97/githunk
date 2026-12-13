@@ -141,6 +141,22 @@ impl GitHunk {
             chase_stop: t!("pet.chase.stop").to_string().into(),
             event_stash: t!("pet.event.stash").to_string().into(),
             event_tag: t!("pet.event.tag").to_string().into(),
+            click_quips: vec![
+                t!("pet.click.quip_1").to_string().into(),
+                t!("pet.click.quip_2").to_string().into(),
+                t!("pet.click.quip_3").to_string().into(),
+                t!("pet.click.quip_4").to_string().into(),
+                t!("pet.click.quip_5").to_string().into(),
+                t!("pet.click.quip_6").to_string().into(),
+            ],
+            click_celebrate: t!("pet.click.celebrate").to_string().into(),
+            click_rainbow: t!("pet.click.rainbow").to_string().into(),
+            click_mischief: t!("pet.click.mischief").to_string().into(),
+            click_stroll: t!("pet.click.stroll").to_string().into(),
+            click_micro_stretch: t!("pet.click.micro_stretch").to_string().into(),
+            click_micro_yawn: t!("pet.click.micro_yawn").to_string().into(),
+            click_micro_look: t!("pet.click.micro_look").to_string().into(),
+            click_micro_paw: t!("pet.click.micro_paw").to_string().into(),
         }
     }
 

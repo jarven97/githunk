@@ -185,6 +185,23 @@ pub enum PetPointerReleaseOutcome {
     None,
 }
 
+/// Distinct playful reactions triggered when clicking the pet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PetClickOutcome {
+    ComboDelight,
+    PettedQuip,
+    CelebrateJump,
+    SpontaneousTrick,
+    SurpriseSnack,
+    RainbowSurprise,
+    PlayfulMicroAction,
+    MischiefPose,
+    BellyTickle,
+    TailPoke,
+    ToyToss,
+    QuickStroll,
+}
+
 #[derive(Clone, Debug)]
 pub struct PetRuntimeState {
     pub habitat: PetHabitatMode,
@@ -238,6 +255,8 @@ pub struct PetRuntimeState {
     pub trick_progress: f32,
     pub session_interactions: u32,
     pub pending_click_zone: Option<PetTouchZone>,
+    pub last_click_outcome: Option<PetClickOutcome>,
+    last_click_quip_idx: Option<usize>,
     last_scroll_at: Option<Instant>,
     pub workspace: PetWorkspaceContext,
     pub typing_until: Option<Instant>,
@@ -316,6 +335,8 @@ impl PetRuntimeState {
             trick_progress: 0.0,
             session_interactions: 0,
             pending_click_zone: None,
+            last_click_outcome: None,
+            last_click_quip_idx: None,
             last_scroll_at: None,
             workspace: PetWorkspaceContext::default(),
             typing_until: None,
@@ -935,6 +956,248 @@ impl PetRuntimeState {
                 self.motion = self.resolve_motion(mood, now);
             }
         }
+    }
+
+    fn pick_random_click_quip(&mut self, ilabels: &PetInteractionLabels, fallback: &str) -> String {
+        if ilabels.click_quips.is_empty() {
+            return fallback.to_owned();
+        }
+        let len = ilabels.click_quips.len();
+        let mut idx = (self.next_u64() as usize) % len;
+        if len > 1 && self.last_click_quip_idx == Some(idx) {
+            idx = (idx + 1) % len;
+        }
+        self.last_click_quip_idx = Some(idx);
+        ilabels.click_quips[idx].to_string()
+    }
+
+    /// Dispatches a lively, non-repeating random interaction when the user clicks the pet.
+    /// Preserves rapid-click combo escalation, intuitive first-touch belly/tail responses,
+    /// and keeps docked pets docked while offering extra roam actions in FreeRoam mode.
+    #[allow(clippy::too_many_arguments)]
+    pub fn trigger_random_click_interaction(
+        &mut self,
+        zone: PetTouchZone,
+        species: PetSpecies,
+        head_fallback_msg: String,
+        labels: &PetLabels,
+        ilabels: &PetInteractionLabels,
+        window_size_px: (f32, f32),
+        rem_scale: f32,
+        wander_zone: PetWanderZone,
+        cursor_px: Option<(f32, f32)>,
+        mood: PetMood,
+        now: Instant,
+    ) -> PetClickOutcome {
+        self.session_interactions = self.session_interactions.saturating_add(1);
+        let in_combo_window = self
+            .last_petted_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) <= PET_COMBO_WINDOW);
+        if in_combo_window {
+            self.pet_combo_count = self.pet_combo_count.saturating_add(1);
+        } else {
+            self.pet_combo_count = 1;
+        }
+        self.last_petted_at = Some(now);
+
+        if self.pet_combo_count >= 3 {
+            self.pet_combo_count = 0;
+            self.clear_scene();
+            self.micro_action = PetMicroAction::None;
+            self.transient_motion = Some((PetMotion::ComboDelight, now + COMBO_DELIGHT_DURATION));
+            self.physics.trigger_pet_squish();
+            self.physics.trigger_jump(1.15);
+            self.trigger_rainbow(Duration::from_secs(6), now);
+            self.set_speech_bubble(
+                labels.combo_delight_message.to_string(),
+                SPEECH_BUBBLE_DURATION,
+                None,
+                now,
+            );
+            self.motion = self.resolve_motion(mood, now);
+            self.last_click_outcome = Some(PetClickOutcome::ComboDelight);
+            return PetClickOutcome::ComboDelight;
+        }
+
+        let is_roam = self.habitat == PetHabitatMode::FreeRoam;
+        let outcome = match zone {
+            PetTouchZone::Belly if self.last_click_outcome != Some(PetClickOutcome::BellyTickle) => {
+                PetClickOutcome::BellyTickle
+            }
+            PetTouchZone::Tail if self.last_click_outcome != Some(PetClickOutcome::TailPoke) => {
+                PetClickOutcome::TailPoke
+            }
+            _ => {
+                let mut pool: Vec<PetClickOutcome> = match zone {
+                    PetTouchZone::Head => {
+                        let mut p = vec![
+                            PetClickOutcome::PettedQuip,
+                            PetClickOutcome::CelebrateJump,
+                            PetClickOutcome::SpontaneousTrick,
+                            PetClickOutcome::SurpriseSnack,
+                            PetClickOutcome::RainbowSurprise,
+                            PetClickOutcome::PlayfulMicroAction,
+                            PetClickOutcome::MischiefPose,
+                        ];
+                        if is_roam {
+                            p.push(PetClickOutcome::ToyToss);
+                            p.push(PetClickOutcome::QuickStroll);
+                        }
+                        p
+                    }
+                    PetTouchZone::Belly => {
+                        let mut p = vec![
+                            PetClickOutcome::BellyTickle,
+                            PetClickOutcome::CelebrateJump,
+                            PetClickOutcome::SurpriseSnack,
+                            PetClickOutcome::PlayfulMicroAction,
+                            PetClickOutcome::RainbowSurprise,
+                        ];
+                        if is_roam {
+                            p.push(PetClickOutcome::ToyToss);
+                        }
+                        p
+                    }
+                    PetTouchZone::Tail => {
+                        let mut p = vec![
+                            PetClickOutcome::TailPoke,
+                            PetClickOutcome::MischiefPose,
+                            PetClickOutcome::SpontaneousTrick,
+                            PetClickOutcome::PlayfulMicroAction,
+                        ];
+                        if is_roam {
+                            p.push(PetClickOutcome::QuickStroll);
+                        }
+                        p
+                    }
+                };
+                if let Some(prev) = self.last_click_outcome
+                    && pool.len() > 1
+                {
+                    pool.retain(|&candidate| candidate != prev);
+                }
+                let idx = (self.next_u64() as usize) % pool.len();
+                pool[idx]
+            }
+        };
+
+        match outcome {
+            PetClickOutcome::ComboDelight => unreachable!(),
+            PetClickOutcome::PettedQuip => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.physics.trigger_pet_squish();
+                self.transient_motion = Some((PetMotion::Petted, now + PETTED_DURATION));
+                let msg = self.pick_random_click_quip(ilabels, &head_fallback_msg);
+                self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
+                self.motion = self.resolve_motion(mood, now);
+            }
+            PetClickOutcome::CelebrateJump => {
+                self.trigger_celebrate(Some(ilabels.click_celebrate.to_string()), mood, now);
+            }
+            PetClickOutcome::SpontaneousTrick => {
+                self.trigger_trick(species, ilabels, mood, now);
+            }
+            PetClickOutcome::SurpriseSnack => {
+                self.trigger_feed_treat(species, ilabels, mood, now);
+            }
+            PetClickOutcome::RainbowSurprise => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
+                self.physics.trigger_jump(1.15);
+                self.trigger_rainbow(Duration::from_secs(6), now);
+                self.set_speech_bubble(
+                    ilabels.click_rainbow.to_string(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+                self.motion = self.resolve_motion(mood, now);
+            }
+            PetClickOutcome::PlayfulMicroAction => {
+                self.clear_scene();
+                self.transient_motion = None;
+                self.physics.trigger_pet_squish();
+                let (action, msg) = match (self.next_u64() % 4) as u8 {
+                    0 => (PetMicroAction::Stretch, ilabels.click_micro_stretch.to_string()),
+                    1 => (PetMicroAction::LickPaw, ilabels.click_micro_paw.to_string()),
+                    2 => (PetMicroAction::Yawn, ilabels.click_micro_yawn.to_string()),
+                    _ => (PetMicroAction::LookAround, ilabels.click_micro_look.to_string()),
+                };
+                self.micro_action = action;
+                self.micro_until = Some(now + Duration::from_millis(2_400));
+                self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
+                self.motion = self.resolve_motion(mood, now);
+            }
+            PetClickOutcome::MischiefPose => {
+                self.trigger_scene(
+                    PetScene::Mischief,
+                    Duration::from_secs(5),
+                    Some(ilabels.click_mischief.to_string()),
+                    mood,
+                    now,
+                );
+                self.physics.trigger_ear_twitch(true);
+            }
+            PetClickOutcome::BellyTickle => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.transient_motion = Some((PetMotion::BellyTickle, now + BELLY_TICKLE_DURATION));
+                self.physics.trigger_belly_wiggle();
+                self.set_speech_bubble(
+                    ilabels.belly_tickle.to_string(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+                self.motion = self.resolve_motion(mood, now);
+            }
+            PetClickOutcome::TailPoke => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.facing = match self.facing {
+                    PetFacing::Left => PetFacing::Right,
+                    PetFacing::Right => PetFacing::Left,
+                };
+                self.transient_motion = Some((PetMotion::TailPoke, now + TAIL_POKE_DURATION));
+                self.physics.trigger_tail_startle();
+                self.set_speech_bubble(
+                    ilabels.tail_poke.to_string(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+                self.motion = self.resolve_motion(mood, now);
+            }
+            PetClickOutcome::ToyToss => {
+                self.throw_toy(window_size_px, rem_scale, mood, now);
+                self.set_speech_bubble(
+                    labels.toy_play_message.to_string(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+            }
+            PetClickOutcome::QuickStroll => {
+                self.trigger_stroll_now(
+                    window_size_px,
+                    rem_scale,
+                    wander_zone,
+                    cursor_px,
+                    mood,
+                    now,
+                );
+                self.set_speech_bubble(
+                    ilabels.click_stroll.to_string(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+            }
+        }
+        self.last_click_outcome = Some(outcome);
+        outcome
     }
 
     pub fn set_cursor_chase(

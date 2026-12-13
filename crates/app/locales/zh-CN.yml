@@ -158,6 +158,20 @@ pet.trick.shiba: 柴犬招牌歪头杀～
 pet.trick.dino: 迷你小火苗咆哮！嗷呜～
 pet.touch.belly_tickle: 嘿嘿，肚皮好痒呀！
 pet.touch.tail_poke: 呀！别偷偷戳我尾巴！
+pet.click.quip_1: 记得喝口水润润喉哦～
+pet.click.quip_2: 附魔成功：今天零 Bug 加持！
+pet.click.quip_3: 今天写的代码一定丝滑又优雅～
+pet.click.quip_4: 稍微放松下肩膀和眼睛吧！
+pet.click.quip_5: 祝你测试一把全绿、编译一次通过！
+pet.click.quip_6: 贴贴！一直在这儿陪你写代码～
+pet.click.celebrate: 耶！击掌加油！
+pet.click.rainbow: 召唤一道好运彩虹，愿你一次编译通过～
+pet.click.mischief: 嘿嘿，被你抓包在偷偷捣蛋啦～
+pet.click.stroll: 走，绕窗口巡逻一圈去！
+pet.click.micro_stretch: 伸个大懒腰～你也活动下肩颈吧！
+pet.click.micro_yawn: 哈欠～有点犯困也在陪你哦～
+pet.click.micro_look: 左看右看，帮你盯着有没有漏网 Bug～
+pet.click.micro_paw: 舔舔爪子，随时保持最佳状态～
 pet.chase.start: 哇，追光标！冲呀！
 pet.chase.stop: 呼～休息一下不追啦！
 pet.preview.idle: 待机

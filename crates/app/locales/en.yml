@@ -158,6 +158,20 @@ pet.trick.shiba: Confused shiba head tilt~
 pet.trick.dino: Mini flame roar! Rawr~
 pet.touch.belly_tickle: Hehe, that tickles!
 pet.touch.tail_poke: Hey! Watch the tail!
+pet.click.quip_1: Remember to sip some water~
+pet.click.quip_2: Zero-bug luck charm activated!
+pet.click.quip_3: Your code is looking super clean today~
+pet.click.quip_4: Relax your shoulders for 5 seconds!
+pet.click.quip_5: May all your tests pass on the first run!
+pet.click.quip_6: Boop! Right here cheering you on~
+pet.click.celebrate: Yay! High five!
+pet.click.rainbow: Lucky rainbow! First-try green build incoming~
+pet.click.mischief: Hehe, caught me scheming~
+pet.click.stroll: Let's patrol around the window!
+pet.click.micro_stretch: Biiig stretch~ loosen up those shoulders!
+pet.click.micro_yawn: "*Yawn*... still cheering you on!"
+pet.click.micro_look: Scanning the repo for sneaky bugs~
+pet.click.micro_paw: Grooming paws~ staying sharp!
 pet.chase.start: Ooh, chase the cursor!
 pet.chase.stop: Phew, taking a breather~
 pet.preview.idle: Idle

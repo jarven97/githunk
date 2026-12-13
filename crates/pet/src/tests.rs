@@ -2304,9 +2304,15 @@ fn click_and_interaction_animations_keep_ticking_when_window_unfocused(
         ctrl.handle_zone_click(PetTouchZone::Head, cx);
         assert_eq!(ctrl.effective_tick_interval(), Some(ACTIVE_TICK_INTERVAL));
 
-        // Step past transient motion (1150ms) and spring settling, leaving only the speech bubble (2600ms).
+        // Reset to a deterministic Petted reaction to verify the exact settle -> bubble -> idle cadence.
         let mut now = Instant::now();
         let settings_clone = ctrl.settings.clone();
+        ctrl.runtime = PetRuntimeState::from_settings(&settings_clone);
+        ctrl.runtime
+            .trigger_petted("Hi!".into(), ctrl.growth.mood, now);
+        assert_eq!(ctrl.effective_tick_interval(), Some(ACTIVE_TICK_INTERVAL));
+
+        // Step past transient motion (1150ms) and spring settling, leaving only the speech bubble (2600ms).
         for _ in 0..110 {
             now += Duration::from_millis(20);
             ctrl.runtime.step(
@@ -2341,4 +2347,186 @@ fn click_and_interaction_animations_keep_ticking_when_window_unfocused(
         assert!(ctrl.runtime.speech_bubble.is_none());
         assert_eq!(ctrl.effective_tick_interval(), None);
     });
+}
+
+#[test]
+fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
+    use crate::PetClickOutcome;
+    use std::collections::HashSet;
+
+    let labels = PetLabels::english_defaults();
+    let ilabels = PetInteractionLabels::default();
+    let win = (1280.0, 800.0);
+
+    // 1. Docked mode: clicks produce varied outcomes, never repeat back-to-back,
+    //    and never trigger FreeRoam-only actions (ToyToss / QuickStroll).
+    let mut now = Instant::now();
+    let mut docked = PetRuntimeState::new(PetHabitatMode::Docked, (0.5, 0.5));
+    docked.set_rng_seed(0xC0FF_EE42_1234_5678);
+    let mut prev = None;
+    let mut docked_seen = HashSet::new();
+    for _ in 0..32 {
+        now += Duration::from_secs(5);
+        let outcome = docked.trigger_random_click_interaction(
+            PetTouchZone::Head,
+            PetSpecies::Cat,
+            "Meow!".into(),
+            &labels,
+            &ilabels,
+            win,
+            1.0,
+            PetWanderZone::EdgesPreferred,
+            None,
+            PetMood::Chill,
+            now,
+        );
+        assert_ne!(Some(outcome), prev, "consecutive clicks must not repeat");
+        assert_ne!(outcome, PetClickOutcome::ToyToss);
+        assert_ne!(outcome, PetClickOutcome::QuickStroll);
+        assert_eq!(docked.habitat, PetHabitatMode::Docked);
+        assert!(docked.active_speech_bubble(now).is_some());
+        docked_seen.insert(outcome);
+        prev = Some(outcome);
+    }
+    assert!(
+        docked_seen.len() >= 5,
+        "expected rich variety of docked click outcomes, got {docked_seen:?}"
+    );
+
+    // 2. FreeRoam mode: unlocks ToyToss and QuickStroll in the random pool.
+    let mut roam = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    roam.set_rng_seed(0xA1B2_C3D4_E5F6_0718);
+    let mut prev_roam = None;
+    let mut roam_seen = HashSet::new();
+    for _ in 0..64 {
+        now += Duration::from_secs(5);
+        let outcome = roam.trigger_random_click_interaction(
+            PetTouchZone::Head,
+            PetSpecies::Cat,
+            "Meow!".into(),
+            &labels,
+            &ilabels,
+            win,
+            1.0,
+            PetWanderZone::FullWindow,
+            None,
+            PetMood::Chill,
+            now,
+        );
+        assert_ne!(Some(outcome), prev_roam);
+        roam_seen.insert(outcome);
+        prev_roam = Some(outcome);
+    }
+    assert!(
+        roam_seen.contains(&PetClickOutcome::ToyToss)
+            || roam_seen.contains(&PetClickOutcome::QuickStroll),
+        "expected FreeRoam clicks to include ToyToss or QuickStroll, got {roam_seen:?}"
+    );
+
+    // 3. Belly/Tail first touch gives intuitive zone feedback, then varies on repeat clicks.
+    let mut zone_rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    zone_rt.set_rng_seed(0x55AA_1122_3344_7788);
+    assert_eq!(zone_rt.facing, PetFacing::Right);
+    now += Duration::from_secs(5);
+    assert_eq!(
+        zone_rt.trigger_random_click_interaction(
+            PetTouchZone::Belly,
+            PetSpecies::Cat,
+            "Meow!".into(),
+            &labels,
+            &ilabels,
+            win,
+            1.0,
+            PetWanderZone::FullWindow,
+            None,
+            PetMood::Chill,
+            now,
+        ),
+        PetClickOutcome::BellyTickle
+    );
+    now += Duration::from_secs(5);
+    let second_belly = zone_rt.trigger_random_click_interaction(
+        PetTouchZone::Belly,
+        PetSpecies::Cat,
+        "Meow!".into(),
+        &labels,
+        &ilabels,
+        win,
+        1.0,
+        PetWanderZone::FullWindow,
+        None,
+        PetMood::Chill,
+        now,
+    );
+    assert_ne!(second_belly, PetClickOutcome::BellyTickle);
+
+    now += Duration::from_secs(5);
+    let facing_before_tail = zone_rt.facing;
+    assert_eq!(
+        zone_rt.trigger_random_click_interaction(
+            PetTouchZone::Tail,
+            PetSpecies::Cat,
+            "Meow!".into(),
+            &labels,
+            &ilabels,
+            win,
+            1.0,
+            PetWanderZone::FullWindow,
+            None,
+            PetMood::Chill,
+            now,
+        ),
+        PetClickOutcome::TailPoke
+    );
+    assert_ne!(zone_rt.facing, facing_before_tail);
+
+    // 4. Rapid 3-click combo escalates to ComboDelight with rainbow burst.
+    let mut combo_rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    let t0 = Instant::now();
+    let _ = combo_rt.trigger_random_click_interaction(
+        PetTouchZone::Head,
+        PetSpecies::Cat,
+        "Meow!".into(),
+        &labels,
+        &ilabels,
+        win,
+        1.0,
+        PetWanderZone::FullWindow,
+        None,
+        PetMood::Chill,
+        t0,
+    );
+    let _ = combo_rt.trigger_random_click_interaction(
+        PetTouchZone::Head,
+        PetSpecies::Cat,
+        "Meow!".into(),
+        &labels,
+        &ilabels,
+        win,
+        1.0,
+        PetWanderZone::FullWindow,
+        None,
+        PetMood::Chill,
+        t0 + Duration::from_millis(180),
+    );
+    let third = combo_rt.trigger_random_click_interaction(
+        PetTouchZone::Head,
+        PetSpecies::Cat,
+        "Meow!".into(),
+        &labels,
+        &ilabels,
+        win,
+        1.0,
+        PetWanderZone::FullWindow,
+        None,
+        PetMood::Chill,
+        t0 + Duration::from_millis(360),
+    );
+    assert_eq!(third, PetClickOutcome::ComboDelight);
+    assert_eq!(combo_rt.motion, PetMotion::ComboDelight);
+    assert!(combo_rt.is_rainbow_active(t0 + Duration::from_millis(360)));
+    assert_eq!(
+        combo_rt.active_speech_bubble(t0 + Duration::from_millis(360)),
+        Some(labels.combo_delight_message.as_ref())
+    );
 }
