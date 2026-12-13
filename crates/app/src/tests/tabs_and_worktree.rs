@@ -3381,3 +3381,87 @@ fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
         assert!(!view.read(cx).is_sidebar_collapsed());
     });
 }
+
+#[gpui_kit::test]
+fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestAppContext) {
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+    let repo_c = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let (app, cx) = cx.add_window_view(|window, cx| {
+        let mut app = GitHunk::new(window, cx);
+        app.open_repository(repo_a.path.clone(), cx);
+        app.open_repository(repo_b.path.clone(), cx);
+        app.open_repository(repo_c.path.clone(), cx);
+        app
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    let baseline_errors = githunk_logger::app_log::entries()
+        .into_iter()
+        .filter(|e| e.level == githunk_logger::app_log::AppLogLevel::Error)
+        .count();
+
+    // Rapidly cycle through tabs and force parking mid-flight without waiting
+    // between activations.
+    app.update(cx, |app, cx| {
+        let repo_indices: Vec<usize> = app
+            .tab_state
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tab)| matches!(tab.id, AppTabId::Repository(_)).then_some(idx))
+            .collect();
+        assert_eq!(repo_indices.len(), 3);
+
+        for round in 0..4 {
+            for &idx in &repo_indices {
+                app.activate_app_tab(idx, cx);
+            }
+            if round % 2 == 1 {
+                if let AppTabId::Repository(first_id) = app.tab_state.tabs[repo_indices[0]].id {
+                    app.park_repository_tab(first_id, cx);
+                }
+            }
+        }
+
+        // Simulate a stale diff load error arriving for a parked tab: must not
+        // log an Error entry or mutate tab.error.
+        if let AppTabId::Repository(first_id) = app.tab_state.tabs[repo_indices[0]].id {
+            app.park_repository_tab(first_id, cx);
+            if let Some(tab) = app.repository_tab(first_id, cx) {
+                let (generation, worktree) = {
+                    let t = tab.read(cx);
+                    (t.generation, t.active_worktree.clone())
+                };
+                app.finish_diff_load_timed(
+                    tab.clone(),
+                    ActiveDiff::Worktree {
+                        path: PathBuf::from("a.txt"),
+                    },
+                    generation,
+                    worktree,
+                    0,
+                    Err("simulated stale diff error".to_string()),
+                    Some(("worktree:a.txt".to_string(), std::time::Instant::now())),
+                    cx,
+                );
+                assert!(tab.read(cx).error.is_none());
+            }
+        }
+    });
+    cx.run_until_parked();
+
+    let after_errors = githunk_logger::app_log::entries()
+        .into_iter()
+        .filter(|e| e.level == githunk_logger::app_log::AppLogLevel::Error)
+        .count();
+    assert_eq!(
+        after_errors, baseline_errors,
+        "rapid tab switching and parking must not emit Error app logs"
+    );
+}
+

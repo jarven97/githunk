@@ -37,52 +37,71 @@ impl GitHunk {
         if !self.tab_state.pending_repositories.insert(path.clone()) {
             return;
         }
+        let generation = existing_tab.read(cx).generation;
         let parent_stack = existing_tab.read(cx).parent_stack.clone();
         let started = Instant::now();
         let cancel = self.reset_tab_cancel_token(id);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let fast_path = path.clone();
+            let cancel_worker = cancel.clone();
             let Some(Some(fast)) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
-                    if cancel.is_cancelled() {
+                    if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_git_core::load_snapshot_head_only(&fast_path))
+                    let result = githunk_git_core::load_snapshot_head_only(&fast_path);
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    Some(result)
                 })
                 .await
             else {
+                app.update(cx, |app, _| {
+                    app.tab_state.pending_repositories.remove(&path);
+                });
                 return;
             };
-            app.update(cx, |app, cx| match fast {
-                Ok(mut snapshot) => {
-                    if !parent_stack.is_empty() {
-                        snapshot.context.parent_stack = parent_stack;
-                    }
-                    app_log::timed(
-                        "repo",
-                        "snapshot-head",
-                        format!(
-                            "{} (branch={}, remotes={})",
-                            snapshot.context.work_dir.display(),
-                            snapshot.branch,
-                            snapshot.remotes.len()
-                        ),
-                        started,
-                    );
-                    app.paint_repository_tab(id, &path, snapshot, cx);
-                }
-                Err(error) => {
-                    app_log::timed_level(
-                        app_log::AppLogLevel::Error,
-                        "repo",
-                        "snapshot-fast",
-                        format!("{}: {error}", path.display()),
-                        started,
-                    );
+            app.update(cx, |app, cx| {
+                let stale = cancel.is_cancelled()
+                    || app
+                        .repository_tab(id, cx)
+                        .is_none_or(|tab| tab.read(cx).generation != generation);
+                if stale {
                     app.tab_state.pending_repositories.remove(&path);
-                    let error = error.to_string();
-                    app.fail_repository_load(id, &path, &error, report_error, cx);
+                    return;
+                }
+                match fast {
+                    Ok(mut snapshot) => {
+                        if !parent_stack.is_empty() {
+                            snapshot.context.parent_stack = parent_stack;
+                        }
+                        app_log::timed(
+                            "repo",
+                            "snapshot-head",
+                            format!(
+                                "{} (branch={}, remotes={})",
+                                snapshot.context.work_dir.display(),
+                                snapshot.branch,
+                                snapshot.remotes.len()
+                            ),
+                            started,
+                        );
+                        app.paint_repository_tab(id, &path, snapshot, cx);
+                    }
+                    Err(error) => {
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Error,
+                            "repo",
+                            "snapshot-fast",
+                            format!("{}: {error}", path.display()),
+                            started,
+                        );
+                        app.tab_state.pending_repositories.remove(&path);
+                        let error = error.to_string();
+                        app.fail_repository_load(id, &path, &error, report_error, cx);
+                    }
                 }
             });
         })
@@ -179,12 +198,13 @@ impl GitHunk {
         snapshot: RepoSnapshot,
         cx: &mut Context<Self>,
     ) {
-        if self.repository_tab(id, cx).is_none() {
+        let Some(existing_tab) = self.repository_tab(id, cx) else {
             self.tab_state
                 .pending_repositories
                 .remove(&snapshot.context.work_dir);
             return;
-        }
+        };
+        let generation = existing_tab.read(cx).generation;
         let started = Instant::now();
         let path = snapshot.context.work_dir.clone();
         let common_dir = snapshot.context.common_dir.clone();
@@ -194,12 +214,13 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let full_path = path.clone();
+            let cancel_worker = cancel.clone();
             let Some(Some(full)) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
-                    if cancel.is_cancelled() {
+                    if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    Some(
+                    let output =
                         githunk_executor::MutationGate::global().with_read(&common_dir, || {
                             let result = load_working_tree_snapshot_with_options(
                                 snapshot,
@@ -213,16 +234,29 @@ impl GitHunk {
                                 )
                             });
                             (result, stamps)
-                        }),
-                    )
+                        });
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    Some(output)
                 })
                 .await
             else {
+                app.update(cx, |app, _| {
+                    app.tab_state.pending_repositories.remove(&full_path);
+                });
                 return;
             };
             let (full, stamps) = full;
             app.update(cx, |app, cx| {
                 app.tab_state.pending_repositories.remove(&full_path);
+                let stale = cancel.is_cancelled()
+                    || app
+                        .repository_tab(id, cx)
+                        .is_none_or(|tab| tab.read(cx).generation != generation);
+                if stale {
+                    return;
+                }
                 let scan_elapsed = started.elapsed();
                 app.record_worktree_scan_duration(scan_elapsed);
                 match full {
@@ -305,21 +339,26 @@ impl GitHunk {
         context: githunk_git_core::RepoContext,
         cx: &mut Context<Self>,
     ) {
-        if self.repository_tab(id, cx).is_none() {
+        let Some(existing_tab) = self.repository_tab(id, cx) else {
             return;
-        }
+        };
+        let generation = existing_tab.read(cx).generation;
         let started = Instant::now();
         let work_dir = context.work_dir.clone();
         let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
+            let cancel_worker = cancel.clone();
             let Some(Some((result, stamps))) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
-                    if cancel.is_cancelled() {
+                    if cancel_worker.is_cancelled() {
                         return None;
                     }
                     let result = githunk_git_core::load_local_refs(&context, &cli);
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
                     let stamps = result.is_ok().then(|| {
                         (
                             githunk_git_core::git_index_and_metadata_stamp(&context),
@@ -333,10 +372,13 @@ impl GitHunk {
                 return;
             };
             app.update(cx, |app, cx| {
+                if cancel.is_cancelled() {
+                    return;
+                }
                 let Some(tab) = app.repository_tab(id, cx) else {
                     return;
                 };
-                if tab.read(cx).active_worktree != work_dir {
+                if tab.read(cx).generation != generation || tab.read(cx).active_worktree != work_dir {
                     return;
                 }
                 match result {
@@ -382,21 +424,26 @@ impl GitHunk {
         context: githunk_git_core::RepoContext,
         cx: &mut Context<Self>,
     ) {
-        if self.repository_tab(id, cx).is_none() {
+        let Some(existing_tab) = self.repository_tab(id, cx) else {
             return;
-        }
+        };
+        let generation = existing_tab.read(cx).generation;
         let started = Instant::now();
         let work_dir = context.work_dir.clone();
         let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
+            let cancel_worker = cancel.clone();
             let Some(Some((result, stamps))) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
-                    if cancel.is_cancelled() {
+                    if cancel_worker.is_cancelled() {
                         return None;
                     }
                     let result = githunk_git_core::load_remote_and_tag_refs(&context, &cli);
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
                     let stamps = result.is_ok().then(|| {
                         (
                             githunk_git_core::git_index_and_metadata_stamp(&context),
@@ -410,10 +457,13 @@ impl GitHunk {
                 return;
             };
             app.update(cx, |app, cx| {
+                if cancel.is_cancelled() {
+                    return;
+                }
                 let Some(tab) = app.repository_tab(id, cx) else {
                     return;
                 };
-                if tab.read(cx).active_worktree != work_dir {
+                if tab.read(cx).generation != generation || tab.read(cx).active_worktree != work_dir {
                     return;
                 }
                 match result {
@@ -1000,12 +1050,13 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
+            let cancel_worker = cancel.clone();
             let Some(maybe_result) = run_git_latest(
                 cx,
                 githunk_executor::GitExecutorPool::RepoLoad,
                 &refresh_slot,
                 move || {
-                    if cancel.is_cancelled() {
+                    if cancel_worker.is_cancelled() {
                         return None;
                     }
                     let queue_ms = started.elapsed().as_millis() as u64;
@@ -1102,7 +1153,7 @@ impl GitHunk {
                             timings,
                         })
                     };
-                    if has_live_snapshot && !invalidate_generation && !show_progress {
+                    let output = if has_live_snapshot && !invalidate_generation && !show_progress {
                         // Avoid parking a RepoLoad worker thread behind a long-running
                         // write (e.g. pre-commit hooks) during silent watcher/background
                         // probes when we already have a snapshot on screen; explicit
@@ -1115,7 +1166,11 @@ impl GitHunk {
                             githunk_executor::MutationGate::global()
                                 .with_read(&gate_dir, run_refresh),
                         )
+                    };
+                    if cancel_worker.is_cancelled() {
+                        return None;
                     }
+                    output
                 },
             )
             .await
@@ -1142,6 +1197,9 @@ impl GitHunk {
                 None
             };
             app.update(cx, |app, cx| {
+                if cancel.is_cancelled() {
+                    return;
+                }
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

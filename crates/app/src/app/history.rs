@@ -731,14 +731,15 @@ impl GitHunk {
                 let page_cli = cli.clone();
                 let page_visibility = visibility.clone();
                 let page_cancel = cancel.clone();
+                let page_cancel_worker = page_cancel.clone();
                 let Some(Some(page)) = run_git_task(
                     cx,
                     githunk_executor::GitExecutorPool::RepoLoad,
                     move || {
-                        if page_cancel.is_cancelled() {
+                        if page_cancel_worker.is_cancelled() {
                             return None;
                         }
-                        Some(githunk_executor::MutationGate::global().with_read(
+                        let output = githunk_executor::MutationGate::global().with_read(
                             &page_context.common_dir,
                             || {
                                 // The snapshot already knows `HEAD`; use the fast
@@ -785,7 +786,11 @@ impl GitHunk {
                                     layout_ms,
                                 ))
                             },
-                        ))
+                        );
+                        if page_cancel_worker.is_cancelled() {
+                            return None;
+                        }
+                        Some(output)
                     },
                 )
                 .await
@@ -802,6 +807,9 @@ impl GitHunk {
                         Ok((history, _, _, _, _)) if history.is_complete()
                     );
                 let applied = app.update(cx, |app, cx| {
+                    if page_cancel.is_cancelled() {
+                        return false;
+                    }
                     // The graph's first page has arrived (or failed) and `git log`
                     // is no longer reading the disk, so the working-tree scan can
                     // start without slowing it down. The sidebar's change list
@@ -914,14 +922,15 @@ impl GitHunk {
             // switched tab are still rejected. Both loads share the same
             // ordering, so the full history keeps the visible page as its
             // prefix and the graph does not re-lay out underneath the user.
+            let cancel_worker = cancel.clone();
             let Some(Some(result)) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::RepoLoad,
                 move || {
-                    if cancel.is_cancelled() {
+                    if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_executor::MutationGate::global().with_read(
+                    let output = githunk_executor::MutationGate::global().with_read(
                         &context.common_dir,
                         || {
                             let history = match (head, target_limit) {
@@ -971,7 +980,11 @@ impl GitHunk {
                                 layout_ms,
                             ))
                         },
-                    ))
+                    );
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    Some(output)
                 },
             )
             .await
@@ -979,6 +992,9 @@ impl GitHunk {
                 return;
             };
             app.update(cx, |app, cx| {
+                if cancel.is_cancelled() {
+                    return;
+                }
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };

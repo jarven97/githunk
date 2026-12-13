@@ -53,15 +53,27 @@ impl GitHunk {
             }
             ActiveDiff::Comparison { .. } => "comparison".to_string(),
         };
+        let cancel = self.tab_cancel_token(id);
         let slot = self.git_slots.active_diff.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let target_for_load = target.clone();
-            let Some(result) = run_git_latest(
+            let cancel_worker = cancel.clone();
+            let Some(Some(result)) = run_git_latest(
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
-                move || load_worktree_changes_diff(&context, &target_for_load, &changes, staged),
+                move || {
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    let result =
+                        load_worktree_changes_diff(&context, &target_for_load, &changes, staged);
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    Some(result)
+                },
             )
             .await
             else {
@@ -76,6 +88,10 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                if cancel.is_cancelled() {
+                    current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
+                    return;
+                }
                 app.finish_diff_load_timed(
                     current,
                     target,
@@ -103,7 +119,8 @@ impl GitHunk {
         timing: Option<(String, Instant)>,
         cx: &mut Context<Self>,
     ) {
-        let accepted = current.read(cx).generation == generation
+        let accepted = current.read(cx).snapshot.is_some()
+            && current.read(cx).generation == generation
             && current.read(cx).active_worktree == worktree
             && current
                 .read(cx)
@@ -338,22 +355,31 @@ impl GitHunk {
         };
         let started = Instant::now();
         let diff_kind = format!("comparison path={}", path.display());
+        let cancel = self.tab_cancel_token(id);
         let slot = self.git_slots.comparison_diff.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let changes_for_load = changes.clone();
             let path_for_load = path.clone();
-            let Some(result) = run_git_latest(
+            let cancel_worker = cancel.clone();
+            let Some(Some(result)) = run_git_latest(
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || {
-                    load_comparison_changes_diff(
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    let result = load_comparison_changes_diff(
                         &context,
                         target,
                         &path_for_load,
                         &changes_for_load,
-                    )
+                    );
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    Some(result)
                 },
             )
             .await
@@ -371,7 +397,9 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let accepted = current.read(cx).generation == generation
+                let accepted = !cancel.is_cancelled()
+                    && current.read(cx).snapshot.is_some()
+                    && current.read(cx).generation == generation
                     && current.read(cx).active_worktree == worktree
                     && current.read(cx).accepts_comparison_diff_result(
                         target,
@@ -489,17 +517,31 @@ impl GitHunk {
             githunk_git_core::oid_hex(&oid),
             target.path().display()
         );
+        let cancel = self.tab_cancel_token(id);
         let slot = self.git_slots.active_diff.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let changes_for_load = changes.clone();
             let target_for_load = target.clone();
-            let Some(result) = run_git_latest(
+            let cancel_worker = cancel.clone();
+            let Some(Some(result)) = run_git_latest(
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || {
-                    load_commit_changes_diff(&context, &oid, &target_for_load, &changes_for_load)
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    let result = load_commit_changes_diff(
+                        &context,
+                        &oid,
+                        &target_for_load,
+                        &changes_for_load,
+                    );
+                    if cancel_worker.is_cancelled() {
+                        return None;
+                    }
+                    Some(result)
                 },
             )
             .await
@@ -515,6 +557,10 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                if cancel.is_cancelled() {
+                    current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
+                    return;
+                }
                 app.finish_diff_load_timed(
                     current,
                     target,
