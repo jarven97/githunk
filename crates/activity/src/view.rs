@@ -145,11 +145,11 @@ impl ActivityView {
         prefs: ActivityPreferences,
         cache_dir: PathBuf,
         reviews_dir: PathBuf,
-        labels: ActivityLabels,
         host: ActivityHost,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let labels = ActivityLabels::localized();
         cx.bind_keys([
             KeyBinding::new("left", HeatmapLeft, Some("ActivityHeatmap")),
             KeyBinding::new("right", HeatmapRight, Some("ActivityHeatmap")),
@@ -345,13 +345,8 @@ impl ActivityView {
         }
     }
 
-    pub fn set_labels(
-        &mut self,
-        labels: ActivityLabels,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.labels = labels;
+    pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.labels = ActivityLabels::localized();
         let placeholder = match self.dimension {
             ActivityDimension::Author => self.labels.search_authors.to_string(),
             _ => self.labels.search_repos.to_string(),
@@ -3235,7 +3230,6 @@ mod tests {
                 ActivityPreferences::default(),
                 temp_dir.join("cache"),
                 temp_dir.join("reviews"),
-                ActivityLabels::english_defaults(),
                 host,
                 window,
                 cx,
@@ -3277,7 +3271,6 @@ mod tests {
                 ActivityPreferences::default(),
                 temp_dir.join("cache"),
                 temp_dir.join("reviews"),
-                ActivityLabels::english_defaults(),
                 host,
                 window,
                 cx,
@@ -3333,7 +3326,6 @@ mod tests {
                 ActivityPreferences::default(),
                 temp_dir.join("cache"),
                 temp_dir.join("reviews"),
-                ActivityLabels::english_defaults(),
                 host,
                 window,
                 cx,
@@ -3386,7 +3378,6 @@ mod tests {
                 ActivityPreferences::default(),
                 temp_dir.join("cache"),
                 temp_dir.join("reviews"),
-                ActivityLabels::english_defaults(),
                 host,
                 window,
                 cx,

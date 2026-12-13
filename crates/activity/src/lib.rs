@@ -9,6 +9,12 @@ pub mod sidebar;
 pub mod types;
 pub mod view;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale);
+}
+
 pub use model::{
     ActivityDateBasis, ActivityDimension, ActivityLeaderboardSort, ActivityMetric,
     ActivityTimeRange, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
@@ -456,5 +462,29 @@ mod tests {
 
         assert_eq!(clear_line_stats_cache(&dir.0).unwrap(), 1);
         assert_eq!(line_stats_cache_summary(&dir.0).files, 0);
+    }
+
+    #[test]
+    fn activity_locales_have_identical_keys_and_switch_locale() {
+        let keys = |source: &str| {
+            source
+                .lines()
+                .filter_map(|line| {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') || line.starts_with("_version:") {
+                        return None;
+                    }
+                    line.split_once(':').map(|(key, _)| key.to_string())
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(
+            keys(include_str!("../locales/en.yml")),
+            keys(include_str!("../locales/zh-CN.yml"))
+        );
+        super::set_locale("zh-CN");
+        assert_eq!(super::ActivityLabels::localized().tab_title.as_ref(), "活跃度");
+        super::set_locale("en");
+        assert_eq!(super::ActivityLabels::localized().tab_title.as_ref(), "Activity");
     }
 }

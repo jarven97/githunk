@@ -16,6 +16,7 @@ gpui-kit.workspace = true
 jiff = "1.1.0"
 log.workspace = true
 parking_lot.workspace = true
+rust-i18n.workspace = true
 serde.workspace = true
 sha2.workspace = true
 

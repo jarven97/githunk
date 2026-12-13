@@ -206,8 +206,7 @@ impl GitHunk {
             });
         }
         if let Some(view) = self.activity_view.clone() {
-            let labels = Self::activity_labels();
-            view.update(cx, |view, cx| view.set_labels(labels, window, cx));
+            view.update(cx, |view, cx| view.refresh_locale(window, cx));
         }
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.refresh_locale(cx);
