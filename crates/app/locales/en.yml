@@ -998,15 +998,17 @@ review.branch_missing: "Branch %{branch} no longer exists"
 review.nothing_to_review: "No new commits since the last review"
 command_palette.title: Command Palette
 command_palette.tooltip: "Command Palette (Cmd/Ctrl+Shift+P or Cmd/Ctrl+K)"
-command_palette.placeholder: "Search commands, branches, repos… (> · @ · w:)"
+command_palette.placeholder: "Search files, commands, branches, repos… (> · f: · @ · w:)"
 command_palette.empty: No matching commands
 command_palette.count: "%{count} results"
-command_palette.hints: "> Commands · @ Branches · w: Worktrees · ↑↓ · ↵ · Esc"
+command_palette.hints: "> Commands · f: Files · @ Branches · w: Worktrees · ↑↓ · ↵ · Esc"
 command_palette.mode.commands: Commands only
+command_palette.mode.files: Open file
 command_palette.mode.branches: Switch branch
 command_palette.mode.worktrees: Switch worktree
 command_palette.group.recent: Recently Used
 command_palette.group.tabs: Open Tabs
+command_palette.group.files: Workspace Files
 command_palette.group.git: Git
 command_palette.group.branches: Branches
 command_palette.group.worktrees: Worktrees
@@ -1016,6 +1018,7 @@ command_palette.group.settings: Preferences
 command_palette.group.pet: Desktop pet
 command_palette.group.unavailable: Unavailable
 command_palette.category.tab: Tab
+command_palette.category.file: File
 command_palette.category.repo: Repo
 command_palette.category.git: Git
 command_palette.category.branch: Branch

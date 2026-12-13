@@ -40,6 +40,12 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
             center_view: CenterView::Graph,
             diff_search_open: false,
             active_worktree: PathBuf::from("/tmp/repo"),
+            workspace_files: Arc::from([
+                PathBuf::from("README.md"),
+                PathBuf::from("crates/app/src/main.rs"),
+                PathBuf::from("crates/app/src/ui/command_palette.rs"),
+                PathBuf::from("crates/pet/src/runtime.rs"),
+            ]),
         }),
         open_tabs: vec![
             CommandPaletteOpenTab {
@@ -545,5 +551,77 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
             "terminal alert must be suppressed in quiet mode"
         );
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
+    });
+}
+
+#[test]
+fn command_palette_quick_opens_workspace_files_in_unified_and_files_modes() {
+    let catalog = CommandPaletteCatalog::build(&sample_snapshot());
+
+    // Unified mode finds workspace files via multi-token fuzzy path matching.
+    let unified = catalog.filter("app main");
+    assert_eq!(unified.mode(), PaletteQueryMode::Unified);
+    let actions = unified.all_actions();
+    assert!(
+        actions
+            .iter()
+            .any(|(a, _)| *a == CommandPaletteAction::OpenWorkspaceFile(PathBuf::from("crates/app/src/main.rs"))),
+        "unified search should match crates/app/src/main.rs"
+    );
+
+    // `f:` prefix restricts results to workspace files only.
+    let files_only = catalog.filter("f: runtime");
+    assert_eq!(files_only.mode(), PaletteQueryMode::FilesOnly);
+    let file_actions = files_only.all_actions();
+    assert_eq!(file_actions.len(), 1);
+    assert_eq!(
+        file_actions[0].0,
+        CommandPaletteAction::OpenWorkspaceFile(PathBuf::from("crates/pet/src/runtime.rs"))
+    );
+
+    // `>` prefix stays commands-only and excludes workspace files.
+    let commands_only = catalog.filter("> main.rs");
+    assert_eq!(commands_only.mode(), PaletteQueryMode::CommandsOnly);
+    assert!(
+        !commands_only
+            .all_actions()
+            .iter()
+            .any(|(a, _)| matches!(a, CommandPaletteAction::OpenWorkspaceFile(_))),
+        "> mode must exclude workspace files"
+    );
+}
+
+#[gpui_kit::test]
+fn command_palette_execute_open_workspace_file_opens_file_preview(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let (app, cx) = cx.add_window_view(|window, cx| {
+        let mut app = GitHunk::new(window, cx);
+        app.open_repository(repo.path.clone(), cx);
+        app
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.execute_command_palette_action(
+                CommandPaletteAction::OpenWorkspaceFile(PathBuf::from("README.md")),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    app.read_with(cx, |app, cx| {
+        let tab = app.active_tab().expect("active repo tab");
+        let tab = tab.read(cx);
+        assert_eq!(tab.center_view(), CenterView::FilePreview);
+        assert_eq!(tab.file_preview_path(), Some(Path::new("README.md")));
     });
 }

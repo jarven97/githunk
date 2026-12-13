@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 
 use crate::settings::{PullAction, ThemePreference};
-use crate::state::repo_tab::CenterView;
+use crate::state::repo_tab::{CenterView, RepoTab};
 use crate::{AppTabId, BottomPanelTab, SettingsSection};
 
 pub(crate) const COMMAND_PALETTE_MRU_LIMIT: usize = 12;
@@ -64,6 +64,7 @@ pub(crate) enum CommandPaletteAction {
     CloseTerminal,
     ToggleDiffMode,
     ShowCommitGraph,
+    OpenWorkspaceFile(PathBuf),
     OpenRecentRepository(PathBuf),
     SetTheme(ThemePreference),
     PetWake,
@@ -121,6 +122,7 @@ impl CommandPaletteAction {
             Self::CloseTerminal => "terminal.close".into(),
             Self::ToggleDiffMode => "view.toggle_diff_mode".into(),
             Self::ShowCommitGraph => "view.show_graph".into(),
+            Self::OpenWorkspaceFile(path) => format!("file:{}", path.display()),
             Self::OpenRecentRepository(path) => format!("recent_repo:{}", path.display()),
             Self::SetTheme(theme) => format!("theme:{}", theme.as_str()),
             Self::PetWake => "pet.wake".into(),
@@ -177,6 +179,7 @@ pub(crate) struct CommandPaletteRepoSnapshot {
     pub(crate) center_view: CenterView,
     pub(crate) diff_search_open: bool,
     pub(crate) active_worktree: PathBuf,
+    pub(crate) workspace_files: Arc<[PathBuf]>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -211,6 +214,7 @@ pub(crate) struct CommandPaletteSnapshot {
 pub(crate) enum PaletteQueryMode {
     Unified,
     CommandsOnly,
+    FilesOnly,
     BranchesOnly,
     WorktreesOnly,
 }
@@ -218,6 +222,7 @@ pub(crate) enum PaletteQueryMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaletteEntryKind {
     Command,
+    WorkspaceFile,
     Tab,
     Branch,
     Worktree,
@@ -349,7 +354,12 @@ const MAX_UNFILTERED_BRANCHES_UNIFIED: usize = 50;
 const MAX_UNFILTERED_BRANCHES_ONLY: usize = 200;
 const MAX_FILTERED_BRANCHES: usize = 100;
 
+const MAX_UNFILTERED_FILES_UNIFIED: usize = 20;
+const MAX_UNFILTERED_FILES_ONLY: usize = 100;
+const MAX_FILTERED_FILES: usize = 60;
+
 const BRANCH_STATIC_KEYWORDS: &[&str] = &["branch", "checkout", "switch", "open", "分支", "切换"];
+const FILE_STATIC_KEYWORDS: &[&str] = &["file", "open", "workspace", "文件", "打开"];
 
 struct LazyBranchCatalog {
     group_label: SharedString,
@@ -446,16 +456,139 @@ impl LazyBranchCatalog {
     }
 }
 
+struct LazyFileCatalog {
+    group_label: SharedString,
+    category: SharedString,
+    category_lower: String,
+    files: Arc<[PathBuf]>,
+}
+
+impl LazyFileCatalog {
+    fn normalize_rel_path(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
+        let raw = path.to_string_lossy();
+        if raw.contains('\\') {
+            std::borrow::Cow::Owned(raw.replace('\\', "/"))
+        } else {
+            raw
+        }
+    }
+
+    fn make_entry(&self, path: &std::path::Path) -> PaletteEntry {
+        let rel = Self::normalize_rel_path(path);
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| rel.to_string());
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(|p| Self::normalize_rel_path(p).into_owned());
+        let action = CommandPaletteAction::OpenWorkspaceFile(path.to_path_buf());
+        PaletteEntry {
+            mru_key: action.mru_key(),
+            kind: PaletteEntryKind::WorkspaceFile,
+            category: self.category.clone(),
+            label: file_name.into(),
+            detail: parent.map(Into::into),
+            shortcut: None,
+            icon: AssetIconName::FileCode,
+            search: None,
+            checked: false,
+            disabled: false,
+            priority_bonus: 0,
+            action,
+        }
+    }
+
+    fn score_file(&self, path: &std::path::Path, tokens: &[String]) -> Option<i32> {
+        let rel = Self::normalize_rel_path(path);
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or(std::borrow::Cow::Borrowed(rel.as_ref()));
+        let mut total_score = 0i32;
+        for token in tokens {
+            let mut best = 0i32;
+            if file_name.eq_ignore_ascii_case(token) {
+                best = 240;
+            } else if let Some(range) = find_case_insensitive_substring(file_name.as_ref(), token) {
+                let is_prefix = range.start == 0;
+                let is_word_boundary = is_prefix
+                    || file_name[..range.start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(is_word_separator);
+                best = if is_prefix {
+                    185
+                } else if is_word_boundary {
+                    150
+                } else {
+                    120
+                };
+            } else if let Some(fuzzy_score) = fuzzy_match_score(file_name.as_ref(), token) {
+                best = fuzzy_score + 20;
+            }
+
+            if rel.eq_ignore_ascii_case(token) {
+                best = best.max(220);
+            } else if let Some(range) = find_case_insensitive_substring(rel.as_ref(), token) {
+                let is_boundary = range.start == 0
+                    || rel[..range.start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(is_word_separator);
+                best = best.max(if is_boundary { 115 } else { 95 });
+            } else if let Some(fuzzy_score) = fuzzy_match_score(rel.as_ref(), token) {
+                best = best.max(fuzzy_score);
+            }
+
+            if self.category_lower == *token {
+                best = best.max(70);
+            } else if FILE_STATIC_KEYWORDS.iter().any(|kw| *kw == token) {
+                best = best.max(60);
+            }
+
+            if best == 0 {
+                return None;
+            }
+            total_score += best;
+        }
+        Some(total_score)
+    }
+}
+
 pub(crate) struct CommandPaletteCatalog {
     groups: Vec<PaletteGroup>,
     branches: Option<LazyBranchCatalog>,
+    files: Option<LazyFileCatalog>,
     mru_ranks: HashMap<String, usize>,
 }
 
 impl CommandPaletteCatalog {
+    pub(crate) fn set_workspace_files(&mut self, files: Arc<[PathBuf]>) {
+        if files.is_empty() {
+            self.files = None;
+            return;
+        }
+        if let Some(catalog) = &mut self.files {
+            catalog.files = files;
+        } else {
+            let cat_file: SharedString = crate::t!("command_palette.category.file")
+                .to_string()
+                .into();
+            self.files = Some(LazyFileCatalog {
+                group_label: crate::t!("command_palette.group.files").to_string().into(),
+                category_lower: cat_file.to_lowercase(),
+                category: cat_file,
+                files,
+            });
+        }
+    }
+
     pub(crate) fn build(snapshot: &CommandPaletteSnapshot) -> Self {
         let mut groups = Vec::new();
         let mut lazy_branches: Option<LazyBranchCatalog> = None;
+        let mut lazy_files: Option<LazyFileCatalog> = None;
         let mru_ranks = snapshot
             .mru_keys
             .iter()
@@ -1272,6 +1405,20 @@ impl CommandPaletteCatalog {
                 });
             }
 
+            if !repo.workspace_files.is_empty() {
+                let cat_file: SharedString = crate::t!("command_palette.category.file")
+                    .to_string()
+                    .into();
+                lazy_files = Some(LazyFileCatalog {
+                    group_label: crate::t!("command_palette.group.files")
+                        .to_string()
+                        .into(),
+                    category_lower: cat_file.to_lowercase(),
+                    category: cat_file,
+                    files: Arc::clone(&repo.workspace_files),
+                });
+            }
+
             if repo.worktrees.len() > 1 {
                 let worktree_items = repo
                     .worktrees
@@ -1616,6 +1763,7 @@ impl CommandPaletteCatalog {
         Self {
             groups,
             branches: lazy_branches,
+            files: lazy_files,
             mru_ranks,
         }
     }
@@ -1715,6 +1863,39 @@ impl CommandPaletteCatalog {
             }
         }
 
+        if mode_allows(mode, PaletteEntryKind::WorkspaceFile)
+            && let Some(file_catalog) = &self.files
+        {
+            let mut file_matches: Vec<(i32, usize, &PathBuf)> = Vec::new();
+            for path in file_catalog.files.iter() {
+                order += 1;
+                if let Some(mut score) = file_catalog.score_file(path, &tokens) {
+                    if !self.mru_ranks.is_empty() {
+                        let mru_key = format!("file:{}", path.display());
+                        if let Some(&rank) = self.mru_ranks.get(&mru_key) {
+                            score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
+                        }
+                    }
+                    file_matches.push((score, order, path));
+                }
+            }
+            file_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            file_matches.truncate(MAX_FILTERED_FILES);
+            for (score, ord, path) in file_matches {
+                let entry = file_catalog.make_entry(path);
+                let highlights =
+                    LazyBranchCatalog::highlights_for_label(entry.label.as_ref(), &tokens);
+                enabled_matches.push((
+                    score,
+                    ord,
+                    FilteredEntry {
+                        entry,
+                        label_highlights: highlights,
+                    },
+                ));
+            }
+        }
+
         enabled_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         disabled_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
 
@@ -1775,6 +1956,20 @@ impl CommandPaletteCatalog {
                         && branch_catalog.branches.iter().any(|b| b == branch_name)
                     {
                         recent_candidates.push((rank, branch_catalog.make_entry(branch_name)));
+                    }
+                }
+            }
+            if mode_allows(mode, PaletteEntryKind::WorkspaceFile)
+                && let Some(file_catalog) = &self.files
+            {
+                for (key, &rank) in &self.mru_ranks {
+                    if let Some(rel_path) = key.strip_prefix("file:")
+                        && let Some(path) = file_catalog
+                            .files
+                            .iter()
+                            .find(|p| p.display().to_string() == rel_path)
+                    {
+                        recent_candidates.push((rank, file_catalog.make_entry(path)));
                     }
                 }
             }
@@ -1859,6 +2054,34 @@ impl CommandPaletteCatalog {
             }
         }
 
+        if mode_allows(mode, PaletteEntryKind::WorkspaceFile)
+            && let Some(file_catalog) = &self.files
+        {
+            let cap = match mode {
+                PaletteQueryMode::FilesOnly => MAX_UNFILTERED_FILES_ONLY,
+                _ => MAX_UNFILTERED_FILES_UNIFIED,
+            };
+            let mut file_items = Vec::new();
+            for path in file_catalog.files.iter() {
+                if file_items.len() >= cap {
+                    break;
+                }
+                let mru_key = format!("file:{}", path.display());
+                if !recent_keys_used.contains(&mru_key) {
+                    file_items.push(FilteredEntry {
+                        entry: file_catalog.make_entry(path),
+                        label_highlights: Vec::new(),
+                    });
+                }
+            }
+            if !file_items.is_empty() {
+                groups.push(FilteredGroup {
+                    label: Some(file_catalog.group_label.clone()),
+                    items: file_items,
+                });
+            }
+        }
+
         if !disabled_items.is_empty() {
             groups.push(FilteredGroup {
                 label: Some(
@@ -1935,6 +2158,11 @@ fn parse_query(raw: &str) -> (PaletteQueryMode, &str) {
     let trimmed = raw.trim_start();
     if let Some(rest) = trimmed.strip_prefix('>') {
         (PaletteQueryMode::CommandsOnly, rest.trim())
+    } else if let Some(rest) = trimmed
+        .strip_prefix("f:")
+        .or_else(|| trimmed.strip_prefix("F:"))
+    {
+        (PaletteQueryMode::FilesOnly, rest.trim())
     } else if let Some(rest) = trimmed.strip_prefix('@') {
         (PaletteQueryMode::BranchesOnly, rest.trim())
     } else if let Some(rest) = trimmed
@@ -1951,6 +2179,7 @@ fn mode_allows(mode: PaletteQueryMode, kind: PaletteEntryKind) -> bool {
     match mode {
         PaletteQueryMode::Unified => true,
         PaletteQueryMode::CommandsOnly => kind == PaletteEntryKind::Command,
+        PaletteQueryMode::FilesOnly => kind == PaletteEntryKind::WorkspaceFile,
         PaletteQueryMode::BranchesOnly => kind == PaletteEntryKind::Branch,
         PaletteQueryMode::WorktreesOnly => kind == PaletteEntryKind::Worktree,
     }
@@ -2233,11 +2462,13 @@ struct CommandPaletteView {
     on_execute: CommandPaletteExecuteCallback,
     dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
     _state_observer: Subscription,
+    _tab_observer: Option<Subscription>,
 }
 
 impl CommandPaletteView {
     fn new(
         snapshot: CommandPaletteSnapshot,
+        active_tab: Option<Entity<RepoTab>>,
         on_execute: CommandPaletteExecuteCallback,
         dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
         window: &mut Window,
@@ -2254,6 +2485,17 @@ impl CommandPaletteView {
                 cx.notify();
             }
         });
+        let _tab_observer = active_tab.map(|tab| {
+            cx.observe(&tab, |this, tab, cx| {
+                let files = tab.read(cx).repo_files_arc();
+                let current_len = this.catalog.files.as_ref().map_or(0, |f| f.files.len());
+                if files.len() != current_len {
+                    this.catalog.set_workspace_files(files);
+                    this.filtered = this.catalog.filter(this.last_query.as_ref());
+                    cx.notify();
+                }
+            })
+        });
         Self {
             state,
             catalog,
@@ -2262,6 +2504,7 @@ impl CommandPaletteView {
             on_execute,
             dialog_id,
             _state_observer,
+            _tab_observer,
         }
     }
 
@@ -2284,6 +2527,11 @@ impl Render for CommandPaletteView {
             PaletteQueryMode::Unified => None,
             PaletteQueryMode::CommandsOnly => Some(
                 crate::t!("command_palette.mode.commands")
+                    .to_string()
+                    .into(),
+            ),
+            PaletteQueryMode::FilesOnly => Some(
+                crate::t!("command_palette.mode.files")
                     .to_string()
                     .into(),
             ),
@@ -2388,14 +2636,23 @@ impl Render for CommandPaletteView {
 
 pub(crate) fn open_command_palette(
     snapshot: CommandPaletteSnapshot,
+    active_tab: Option<Entity<RepoTab>>,
     on_execute: CommandPaletteExecuteCallback,
     on_close: CommandPaletteCloseCallback,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::component::dialog::DialogId {
     let dialog_id = Rc::new(Cell::new(None));
-    let view =
-        cx.new(|cx| CommandPaletteView::new(snapshot, on_execute, dialog_id.clone(), window, cx));
+    let view = cx.new(|cx| {
+        CommandPaletteView::new(
+            snapshot,
+            active_tab,
+            on_execute,
+            dialog_id.clone(),
+            window,
+            cx,
+        )
+    });
     let state_for_focus = view.read(cx).state.clone();
     let initial_focus = Rc::new(Cell::new(true));
 

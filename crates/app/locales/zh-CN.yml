@@ -998,15 +998,17 @@ review.branch_missing: "分支 %{branch} 已不存在"
 review.nothing_to_review: 该分支自上次审阅后暂无新提交
 command_palette.title: 命令面板
 command_palette.tooltip: "命令面板（Cmd/Ctrl+Shift+P 或 Cmd/Ctrl+K）"
-command_palette.placeholder: "搜索命令、标签页、分支或仓库…（> 命令 · @ 分支 · w: 工作树）"
+command_palette.placeholder: "搜索文件、命令、标签页、分支或仓库…（> 命令 · f: 文件 · @ 分支 · w: 工作树）"
 command_palette.empty: 没有匹配的命令
 command_palette.count: "%{count} 项结果"
-command_palette.hints: "> 命令 · @ 分支 · w: 工作树 · ↑↓ · ↵ · Esc"
+command_palette.hints: "> 命令 · f: 文件 · @ 分支 · w: 工作树 · ↑↓ · ↵ · Esc"
 command_palette.mode.commands: 仅命令
+command_palette.mode.files: 打开文件
 command_palette.mode.branches: 切换分支
 command_palette.mode.worktrees: 切换工作树
 command_palette.group.recent: 最近使用
 command_palette.group.tabs: 已打开标签页
+command_palette.group.files: 工作区文件
 command_palette.group.git: Git
 command_palette.group.branches: 分支
 command_palette.group.worktrees: 工作树
@@ -1016,6 +1018,7 @@ command_palette.group.settings: 偏好设置
 command_palette.group.pet: 桌面宠物
 command_palette.group.unavailable: 当前不可用
 command_palette.category.tab: 标签页
+command_palette.category.file: 文件
 command_palette.category.repo: 仓库
 command_palette.category.git: Git
 command_palette.category.branch: 分支

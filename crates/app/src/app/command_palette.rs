@@ -12,6 +12,13 @@ impl GitHunk {
             }
             return;
         }
+        let active_tab = self.active_tab();
+        if let Some(tab) = active_tab.as_ref() {
+            let state = tab.read(cx);
+            if state.snapshot.is_some() && !state.repo_files_loaded() && !state.repo_files_loading() {
+                self.load_repo_files(tab.clone(), cx);
+            }
+        }
         let snapshot = self.command_palette_snapshot(cx);
         let app_weak = cx.weak_entity();
         let on_execute = std::rc::Rc::new({
@@ -46,7 +53,8 @@ impl GitHunk {
             }
         });
         self.command_palette_open = true;
-        let dialog_id = ui::open_command_palette(snapshot, on_execute, on_close, window, cx);
+        let dialog_id =
+            ui::open_command_palette(snapshot, active_tab, on_execute, on_close, window, cx);
         closed_dialog_id.set(Some(dialog_id));
         self.command_palette_dialog_id = Some(dialog_id);
     }
@@ -110,6 +118,7 @@ impl GitHunk {
                 center_view: tab.center_view(),
                 diff_search_open,
                 active_worktree: tab.active_worktree.clone(),
+                workspace_files: tab.repo_files_arc(),
             }
         });
 
@@ -374,6 +383,7 @@ impl GitHunk {
                 }
             }
             CommandPaletteAction::ShowCommitGraph => self.show_graph(cx),
+            CommandPaletteAction::OpenWorkspaceFile(path) => self.open_repo_file(path, cx),
             CommandPaletteAction::OpenRecentRepository(path) => self.open_repository(path, cx),
             CommandPaletteAction::SetTheme(theme) => self.set_theme(theme, cx),
             CommandPaletteAction::PetWake => {
