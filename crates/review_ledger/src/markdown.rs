@@ -120,7 +120,7 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
             {
                 let lang = fence_language(path);
                 let _ = writeln!(out, "   ```{lang}");
-                for line in excerpt.lines() {
+                for line in clean_code_excerpt_lines(excerpt, lang) {
                     let _ = writeln!(out, "   {line}");
                 }
                 let _ = writeln!(out, "   ```");
@@ -273,4 +273,45 @@ fn fence_language(path: &str) -> &'static str {
         "sh" | "bash" | "zsh" => "bash",
         _ => "",
     }
+}
+
+fn clean_code_excerpt_lines<'a>(excerpt: &'a str, lang: &str) -> Vec<&'a str> {
+    if !looks_like_diff_excerpt(excerpt, lang) {
+        return excerpt.lines().collect();
+    }
+    excerpt
+        .lines()
+        .filter(|line| !line.starts_with("@@"))
+        .map(|line| {
+            line.strip_prefix('+')
+                .or_else(|| line.strip_prefix('-'))
+                .or_else(|| line.strip_prefix(' '))
+                .unwrap_or(line)
+        })
+        .collect()
+}
+
+fn looks_like_diff_excerpt(excerpt: &str, lang: &str) -> bool {
+    let mut has_plus = false;
+    let mut has_minus = false;
+    let mut all_minus_are_md_bullets = true;
+    for line in excerpt.lines() {
+        if line.is_empty() || line.starts_with("@@") {
+            continue;
+        }
+        if line.starts_with('+') {
+            has_plus = true;
+        } else if line.starts_with('-') {
+            has_minus = true;
+            if !line.starts_with("- ") {
+                all_minus_are_md_bullets = false;
+            }
+        } else if !line.starts_with(' ') {
+            return false;
+        }
+    }
+    if lang == "markdown" && !has_plus && has_minus && all_minus_are_md_bullets {
+        return false;
+    }
+    has_plus || has_minus
 }

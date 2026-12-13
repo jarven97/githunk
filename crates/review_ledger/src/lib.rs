@@ -270,4 +270,31 @@ mod tests {
         let decoded: ReviewRecord = serde_json::from_value(raw_value).unwrap();
         assert!(decoded.viewed_files.is_empty());
     }
+
+    #[test]
+    fn strips_legacy_diff_prefixes_from_code_excerpt_in_markdown_preview() {
+        let mut record = sample_record("r3", "githunk", 1_700_000_000);
+        record.comments[0].code_excerpt = Some(
+            " fn pay() {\n-    charge();\n+    charge_idempotent(key);\n }".to_owned(),
+        );
+        let md = format_review_markdown(&record);
+        assert!(md.contains("   ```rust\n"));
+        assert!(md.contains("   fn pay() {\n"));
+        assert!(md.contains("       charge();\n"));
+        assert!(md.contains("       charge_idempotent(key);\n"));
+        assert!(md.contains("   }\n"));
+        assert!(!md.contains("\n   -    charge();"));
+        assert!(!md.contains("\n   +    charge_idempotent(key);"));
+
+        // Preserves plain indented code without diff markers
+        record.comments[0].code_excerpt = Some("    let a = 1;\n    let b = 2;".to_owned());
+        let indented_md = format_review_markdown(&record);
+        assert!(indented_md.contains("       let a = 1;\n       let b = 2;\n"));
+
+        // Preserves markdown bullet lists in .md files
+        record.comments[0].path = "README.md".to_owned();
+        record.comments[0].code_excerpt = Some("- item one\n- item two".to_owned());
+        let markdown_md = format_review_markdown(&record);
+        assert!(markdown_md.contains("   - item one\n   - item two\n"));
+    }
 }
