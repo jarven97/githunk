@@ -1285,11 +1285,7 @@ fn run_push_rejected_dialog_suppresses_log_panel_and_pull_button_triggers_pull(
     rust_i18n::set_locale("en");
     let mut repo = test_repo();
     let cli = GitCli::default();
-    let base_dir = repo
-        .path
-        .parent()
-        .expect("repo parent dir")
-        .to_path_buf();
+    let base_dir = repo.path.parent().expect("repo parent dir").to_path_buf();
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -1488,5 +1484,239 @@ fn sync_repo_error_to_console_ignores_error_when_dialog_is_active() {
     with_test_context(
         "sync_repo_error_to_console_ignores_error_when_dialog_is_active",
         run_sync_repo_error_to_console_ignores_error_when_dialog_is_active,
+    );
+}
+
+fn prepare_updated_submodule_repo() -> (TestRepo, String, String) {
+    let mut repo = submodule_repo();
+    let cli = GitCli::default();
+    let sub_work = repo.path.join("vendor/lib");
+    let before_out = cli
+        .output(&sub_work, &["rev-parse", "HEAD"], None)
+        .expect("read initial submodule HEAD");
+    let before_oid = String::from_utf8_lossy(&before_out.stdout)
+        .trim()
+        .to_owned();
+
+    fs::write(sub_work.join("next.txt"), "updated\n").expect("write updated submodule file");
+    cli.run(&sub_work, &["add", "next.txt"])
+        .expect("stage updated submodule file");
+    cli.output(
+        &sub_work,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Advance submodule HEAD",
+        ],
+        None,
+    )
+    .expect("commit submodule update");
+    let after_out = cli
+        .output(&sub_work, &["rev-parse", "HEAD"], None)
+        .expect("read updated submodule HEAD");
+    let after_oid = String::from_utf8_lossy(&after_out.stdout).trim().to_owned();
+    assert_ne!(before_oid, after_oid);
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload repo snapshot");
+    (repo, before_oid, after_oid)
+}
+
+#[test]
+fn submodule_diff_and_preview_hashes_support_selection_and_copy() {
+    with_test_context(
+        "submodule_diff_and_preview_hashes_support_selection_and_copy",
+        |cx| {
+            let (repo, before_oid, after_oid) = prepare_updated_submodule_repo();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+            };
+
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("vendor/lib"), false, cx);
+            });
+            draw_frames(cx);
+
+            let before_copy_btn = cx
+                .debug_bounds("diff-submodule-before-copy")
+                .expect("diff-submodule-before-copy button should exist");
+            assert!(cx.debug_bounds("diff-submodule-after-copy").is_some());
+            cx.simulate_click(before_copy_btn.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some(before_oid.clone())
+            );
+
+            // Drag-select the `after_oid` text in `diff-submodule-after-oid` and copy with Cmd/Ctrl+C.
+            let after_oid_bounds = cx
+                .debug_bounds("diff-submodule-after-oid")
+                .expect("diff-submodule-after-oid text should exist");
+            cx.update(|_, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("stale".to_owned()));
+            });
+            let start = gpui_kit::point(
+                after_oid_bounds.left() + gpui_kit::px(1.0),
+                after_oid_bounds.center().y,
+            );
+            let end = gpui_kit::point(
+                after_oid_bounds.right() - gpui_kit::px(1.0),
+                after_oid_bounds.center().y,
+            );
+            cx.simulate_mouse_down(
+                start,
+                gpui_kit::MouseButton::Left,
+                gpui_kit::Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                end,
+                Some(gpui_kit::MouseButton::Left),
+                gpui_kit::Modifiers::default(),
+            );
+            cx.simulate_mouse_up(
+                end,
+                gpui_kit::MouseButton::Left,
+                gpui_kit::Modifiers::default(),
+            );
+            draw_frames(cx);
+            #[cfg(target_os = "macos")]
+            cx.simulate_keystrokes("cmd-c");
+            #[cfg(not(target_os = "macos"))]
+            cx.simulate_keystrokes("ctrl-c");
+            cx.run_until_parked();
+            let copied_from_diff = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .expect("drag-selected diff submodule hash should copy");
+            assert!(
+                !copied_from_diff.is_empty() && after_oid.contains(&copied_from_diff),
+                "expected selected diff submodule hash substring of `{after_oid}`, got `{copied_from_diff}`"
+            );
+
+            // Switch to submodule FilePreview and verify both Clipboard copy and drag-selection copy.
+            app.update(cx, |app, cx| {
+                app.open_repo_file(PathBuf::from("vendor/lib"), cx);
+            });
+            draw_frames(cx);
+            assert!(cx.debug_bounds("file-preview-submodule").is_some());
+
+            let preview_copy_btn = cx
+                .debug_bounds("file-preview-submodule-copy")
+                .expect("file-preview-submodule-copy button should exist");
+            cx.simulate_click(preview_copy_btn.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some(after_oid.clone())
+            );
+
+            let preview_oid_bounds = cx
+                .debug_bounds("file-preview-submodule-oid")
+                .expect("file-preview-submodule-oid text should exist");
+            cx.update(|_, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("stale".to_owned()));
+            });
+            let start = gpui_kit::point(
+                preview_oid_bounds.left() + gpui_kit::px(1.0),
+                preview_oid_bounds.center().y,
+            );
+            let end = gpui_kit::point(
+                preview_oid_bounds.right() - gpui_kit::px(1.0),
+                preview_oid_bounds.center().y,
+            );
+            cx.simulate_mouse_down(
+                start,
+                gpui_kit::MouseButton::Left,
+                gpui_kit::Modifiers::default(),
+            );
+            cx.simulate_mouse_move(
+                end,
+                Some(gpui_kit::MouseButton::Left),
+                gpui_kit::Modifiers::default(),
+            );
+            cx.simulate_mouse_up(
+                end,
+                gpui_kit::MouseButton::Left,
+                gpui_kit::Modifiers::default(),
+            );
+            draw_frames(cx);
+            #[cfg(target_os = "macos")]
+            cx.simulate_keystrokes("cmd-c");
+            #[cfg(not(target_os = "macos"))]
+            cx.simulate_keystrokes("ctrl-c");
+            cx.run_until_parked();
+            let copied_from_preview = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .expect("drag-selected preview submodule hash should copy");
+            assert!(
+                !copied_from_preview.is_empty() && after_oid.contains(&copied_from_preview),
+                "expected selected preview submodule hash substring of `{after_oid}`, got `{copied_from_preview}`"
+            );
+        },
+    );
+}
+
+#[test]
+fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
+    with_test_context(
+        "diff_open_submodule_button_enters_canonical_submodule_without_error",
+        |cx| {
+            let (repo, _, _) = prepare_updated_submodule_repo();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+            };
+
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("vendor/lib"), false, cx);
+            });
+            draw_frames(cx);
+
+            let error_count_before = githunk_logger::app_log::entries()
+                .into_iter()
+                .filter(|entry| entry.level == githunk_logger::app_log::AppLogLevel::Error)
+                .count();
+
+            let open_btn = cx
+                .debug_bounds("diff-open-submodule")
+                .expect("diff-open-submodule button should be rendered");
+            cx.simulate_click(open_btn.center(), gpui_kit::Modifiers::default());
+            draw_frames(cx);
+
+            let expected_sub_work =
+                fs::canonicalize(repo.path.join("vendor/lib")).expect("canonical submodule path");
+            let expected_root = fs::canonicalize(&repo.path).unwrap_or_else(|_| repo.path.clone());
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                assert!(!app_ref.bottom_panel.log_panel_open);
+                let tab = app_ref.active_tab().expect("active tab").read(cx);
+                assert_eq!(tab.active_worktree, expected_sub_work);
+                assert_eq!(tab.parent_stack, vec![expected_root]);
+                assert_eq!(tab.error, None);
+            });
+
+            let error_count_after = githunk_logger::app_log::entries()
+                .into_iter()
+                .filter(|entry| entry.level == githunk_logger::app_log::AppLogLevel::Error)
+                .count();
+            assert_eq!(
+                error_count_after, error_count_before,
+                "entering submodule from diff view must not log app errors"
+            );
+        },
     );
 }

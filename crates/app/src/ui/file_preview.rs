@@ -4,7 +4,9 @@ use std::rc::Rc;
 use githunk_file_tree::file_icon_for_path;
 use githunk_git_core::{RepoFilePreview, RepoFilePreviewContent};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::diff::{DiffDecoration, DiffLineRange, DiffSpanHighlight};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -522,6 +524,7 @@ fn render_notice_card(
 
 fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) -> AnyElement {
     div()
+        .debug_selector(|| "file-preview-submodule".into())
         .flex_1()
         .p_6()
         .child(
@@ -553,11 +556,59 @@ fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) 
                             )
                         }),
                 )
-                .child(
-                    div()
+                .child(match oid.filter(|oid| !oid.is_empty()) {
+                    Some(oid) => {
+                        let copy_label = crate::t!("commit_menu.copy_sha").to_string();
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(colors.background)
+                            .border_1()
+                            .border_color(colors.border)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .debug_selector(|| "file-preview-submodule-oid".into())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .cursor_text()
+                                    .font_family(crate::ui::MONO_FONT_FAMILY)
+                                    .text_color(colors.foreground)
+                                    .child(SelectableText::new(
+                                        gpui_kit::ElementId::Name(
+                                            format!("file-preview-submodule-oid-{oid}").into(),
+                                        ),
+                                        oid.to_owned(),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "file-preview-submodule-copy".into())
+                                    .flex_shrink_0()
+                                    .child(
+                                        Clipboard::new(gpui_kit::ElementId::Name(
+                                            format!("file-preview-submodule-copy-{oid}").into(),
+                                        ))
+                                        .value(oid.to_owned())
+                                        .tooltip(copy_label.clone())
+                                        .accessibility_label(copy_label),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
+                    None => div()
+                        .p_2()
+                        .rounded_sm()
+                        .bg(colors.background)
+                        .border_1()
+                        .border_color(colors.border)
                         .text_color(colors.muted_foreground)
-                        .child(oid.unwrap_or("—").to_owned()),
-                ),
+                        .child("—")
+                        .into_any_element(),
+                }),
         )
         .into_any_element()
 }

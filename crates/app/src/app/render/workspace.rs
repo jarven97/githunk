@@ -794,6 +794,11 @@ impl GitHunk {
                     .as_ref()
                     .is_some_and(|s| s.submodules.iter().any(|p| p == &diff.path))
                     .hash(&mut h);
+                tab_ref
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.sidebar_fingerprint)
+                    .hash(&mut h);
             }
             diff.image
                 .as_ref()
@@ -1030,8 +1035,10 @@ impl GitHunk {
                     4u8.hash(&mut h);
                     size_bytes.hash(&mut h);
                 }
-                githunk_git_core::RepoFilePreviewContent::Submodule { .. } => {
+                githunk_git_core::RepoFilePreviewContent::Submodule { oid, dirty } => {
                     5u8.hash(&mut h);
+                    oid.hash(&mut h);
+                    dirty.hash(&mut h);
                 }
                 githunk_git_core::RepoFilePreviewContent::Missing => {
                     6u8.hash(&mut h);
@@ -1168,6 +1175,8 @@ impl GitHunk {
                         .snapshot
                         .as_ref()
                         .is_some_and(|s| s.submodules.iter().any(|p| p == sub_path))
+                        && Self::resolve_submodule_entry_path(&tab_ref.active_worktree, sub_path)
+                            .is_some()
                 });
             let busy = tab_ref.busy.is_some();
             let active_op = tab_ref.active_toolbar_op;

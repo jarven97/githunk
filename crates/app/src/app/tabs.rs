@@ -1572,13 +1572,47 @@ impl GitHunk {
         self.pet_git_event(githunk_pet::PetGitEvent::WorktreeSwitched, cx);
     }
 
+    pub(crate) fn resolve_submodule_entry_path(
+        active_worktree: &std::path::Path,
+        path: &std::path::Path,
+    ) -> Option<PathBuf> {
+        if path.is_absolute() {
+            let canonical = std::fs::canonicalize(path).ok()?;
+            return canonical.is_dir().then_some(canonical);
+        }
+        if path.as_os_str().is_empty()
+            || path.components().any(|component| {
+                matches!(
+                    component,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return None;
+        }
+        let canonical_worktree = std::fs::canonicalize(active_worktree).ok()?;
+        let canonical = std::fs::canonicalize(canonical_worktree.join(path)).ok()?;
+        (canonical.is_dir()
+            && canonical != canonical_worktree
+            && canonical.starts_with(&canonical_worktree)
+            && canonical.join(".git").exists())
+        .then_some(canonical)
+    }
+
     pub(crate) fn enter_submodule(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
         let Some(tab) = self.repository_tab(tab_id, cx) else {
             return;
         };
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let active_worktree = tab.read(cx).active_worktree.clone();
+        let Some(path) = Self::resolve_submodule_entry_path(&active_worktree, &path) else {
+            return;
+        };
         let chain = tab.update(cx, |tab, _| {
-            if tab.active_worktree == path {
+            let current = std::fs::canonicalize(&tab.active_worktree)
+                .unwrap_or_else(|_| tab.active_worktree.clone());
+            if current == path {
                 return None;
             }
             let mut chain = tab.parent_stack.clone();
@@ -2516,5 +2550,67 @@ mod drag_scroll_tests {
             past_right < right_delta,
             "further past right edge scrolls faster"
         );
+    }
+}
+
+#[cfg(test)]
+mod submodule_path_tests {
+    use super::GitHunk;
+    use std::path::Path;
+
+    #[test]
+    fn resolves_relative_initialized_submodule_and_rejects_invalid_targets() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "githunk-submodule-path-test-{}-{unique}",
+            std::process::id()
+        ));
+        let worktree = root.join("repo");
+        let sub_dir = worktree.join("vendor").join("lib");
+        let uninitialized = worktree.join("vendor").join("empty");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&sub_dir).expect("create initialized submodule");
+        std::fs::write(
+            sub_dir.join(".git"),
+            "gitdir: ../../.git/modules/vendor/lib\n",
+        )
+        .expect("write submodule .git");
+        std::fs::create_dir_all(&uninitialized).expect("create uninitialized dir");
+        std::fs::create_dir_all(&outside).expect("create outside dir");
+
+        let expected = std::fs::canonicalize(&sub_dir).expect("canonical sub_dir");
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, Path::new("vendor/lib")),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, &sub_dir),
+            Some(expected)
+        );
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, Path::new("")),
+            None
+        );
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, Path::new("vendor/empty")),
+            None
+        );
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, Path::new("vendor/missing")),
+            None
+        );
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, Path::new("../outside")),
+            None
+        );
+        assert_eq!(
+            GitHunk::resolve_submodule_entry_path(&worktree, &outside.join("nonexistent")),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

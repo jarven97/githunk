@@ -7,8 +7,9 @@ use std::sync::Arc;
 use githunk_git_core::{ImageDiff, SubmoduleDiff};
 use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::{SelectableText, TestSupportExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::clipboard::Clipboard;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffConflictResolution, DiffDecoration, DiffFile, DiffFileStatus,
     DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
@@ -2859,7 +2860,6 @@ pub(crate) fn clear_diff_viewer_caches() {
     });
 }
 
-
 fn cached_blame_render(
     path: &Path,
     file_blame: &Arc<githunk_git_core::FileBlame>,
@@ -3709,14 +3709,7 @@ fn render_review_gutter_popover(
             .items_center()
             .justify_center()
             .when(continues_above, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .w(px(2.5))
-                        .h(px(3.0))
-                        .bg(bar_color),
-                )
+                el.child(div().absolute().top_0().w(px(2.5)).h(px(3.0)).bg(bar_color))
             })
             .when(continues_below, |el| {
                 el.child(
@@ -4583,17 +4576,49 @@ fn render_submodule_diff(
                     }),
             )
             .child(match oid {
-                Some(oid) => div()
-                    .p_2()
-                    .rounded_sm()
-                    .bg(colors.background)
-                    .border_1()
-                    .border_color(colors.border)
-                    .font_family(crate::ui::MONO_FONT_FAMILY)
-                    .text_color(accent)
-                    .child(oid.to_owned())
-                    .into_any_element(),
-                None => div()
+                Some(oid) if !oid.is_empty() => {
+                    let copy_label = crate::t!("commit_menu.copy_sha").to_string();
+                    let oid_selector = format!("{selector}-oid");
+                    let copy_selector = format!("{selector}-copy");
+                    div()
+                        .p_2()
+                        .rounded_sm()
+                        .bg(colors.background)
+                        .border_1()
+                        .border_color(colors.border)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .debug_selector(move || oid_selector.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .cursor_text()
+                                .font_family(crate::ui::MONO_FONT_FAMILY)
+                                .text_color(accent)
+                                .child(SelectableText::new(
+                                    ElementId::Name(format!("{selector}-oid-{oid}").into()),
+                                    oid.to_owned(),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(move || copy_selector.clone())
+                                .flex_shrink_0()
+                                .child(
+                                    Clipboard::new(ElementId::Name(
+                                        format!("{selector}-copy-{oid}").into(),
+                                    ))
+                                    .value(oid.to_owned())
+                                    .tooltip(copy_label.clone())
+                                    .accessibility_label(copy_label),
+                                ),
+                        )
+                        .into_any_element()
+                }
+                _ => div()
                     .p_2()
                     .rounded_sm()
                     .bg(colors.background)
@@ -4629,6 +4654,7 @@ fn render_submodule_diff(
                     if let Some(path_buf) = path_buf {
                         row.child(
                             Button::new("diff-open-submodule")
+                                .debug_selector(|| "diff-open-submodule".into())
                                 .label(crate::t!("diff.submodule_open").to_string())
                                 .secondary()
                                 .on_click(move |_, window, cx| {
