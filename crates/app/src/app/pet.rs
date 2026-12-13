@@ -225,7 +225,6 @@ impl GitHunk {
 
     pub(crate) fn recompute_pet_growth(&mut self, cx: &mut Context<Self>) {
         let today = Local::now().date_naive();
-        let prev_stage = self.pet_growth.stage;
         let prev_total_commits = self.pet_growth.total_commits;
         let snapshot = compute_pet_growth(
             &self.pet_activity_summary,
@@ -233,7 +232,6 @@ impl GitHunk {
             today,
         );
         let unlocked_new = self.settings_form.settings.pet.merge_unlocks(&snapshot);
-        let leveled_up = prev_total_commits > 0 && snapshot.stage > prev_stage;
         self.pet_growth = snapshot.clone();
         if unlocked_new {
             self.save_settings();
@@ -241,7 +239,7 @@ impl GitHunk {
         }
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.set_growth(snapshot, cx);
-            if leveled_up || (prev_total_commits > 0 && unlocked_new) {
+            if prev_total_commits > 0 && unlocked_new {
                 ctrl.trigger_git_event(PetGitEvent::LevelUpOrUnlock, cx);
             }
         });

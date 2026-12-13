@@ -598,7 +598,7 @@ impl PetController {
             PetGitEvent::TagCreated => Some(self.interaction_labels.event_tag.to_string()),
             PetGitEvent::MergeConflict => Some(self.labels.event_conflict.to_string()),
             PetGitEvent::OperationFailed => Some(self.labels.stumble_default_message.to_string()),
-            PetGitEvent::LevelUpOrUnlock => Some(self.labels.event_level_up.to_string()),
+            PetGitEvent::LevelUpOrUnlock => Some(self.labels.event_unlock.to_string()),
             PetGitEvent::ConflictResolved => {
                 Some(self.companion_labels.event_conflict_resolved.to_string())
             }
@@ -680,7 +680,7 @@ impl PetController {
             let now = Instant::now();
             self.runtime.trigger_git_event(
                 PetGitEvent::LevelUpOrUnlock,
-                Some(self.labels.event_level_up.to_string()),
+                Some(self.labels.event_unlock.to_string()),
                 self.growth.mood,
                 now,
             );

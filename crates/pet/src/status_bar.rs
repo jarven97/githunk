@@ -323,7 +323,6 @@ fn render_status_bar_pet_slot_for_controller(
     let mood_text = labels.mood_name(growth.mood);
     let tooltip_text = format_pet_tooltip(
         nickname,
-        growth.level,
         &mood_text,
         labels,
         clabels,

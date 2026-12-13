@@ -7,17 +7,13 @@ use crate::model::{
     PetBondTier, PetGrowthSnapshot, PetMood, PetSettings, PetSpecies, PetStage,
 };
 
-const DAILY_COMMIT_XP: u64 = 10;
-const DAILY_COMMIT_XP_CAP: u64 = 100;
-const ACTIVE_DAY_BONUS_XP: u64 = 15;
-const MAX_STREAK_BONUS_DAYS: u32 = 10;
-const STREAK_BONUS_PCT_PER_DAY: u64 = 5;
+const LEGEND_COMMIT_MILESTONE: u64 = 100;
 
 fn is_weekend(date: NaiveDate) -> bool {
     matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
 }
 
-/// Pure function computing XP, level, stage, mood, streaks, and unlocked rewards
+/// Pure function computing mood, streaks, and unlocked rewards
 /// from aggregated user activity and persisted pet settings.
 pub fn compute_pet_growth(
     summary: &PetActivitySummary,
@@ -39,7 +35,6 @@ pub fn compute_pet_growth(
             .or_insert(day);
     }
 
-    let mut total_xp: u64 = 0;
     let mut total_commits: u64 = 0;
     let mut longest_streak: u32 = 0;
     let mut running_streak: u32 = 0;
@@ -54,13 +49,6 @@ pub fn compute_pet_growth(
                 total_commits = total_commits.saturating_add(u64::from(day.commits));
                 running_streak = running_streak.saturating_add(1);
                 longest_streak = longest_streak.max(running_streak);
-
-                let commit_xp = (u64::from(day.commits) * DAILY_COMMIT_XP).min(DAILY_COMMIT_XP_CAP);
-                let base_xp = commit_xp + ACTIVE_DAY_BONUS_XP;
-                let multiplier_pct = 100
-                    + u64::from(running_streak.min(MAX_STREAK_BONUS_DAYS))
-                        * STREAK_BONUS_PCT_PER_DAY;
-                total_xp = total_xp.saturating_add((base_xp * multiplier_pct) / 100);
 
                 if day.deletions > day.insertions && day.deletions >= 200 {
                     code_cleaner_unlocked = true;
@@ -93,10 +81,11 @@ pub fn compute_pet_growth(
         PetMood::Hibernate
     };
 
-    let stage = PetStage::from_xp(total_xp);
-    let level = stage.level();
-    let stage_xp = total_xp.saturating_sub(stage.xp_floor());
-    let next_stage_xp = stage.next_stage_xp();
+    let total_xp = 0;
+    let stage = PetStage::Baby;
+    let level = 0;
+    let stage_xp = 0;
+    let next_stage_xp = None;
 
     let mut unlocked_achievements = Vec::new();
     let mut unlocked_accessories = settings.unlocked_accessories.clone();
@@ -142,7 +131,7 @@ pub fn compute_pet_growth(
         unlocked_achievements.push(PetAchievement::CodeCleaner);
         push_acc(PetAccessory::Halo);
     }
-    if stage == PetStage::Legend {
+    if total_commits >= LEGEND_COMMIT_MILESTONE {
         unlocked_achievements.push(PetAchievement::LegendRank);
         push_acc(PetAccessory::Crown);
         push_species(PetSpecies::Shiba);
@@ -277,8 +266,8 @@ pub fn compute_achievement_progress(
                     (if unlocked { 200 } else { best_deletion_day }, 200)
                 }
                 PetAchievement::LegendRank => (
-                    (snapshot.total_xp.min(PetStage::LEGEND_XP)) as u32,
-                    PetStage::LEGEND_XP as u32,
+                    (snapshot.total_commits.min(LEGEND_COMMIT_MILESTONE)) as u32,
+                    LEGEND_COMMIT_MILESTONE as u32,
                 ),
                 PetAchievement::FocusCompanion => {
                     (settings.bond.focus_sessions_completed.min(3), 3)

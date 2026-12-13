@@ -95,7 +95,6 @@ pub fn compute_pet_floating_geometry(
 
 pub(crate) fn format_pet_tooltip(
     nickname: &str,
-    level: u8,
     mood_text: &str,
     labels: &PetLabels,
     clabels: &PetCompanionLabels,
@@ -103,7 +102,7 @@ pub(crate) fn format_pet_tooltip(
     runtime: &PetRuntimeState,
 ) -> String {
     if let Some(busy_msg) = runtime.busy_label.as_deref() {
-        return format!("{nickname} · Lv.{level} · {busy_msg}");
+        return format!("{nickname} · {busy_msg}");
     }
     let alert_part = match runtime.workspace.alert_state {
         PetRepoAlertState::Normal => None,
@@ -116,12 +115,12 @@ pub(crate) fn format_pet_tooltip(
     };
     let base = if let Some(alert) = alert_part {
         format!(
-            "{nickname} · Lv.{level} · {alert} · {mood_text} · {}: {}",
+            "{nickname} · {alert} · {mood_text} · {}: {}",
             labels.today_commits_label, growth.today_commits
         )
     } else {
         format!(
-            "{nickname} · Lv.{level} · {mood_text} · {}: {}",
+            "{nickname} · {mood_text} · {}: {}",
             labels.today_commits_label, growth.today_commits
         )
     };
@@ -651,7 +650,6 @@ impl Render for PetFloatingWindowView {
             let mood_text = ctrl.labels.mood_name(ctrl.growth.mood);
             format_pet_tooltip(
                 nickname,
-                ctrl.growth.level,
                 &mood_text,
                 &ctrl.labels,
                 &ctrl.companion_labels,
@@ -1021,7 +1019,6 @@ fn render_pet_roam_overlay_for_controller(
         let mood_text = ctrl.labels.mood_name(growth.mood);
         format_pet_tooltip(
             nickname,
-            growth.level,
             &mood_text,
             &ctrl.labels,
             &ctrl.companion_labels,

@@ -19,11 +19,9 @@ fn date(y: i32, m: u32, d: u32) -> NaiveDate {
 }
 
 #[test]
-fn daily_xp_is_capped_and_streak_multiplier_scales_to_1_5x() {
+fn pet_growth_tracks_streak_mood_and_achievements_without_levels() {
     let settings = PetSettings::default();
     let today = date(2026, 12, 12);
-    // 25 commits on a single day should cap commit XP at 100 + 15 active bonus = 115,
-    // times 1.05x for streak=1 -> floor(115 * 105 / 100) = 120.
     let summary = PetActivitySummary {
         days: vec![PetActivityDay {
             date: today,
@@ -34,9 +32,10 @@ fn daily_xp_is_capped_and_streak_multiplier_scales_to_1_5x() {
         ..Default::default()
     };
     let snap = compute_pet_growth(&summary, &settings, today);
-    assert_eq!(snap.total_xp, 120);
+    assert_eq!(snap.total_xp, 0);
     assert_eq!(snap.stage, PetStage::Baby);
-    assert_eq!(snap.level, 1);
+    assert_eq!(snap.level, 0);
+    assert_eq!(snap.next_stage_xp, None);
     assert_eq!(snap.current_streak, 1);
     assert_eq!(snap.mood, PetMood::OnFire);
     assert!(
@@ -139,8 +138,12 @@ fn achievements_unlock_accessories_and_species_monotonically() {
     };
 
     let snap = compute_pet_growth(&summary, &settings, today);
-    assert_eq!(snap.stage, PetStage::Legend);
-    assert_eq!(snap.level, 4);
+    assert_eq!(snap.stage, PetStage::Baby);
+    assert_eq!(snap.level, 0);
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::LegendRank)
+    );
     assert!(snap.unlocked_accessories.contains(&PetAccessory::CoffeeCup));
     assert!(snap.unlocked_accessories.contains(&PetAccessory::StarHat));
     assert!(snap.unlocked_accessories.contains(&PetAccessory::Scarf));
@@ -2099,7 +2102,6 @@ fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
     let labels = PetLabels::english_defaults();
     let clabels = PetCompanionLabels::default();
     let growth = crate::PetGrowthSnapshot {
-        level: 3,
         today_commits: 7,
         ..Default::default()
     };
@@ -2107,14 +2109,14 @@ fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
 
     let normal = crate::overlay::format_pet_tooltip(
         "Mochi",
-        growth.level,
         "On Fire",
         &labels,
         &clabels,
         &growth,
         &rt,
     );
-    assert!(normal.contains("Mochi · Lv.3 · On Fire"));
+    assert!(normal.contains("Mochi · On Fire"));
+    assert!(!normal.contains("Lv."));
     assert!(normal.contains("7"));
 
     rt.workspace.alert_state = PetRepoAlertState::Conflict;
@@ -2122,7 +2124,6 @@ fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
     rt.focus.start(25);
     let alert_and_focus = crate::overlay::format_pet_tooltip(
         "Mochi",
-        growth.level,
         "On Fire",
         &labels,
         &clabels,
@@ -2131,18 +2132,18 @@ fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
     );
     assert!(alert_and_focus.contains("2"));
     assert!(alert_and_focus.contains("25:00"));
+    assert!(!alert_and_focus.contains("Lv."));
 
     rt.busy_label = Some("Fetching…".into());
     let busy = crate::overlay::format_pet_tooltip(
         "Mochi",
-        growth.level,
         "On Fire",
         &labels,
         &clabels,
         &growth,
         &rt,
     );
-    assert_eq!(busy, "Mochi · Lv.3 · Fetching…");
+    assert_eq!(busy, "Mochi · Fetching…");
 }
 
 #[test]

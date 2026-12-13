@@ -506,7 +506,6 @@ impl Render for PetPreviewStageView {
 
         let species_name = labels.species_name(settings.species);
         let nickname = settings.display_nickname(species_name.as_ref()).to_string();
-        let stage_name = labels.stage_name(growth.stage);
 
         let puppet = render_pet_canvas(PetSpriteParams {
             species: settings.species,
@@ -666,25 +665,13 @@ impl Render for PetPreviewStageView {
                     v_flex()
                         .gap_1p5()
                         .child(
-                            h_flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(colors.foreground)
-                                        .child(format!(
-                                            "{nickname} · Lv.{} {stage_name}",
-                                            growth.level
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(format!("{} XP", growth.total_xp)),
-                                ),
+                            h_flex().items_center().gap_2().child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(colors.foreground)
+                                    .child(nickname),
+                            ),
                         )
                         .child(
                             div()
@@ -789,36 +776,15 @@ pub fn render_pet_growth_card_with_physics(
     let rem_scale = f32::from(window.rem_size()) / 16.0;
     let species_name = labels.species_name(settings.species);
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
-    let stage_name = labels.stage_name(growth.stage);
     let mood_name = labels.mood_name(growth.mood);
-    let progress_ratio = growth.stage_progress_ratio();
 
-    let xp_summary = if let Some(next_xp) = growth.next_stage_xp {
-        format!("{} / {} XP", growth.total_xp, next_xp)
-    } else {
-        format!("{} XP · {}", growth.total_xp, labels.max_stage_label)
-    };
-
-    let footer_text = if let Some(remaining) = growth.xp_to_next_stage() {
-        format!(
-            "{} {}d · {} {} · {} {}",
-            labels.streak_label,
-            growth.current_streak,
-            labels.today_commits_label,
-            growth.today_commits,
-            remaining,
-            labels.xp_to_next_label,
-        )
-    } else {
-        format!(
-            "{} {}d · {} {} · {}",
-            labels.streak_label,
-            growth.current_streak,
-            labels.today_commits_label,
-            growth.today_commits,
-            labels.max_stage_label,
-        )
-    };
+    let footer_text = format!(
+        "{} {}d · {} {}",
+        labels.streak_label,
+        growth.current_streak,
+        labels.today_commits_label,
+        growth.today_commits,
+    );
 
     let habitat_label = match settings.habitat {
         PetHabitatMode::Docked => labels.action_undock.clone(),
@@ -905,39 +871,9 @@ pub fn render_pet_growth_card_with_physics(
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(colors.foreground)
-                                    .child(format!(
-                                        "{nickname} · Lv.{} {stage_name}",
-                                        growth.level
-                                    )),
+                                    .child(nickname),
                             )
                             .child(mood_tag),
-                    )
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .max_w(px(260.0))
-                                    .h(px(6.0))
-                                    .rounded_full()
-                                    .bg(colors.secondary)
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(progress_ratio.clamp(0.0, 1.0)))
-                                            .rounded_full()
-                                            .bg(colors.primary),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(xp_summary),
-                            ),
                     )
                     .child(
                         div()
@@ -1065,15 +1001,7 @@ fn render_pet_growth_card_v3(
     let rem_scale = f32::from(window.rem_size()) / 16.0;
     let species_name = labels.species_name(settings.species);
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
-    let stage_name = labels.stage_name(growth.stage);
     let mood_name = labels.mood_name(growth.mood);
-    let progress_ratio = growth.stage_progress_ratio();
-
-    let xp_summary = if let Some(next_xp) = growth.next_stage_xp {
-        format!("{} / {} XP", growth.total_xp, next_xp)
-    } else {
-        format!("{} XP · {}", growth.total_xp, labels.max_stage_label)
-    };
 
     let bond_tier = settings.bond.tier();
     let bond_tier_name = clabels.bond_tier_name(bond_tier);
@@ -1106,26 +1034,13 @@ fn render_pet_growth_card_v3(
         j_focus,
     );
 
-    let footer_text = if let Some(remaining) = growth.xp_to_next_stage() {
-        format!(
-            "{} {}d · {} {} · {} {}",
-            labels.streak_label,
-            growth.current_streak,
-            labels.today_commits_label,
-            growth.today_commits,
-            remaining,
-            labels.xp_to_next_label,
-        )
-    } else {
-        format!(
-            "{} {}d · {} {} · {}",
-            labels.streak_label,
-            growth.current_streak,
-            labels.today_commits_label,
-            growth.today_commits,
-            labels.max_stage_label,
-        )
-    };
+    let footer_text = format!(
+        "{} {}d · {} {}",
+        labels.streak_label,
+        growth.current_streak,
+        labels.today_commits_label,
+        growth.today_commits,
+    );
 
     let habitat_label = match settings.habitat {
         PetHabitatMode::Docked => labels.action_undock.clone(),
@@ -1261,40 +1176,10 @@ fn render_pet_growth_card_v3(
                                             .text_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(colors.foreground)
-                                            .child(format!(
-                                                "{nickname} · Lv.{} {stage_name}",
-                                                growth.level
-                                            )),
+                                            .child(nickname),
                                     )
                                     .child(mood_tag)
                                     .child(Tag::secondary().small().child(bond_tier_name)),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .max_w(px(260.0))
-                                            .h(px(6.0))
-                                            .rounded_full()
-                                            .bg(colors.secondary)
-                                            .overflow_hidden()
-                                            .child(
-                                                div()
-                                                    .h_full()
-                                                    .w(relative(progress_ratio.clamp(0.0, 1.0)))
-                                                    .rounded_full()
-                                                    .bg(colors.primary),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(xp_summary),
-                                    ),
                             )
                             .child(
                                 h_flex()
@@ -1576,7 +1461,6 @@ pub fn render_pet_preview_card(
 
     let species_name = labels.species_name(settings.species);
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
-    let stage_name = labels.stage_name(growth.stage);
 
     let elapsed = frame_tick as f32 * 0.033;
     let idle_sprite = render_pet_canvas(PetSpriteParams {
@@ -1652,22 +1536,13 @@ pub fn render_pet_preview_card(
                 ),
         )
         .child(
-            v_flex()
-                .items_end()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(colors.foreground)
-                        .child(format!("{nickname} · Lv.{} {stage_name}", growth.level)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(format!("{} XP", growth.total_xp)),
-                ),
+            v_flex().items_end().gap_0p5().child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.foreground)
+                    .child(nickname),
+            ),
         )
         .into_any_element()
 }
