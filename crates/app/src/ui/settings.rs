@@ -578,7 +578,7 @@ pub(crate) fn render(
                                         ),
                                     ])),
                             )
-                            .child(
+                            .child(switch_row(
                                 Switch::new("settings-pet-allow-wander")
                                     .checked(pet_settings.allow_wander)
                                     .label(crate::t!("settings.pet.allow_wander").to_string())
@@ -586,7 +586,7 @@ pub(crate) fn render(
                                         let on_set_allow_wander = on_set_allow_wander.clone();
                                         move |next, _, cx| on_set_allow_wander(*next, cx)
                                     }),
-                            )
+                            ))
                             .when(pet_settings.allow_wander, |col| {
                                 col.child(
                                     v_flex()
@@ -643,7 +643,7 @@ pub(crate) fn render(
                                         ]),
                                     ),
                             )
-                            .child(
+                            .child(switch_row(
                                 Switch::new("settings-pet-weekend-freeze")
                                     .checked(pet_settings.weekend_streak_freeze)
                                     .label(crate::t!("settings.pet.weekend_freeze").to_string())
@@ -651,8 +651,8 @@ pub(crate) fn render(
                                         let on_set_weekend_freeze = on_set_weekend_freeze.clone();
                                         move |next, _, cx| on_set_weekend_freeze(*next, cx)
                                     }),
-                            )
-                            .child(
+                            ))
+                            .child(switch_row(
                                 Switch::new("settings-pet-typing-accompaniment")
                                     .checked(pet_settings.typing_accompaniment)
                                     .label(
@@ -663,8 +663,8 @@ pub(crate) fn render(
                                             on_set_typing_accompaniment.clone();
                                         move |next, _, cx| on_set_typing_accompaniment(*next, cx)
                                     }),
-                            )
-                            .child(
+                            ))
+                            .child(switch_row(
                                 Switch::new("settings-pet-workspace-awareness")
                                     .checked(pet_settings.workspace_awareness)
                                     .label(
@@ -675,8 +675,8 @@ pub(crate) fn render(
                                             on_set_workspace_awareness.clone();
                                         move |next, _, cx| on_set_workspace_awareness(*next, cx)
                                     }),
-                            )
-                            .child(
+                            ))
+                            .child(switch_row(
                                 Switch::new("settings-pet-reduced-motion")
                                     .checked(pet_settings.reduced_motion)
                                     .label(crate::t!("settings.pet.reduced_motion").to_string())
@@ -684,7 +684,7 @@ pub(crate) fn render(
                                         let on_set_reduced_motion = on_set_reduced_motion.clone();
                                         move |next, _, cx| on_set_reduced_motion(*next, cx)
                                     }),
-                            )
+                            ))
                         })
                 })
                 .keywords([
@@ -1232,7 +1232,7 @@ pub(crate) fn render(
                                     ),
                                 ])),
                         )
-                        .child(
+                        .child(switch_row(
                             Switch::new("settings-activity-merges")
                                 .checked(act.include_merges)
                                 .label(crate::t!("activity.include_merges").to_string())
@@ -1240,8 +1240,8 @@ pub(crate) fn render(
                                     let on_merges = on_merges.clone();
                                     move |next, _, cx| on_merges(*next, cx)
                                 }),
-                        )
-                        .child(
+                        ))
+                        .child(switch_row(
                             Switch::new("settings-activity-mailmap")
                                 .checked(act.use_mailmap)
                                 .label(crate::t!("activity.use_mailmap").to_string())
@@ -1249,7 +1249,7 @@ pub(crate) fn render(
                                     let on_mailmap = on_mailmap.clone();
                                     move |next, _, cx| on_mailmap(*next, cx)
                                 }),
-                        )
+                        ))
                         .child(
                             v_flex()
                                 .gap_1p5()
@@ -1445,4 +1445,76 @@ pub(crate) fn render(
                 .page(general_page)
                 .page(activity_page),
         )
+}
+
+/// Wraps a `Switch` inside a horizontal row so `v_flex()`'s default
+/// `align-items: stretch` does not expand the switch's hit target across the
+/// trailing whitespace of the row.
+fn switch_row(switch: Switch) -> impl IntoElement {
+    h_flex().w_full().items_center().child(switch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Context, MouseButton, Window, point, px};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct SwitchRowTestView {
+        checked: Rc<Cell<bool>>,
+    }
+
+    impl gpui_kit::Render for SwitchRowTestView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let checked_cell = Rc::clone(&self.checked);
+            let is_checked = self.checked.get();
+            v_flex().w(px(600.0)).p_2().child(switch_row(
+                Switch::new("test-settings-switch")
+                    .checked(is_checked)
+                    .label("Enable")
+                    .on_click(move |next, _, _| {
+                        checked_cell.set(*next);
+                    }),
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn clicking_trailing_row_whitespace_does_not_toggle_switch(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let checked = Rc::new(Cell::new(false));
+        let checked_view = Rc::clone(&checked);
+        let (_view, cx) = cx.add_window_view(|_, _| SwitchRowTestView {
+            checked: checked_view,
+        });
+        cx.run_until_parked();
+
+        // Click far to the right in the trailing whitespace of the 600px row.
+        cx.simulate_click(point(px(540.0), px(18.0)), gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            !checked.get(),
+            "clicking empty row whitespace must not toggle the switch"
+        );
+
+        // Click directly on the switch track at the left side of the row.
+        cx.simulate_mouse_down(
+            point(px(20.0), px(18.0)),
+            MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            point(px(20.0), px(18.0)),
+            MouseButton::Left,
+            gpui_kit::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(
+            checked.get(),
+            "clicking the switch itself must toggle its checked state"
+        );
+    }
 }
