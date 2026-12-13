@@ -334,6 +334,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) conflict_incoming_scroll: ui::ConflictPaneScroll,
     pub(crate) conflict_advance_after_resolve: bool,
     pub(crate) _conflict_result_subscription: Option<Subscription>,
+    pub(crate) conflict_diagnostics_task: Option<Task<()>>,
     pub(crate) diff_split_ratio: f32,
     pub(crate) diff_markdown_preview: bool,
     pub(crate) diff_full_context: bool,
@@ -665,6 +666,7 @@ impl FileTreeDiffState {
             conflict_incoming_scroll: ui::ConflictPaneScroll::new(),
             conflict_advance_after_resolve: false,
             _conflict_result_subscription: None,
+            conflict_diagnostics_task: None,
             diff_split_ratio: settings
                 .diff_split_ratio
                 .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO),

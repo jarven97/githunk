@@ -14,6 +14,9 @@ use lsp_types::{
     CompletionTriggerKind, Hover, HoverContents, MarkupContent, MarkupKind, Range, TextEdit,
 };
 
+/// Debounce interval for re-running diagnostics while typing in the conflict editor.
+pub(crate) const CONFLICT_DIAGNOSTICS_DEBOUNCE: std::time::Duration =
+    std::time::Duration::from_millis(140);
 /// Upper bound for full syntax/lint diagnostic scans so very large files remain instant.
 const MAX_DIAGNOSTIC_BYTES: usize = 512 * 1024;
 /// Upper bound for identifier extraction during completion/hover so huge files stay responsive.
@@ -1041,5 +1044,18 @@ fn parse<'a>(input: &'a str) -> Option<char> {
             panic!("expected markdown hover");
         };
         assert!(conflict_md.value.contains("Git Conflict Marker"));
+    }
+
+    #[test]
+    fn large_files_skip_full_syntax_scan_while_keeping_conflict_checks_bounded() {
+        assert!(CONFLICT_DIAGNOSTICS_DEBOUNCE >= std::time::Duration::from_millis(50));
+        assert!(CONFLICT_DIAGNOSTICS_DEBOUNCE <= std::time::Duration::from_millis(500));
+        let mut huge = String::with_capacity(MAX_DIAGNOSTIC_BYTES + 128);
+        huge.push_str("<<<<<<< HEAD\n");
+        huge.push_str(&"a".repeat(MAX_DIAGNOSTIC_BYTES + 64));
+        huge.push_str("\n{");
+        let diags = analyze_editor_diagnostics(&huge, "rust", true);
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].source.as_deref(), Some("git-conflict"));
     }
 }

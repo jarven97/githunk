@@ -1286,10 +1286,20 @@ impl GitHunk {
         });
         let subscription = cx.subscribe(&editor, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
-                let lang = app.file_tree_diff.conflict_editor_language.borrow().clone();
-                input.update(cx, |editor_state, _cx| {
-                    ui::sync_editor_diagnostics(editor_state, &lang, true);
-                });
+                let editor_weak = input.downgrade();
+                let lang_ref = app.file_tree_diff.conflict_editor_language.clone();
+                app.file_tree_diff.conflict_diagnostics_task = Some(cx.spawn(
+                    async move |_, cx| {
+                        cx.background_executor()
+                            .timer(ui::CONFLICT_DIAGNOSTICS_DEBOUNCE)
+                            .await;
+                        let _ = editor_weak.update(cx, |editor_state, cx| {
+                            let lang = lang_ref.borrow().clone();
+                            ui::sync_editor_diagnostics(editor_state, &lang, true);
+                            cx.notify();
+                        });
+                    },
+                ));
                 let value = input.read(cx).value().to_string();
                 if value != app.file_tree_diff.conflict_result_last_synced {
                     app.file_tree_diff.conflict_result_last_synced = value.clone();
@@ -1458,6 +1468,7 @@ impl GitHunk {
         }
         let lang = ui::detect_conflict_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
         *self.file_tree_diff.conflict_editor_language.borrow_mut() = lang.clone();
+        self.file_tree_diff.conflict_diagnostics_task = None;
         let editor = self.ensure_conflict_result_textarea(window, cx);
         editor.update(cx, |input, cx| {
             input.set_highlighter(lang.clone(), cx);
@@ -1480,6 +1491,7 @@ impl GitHunk {
         };
         if self.file_tree_diff.conflict_result_last_synced != text {
             self.file_tree_diff.conflict_result_last_synced = text.clone();
+            self.file_tree_diff.conflict_diagnostics_task = None;
             let lang = self.file_tree_diff.conflict_editor_language.borrow().clone();
             let textarea = self.ensure_conflict_result_textarea(window, cx);
             textarea.update(cx, |input, cx| {

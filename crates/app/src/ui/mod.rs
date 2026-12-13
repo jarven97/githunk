@@ -84,7 +84,9 @@ pub(crate) use diff_viewer::{
     ReviewGutterMarkerKind, build_review_decorations, build_review_gutter_markers,
     classify_review_gutter_marker, review_view_popover_header_label,
 };
-pub(crate) use editor_intelligence::{configure_editor_intelligence, sync_editor_diagnostics};
+pub(crate) use editor_intelligence::{
+    CONFLICT_DIAGNOSTICS_DEBOUNCE, configure_editor_intelligence, sync_editor_diagnostics,
+};
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeProps,
