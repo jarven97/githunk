@@ -1006,3 +1006,50 @@ fn gix_history_handles_unborn_empty_repo() {
     assert!(history.commits.is_empty());
     assert!(!history.truncated);
 }
+
+#[test]
+fn gix_history_skips_non_commit_refs_such_as_tree_and_blob_refs() {
+    let (temp, context, cli) = initialized_repo("gix-non-commit-refs");
+    let head_oid = tip(&cli, &temp, "HEAD");
+
+    // Empty tree OID (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) referenced by a custom ref.
+    let empty_tree_out = cli
+        .output(
+            &temp.0,
+            &["hash-object", "-t", "tree", "-w", "--stdin"],
+            None,
+        )
+        .expect("write empty tree");
+    let empty_tree_hex = String::from_utf8_lossy(&empty_tree_out.stdout)
+        .trim()
+        .to_owned();
+    cli.run(
+        &temp.0,
+        &["update-ref", "refs/meta/empty-tree", &empty_tree_hex],
+    )
+    .expect("create tree ref");
+    cli.run(
+        &temp.0,
+        &["update-ref", "refs/tags/tree-tag", &empty_tree_hex],
+    )
+    .expect("create tree tag");
+
+    // Blob object referenced by a custom ref.
+    std::fs::write(temp.0.join("blob.txt"), "hello\n").expect("write blob file");
+    let blob_out = cli
+        .output(&temp.0, &["hash-object", "-w", "blob.txt"], None)
+        .expect("hash blob");
+    let blob_hex = String::from_utf8_lossy(&blob_out.stdout).trim().to_owned();
+    cli.run(&temp.0, &["update-ref", "refs/meta/blob-ref", &blob_hex])
+        .expect("create blob ref");
+
+    let full = load_history(&context, &cli).expect("full history must skip non-commit refs");
+    assert_eq!(full.head, Some(head_oid));
+    assert_eq!(full.commits.len(), 1);
+    assert_eq!(full.commits[0].oid, head_oid);
+
+    let paged =
+        load_history_page(&context, &cli, 50).expect("paged history must skip non-commit refs");
+    assert_eq!(paged.commits.len(), 1);
+    assert_eq!(paged.commits[0].oid, head_oid);
+}

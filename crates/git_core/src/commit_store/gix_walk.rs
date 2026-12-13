@@ -33,12 +33,17 @@ fn format_iso8601(seconds: i64, offset_seconds: i32) -> CompactTimestamp {
     CompactTimestamp::from(formatted.as_str())
 }
 
+fn is_commit_object(repo: &gix::Repository, id: gix::ObjectId) -> bool {
+    repo.find_header(id)
+        .is_ok_and(|header| header.kind() == gix::object::Kind::Commit)
+}
+
 fn peel_ref_to_commit_id(
     repo: &gix::Repository,
     reference: &gix::Reference<'_>,
     is_tag: bool,
 ) -> Option<gix::ObjectId> {
-    let id = if is_tag {
+    let mut id = if is_tag {
         reference.inner().peeled.or_else(|| {
             let mut cloned = reference.clone();
             cloned.peel_to_id().ok().map(|id| id.detach())
@@ -52,13 +57,19 @@ fn peel_ref_to_commit_id(
             }
         }
     };
-    if is_tag {
-        let header = repo.find_header(id).ok()?;
-        if header.kind() != gix::object::Kind::Commit {
-            return None;
+    // Any ref under `refs/` (not just tags) can point to a tree, blob, or
+    // nested tag object (for example the empty tree 4b825dc6...). Verify and
+    // peel to a commit object before passing it to `rev_walk`.
+    let header = repo.find_header(id).ok()?;
+    match header.kind() {
+        gix::object::Kind::Commit => Some(id),
+        gix::object::Kind::Tag => {
+            let mut cloned = reference.clone();
+            id = cloned.peel_to_id().ok()?.detach();
+            is_commit_object(repo, id).then_some(id)
         }
+        _ => None,
     }
-    Some(id)
 }
 
 fn is_ref_hidden(ref_name: &str, hidden: &[VisibilityTarget]) -> bool {
@@ -132,7 +143,10 @@ fn collect_refs_and_tips(
     });
 
     if visibility.solo.is_empty() && !head_hidden {
-        push_tip(gix::ObjectId::from(head));
+        let head_id = gix::ObjectId::from(head);
+        if is_commit_object(repo, head_id) {
+            push_tip(head_id);
+        }
     }
 
     let refs = repo.references()?;
@@ -231,7 +245,10 @@ fn collect_refs_and_tips(
     }
 
     for (_, stash_oid, _) in stash_entries {
-        push_tip(gix::ObjectId::from(*stash_oid));
+        let id = gix::ObjectId::from(*stash_oid);
+        if is_commit_object(repo, id) {
+            push_tip(id);
+        }
     }
 
     // Sort tips deterministically so paged and full walks always start from
