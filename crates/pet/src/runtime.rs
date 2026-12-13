@@ -1533,6 +1533,17 @@ impl PetRuntimeState {
             .and(self.pending_bubble_action)
     }
 
+    pub fn has_active_interaction_animation(&self) -> bool {
+        self.is_busy
+            || self.dragging
+            || self.transient_motion.is_some()
+            || self.active_toy.is_some()
+            || self.active_treat.is_some()
+            || self.physics.is_animating_actively()
+            || self.toss_vx_px.abs() > 8.0
+            || self.micro_action != PetMicroAction::None
+    }
+
     pub fn is_visually_animating(&self) -> bool {
         let ambient_fx_allowed = !self.quiet_mode && !self.reduced_motion;
         self.is_busy

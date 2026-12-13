@@ -2274,3 +2274,70 @@ fn unfocused_window_pauses_ambient_pet_ticks_except_focus_and_busy(
         );
     });
 }
+
+#[gpui_kit::test]
+fn click_and_interaction_animations_keep_ticking_when_window_unfocused(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        weather_mode: crate::PetWeatherMode::Sunny,
+        allow_wander: false,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+
+    controller.update(cx, |ctrl, cx| {
+        ctrl.set_window_active(false, cx);
+        assert_eq!(ctrl.effective_tick_interval(), None);
+
+        // Clicking the pet while unfocused must keep ticking at active FPS until settled.
+        ctrl.handle_zone_click(PetTouchZone::Head, cx);
+        assert_eq!(ctrl.effective_tick_interval(), Some(ACTIVE_TICK_INTERVAL));
+
+        // Step past transient motion (1150ms) and spring settling, leaving only the speech bubble (2600ms).
+        let mut now = Instant::now();
+        let settings_clone = ctrl.settings.clone();
+        for _ in 0..110 {
+            now += Duration::from_millis(20);
+            ctrl.runtime.step(
+                0.02,
+                ctrl.window_size_px,
+                ctrl.rem_scale,
+                &settings_clone,
+                ctrl.growth.mood,
+                None,
+                false,
+                now,
+            );
+        }
+        assert!(ctrl.runtime.speech_bubble.is_some());
+        assert_eq!(
+            ctrl.effective_tick_interval(),
+            Some(Duration::from_millis(250))
+        );
+
+        // Once the speech bubble also expires, unfocused ticking drops back to None (0% CPU).
+        now += Duration::from_secs(3);
+        ctrl.runtime.step(
+            0.02,
+            ctrl.window_size_px,
+            ctrl.rem_scale,
+            &settings_clone,
+            ctrl.growth.mood,
+            None,
+            false,
+            now,
+        );
+        assert!(ctrl.runtime.speech_bubble.is_none());
+        assert_eq!(ctrl.effective_tick_interval(), None);
+    });
+}

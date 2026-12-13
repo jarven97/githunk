@@ -127,11 +127,14 @@ impl PetController {
             return None;
         }
         if !self.window_active {
-            // Freeze ambient pet animations (weather, wander, scenes, micro-actions)
-            // to 0% CPU while the app is unfocused; only keep active ticks for
-            // foreground busy/drag states or 1s ticks for a running focus timer.
-            if self.runtime.dragging || self.runtime.is_busy {
+            // Freeze ambient pet animations (weather, wander, scenes) to 0% CPU
+            // while the app is unfocused; keep active ticks for direct interactions,
+            // physics settling, speech bubble expiry, or 1s ticks for a running focus timer.
+            if self.runtime.has_active_interaction_animation() {
                 return Some(crate::runtime::ACTIVE_TICK_INTERVAL);
+            }
+            if self.runtime.speech_bubble.is_some() {
+                return Some(Duration::from_millis(250));
             }
             if self.runtime.focus.status == PetFocusStatus::Running {
                 return Some(crate::runtime::IDLE_TICK_INTERVAL);
