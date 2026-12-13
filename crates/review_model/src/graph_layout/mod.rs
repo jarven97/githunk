@@ -323,9 +323,12 @@ pub fn layout_graph_partial<'a>(commits: impl IntoIterator<Item = GraphCommit<'a
 }
 
 /// Lay out commit history while keeping `HEAD` on lane 0 when `HEAD` sits
-/// below newer branch tips or stashes. When `reserve_wip_lane` is true, lane 0
-/// above `HEAD` stays empty for the `// WIP` extension; otherwise the first
-/// stash directly on `HEAD` uses lane 0 so its dashed line drops straight down.
+/// below `// WIP` (`reserve_wip_lane` is true) or a stash directly on `HEAD`.
+/// When `reserve_wip_lane` is true, lane 0 above `HEAD` stays empty for the
+/// `// WIP` extension; otherwise, if a stash directly on `HEAD` sits above it,
+/// the first such stash uses lane 0 so its dashed line drops straight down.
+/// When neither WIP nor a `HEAD` stash is present, normal topological lane
+/// allocation is used so linear history behind a remote tip stays in one lane.
 pub fn layout_graph_with_head<'a>(
     commits: impl IntoIterator<Item = GraphCommit<'a>>,
     head: Option<[u8; 20]>,
@@ -431,7 +434,6 @@ fn find_head_reservation(
 ) -> HeadReservation {
     let head_row_index =
         reserved_head.and_then(|head_oid| commits.iter().position(|(oid, _, _)| **oid == head_oid));
-    let reserve_lane_zero = head_row_index.is_some_and(|idx| idx > 0);
     let first_head_stash_index = (!reserve_wip_lane)
         .then(|| {
             let head_idx = head_row_index?;
@@ -442,6 +444,8 @@ fn find_head_reservation(
             })
         })
         .flatten();
+    let reserve_lane_zero = head_row_index.is_some_and(|idx| idx > 0)
+        && (reserve_wip_lane || first_head_stash_index.is_some());
     HeadReservation {
         head_row_index,
         reserve_lane_zero,

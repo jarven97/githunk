@@ -963,13 +963,40 @@ fn clean_head_with_stashes_and_merge_routes_merge_straight_to_lane_zero_without_
 }
 
 #[test]
-fn clean_head_without_stash_routes_merge_straight_to_lane_zero_without_detour() {
-    let head = oid(10);
+fn clean_head_behind_linear_remote_stays_in_single_lane() {
+    let head = oid(3);
     let commits = [
-        (oid(30), vec![oid(31), head], refs(&["main"])),
-        (oid(40), vec![oid(31)], refs(&["other"])),
+        (oid(1), vec![oid(2)], refs(&["origin/new-branch"])),
+        (oid(2), vec![head], refs(&["origin/master"])),
+        (head, vec![oid(4)], refs(&["HEAD -> master"])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let layout = layout_graph_with_head(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        Some(head),
+        false,
+        false,
+    );
+
+    assert_eq!(layout.lane_count, 1);
+    assert!(
+        layout.rows.iter().all(|row| row.lane == 0),
+        "clean HEAD behind a linear remote tip must stay in lane 0 without splitting"
+    );
+}
+
+#[test]
+fn clean_head_without_stash_uses_normal_topology_and_ignores_unrelated_stashes() {
+    let head = oid(10);
+    let other_commit = oid(31);
+    let commits = [
+        (oid(25), vec![other_commit], refs(&["refs/stash"])),
+        (oid(30), vec![other_commit, head], refs(&["main"])),
+        (oid(40), vec![other_commit], refs(&["other"])),
         (head, vec![oid(99)], refs(&["HEAD -> feature"])),
-        (oid(31), vec![oid(99)], refs(&[])),
+        (other_commit, vec![oid(99)], refs(&[])),
         (oid(99), vec![], refs(&[])),
     ];
     let layout = layout_graph_with_head(
@@ -981,15 +1008,9 @@ fn clean_head_without_stash_routes_merge_straight_to_lane_zero_without_detour() 
         false,
     );
 
-    let merge_row = &layout.rows[0];
-    assert_ne!(merge_row.lane, 0);
-    assert!(
-        merge_row.outgoing_lanes.contains(&0),
-        "merge targeting clean HEAD should route straight into reserved lane 0"
-    );
-    assert!(layout.rows[1].dashed_lanes().is_empty());
-
-    let head_row = &layout.rows[2];
-    assert_eq!(head_row.lane, 0);
-    assert_eq!(head_row.incoming_lanes, lanes(&[0]));
+    // Without WIP or a stash directly on HEAD, lane 0 is not reserved for HEAD:
+    // the unrelated stash starts on lane 0, `main` starts on lane 1, and HEAD receives lane 2.
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[1].lane, 1);
+    assert_ne!(layout.rows[3].lane, 0);
 }
