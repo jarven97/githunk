@@ -77,8 +77,7 @@ fn run_recent_repository_restore(cx: &mut gpui_kit::TestAppContext) {
     let id2 = record.record_repository(&second_path, Some("repo-2"));
     let id_missing = record.record_repository(&missing, Some("repo-missing"));
     record.set_session_tabs(vec![id1.clone(), id2, id_missing], Some(id1.clone()));
-    crate::workspaces::save(&record_path, &record)
-        .expect("save workspaces fixture");
+    crate::workspaces::save(&record_path, &record).expect("save workspaces fixture");
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -1578,10 +1577,7 @@ fn default_zero_warm_budget_parks_inactive_repo_immediately(cx: &mut gpui_kit::T
             tab1.is_parked(),
             "with default warm budget 0, switching to repo2 should park repo1 immediately"
         );
-        assert!(
-            tab2.snapshot.is_some(),
-            "active repo2 should remain loaded"
-        );
+        assert!(tab2.snapshot.is_some(), "active repo2 should remain loaded");
     });
 }
 
@@ -1655,10 +1651,7 @@ fn waking_parked_submodule_tab_preserves_parent_stack_and_root_identity(
     app.update(cx, |app, cx| {
         let tab = app.repository_tab(tab_id, cx).expect("repo tab");
         tab.update(cx, |tab, _| {
-            assert!(tab.begin_context_switch(
-                submodule.path.clone(),
-                vec![parent.path.clone()],
-            ));
+            assert!(tab.begin_context_switch(submodule.path.clone(), vec![parent.path.clone()],));
             tab.park();
         });
         app.tab_state.restored_tabs.insert(tab_id);
@@ -2746,9 +2739,7 @@ fn command_palette_toggle_close_does_not_reentrantly_update_app(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
-fn pet_activity_summary_refreshes_without_opening_activity_view(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     let cli = GitCli::default();
     let self_email = "githunk-pet-test@example.invalid";
@@ -2859,9 +2850,8 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         rescanned_3, 1,
         "only the repository whose refs changed should be rescanned"
     );
-    let total = |s: &githunk_pet::PetActivitySummary| -> u32 {
-        s.days.iter().map(|day| day.commits).sum()
-    };
+    let total =
+        |s: &githunk_pet::PetActivitySummary| -> u32 { s.days.iter().map(|day| day.commits).sum() };
     assert_eq!(
         total(&summary_3),
         total(&summary_1) + 1,
@@ -2904,13 +2894,15 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(|window, cx| {
-        GitHunk::new_with_startup_config(startup, window, cx)
-    });
+    let (app, cx) =
+        cx.add_window_view(|window, cx| GitHunk::new_with_startup_config(startup, window, cx));
 
     // Startup always defaults to Local even if persisted settings had another panel.
     app.read_with(cx, |app, _| {
-        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Local);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Local
+        );
     });
 
     app.update(cx, |app, cx| {
@@ -2943,7 +2935,10 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
         });
     });
     app.read_with(cx, |app, _| {
-        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Tags);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Tags
+        );
         assert_eq!(
             app.settings_form.settings.dock.sidebar_panel,
             crate::settings::SidebarPanel::Stashes,
@@ -2956,7 +2951,10 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
         app.activate_app_tab(tab1_idx, cx);
     });
     app.read_with(cx, |app, _| {
-        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Local);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Local
+        );
     });
 
     // Switching back to repo2 restores the user's in-session override (Tags).
@@ -2964,7 +2962,10 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
         app.activate_app_tab(tab2_idx, cx);
     });
     app.read_with(cx, |app, _| {
-        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Tags);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Tags
+        );
     });
 
     // In repo1, manually switch to Submodules, then enter submodule:
@@ -3203,11 +3204,9 @@ fn idle_ttl_parks_expired_inactive_tabs_without_touching_active_or_recent_tabs(
         app.repository_tab(tab_a, cx)
             .unwrap()
             .update(cx, |t, _| t.last_active_at = base);
-        app.repository_tab(tab_b, cx)
-            .unwrap()
-            .update(cx, |t, _| {
-                t.last_active_at = base + std::time::Duration::from_secs(60);
-            });
+        app.repository_tab(tab_b, cx).unwrap().update(cx, |t, _| {
+            t.last_active_at = base + std::time::Duration::from_secs(60);
+        });
         app.repository_tab(tab_c, cx)
             .unwrap()
             .update(cx, |t, _| t.last_active_at = base);
@@ -3465,3 +3464,115 @@ fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestApp
     );
 }
 
+#[gpui_kit::test]
+fn show_graph_and_tab_parking_release_heavy_graph_and_editor_caches(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::settings::ThemePreference;
+    use std::time::Duration;
+
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+
+    let (app, cx) = mount_repo(cx, &repo_a);
+    cx.update(|window, cx| window.render_frame(cx));
+
+    // Verify apply_theme configures CursorBlink idle timeout on both component and base Theme.
+    cx.update(|window, cx| {
+        crate::app::apply_theme(ThemePreference::Dark, Some(window), cx);
+    });
+    cx.read(|cx| {
+        assert_eq!(
+            gpui_kit::component::Theme::global(cx)
+                .cursor_blink
+                .idle_timeout(),
+            Some(Duration::from_secs(10)),
+            "component Theme must configure 10s CursorBlink idle timeout"
+        );
+        assert_eq!(
+            gpui_kit::base::Theme::global(cx)
+                .cursor_blink
+                .idle_timeout(),
+            Some(Duration::from_secs(10)),
+            "base Theme must configure 10s CursorBlink idle timeout"
+        );
+    });
+
+    // Open file preview so `file_preview_editor` is allocated, and verify graph view is populated.
+    app.update(cx, |app, cx| {
+        app.open_repo_file(PathBuf::from("notes.txt"), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    app.read_with(cx, |app, _| {
+        assert!(app.file_tree_diff.file_preview_editor.is_some());
+    });
+
+    app.update(cx, |app, cx| {
+        app.show_graph(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    app.read_with(cx, |app, cx| {
+        assert!(
+            app.file_tree_diff.file_preview_editor.is_none(),
+            "show_graph must release file_preview_editor"
+        );
+        assert!(
+            app.file_tree_diff.diff_states.is_empty(),
+            "show_graph must clear diff_states LRU"
+        );
+        assert!(
+            !app.graph_ui.commit_graph_view.read(cx).is_empty(),
+            "active repo graph view should be populated"
+        );
+    });
+
+    // Open repo_b (parking repo_a under WARM_INACTIVE_REPO_BUDGET=0), then switch to Hub -> graph clears.
+    app.update(cx, |app, cx| {
+        app.open_repository(repo_b.path.clone(), cx);
+        app.open_hub(cx);
+    });
+    cx.run_until_parked();
+
+    app.read_with(cx, |app, cx| {
+        assert!(
+            app.graph_ui.commit_graph_view.read(cx).is_empty(),
+            "switching to Hub must clear CommitGraphBodyView retained history/layout"
+        );
+    });
+
+    // Verify ACTIVITY_VIEW_IDLE_TTL evicts hidden ActivityView once elapsed.
+    assert_eq!(
+        crate::app::ACTIVITY_VIEW_IDLE_TTL,
+        Duration::from_secs(10 * 60)
+    );
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_activity(None, window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    let repo_tab_idx = app.read_with(cx, |app, _| {
+        app.tab_state
+            .tabs
+            .iter()
+            .position(|tab| matches!(tab.id, AppTabId::Repository(_)))
+            .expect("repository tab present")
+    });
+    app.update(cx, |app, cx| {
+        app.activate_app_tab(repo_tab_idx, cx);
+        assert!(app.activity_view.is_some());
+        assert!(app.activity_view_last_active_at.is_some());
+        let future =
+            std::time::Instant::now() + crate::app::ACTIVITY_VIEW_IDLE_TTL + Duration::from_secs(1);
+        app.park_idle_inactive_repositories(future, cx);
+        assert!(
+            app.activity_view.is_none(),
+            "hidden ActivityView must be evicted once ACTIVITY_VIEW_IDLE_TTL elapses"
+        );
+    });
+}

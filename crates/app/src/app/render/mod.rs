@@ -70,6 +70,15 @@ impl DiffCenterView {
             cx.notify();
         }
     }
+
+    pub(crate) fn clear(&mut self) {
+        self.last_key = None;
+        self.diff_state_obs = None;
+        self.conflict_editor_obs = None;
+        self.search_left_obs = None;
+        self.search_right_obs = None;
+        self.review_comment_obs = None;
+    }
 }
 
 impl Render for DiffCenterView {
@@ -271,6 +280,7 @@ impl Render for GitHunk {
             cx,
         );
         self.sync_pet_runtime(window, cx);
+        self.sync_terminal_visibility(cx);
         let active = self.active_app_tab().map(|tab| tab.id);
         let colors = cx.theme().colors;
 

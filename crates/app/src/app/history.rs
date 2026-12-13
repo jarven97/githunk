@@ -131,7 +131,16 @@ impl GitHunk {
         ui::clear_diff_viewer_caches();
         ui::clear_conflict_editor_caches();
         ui::clear_image_viewer_cache();
-        self.file_tree_diff.file_preview_editor_key = None;
+        self.clear_file_preview_editor();
+        self.clear_conflict_editor_state();
+        self.file_tree_diff.diff_states.clear();
+        self.file_tree_diff.comparison_diff_states.clear();
+        self.file_tree_diff.comparison_diffs.clear();
+        self.file_tree_diff.blame_cache.clear();
+        self.file_tree_diff.file_history_cache.clear();
+        self.file_tree_diff
+            .diff_center_view
+            .update(cx, |view, _| view.clear());
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.show_graph();

@@ -1,6 +1,29 @@
 use super::*;
 
 impl GitHunk {
+    pub(crate) fn clear_file_preview_editor(&mut self) {
+        self.file_tree_diff.file_preview_editor = None;
+        self.file_tree_diff.file_preview_editor_key = None;
+        *self
+            .file_tree_diff
+            .file_preview_editor_language
+            .borrow_mut() = "plain".to_owned();
+    }
+
+    pub(crate) fn clear_conflict_editor_state(&mut self) {
+        self.file_tree_diff.conflict_model_key = None;
+        self.file_tree_diff.conflict_model = None;
+        self.file_tree_diff.conflict_result_textarea = None;
+        self.file_tree_diff._conflict_result_subscription = None;
+        self.file_tree_diff.conflict_diagnostics_task = None;
+        self.file_tree_diff.conflict_result_last_synced.clear();
+        self.file_tree_diff
+            .conflict_result_last_synced
+            .shrink_to_fit();
+        self.file_tree_diff.conflict_inline_editing = false;
+        *self.file_tree_diff.conflict_editor_language.borrow_mut() = "plain".to_owned();
+    }
+
     pub(crate) fn toggle_conflict_show_base(&mut self, cx: &mut Context<Self>) {
         let next = !self.file_tree_diff.conflict_show_base;
         self.file_tree_diff.conflict_show_base = next;
@@ -31,8 +54,8 @@ impl GitHunk {
             if matches!(event, InputEvent::Change) {
                 let editor_weak = input.downgrade();
                 let lang_ref = app.file_tree_diff.conflict_editor_language.clone();
-                app.file_tree_diff.conflict_diagnostics_task = Some(cx.spawn(
-                    async move |_, cx| {
+                app.file_tree_diff.conflict_diagnostics_task =
+                    Some(cx.spawn(async move |_, cx| {
                         cx.background_executor()
                             .timer(ui::CONFLICT_DIAGNOSTICS_DEBOUNCE)
                             .await;
@@ -41,8 +64,7 @@ impl GitHunk {
                             ui::sync_editor_diagnostics(editor_state, &lang, true);
                             cx.notify();
                         });
-                    },
-                ));
+                    }));
                 let value = input.read(cx).value().to_string();
                 if value != app.file_tree_diff.conflict_result_last_synced {
                     app.file_tree_diff.conflict_result_last_synced = value.clone();
@@ -115,7 +137,10 @@ impl GitHunk {
         let editor = self.ensure_file_preview_editor(window, cx);
         if self.file_tree_diff.file_preview_editor_key.as_ref() != Some(&key) {
             let lang = ui::detect_language(&path).unwrap_or_else(|| "plain".to_owned());
-            *self.file_tree_diff.file_preview_editor_language.borrow_mut() = lang.clone();
+            *self
+                .file_tree_diff
+                .file_preview_editor_language
+                .borrow_mut() = lang.clone();
             let display_text = ensure_display_trailing_newline(text.as_str()).into_owned();
             editor.update(cx, |input, cx| {
                 input.set_highlighter(lang.clone(), cx);
@@ -235,7 +260,11 @@ impl GitHunk {
         if self.file_tree_diff.conflict_result_last_synced != text {
             self.file_tree_diff.conflict_result_last_synced = text.clone();
             self.file_tree_diff.conflict_diagnostics_task = None;
-            let lang = self.file_tree_diff.conflict_editor_language.borrow().clone();
+            let lang = self
+                .file_tree_diff
+                .conflict_editor_language
+                .borrow()
+                .clone();
             let textarea = self.ensure_conflict_result_textarea(window, cx);
             textarea.update(cx, |input, cx| {
                 input.replace_all(text, window, cx);

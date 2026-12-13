@@ -609,7 +609,6 @@ impl GitHunk {
         self.open_settings(cx);
     }
 
-
     pub(crate) fn is_activity_visible(&self) -> bool {
         match self.active_app_tab().map(|tab| tab.id) {
             Some(AppTabId::Activity) => true,
@@ -1036,12 +1035,25 @@ impl GitHunk {
                     }
                 }
             }
-            AppTabId::Hub => app_log::info("app", "switch-tab", "hub"),
+            AppTabId::Hub => {
+                app_log::info("app", "switch-tab", "hub");
+                self.graph_ui
+                    .commit_graph_view
+                    .update(cx, |view, cx| view.clear(cx));
+            }
             AppTabId::Settings => {
                 app_log::info("app", "switch-tab", "settings");
+                self.graph_ui
+                    .commit_graph_view
+                    .update(cx, |view, cx| view.clear(cx));
                 self.refresh_settings_storage_summaries(cx);
             }
-            AppTabId::Activity => app_log::info("app", "switch-tab", "activity"),
+            AppTabId::Activity => {
+                app_log::info("app", "switch-tab", "activity");
+                self.graph_ui
+                    .commit_graph_view
+                    .update(cx, |view, cx| view.clear(cx));
+            }
         }
         self.graph_ui.commit_graph_offset_y = 0.0;
         self.graph_ui
@@ -1061,6 +1073,18 @@ impl GitHunk {
                         tab.trim_inactive();
                     }
                 });
+                self.clear_file_preview_editor();
+                self.file_tree_diff
+                    .diff_center_view
+                    .update(cx, |view, _| view.clear());
+                if self
+                    .file_tree_diff
+                    .conflict_model
+                    .as_ref()
+                    .is_none_or(|model| model.manual_override.is_none())
+                {
+                    self.clear_conflict_editor_state();
+                }
             }
         }
         // A tab restored from the previous session or parked while inactive has
@@ -1115,11 +1139,12 @@ impl GitHunk {
             }
         }
         self.sync_recent_repositories(cx);
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
     /// Evicts per-tab UI/diff/combobox caches without closing terminal sessions.
-    fn evict_tab_ui_caches(&mut self, tab_id: u64) {
+    fn evict_tab_ui_caches(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
             *id != tab_id
         });
@@ -1163,6 +1188,29 @@ impl GitHunk {
             .branch_switcher_revisions
             .retain(|key, _| key.0 != tab_id);
         self.git_slots.refresh_snapshot.remove(&tab_id);
+        self.graph_ui
+            .commit_graph_view
+            .update(cx, |view, cx| view.clear_if_tab(tab_id, cx));
+        if self
+            .file_tree_diff
+            .file_preview_editor_key
+            .as_ref()
+            .is_none_or(|key| key.0 == tab_id)
+        {
+            self.clear_file_preview_editor();
+        }
+        if self
+            .file_tree_diff
+            .conflict_model_key
+            .as_ref()
+            .is_some_and(|key| key.0 == tab_id)
+        {
+            self.clear_conflict_editor_state();
+        }
+        self.file_tree_diff
+            .diff_center_view
+            .update(cx, |view, _| view.clear());
+        self.bottom_panel.terminal_visibility_dirty = true;
     }
 
     /// Returns the active cooperative cancellation token for `tab_id`.
@@ -1230,7 +1278,7 @@ impl GitHunk {
                 .remove(&snapshot.context.work_dir);
         }
         self.tab_state.restored_tabs.insert(tab_id);
-        self.evict_tab_ui_caches(tab_id);
+        self.evict_tab_ui_caches(tab_id, cx);
         app_log::info(
             "repo",
             "park-tab",
@@ -1423,6 +1471,26 @@ impl GitHunk {
             self.bottom_panel
                 .terminal_sessions
                 .retain(|(id, _), _| open_tab_ids.contains(id));
+            self.bottom_panel.terminal_visibility_dirty = true;
+            self.graph_ui
+                .commit_graph_view
+                .update(cx, |view, cx| view.clear_if_tab(tab_id, cx));
+            if self
+                .file_tree_diff
+                .file_preview_editor_key
+                .as_ref()
+                .is_none_or(|key| key.0 == tab_id)
+            {
+                self.clear_file_preview_editor();
+            }
+            if self
+                .file_tree_diff
+                .conflict_model_key
+                .as_ref()
+                .is_none_or(|key| key.0 == tab_id)
+            {
+                self.clear_conflict_editor_state();
+            }
             self.git_slots
                 .refresh_snapshot
                 .retain(|id, _| open_tab_ids.contains(id));
@@ -1437,6 +1505,9 @@ impl GitHunk {
                 self.tab_state.last_active_repository = None;
             }
             if was_active || self.repository_tabs().next().is_none() {
+                self.file_tree_diff
+                    .diff_center_view
+                    .update(cx, |view, _| view.clear());
                 ui::clear_diff_viewer_caches();
                 ui::clear_conflict_editor_caches();
                 ui::clear_image_viewer_cache();
@@ -1463,6 +1534,7 @@ impl GitHunk {
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         self.sync_recent_repositories(cx);
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 

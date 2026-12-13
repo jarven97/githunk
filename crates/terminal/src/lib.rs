@@ -71,7 +71,6 @@ use element::*;
 use keymap::*;
 use session::*;
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalViewEvent {
     Bell,
@@ -93,6 +92,8 @@ pub struct TerminalView {
     last_bounds: Option<Bounds<Pixels>>,
     last_grid_size: (u16, u16),
     selecting: bool,
+    visible: bool,
+    dirty_while_hidden: bool,
     #[cfg(not(any(test, feature = "test-support")))]
     _event_task: Option<Task<()>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -116,6 +117,8 @@ impl TerminalView {
             last_bounds: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
             selecting: false,
+            visible: true,
+            dirty_while_hidden: false,
             #[cfg(not(any(test, feature = "test-support")))]
             _event_task: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -129,6 +132,21 @@ impl TerminalView {
 
     pub fn working_dir(&self) -> &Path {
         &self.working_dir
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible && self.dirty_while_hidden {
+            self.dirty_while_hidden = false;
+            cx.notify();
+        }
     }
 
     pub fn shell_name(&self) -> &str {
@@ -331,7 +349,11 @@ impl TerminalView {
             self.apply_event(event, cx);
         }
         if had_events {
-            cx.notify();
+            if self.visible {
+                cx.notify();
+            } else {
+                self.dirty_while_hidden = true;
+            }
         }
     }
 
@@ -371,7 +393,11 @@ impl TerminalView {
                                     for event in batch {
                                         view.apply_event(event, cx);
                                     }
-                                    cx.notify();
+                                    if view.visible {
+                                        cx.notify();
+                                    } else {
+                                        view.dirty_while_hidden = true;
+                                    }
                                 })
                                 .is_ok();
                             if !updated {

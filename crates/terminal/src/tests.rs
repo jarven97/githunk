@@ -194,3 +194,45 @@ fn terminal_flush_delay_is_zero_when_idle_and_paces_high_throughput_bursts() {
     );
     assert_eq!(DEFAULT_SCROLLBACK_LINES, 3_000);
 }
+
+#[gpui_kit::test]
+fn hidden_terminal_coalesces_events_until_visible(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let dir = std::env::temp_dir();
+    let terminal = cx.new(|cx| TerminalView::new(dir, cx));
+    let notifications = Rc::new(Cell::new(0usize));
+    let n_ref = notifications.clone();
+    let _obs = cx.update(|cx| {
+        cx.observe(&terminal, move |_, _| {
+            n_ref.set(n_ref.get() + 1);
+        })
+    });
+
+    terminal.update(cx, |view, cx| {
+        view.set_visible(false, cx);
+        view.apply_event(TerminalEvent::Title("build-task".into()), cx);
+        view.dirty_while_hidden = true;
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        notifications.get(),
+        0,
+        "hidden terminal must suppress notifications"
+    );
+    terminal.read_with(cx, |view, _| {
+        assert_eq!(view.title(), Some("build-task"));
+    });
+
+    terminal.update(cx, |view, cx| {
+        view.set_visible(true, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        notifications.get(),
+        1,
+        "revealing a dirty hidden terminal should flush a single notification"
+    );
+}

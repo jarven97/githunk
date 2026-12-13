@@ -538,8 +538,8 @@ impl AuthorAliasGroupInput {
     }
 }
 
-pub(crate) const DIFF_STATE_CACHE_CAPACITY: usize = 6;
-pub(crate) const COMPARISON_DIFF_CACHE_CAPACITY: usize = 3;
+pub(crate) const DIFF_STATE_CACHE_CAPACITY: usize = 3;
+pub(crate) const COMPARISON_DIFF_CACHE_CAPACITY: usize = 2;
 pub(crate) const SIDEBAR_DEFAULT_WIDTH: f32 = 17.;
 pub(crate) const SIDEBAR_RAIL_WIDTH: f32 = 2.25;
 /// The divider only snaps to the rail once it is essentially on top of it, so

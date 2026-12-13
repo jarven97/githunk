@@ -59,8 +59,7 @@ use githunk_git_core::{
     load_working_tree_snapshot_with_options, merge_branch, pull, pull_branch, pull_with_mode, push,
     push_branch, remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit,
     rewrite, set_upstream, spawn_watcher_with_callback, stage_file, stash_apply, stash_drop,
-    stash_pop,
-    stash_push, unstage_file, update_submodule,
+    stash_pop, stash_push, unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
@@ -292,7 +291,7 @@ pub(crate) enum BlameCacheEntry {
     Failed(String),
 }
 
-const BLAME_CACHE_CAPACITY: usize = 6;
+const BLAME_CACHE_CAPACITY: usize = 3;
 
 pub(crate) type FileHistoryCacheKey = (u64, PathBuf, PathBuf, Option<(usize, usize)>);
 
@@ -303,7 +302,7 @@ pub(crate) enum FileHistoryCacheEntry {
     Failed(String),
 }
 
-const FILE_HISTORY_CACHE_CAPACITY: usize = 8;
+const FILE_HISTORY_CACHE_CAPACITY: usize = 4;
 
 pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,
@@ -367,8 +366,14 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) commit_file_tree_revision: Option<CommitFileTreeRevision>,
     pub(crate) commit_files_statuses: Arc<HashMap<PathBuf, githunk_git_core::ChangeKind>>,
     pub(crate) commit_files_all_expanded: bool,
-    pub(crate) repo_file_tree_revision:
-        Option<(u64, PathBuf, usize, ui::FileTreeView, String, githunk_git_core::SearchOptions)>,
+    pub(crate) repo_file_tree_revision: Option<(
+        u64,
+        PathBuf,
+        usize,
+        ui::FileTreeView,
+        String,
+        githunk_git_core::SearchOptions,
+    )>,
     pub(crate) repo_files_status_maps: Arc<ui::ChangeStatusMaps>,
     pub(crate) repo_files_status_revision: Option<(u64, PathBuf, u64)>,
     pub(crate) repo_files_all_expanded: bool,
@@ -686,7 +691,9 @@ impl FileTreeDiffState {
             file_history_expanded_oid: None,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_editor: None,
-            file_preview_editor_language: std::rc::Rc::new(std::cell::RefCell::new("plain".to_owned())),
+            file_preview_editor_language: std::rc::Rc::new(std::cell::RefCell::new(
+                "plain".to_owned(),
+            )),
             file_preview_editor_key: None,
             image_view: ui::ImageViewState::default(),
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
@@ -1008,6 +1015,8 @@ pub(crate) struct BottomPanelState {
     pub(crate) fallback_terminal_sessions: TerminalSessionGroup,
     pub(crate) next_terminal_id: u64,
     pub(crate) terminal_focused: bool,
+    pub(crate) last_visible_terminal_id: Option<gpui_kit::EntityId>,
+    pub(crate) terminal_visibility_dirty: bool,
     pub(crate) last_terminal_pet_alert: Option<Instant>,
     pub(crate) last_handled_repo_error: Option<(u64, String)>,
     pub(crate) reflog_entries: Vec<githunk_git_core::ReflogEntry>,
@@ -1045,6 +1054,8 @@ impl Default for BottomPanelState {
             fallback_terminal_sessions: TerminalSessionGroup::default(),
             next_terminal_id: 1,
             terminal_focused: false,
+            last_visible_terminal_id: None,
+            terminal_visibility_dirty: false,
             last_terminal_pet_alert: None,
             last_handled_repo_error: None,
             reflog_entries: Vec::new(),
@@ -1269,6 +1280,8 @@ fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme, zoom: f32) {
     // compute `window.rem_size() * (mono_font_size / 16.0)` scale exactly once.
     theme.mono_font_size = DEFAULT_APP_FONT_SIZE;
     theme.focus_ring = false;
+    theme.cursor_blink = gpui_kit::base::input::CursorBlink::blinking(Duration::from_millis(500))
+        .with_idle_timeout(Duration::from_secs(10));
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     theme.colors.scrollbar = theme.transparent;
     theme.tokens.scrollbar = theme.transparent.into();
@@ -1433,7 +1446,11 @@ impl GitHunk {
             KeyBinding::new("down", CodeCursorDown, Some("Diff")),
             KeyBinding::new("up", CodeCursorUp, Some("CodeCursorView")),
             KeyBinding::new("down", CodeCursorDown, Some("CodeCursorView")),
-            KeyBinding::new("ctrl-space", ShowCompletions, Some("Input && mode == editor")),
+            KeyBinding::new(
+                "ctrl-space",
+                ShowCompletions,
+                Some("Input && mode == editor"),
+            ),
             KeyBinding::new("alt-space", ShowHover, Some("Input && mode == editor")),
         ]);
         #[cfg(target_os = "macos")]
@@ -1611,10 +1628,7 @@ impl GitHunk {
             chrono::Local::now().date_naive(),
         );
         let pet_controller = cx.new(|_| {
-            githunk_pet::PetController::new(
-                settings_form.settings.pet.clone(),
-                pet_growth.clone(),
-            )
+            githunk_pet::PetController::new(settings_form.settings.pet.clone(), pet_growth.clone())
         });
         let pet_status_bar_view =
             cx.new(|cx| githunk_pet::PetStatusBarView::new(pet_controller.clone(), cx));

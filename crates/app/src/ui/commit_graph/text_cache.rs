@@ -89,6 +89,17 @@ impl Default for CommitTextCache {
 }
 
 impl CommitTextCache {
+    pub(super) fn clear(&mut self) {
+        self.history = None;
+        self.epoch = None;
+        self.rows.clear();
+        self.branch_owners.clear();
+        self.branch_owners.shrink_to_fit();
+        self.ghost_refs.clear();
+        self.wip_label = None;
+        self.author_initials.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sync_epoch(
         &mut self,
@@ -478,6 +489,10 @@ pub(super) fn contrasting_node_ink(fill: Hsla, colors: ThemeColor) -> Hsla {
 pub(super) struct CommitTextCacheHandle(pub(super) Rc<RefCell<CommitTextCache>>);
 
 impl CommitTextCacheHandle {
+    pub(super) fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
     pub(super) fn owner_oid_for_commit(
         &self,
         commit_index: usize,

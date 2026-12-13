@@ -1432,6 +1432,7 @@ fn abort_merge_clears_commit_summary_and_description() {
         app.update(cx, |app, cx| {
             app.prefill_merge_commit_message_if_needed(&tab, false, cx);
         });
+        cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
             window.draw(cx).clear(cx);

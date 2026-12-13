@@ -889,6 +889,8 @@ impl GitHunk {
             .instances
             .clear();
         self.bottom_panel.fallback_terminal_sessions.active_index = 0;
+        self.bottom_panel.last_visible_terminal_id = None;
+        self.bottom_panel.terminal_visibility_dirty = false;
     }
 
     fn release_hidden_log_caches(&mut self) {
@@ -911,6 +913,7 @@ impl GitHunk {
         self.release_hidden_log_caches();
         self.workspace_dock
             .set_bottom_state(false, false, window, cx);
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -1079,6 +1082,7 @@ impl GitHunk {
             BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
             BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -1222,6 +1226,7 @@ impl GitHunk {
                 BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
             }
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -1270,9 +1275,9 @@ impl GitHunk {
                 self.ensure_app_log_loaded(cx);
             }
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
-
 
     fn default_terminal_dir() -> PathBuf {
         std::env::var_os("HOME")
@@ -1293,6 +1298,51 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
+        let visible_id = if self.active_tab().is_some()
+            && self.bottom_panel.log_panel_open
+            && !self.bottom_panel.log_panel_minimized
+            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+        {
+            let (scope, _) = self.active_terminal_scope(cx);
+            match scope {
+                Some(ref key) => self
+                    .bottom_panel
+                    .terminal_sessions
+                    .get(key)
+                    .and_then(TerminalSessionGroup::active_view),
+                None => self.bottom_panel.fallback_terminal_sessions.active_view(),
+            }
+            .map(|view| view.entity_id())
+        } else {
+            None
+        };
+
+        if !self.bottom_panel.terminal_visibility_dirty
+            && self.bottom_panel.last_visible_terminal_id == visible_id
+        {
+            return;
+        }
+        self.bottom_panel.last_visible_terminal_id = visible_id;
+        self.bottom_panel.terminal_visibility_dirty = false;
+
+        let views: Vec<_> = self
+            .bottom_panel
+            .terminal_sessions
+            .values()
+            .chain(std::iter::once(
+                &self.bottom_panel.fallback_terminal_sessions,
+            ))
+            .flat_map(|group| group.instances.iter().map(|instance| instance.view.clone()))
+            .collect();
+        for view in views {
+            let target_visible = Some(view.entity_id()) == visible_id;
+            if view.read(cx).is_visible() != target_visible {
+                view.update(cx, |view, cx| view.set_visible(target_visible, cx));
+            }
+        }
+    }
+
     fn spawn_terminal_instance(
         &mut self,
         dir: PathBuf,
@@ -1301,7 +1351,12 @@ impl GitHunk {
         let id = self.bottom_panel.next_terminal_id;
         self.bottom_panel.next_terminal_id += 1;
         let view = cx.new(|cx| ui::TerminalView::new(dir, cx));
-        let _subscription = cx.observe(&view, |_, _, cx| cx.notify());
+        let _subscription = cx.observe(&view, |_, view, cx| {
+            if view.read(cx).is_visible() {
+                cx.notify();
+            }
+        });
+        self.bottom_panel.terminal_visibility_dirty = true;
         let _event_subscription =
             cx.subscribe(&view, |app, view, _event: &ui::TerminalViewEvent, cx| {
                 app.notify_terminal_pet_alert(&view, cx);
@@ -1402,6 +1457,7 @@ impl GitHunk {
             .terminal_tabs_scroll
             .scroll_to_item(active_index);
         window.focus(&view.read(cx).focus_handle(cx), cx);
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -1430,6 +1486,7 @@ impl GitHunk {
         if let Some(view) = view {
             window.focus(&view.read(cx).focus_handle(cx), cx);
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 
@@ -1462,6 +1519,7 @@ impl GitHunk {
         if let Some(view) = view {
             window.focus(&view.read(cx).focus_handle(cx), cx);
         }
+        self.sync_terminal_visibility(cx);
         cx.notify();
     }
 

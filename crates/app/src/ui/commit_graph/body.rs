@@ -314,6 +314,33 @@ impl CommitGraphBodyView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.state.is_none() && self.tab.is_none()
+    }
+
+    pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
+        let had_data = self.state.is_some() || self.tab.is_some();
+        self.tab = None;
+        self.state = None;
+        self.hover = CommitGraphHover::default();
+        self.expanded_ref_stack = None;
+        self.ref_stack_menu_open = false;
+        self.ref_stack_menu_sub = None;
+        self.text_cache.clear();
+        if had_data {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn clear_if_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let matches = self.state.as_ref().is_some_and(|s| s.tab_id == tab_id)
+            || self.tab.as_ref().is_some_and(|t| t.read(cx).id == tab_id);
+        if matches {
+            self.clear(cx);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update_expanded_ref_stack(
         &mut self,
