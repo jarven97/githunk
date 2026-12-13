@@ -19,8 +19,9 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Window
 use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
 use crate::model::{MonthlyReport, MonthlyReportRow, cmp_ignore_case};
 use crate::types::{
-    ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, PreviewMarkdownFn,
-    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, RevealCommitFn,
+    ActivityLabels, DeleteReviewRecordFn, ExportFileFn, NotifyToastFn, OpenReviewTargetFn,
+    PreviewMarkdownFn, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
+    RevealCommitFn,
 };
 
 pub type SelectMonthlyMemberFn = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -376,6 +377,7 @@ pub struct MonthlyReportCallbacks {
     pub on_select_detail_tab: SelectMonthlyDetailTabFn,
     pub on_reveal_commit: RevealCommitFn,
     pub on_open_review_target: OpenReviewTargetFn,
+    pub on_delete_review_record: DeleteReviewRecordFn,
     pub on_export_file: ExportFileFn,
     pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
@@ -902,13 +904,17 @@ fn render_review_list(
             let rec_for_preview = record.clone();
             let rec_for_copy = record.clone();
             let rec_for_export = record.clone();
+            let rec_id_for_delete = record.id.clone();
+            let rec_created_at_for_delete = record.created_at;
             let on_open = callbacks.on_open_review_target.clone();
+            let on_delete = callbacks.on_delete_review_record.clone();
             let on_toast = callbacks.on_notify_toast.clone();
             let on_export = callbacks.on_export_file.clone();
             let on_preview = callbacks.on_preview_markdown.clone();
             let preview_tip = labels.monthly_preview_markdown.clone();
             let copy_tip = labels.monthly_copy_markdown.clone();
             let export_tip = labels.monthly_export_markdown.clone();
+            let delete_tip = labels.monthly_delete_review.clone();
             let copied_msg = labels.monthly_copied.to_string();
             let preview_btn_id =
                 ElementId::Name(format!("monthly-review-preview-md:{}", record.id).into());
@@ -916,6 +922,8 @@ fn render_review_list(
                 ElementId::Name(format!("monthly-review-copy-md:{}", record.id).into());
             let export_btn_id =
                 ElementId::Name(format!("monthly-review-export-md:{}", record.id).into());
+            let delete_btn_id =
+                ElementId::Name(format!("monthly-review-delete:{}", record.id).into());
             let first_path = record.comments.first().map(|c| PathBuf::from(&c.path));
 
             v_flex()
@@ -1018,6 +1026,22 @@ fn render_review_list(
                                                 suggested_review_markdown_filename(&rec_for_export);
                                             on_export(filename, md.into_bytes(), window, cx);
                                         }),
+                                )
+                                .child(
+                                    Button::new(delete_btn_id)
+                                        .icon(Icon::new(AssetIconName::Trash).size_3())
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(delete_tip)
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_delete(
+                                                rec_id_for_delete.clone(),
+                                                rec_created_at_for_delete,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
                                 ),
                         ),
                 )
@@ -1109,10 +1133,18 @@ mod tests {
         vcx.refresh().unwrap();
         vcx.run_until_parked();
 
-        let members = vcx.debug_bounds("monthly-kpi-members").expect("members bounds");
-        let output = vcx.debug_bounds("monthly-kpi-output").expect("output bounds");
-        let reviews = vcx.debug_bounds("monthly-kpi-reviews").expect("reviews bounds");
-        let issues = vcx.debug_bounds("monthly-kpi-issues").expect("issues bounds");
+        let members = vcx
+            .debug_bounds("monthly-kpi-members")
+            .expect("members bounds");
+        let output = vcx
+            .debug_bounds("monthly-kpi-output")
+            .expect("output bounds");
+        let reviews = vcx
+            .debug_bounds("monthly-kpi-reviews")
+            .expect("reviews bounds");
+        let issues = vcx
+            .debug_bounds("monthly-kpi-issues")
+            .expect("issues bounds");
 
         assert!(output.size.height > px(0.0));
         assert_eq!(members.size.height, output.size.height);

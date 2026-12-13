@@ -1186,9 +1186,8 @@ impl ActivityView {
                             },
                         )
                     });
-                    let pet_summary = compute_pet.then(|| {
-                        build_pet_activity_summary(&inputs, &resolver, date_basis, None)
-                    });
+                    let pet_summary = compute_pet
+                        .then(|| build_pet_activity_summary(&inputs, &resolver, date_basis, None));
                     (
                         agg,
                         repo_commit_counts,
@@ -1272,7 +1271,6 @@ impl ActivityView {
             }
         });
     }
-
 
     fn load_day_details_for(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
         let ready = self.ready_repos();
@@ -2039,8 +2037,11 @@ impl ActivityView {
             };
             let view_member = cx.weak_entity();
             let view_tab = cx.weak_entity();
+            let view_delete = cx.weak_entity();
             let on_reveal = Rc::clone(&self.host.on_reveal_commit);
             let on_review_target = Rc::clone(&self.host.on_open_review_target);
+            let on_toast_for_delete = Rc::clone(&self.host.on_notify_toast);
+            let deleted_msg = self.labels.monthly_review_deleted.to_string();
             let on_export = Rc::clone(&self.host.on_export_file);
             let on_preview_md = Rc::clone(&self.host.on_preview_markdown);
             let on_toast = Rc::clone(&self.host.on_notify_toast);
@@ -2091,6 +2092,27 @@ impl ActivityView {
                         }),
                         on_reveal_commit: on_reveal,
                         on_open_review_target: on_review_target,
+                        on_delete_review_record: Rc::new(move |id, created_at, window, cx| {
+                            let deleted_msg = deleted_msg.clone();
+                            let on_toast = Rc::clone(&on_toast_for_delete);
+                            let deleted = view_delete
+                                .update(cx, |v, cx| {
+                                    let store = githunk_review_ledger::LocalReviewStore::new(
+                                        v.reviews_dir.clone(),
+                                    );
+                                    let ok = store.delete_record(&id, created_at).unwrap_or(false);
+                                    if ok {
+                                        v.monthly_reviews.retain(|r| r.id != id);
+                                        v.recompute_aggregation_async(false, false, cx);
+                                        cx.notify();
+                                    }
+                                    ok
+                                })
+                                .unwrap_or(false);
+                            if deleted {
+                                on_toast(deleted_msg, window, cx);
+                            }
+                        }),
                         on_export_file: on_export,
                         on_preview_markdown: on_preview_md,
                         on_notify_toast: on_toast,
@@ -3254,9 +3276,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn refresh_if_needed_reuses_warm_cache_until_sources_change(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn refresh_if_needed_reuses_warm_cache_until_sources_change(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
         let sources_a = ActivityRepoSnapshotInput {
             open_paths: vec![PathBuf::from("/tmp/repo-a")],
@@ -3294,7 +3314,11 @@ mod tests {
             })
             .unwrap();
 
-        sources.lock().unwrap().open_paths.push(PathBuf::from("/tmp/repo-b"));
+        sources
+            .lock()
+            .unwrap()
+            .open_paths
+            .push(PathBuf::from("/tmp/repo-b"));
         window
             .update(cx, |view, _window, cx| {
                 view.refresh_if_needed(cx);
@@ -3310,9 +3334,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn mark_repo_dirty_defers_rescan_until_refresh_if_needed(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn mark_repo_dirty_defers_rescan_until_refresh_if_needed(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
         let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput {
             open_paths: vec![PathBuf::from("/tmp/repo-a")],

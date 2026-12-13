@@ -96,6 +96,8 @@ activity.monthly.export: 导出报表
 activity.monthly.preview_markdown: 预览 Markdown
 activity.monthly.copy_markdown: 复制 Markdown 摘要
 activity.monthly.export_markdown: 导出 Markdown (.md)
+activity.monthly.delete_review: 删除审阅记录
+activity.monthly.review_deleted: 已删除审阅记录
 activity.monthly.export_csv: 导出 CSV (.csv)
 activity.monthly.copied: 已复制报表 Markdown
 activity.monthly.kpi_members: 参与人员

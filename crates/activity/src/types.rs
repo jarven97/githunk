@@ -69,6 +69,7 @@ pub type GitCliFn = Rc<dyn Fn(&App) -> GitCli>;
 pub type OpenRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type RevealCommitFn = Rc<dyn Fn(PathBuf, [u8; 20], &mut Window, &mut App)>;
 pub type OpenReviewTargetFn = Rc<dyn Fn(ReviewRecord, Option<PathBuf>, &mut Window, &mut App)>;
+pub type DeleteReviewRecordFn = Rc<dyn Fn(String, i64, &mut Window, &mut App)>;
 pub type FilterAuthorInRepoFn = Rc<dyn Fn(PathBuf, Vec<String>, &mut Window, &mut App)>;
 pub type WindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type CreateAliasGroupFn = Rc<dyn Fn(String, Vec<String>, &mut Window, &mut App)>;
@@ -180,6 +181,8 @@ pub struct ActivityLabels {
     pub monthly_preview_markdown: SharedString,
     pub monthly_copy_markdown: SharedString,
     pub monthly_export_markdown: SharedString,
+    pub monthly_delete_review: SharedString,
+    pub monthly_review_deleted: SharedString,
     pub monthly_export_csv: SharedString,
     pub monthly_copied: SharedString,
     pub monthly_kpi_members: SharedString,
@@ -248,11 +251,19 @@ impl ActivityLabels {
             metric_lines: rust_i18n::t!("activity.metric.lines").to_string().into(),
             insertions: rust_i18n::t!("activity.insertions").to_string().into(),
             deletions: rust_i18n::t!("activity.deletions").to_string().into(),
-            range_last_12_months: rust_i18n::t!("activity.range.last_12_months").to_string().into(),
-            range_last_90_days: rust_i18n::t!("activity.range.last_90_days").to_string().into(),
-            range_last_30_days: rust_i18n::t!("activity.range.last_30_days").to_string().into(),
+            range_last_12_months: rust_i18n::t!("activity.range.last_12_months")
+                .to_string()
+                .into(),
+            range_last_90_days: rust_i18n::t!("activity.range.last_90_days")
+                .to_string()
+                .into(),
+            range_last_30_days: rust_i18n::t!("activity.range.last_30_days")
+                .to_string()
+                .into(),
             branch_scope_label: rust_i18n::t!("activity.branch_scope").to_string().into(),
-            scope_local_and_head: rust_i18n::t!("activity.scope_local_and_head").to_string().into(),
+            scope_local_and_head: rust_i18n::t!("activity.scope_local_and_head")
+                .to_string()
+                .into(),
             scope_head_only: rust_i18n::t!("activity.scope_head_only").to_string().into(),
             scope_all_refs: rust_i18n::t!("activity.scope_all_refs").to_string().into(),
             include_merges: rust_i18n::t!("activity.include_merges").to_string().into(),
@@ -264,41 +275,63 @@ impl ActivityLabels {
             date_author: rust_i18n::t!("activity.date_author").to_string().into(),
             date_committer: rust_i18n::t!("activity.date_committer").to_string().into(),
             manage_aliases: rust_i18n::t!("activity.manage_aliases").to_string().into(),
-            kpi_total_commits: rust_i18n::t!("activity.kpi.total_commits").to_string().into(),
+            kpi_total_commits: rust_i18n::t!("activity.kpi.total_commits")
+                .to_string()
+                .into(),
             kpi_active_days: rust_i18n::t!("activity.kpi.active_days").to_string().into(),
-            kpi_current_streak: rust_i18n::t!("activity.kpi.current_streak").to_string().into(),
-            kpi_longest_streak: rust_i18n::t!("activity.kpi.longest_streak").to_string().into(),
+            kpi_current_streak: rust_i18n::t!("activity.kpi.current_streak")
+                .to_string()
+                .into(),
+            kpi_longest_streak: rust_i18n::t!("activity.kpi.longest_streak")
+                .to_string()
+                .into(),
             kpi_peak_day: rust_i18n::t!("activity.kpi.peak_day").to_string().into(),
             kpi_none: rust_i18n::t!("activity.kpi.none").to_string().into(),
             heatmap_title: rust_i18n::t!("activity.heatmap.title").to_string().into(),
             heatmap_less: rust_i18n::t!("activity.heatmap.less").to_string().into(),
             heatmap_more: rust_i18n::t!("activity.heatmap.more").to_string().into(),
-            heatmap_no_commits: rust_i18n::t!("activity.heatmap.no_commits").to_string().into(),
+            heatmap_no_commits: rust_i18n::t!("activity.heatmap.no_commits")
+                .to_string()
+                .into(),
             analytics_title: rust_i18n::t!("activity.analytics.title").to_string().into(),
             chart_trend: rust_i18n::t!("activity.chart.trend").to_string().into(),
             chart_weekday: rust_i18n::t!("activity.chart.weekday").to_string().into(),
             chart_hour: rust_i18n::t!("activity.chart.hour").to_string().into(),
-            leaderboard_repos: rust_i18n::t!("activity.leaderboard.repos").to_string().into(),
-            leaderboard_authors: rust_i18n::t!("activity.leaderboard.authors").to_string().into(),
+            leaderboard_repos: rust_i18n::t!("activity.leaderboard.repos")
+                .to_string()
+                .into(),
+            leaderboard_authors: rust_i18n::t!("activity.leaderboard.authors")
+                .to_string()
+                .into(),
             sort_commits: rust_i18n::t!("activity.sort.commits").to_string().into(),
             sort_insertions: rust_i18n::t!("activity.sort.insertions").to_string().into(),
-            sort_total_lines: rust_i18n::t!("activity.sort.total_lines").to_string().into(),
-            sort_active_days: rust_i18n::t!("activity.sort.active_days").to_string().into(),
+            sort_total_lines: rust_i18n::t!("activity.sort.total_lines")
+                .to_string()
+                .into(),
+            sort_active_days: rust_i18n::t!("activity.sort.active_days")
+                .to_string()
+                .into(),
             filter_in_graph: rust_i18n::t!("activity.filter_in_graph").to_string().into(),
             day_commits_title: rust_i18n::t!("activity.day.title").to_string().into(),
             day_commits_loading: rust_i18n::t!("activity.day.loading").to_string().into(),
             day_commits_empty: rust_i18n::t!("activity.day.empty").to_string().into(),
             open_repo_action: rust_i18n::t!("activity.open_repo").to_string().into(),
-            empty_repos_title: rust_i18n::t!("activity.empty.repos_title").to_string().into(),
+            empty_repos_title: rust_i18n::t!("activity.empty.repos_title")
+                .to_string()
+                .into(),
             empty_repos_description: rust_i18n::t!("activity.empty.repos_description")
                 .to_string()
                 .into(),
-            empty_commits_title: rust_i18n::t!("activity.empty.commits_title").to_string().into(),
+            empty_commits_title: rust_i18n::t!("activity.empty.commits_title")
+                .to_string()
+                .into(),
             empty_commits_description: rust_i18n::t!("activity.empty.commits_description")
                 .to_string()
                 .into(),
             missing_repo_badge: rust_i18n::t!("activity.missing_repo").to_string().into(),
-            line_stats_partial_hint: rust_i18n::t!("activity.partial_line_stats").to_string().into(),
+            line_stats_partial_hint: rust_i18n::t!("activity.partial_line_stats")
+                .to_string()
+                .into(),
             month_names: [
                 rust_i18n::t!("graph.month.jan").to_string().into(),
                 rust_i18n::t!("graph.month.feb").to_string().into(),
@@ -336,26 +369,52 @@ impl ActivityLabels {
             monthly_export_markdown: rust_i18n::t!("activity.monthly.export_markdown")
                 .to_string()
                 .into(),
-            monthly_export_csv: rust_i18n::t!("activity.monthly.export_csv").to_string().into(),
+            monthly_delete_review: rust_i18n::t!("activity.monthly.delete_review")
+                .to_string()
+                .into(),
+            monthly_review_deleted: rust_i18n::t!("activity.monthly.review_deleted")
+                .to_string()
+                .into(),
+            monthly_export_csv: rust_i18n::t!("activity.monthly.export_csv")
+                .to_string()
+                .into(),
             monthly_copied: rust_i18n::t!("activity.monthly.copied").to_string().into(),
-            monthly_kpi_members: rust_i18n::t!("activity.monthly.kpi_members").to_string().into(),
-            monthly_kpi_output: rust_i18n::t!("activity.monthly.kpi_output").to_string().into(),
-            monthly_kpi_reviews: rust_i18n::t!("activity.monthly.kpi_reviews").to_string().into(),
-            monthly_kpi_issues: rust_i18n::t!("activity.monthly.kpi_issues").to_string().into(),
-            monthly_col_member: rust_i18n::t!("activity.monthly.col_member").to_string().into(),
-            monthly_col_commits: rust_i18n::t!("activity.monthly.col_commits").to_string().into(),
-            monthly_col_lines: rust_i18n::t!("activity.monthly.col_lines").to_string().into(),
+            monthly_kpi_members: rust_i18n::t!("activity.monthly.kpi_members")
+                .to_string()
+                .into(),
+            monthly_kpi_output: rust_i18n::t!("activity.monthly.kpi_output")
+                .to_string()
+                .into(),
+            monthly_kpi_reviews: rust_i18n::t!("activity.monthly.kpi_reviews")
+                .to_string()
+                .into(),
+            monthly_kpi_issues: rust_i18n::t!("activity.monthly.kpi_issues")
+                .to_string()
+                .into(),
+            monthly_col_member: rust_i18n::t!("activity.monthly.col_member")
+                .to_string()
+                .into(),
+            monthly_col_commits: rust_i18n::t!("activity.monthly.col_commits")
+                .to_string()
+                .into(),
+            monthly_col_lines: rust_i18n::t!("activity.monthly.col_lines")
+                .to_string()
+                .into(),
             monthly_col_active_days: rust_i18n::t!("activity.monthly.col_active_days")
                 .to_string()
                 .into(),
             monthly_col_large_commits: rust_i18n::t!("activity.monthly.col_large_commits")
                 .to_string()
                 .into(),
-            monthly_col_reviewed: rust_i18n::t!("activity.monthly.col_reviewed").to_string().into(),
+            monthly_col_reviewed: rust_i18n::t!("activity.monthly.col_reviewed")
+                .to_string()
+                .into(),
             monthly_col_approval_rate: rust_i18n::t!("activity.monthly.col_approval_rate")
                 .to_string()
                 .into(),
-            monthly_col_issues: rust_i18n::t!("activity.monthly.col_issues").to_string().into(),
+            monthly_col_issues: rust_i18n::t!("activity.monthly.col_issues")
+                .to_string()
+                .into(),
             monthly_col_reviews_given: rust_i18n::t!("activity.monthly.col_reviews_given")
                 .to_string()
                 .into(),
@@ -365,28 +424,40 @@ impl ActivityLabels {
             monthly_detail_received: rust_i18n::t!("activity.monthly.detail_received")
                 .to_string()
                 .into(),
-            monthly_detail_given: rust_i18n::t!("activity.monthly.detail_given").to_string().into(),
+            monthly_detail_given: rust_i18n::t!("activity.monthly.detail_given")
+                .to_string()
+                .into(),
             monthly_large_commits_title: rust_i18n::t!("activity.monthly.large_commits_title")
                 .to_string()
                 .into(),
             monthly_empty: rust_i18n::t!("activity.monthly.empty").to_string().into(),
-            monthly_no_reviews: rust_i18n::t!("activity.monthly.no_reviews").to_string().into(),
+            monthly_no_reviews: rust_i18n::t!("activity.monthly.no_reviews")
+                .to_string()
+                .into(),
             monthly_no_large_commits: rust_i18n::t!("activity.monthly.no_large_commits")
                 .to_string()
                 .into(),
-            verdict_approved: rust_i18n::t!("activity.review.verdict_approved").to_string().into(),
+            verdict_approved: rust_i18n::t!("activity.review.verdict_approved")
+                .to_string()
+                .into(),
             verdict_commented: rust_i18n::t!("activity.review.verdict_commented")
                 .to_string()
                 .into(),
             verdict_changes_requested: rust_i18n::t!("activity.review.verdict_changes_requested")
                 .to_string()
                 .into(),
-            severity_blocker: rust_i18n::t!("activity.review.severity_blocker").to_string().into(),
-            severity_major: rust_i18n::t!("activity.review.severity_major").to_string().into(),
+            severity_blocker: rust_i18n::t!("activity.review.severity_blocker")
+                .to_string()
+                .into(),
+            severity_major: rust_i18n::t!("activity.review.severity_major")
+                .to_string()
+                .into(),
             severity_suggestion: rust_i18n::t!("activity.review.severity_suggestion")
                 .to_string()
                 .into(),
-            severity_note: rust_i18n::t!("activity.review.severity_note").to_string().into(),
+            severity_note: rust_i18n::t!("activity.review.severity_note")
+                .to_string()
+                .into(),
             scan_headers_progress: Rc::new(|done, total| {
                 rust_i18n::t!("activity.progress.headers", done = done, total = total).to_string()
             }),

@@ -96,6 +96,8 @@ activity.monthly.export: Export
 activity.monthly.preview_markdown: Preview Markdown
 activity.monthly.copy_markdown: Copy Markdown
 activity.monthly.export_markdown: Save Markdown (.md)
+activity.monthly.delete_review: Delete Review Record
+activity.monthly.review_deleted: Review record deleted
 activity.monthly.export_csv: Save CSV (.csv)
 activity.monthly.copied: Report Markdown copied
 activity.monthly.kpi_members: Active Members

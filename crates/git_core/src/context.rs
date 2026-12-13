@@ -52,6 +52,38 @@ impl RepoContext {
         self.common_dir = child.common_dir;
         Ok(self)
     }
+
+    pub fn resolve_work_dir_from_common_dir(common_dir: &Path) -> Option<PathBuf> {
+        let config_path = common_dir.join("config");
+        if config_path.is_file()
+            && let Ok(config) =
+                gix::config::File::from_path_no_includes(config_path, gix::config::Source::Local)
+            && let Some(worktree) = config.string("core.worktree")
+        {
+            let wt_str = String::from_utf8_lossy(worktree.as_ref());
+            let wt_path = Path::new(wt_str.as_ref());
+            let joined = if wt_path.is_absolute() {
+                wt_path.to_path_buf()
+            } else {
+                common_dir.join(wt_path)
+            };
+            if let Ok(canon) = canonical(&joined) {
+                return Some(canon);
+            }
+            if joined.exists() {
+                return Some(joined);
+            }
+        }
+        if let Ok(repo) = gix::open(common_dir)
+            && let Some(workdir) = repo.workdir()
+        {
+            return Some(canonical(workdir).unwrap_or_else(|_| workdir.to_path_buf()));
+        }
+        if common_dir.file_name().is_some_and(|name| name == ".git") {
+            return common_dir.parent().map(Path::to_path_buf);
+        }
+        None
+    }
 }
 
 fn canonical(path: &std::path::Path) -> Result<std::path::PathBuf, ContextError> {
@@ -244,5 +276,40 @@ mod tests {
         let context = RepoContext::open(&alias).unwrap();
         assert_eq!(context.work_dir, repo.0);
         assert_eq!(context.git_dir, repo.0.join(".git"));
+    }
+
+    #[test]
+    fn resolve_work_dir_from_submodule_common_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-submodule-ctx-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let super_dir = dir.join("super");
+        let sub_dir = super_dir.join("modules").join("child");
+        let sub_common = super_dir.join(".git").join("modules").join("child");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        std::fs::create_dir_all(&sub_common).unwrap();
+        std::fs::write(sub_common.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(sub_common.join("objects")).unwrap();
+        std::fs::create_dir_all(sub_common.join("refs")).unwrap();
+        std::fs::write(
+            sub_common.join("config"),
+            "[core]\n\trepositoryformatversion = 0\n\tworktree = ../../../modules/child\n",
+        )
+        .unwrap();
+        std::fs::write(sub_dir.join(".git"), "gitdir: ../../.git/modules/child\n").unwrap();
+
+        let opened = RepoContext::open(&sub_dir).unwrap();
+        assert_eq!(
+            opened.common_dir,
+            std::fs::canonicalize(&sub_common).unwrap()
+        );
+        let resolved = RepoContext::resolve_work_dir_from_common_dir(&opened.common_dir).unwrap();
+        assert_eq!(resolved, opened.work_dir);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

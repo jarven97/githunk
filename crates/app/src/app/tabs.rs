@@ -886,32 +886,80 @@ impl GitHunk {
         first_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let work_dir = self
-            .repository_tabs()
-            .find(|tab| {
-                tab.read(cx)
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.context.common_dir == record.repo_common_dir)
-            })
-            .map(|tab| tab.read(cx).active_worktree.clone())
-            .or_else(|| {
-                self.tab_state
+        let open_match = self.repository_tabs().find(|tab| {
+            tab.read(cx)
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.context.common_dir == record.repo_common_dir)
+        });
+        if let Some(tab) = open_match {
+            let tab_id = tab.read(cx).id;
+            if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
+                self.activate_app_tab(index, cx);
+            }
+        } else {
+            let work_dir = self
+                .tab_state
+                .workspaces
+                .repository_paths()
+                .into_iter()
+                .find(|path| {
+                    githunk_git_core::RepoContext::open(path)
+                        .is_ok_and(|ctx| ctx.common_dir == record.repo_common_dir)
+                })
+                .or_else(|| {
+                    githunk_git_core::RepoContext::resolve_work_dir_from_common_dir(
+                        &record.repo_common_dir,
+                    )
+                });
+
+            let Some(work_dir) = work_dir else {
+                return;
+            };
+
+            let canonical_target = std::fs::canonicalize(&work_dir).unwrap_or(work_dir);
+            let open_super = self.repository_tabs().find_map(|tab| {
+                let t = tab.read(cx);
+                let root = t
+                    .parent_stack
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| t.active_worktree.clone());
+                let canonical_root = std::fs::canonicalize(&root).unwrap_or(root);
+                (canonical_target.starts_with(&canonical_root)
+                    && canonical_target != canonical_root)
+                    .then_some((t.id, canonical_root))
+            });
+
+            if let Some((tab_id, super_root)) = open_super {
+                if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
+                    self.activate_app_tab(index, cx);
+                }
+                self.switch_view(tab_id, canonical_target, vec![super_root], cx);
+            } else {
+                let workspace_super = self
+                    .tab_state
                     .workspaces
                     .repository_paths()
                     .into_iter()
-                    .find(|path| {
-                        githunk_git_core::RepoContext::open(path)
-                            .is_ok_and(|ctx| ctx.common_dir == record.repo_common_dir)
-                    })
-            })
-            .or_else(|| record.repo_common_dir.parent().map(Path::to_path_buf));
+                    .find_map(|path| {
+                        let canonical_root = std::fs::canonicalize(&path).unwrap_or(path);
+                        (canonical_target.starts_with(&canonical_root)
+                            && canonical_target != canonical_root)
+                            .then_some(canonical_root)
+                    });
+                if let Some(super_root) = workspace_super {
+                    self.open_repository(super_root, cx);
+                    if let Some(tab) = self.active_tab() {
+                        let tab_id = tab.read(cx).id;
+                        self.enter_submodule(tab_id, canonical_target, cx);
+                    }
+                } else {
+                    self.open_repository(canonical_target, cx);
+                }
+            }
+        }
 
-        let Some(work_dir) = work_dir else {
-            return;
-        };
-
-        self.open_repository(work_dir, cx);
         if let Some(tab) = self.active_tab() {
             let (tab_id, has_history) = {
                 let tab = tab.read(cx);
