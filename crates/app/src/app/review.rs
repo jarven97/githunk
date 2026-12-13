@@ -1073,7 +1073,7 @@ impl GitHunk {
             ReviewTarget::Commit { oid } => {
                 self.review.branch_context = None;
                 if let Some(parsed) = parse_oid_hex(oid) {
-                    self.select_commit_for_comparison(parsed, cx);
+                    self.select_commit(parsed, cx);
                 }
             }
             ReviewTarget::CommitRange {
@@ -1094,14 +1094,13 @@ impl GitHunk {
                             base_oid: base,
                             target_oid: target,
                         });
-                    self.select_commit_for_comparison(base, cx);
-                    self.select_commit_for_comparison(target, cx);
+                    self.select_commit_pair_exact(base, target, cx);
                 }
             }
             ReviewTarget::PullRequest { head_oid, .. } => {
                 self.review.branch_context = None;
                 if let Some(parsed) = parse_oid_hex(head_oid) {
-                    self.select_commit_for_comparison(parsed, cx);
+                    self.select_commit(parsed, cx);
                 }
             }
         }
@@ -1474,11 +1473,35 @@ impl GitHunk {
             base_oid,
             target_oid: tip,
         });
-        self.select_commit_for_comparison(base_oid, cx);
-        self.select_commit_for_comparison(tip, cx);
+        self.select_commit_pair_exact(base_oid, tip, cx);
         if let Some(notice) = notice {
             self.notify_review_toast(notice, cx);
         }
+        cx.notify();
+    }
+
+    fn select_commit_pair_exact(
+        &mut self,
+        base: [u8; 20],
+        target: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        tab.update(cx, |tab, cx| {
+            tab.compare_commit_pair(base, target);
+            cx.notify();
+        });
+        if let Some((index, _, _)) = self.commit_row_position(target, cx) {
+            self.reveal_commit_lane(index, cx);
+        }
+        self.sync_commit_file_tree(cx);
+        let comparison = Comparison::Commits(CommitPair::new(base, target));
+        self.load_comparison_files(tab.clone(), comparison, cx);
+        self.load_comparison_diff(tab, cx);
         cx.notify();
     }
 

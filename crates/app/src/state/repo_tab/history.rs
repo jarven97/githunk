@@ -642,6 +642,10 @@ impl RepoTab {
         if let Some(oid) = review.active_commit {
             push_needed(oid);
         }
+        if let Some(pair) = review.comparison_pair {
+            push_needed(pair.base);
+            push_needed(pair.target);
+        }
         if let Some(oid) = review.comparison_worktree_oid {
             push_needed(oid);
         }
@@ -714,7 +718,18 @@ impl RepoTab {
         review.branch_owners_cache.clear();
         review.wip_relayout_pending = false;
         review.wip_relayout_display_hold = None;
-        review.comparison_pair = review.comparison_for_selection();
+        review.comparison_pair = match review.comparison_pair {
+            Some(pair)
+                if oid_exists(&pair.base)
+                    && oid_exists(&pair.target)
+                    && review.selected_commits.len() == 2
+                    && review.selected_commits.contains(&pair.base)
+                    && review.selected_commits.contains(&pair.target) =>
+            {
+                Some(pair)
+            }
+            _ => review.comparison_for_selection(),
+        };
         if review.comparison_pair.is_some() {
             review.comparison_worktree_oid = None;
         }

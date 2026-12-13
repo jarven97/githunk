@@ -1140,7 +1140,7 @@ fn history_reload_drops_comparisons_with_missing_endpoints() {
 }
 
 #[test]
-fn history_reload_normalizes_comparison_direction_and_invalidates_its_diff() {
+fn history_reload_preserves_comparison_direction_and_invalidates_its_diff() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
     tab.apply_history(search_history(), GraphLayout::default());
     tab.toggle_commit_selection([1; 20]);
@@ -1162,9 +1162,54 @@ fn history_reload_normalizes_comparison_direction_and_invalidates_its_diff() {
     reordered.commits.reverse();
     tab.apply_history(reordered, GraphLayout::default());
 
-    assert_eq!(tab.comparison_pair(), Some(pair.reversed()));
+    assert_eq!(tab.comparison_pair(), Some(pair));
     assert_eq!(tab.comparison_selected_path(), Some(Path::new("src/a.rs")));
     assert!(tab.comparison_diff().is_none());
+}
+
+#[test]
+fn explicit_and_swapped_comparison_directions_survive_history_reload() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
+    let older = [1; 20];
+    let newer = [2; 20];
+    let history = CommitHistory {
+        head: Some(newer),
+        commits: vec![
+            githunk_git_core::CommitInfo {
+                oid: newer,
+                parents: vec![older].into(),
+                author: githunk_git_core::CompactAuthor::new("Ada", "ada@example.com"),
+                authored_at: "2026-12-07T00:00:00Z".into(),
+                subject: "Newer".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            },
+            githunk_git_core::CommitInfo {
+                oid: older,
+                parents: Default::default(),
+                author: githunk_git_core::CompactAuthor::new("Ada", "ada@example.com"),
+                authored_at: "2026-12-06T00:00:00Z".into(),
+                subject: "Older".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            },
+        ],
+        truncated: false,
+    };
+    tab.apply_history(history.clone(), GraphLayout::default());
+
+    // Restoring a review recorded with base=newer -> target=older must keep exact order
+    // and must not be flipped back by a subsequent history reload.
+    tab.compare_commit_pair(newer, older);
+    assert_eq!(tab.comparison_pair(), Some(CommitPair::new(newer, older)));
+    tab.apply_history(history.clone(), GraphLayout::default());
+    assert_eq!(tab.comparison_pair(), Some(CommitPair::new(newer, older)));
+
+    // Swapping direction must likewise survive a history reload.
+    tab.swap_comparison();
+    assert_eq!(tab.comparison_pair(), Some(CommitPair::new(older, newer)));
+    tab.apply_history(history, GraphLayout::default());
+    assert_eq!(tab.comparison_pair(), Some(CommitPair::new(older, newer)));
 }
 
 #[test]
