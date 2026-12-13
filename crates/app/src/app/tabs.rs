@@ -1388,6 +1388,11 @@ impl GitHunk {
             {
                 self.tab_state.last_active_repository = None;
             }
+            if was_active || self.repository_tabs().next().is_none() {
+                ui::clear_diff_viewer_caches();
+                ui::clear_conflict_editor_caches();
+                ui::clear_image_viewer_cache();
+            }
             log::debug!("Closed repository tab {tab_id}");
         }
         self.tab_state

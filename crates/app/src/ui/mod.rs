@@ -62,9 +62,9 @@ pub(crate) use conflict_editor::{
     ConflictHunkSideCallback, ConflictLineClickCallback, ConflictLineContextMenuCallback,
     ConflictPaneScroll, ConflictSegment, ConflictSide, ConflictWordSelectCallback,
     ConflictWorkspaceCallbacks, ConflictWorkspaceProps, ThreeWayConflictModel,
-    configure_conflict_result_scrollbar, conflict_inline_row_index_for_hunk,
-    conflict_row_index_for_hunk, conflict_row_index_for_line, conflict_side_line_numbers,
-    detect_conflict_language, render_conflict_workspace,
+    clear_conflict_editor_caches, configure_conflict_result_scrollbar,
+    conflict_inline_row_index_for_hunk, conflict_row_index_for_hunk, conflict_row_index_for_line,
+    conflict_side_line_numbers, detect_conflict_language, render_conflict_workspace,
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
@@ -98,7 +98,8 @@ pub(crate) use githunk_file_tree::{
 pub(crate) use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub(crate) use hub::{HubCallbacks, HubProps, render as render_hub};
 pub(crate) use image_viewer::{
-    ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
+    ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
+    image_view_key_for_side,
 };
 pub(crate) use log_panel::{
     AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,

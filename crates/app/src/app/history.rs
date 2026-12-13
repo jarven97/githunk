@@ -129,6 +129,8 @@ impl GitHunk {
         self.review.active_popover = None;
         self.review.pending_jump_popover = None;
         ui::clear_diff_viewer_caches();
+        ui::clear_conflict_editor_caches();
+        ui::clear_image_viewer_cache();
         self.file_tree_diff.file_preview_editor_key = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {

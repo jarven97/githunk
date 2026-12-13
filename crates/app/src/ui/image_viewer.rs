@@ -123,7 +123,7 @@ pub(crate) struct ImageViewCallbacks {
 }
 
 struct CachedGpuiImage {
-    bytes_ptr: usize,
+    content_hash: u64,
     bytes_len: usize,
     format: DiffImageFormat,
     image: Arc<Image>,
@@ -133,17 +133,27 @@ thread_local! {
     static IMAGE_CACHE: RefCell<Vec<CachedGpuiImage>> = const { RefCell::new(Vec::new()) };
 }
 
+fn image_bytes_content_hash(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(crate) fn clear_image_viewer_cache() {
+    IMAGE_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
 pub(crate) fn to_gpui_image(side: &ImageDiffSide) -> Arc<Image> {
-    let bytes_ptr = Arc::as_ptr(&side.bytes) as usize;
+    let content_hash = image_bytes_content_hash(&side.bytes);
     let bytes_len = side.bytes.len();
     let format = side.format;
 
     IMAGE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache
-            .iter()
-            .find(|e| e.bytes_ptr == bytes_ptr && e.bytes_len == bytes_len && e.format == format)
-        {
+        if let Some(entry) = cache.iter().find(|e| {
+            e.content_hash == content_hash && e.bytes_len == bytes_len && e.format == format
+        }) {
             return Arc::clone(&entry.image);
         }
         let gpui_format = match format {
@@ -161,7 +171,7 @@ pub(crate) fn to_gpui_image(side: &ImageDiffSide) -> Arc<Image> {
             cache.remove(0);
         }
         cache.push(CachedGpuiImage {
-            bytes_ptr,
+            content_hash,
             bytes_len,
             format,
             image: Arc::clone(&image),
@@ -174,13 +184,15 @@ pub(crate) fn image_view_key_for_diff(image: &ImageDiff) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     if let Some(before) = &image.before {
-        (Arc::as_ptr(&before.bytes) as usize).hash(&mut hasher);
+        image_bytes_content_hash(&before.bytes).hash(&mut hasher);
         before.bytes.len().hash(&mut hasher);
+        std::mem::discriminant(&before.format).hash(&mut hasher);
     }
     0u8.hash(&mut hasher);
     if let Some(after) = &image.after {
-        (Arc::as_ptr(&after.bytes) as usize).hash(&mut hasher);
+        image_bytes_content_hash(&after.bytes).hash(&mut hasher);
         after.bytes.len().hash(&mut hasher);
+        std::mem::discriminant(&after.format).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -188,8 +200,9 @@ pub(crate) fn image_view_key_for_diff(image: &ImageDiff) -> u64 {
 pub(crate) fn image_view_key_for_side(side: &ImageDiffSide) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (Arc::as_ptr(&side.bytes) as usize).hash(&mut hasher);
+    image_bytes_content_hash(&side.bytes).hash(&mut hasher);
     side.bytes.len().hash(&mut hasher);
+    std::mem::discriminant(&side.format).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -531,5 +544,38 @@ mod tests {
         state.sync_key(42);
         assert_eq!(state.zoom, 1.0);
         assert_eq!((state.pan_x, state.pan_y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn image_cache_uses_content_hash_and_supports_explicit_clear() {
+        clear_image_viewer_cache();
+        let side_a = ImageDiffSide {
+            bytes: Arc::new(vec![1, 2, 3, 4]),
+            format: DiffImageFormat::Png,
+            size_bytes: 4,
+        };
+        let side_a_clone_bytes = ImageDiffSide {
+            bytes: Arc::new(vec![1, 2, 3, 4]),
+            format: DiffImageFormat::Png,
+            size_bytes: 4,
+        };
+        let side_b = ImageDiffSide {
+            bytes: Arc::new(vec![5, 6, 7, 8]),
+            format: DiffImageFormat::Png,
+            size_bytes: 4,
+        };
+
+        let img_a1 = to_gpui_image(&side_a);
+        let img_a2 = to_gpui_image(&side_a_clone_bytes);
+        assert!(Arc::ptr_eq(&img_a1, &img_a2));
+        assert_eq!(image_view_key_for_side(&side_a), image_view_key_for_side(&side_a_clone_bytes));
+
+        let img_b = to_gpui_image(&side_b);
+        assert!(!Arc::ptr_eq(&img_a1, &img_b));
+        assert_ne!(image_view_key_for_side(&side_a), image_view_key_for_side(&side_b));
+
+        clear_image_viewer_cache();
+        let img_a3 = to_gpui_image(&side_a);
+        assert!(!Arc::ptr_eq(&img_a1, &img_a3));
     }
 }

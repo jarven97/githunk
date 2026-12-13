@@ -787,6 +787,11 @@ thread_local! {
     static CONFLICT_ROWS_CACHE: RefCell<Vec<CachedSideRows>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn clear_conflict_editor_caches() {
+    CONFLICT_HL_CACHE.with(|cache| cache.borrow_mut().clear());
+    CONFLICT_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
 pub(crate) fn detect_conflict_language(path: &Path) -> Option<String> {
     let ext = path
         .extension()
