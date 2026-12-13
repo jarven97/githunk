@@ -1,0 +1,42 @@
+files.changed_count: "%{count} 个文件改动"
+files.unstaged: 未暂存文件
+files.staged: 已暂存文件
+files.conflicted: 冲突文件
+files.resolved: 已解决文件
+files.empty_unstaged: 暂无未暂存改动
+files.empty_staged: 暂无已暂存改动
+files.empty_conflicted: 暂无冲突文件
+files.empty_resolved: 暂无已解决文件
+files.expand_all: 全部展开
+files.collapse_all: 全部折叠
+files.stage_all: 全部暂存
+files.unstage_all: 取消全部暂存
+files.stage_file: 暂存 %{path}
+files.unstage_file: 取消暂存 %{path}
+files.open_file: 打开文件
+files.list_view: 列表视图
+files.tree_view: 树视图
+files.discard_all: 全部丢弃
+files.discard_changes: 丢弃改动
+files.stash_file: 储藏此文件
+files.ignore: 忽略
+files.ignore_file: "忽略 '%{name}'"
+files.ignore_ext: "忽略所有 '%{ext}' 扩展名文件"
+files.ignore_dir: "忽略 '%{dir}' 目录下的所有文件"
+files.open_default: 用默认程序打开
+files.show_in_finder: 在访达中显示
+files.copy_path: 复制文件路径
+files.create_patch: 从文件改动创建补丁
+files.delete_file: 删除文件
+diff.stage: 暂存
+diff.unstage: 取消暂存
+diff.search_match_case: 区分大小写
+diff.search_whole_word: 全字匹配
+diff.search_regex: 使用正则表达式
+sidebar.repo_files_title: 文件树
+sidebar.repo_files_search: 搜索文件…
+sidebar.repo_files_empty: 仓库中暂无文件
+common.refresh: 刷新
+conflict.accept_current: 采用当前
+conflict.accept_incoming: 采用传入
+conflict.submodule_use_worktree: 使用当前工作区

@@ -17,6 +17,7 @@ pub(crate) fn apply(preference: LanguagePreference) {
     gpui_kit::component::set_locale(locale);
     githunk_pet::set_locale(locale);
     githunk_terminal::set_locale(locale);
+    githunk_file_tree::set_locale(locale);
     log::info!("UI locale: {locale}");
 }
 

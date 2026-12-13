@@ -23,23 +23,6 @@ pub type RepoFilesBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type RepoFilesPathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
 pub type RepoFilesSearchOptionsCallback = Rc<dyn Fn(SearchOptions, &mut App)>;
 
-pub struct RepoFilesLabels {
-    pub title: String,
-    pub search_placeholder: String,
-    pub search_match_case: String,
-    pub search_whole_word: String,
-    pub search_regex: String,
-    pub empty_message: String,
-    pub refresh: String,
-    pub list_view: String,
-    pub tree_view: String,
-    pub expand_all: String,
-    pub collapse_all: String,
-    pub open_default: String,
-    pub show_in_finder: String,
-    pub copy_path: String,
-}
-
 pub struct RepoFilesProps<'a> {
     pub files: &'a [PathBuf],
     pub status_maps: Arc<ChangeStatusMaps>,
@@ -51,7 +34,6 @@ pub struct RepoFilesProps<'a> {
     pub view: FileTreeView,
     pub busy: bool,
     pub refreshing: bool,
-    pub labels: Rc<RepoFilesLabels>,
 }
 
 pub struct RepoFilesCallbacks {
@@ -142,16 +124,15 @@ pub fn render_repo_files(
     let total = props.files.len();
     let view = props.view;
     let all_expanded = props.all_expanded;
-    let labels = props.labels;
     let status_maps = props.status_maps;
     let (view_icon, view_label) = match view {
-        FileTreeView::Tree => (AssetIconName::FolderTree, labels.list_view.clone()),
-        FileTreeView::List => (AssetIconName::List, labels.tree_view.clone()),
+        FileTreeView::Tree => (AssetIconName::FolderTree, rust_i18n::t!("files.list_view").to_string()),
+        FileTreeView::List => (AssetIconName::List, rust_i18n::t!("files.tree_view").to_string()),
     };
     let (expansion_icon, expansion_label) = if all_expanded {
-        (AssetIconName::ChevronsUp, labels.collapse_all.clone())
+        (AssetIconName::ChevronsUp, rust_i18n::t!("files.collapse_all").to_string())
     } else {
-        (AssetIconName::ChevronsDown, labels.expand_all.clone())
+        (AssetIconName::ChevronsDown, rust_i18n::t!("files.expand_all").to_string())
     };
     let on_refresh = callbacks.on_refresh;
     let on_set_view = callbacks.on_set_view;
@@ -189,7 +170,7 @@ pub fn render_repo_files(
                         .min_w_0()
                         .truncate()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(labels.title.clone()),
+                        .child(rust_i18n::t!("sidebar.repo_files_title").to_string()),
                 )
                 .child(
                     div()
@@ -227,8 +208,8 @@ pub fn render_repo_files(
                         .small()
                         .ghost()
                         .disabled(props.busy || props.refreshing)
-                        .tooltip(labels.refresh.clone())
-                        .accessibility_label(labels.refresh.clone())
+                        .tooltip(rust_i18n::t!("common.refresh").to_string())
+                        .accessibility_label(rust_i18n::t!("common.refresh").to_string())
                         .on_click(move |_, _, cx| on_refresh(cx)),
                 ),
         )
@@ -256,7 +237,7 @@ pub fn render_repo_files(
                         Input::new(&props.search_input)
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).text_color(colors.muted_foreground))
-                            .aria_label(labels.search_placeholder.clone())
+                            .aria_label(rust_i18n::t!("sidebar.repo_files_search").to_string())
                             .w_full(),
                     ),
                 )
@@ -267,7 +248,7 @@ pub fn render_repo_files(
                         .when(options.case_sensitive, |b| b.secondary())
                         .when(!options.case_sensitive, |b| b.ghost())
                         .toggled(options.case_sensitive)
-                        .tooltip(labels.search_match_case.clone())
+                        .tooltip(rust_i18n::t!("diff.search_match_case").to_string())
                         .on_click(move |_, _, cx| {
                             let mut next = options;
                             next.case_sensitive = !next.case_sensitive;
@@ -281,7 +262,7 @@ pub fn render_repo_files(
                         .when(options.whole_word, |b| b.secondary())
                         .when(!options.whole_word, |b| b.ghost())
                         .toggled(options.whole_word)
-                        .tooltip(labels.search_whole_word.clone())
+                        .tooltip(rust_i18n::t!("diff.search_whole_word").to_string())
                         .on_click(move |_, _, cx| {
                             let mut next = options;
                             next.whole_word = !next.whole_word;
@@ -296,7 +277,7 @@ pub fn render_repo_files(
                         .when(!options.regex, |b| b.ghost())
                         .toggled(options.regex)
                         .tooltip(props.search_error.map_or_else(
-                            || labels.search_regex.clone(),
+                            || rust_i18n::t!("diff.search_regex").to_string(),
                             ToOwned::to_owned,
                         ))
                         .on_click(move |_, _, cx| {
@@ -314,7 +295,7 @@ pub fn render_repo_files(
                 .justify_center()
                 .px_3()
                 .text_color(colors.muted_foreground)
-                .child(labels.empty_message.clone())
+                .child(rust_i18n::t!("sidebar.repo_files_empty").to_string())
                 .into_any_element()
         } else {
             div()
@@ -454,7 +435,6 @@ pub fn render_repo_files(
                         let on_open = on_open_default.clone();
                         let on_finder = on_show_in_finder.clone();
                         let on_copy = on_copy_path.clone();
-                        let menu_labels = labels.clone();
                         move |_, entry, menu, _, _| {
                             let id = &entry.item().id;
                             let target_path = if entry.is_folder() {
@@ -466,26 +446,29 @@ pub fn render_repo_files(
                                 return menu;
                             };
                             menu.item(
-                                PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
-                                    let on_open = on_open.clone();
-                                    let path = menu_path.clone();
-                                    move |_, _, cx| on_open(path.clone(), cx)
-                                }),
+                                PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string())
+                                    .on_click({
+                                        let on_open = on_open.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_open(path.clone(), cx)
+                                    }),
                             )
                             .item(
-                                PopupMenuItem::new(menu_labels.show_in_finder.clone()).on_click({
-                                    let on_finder = on_finder.clone();
-                                    let path = menu_path.clone();
-                                    move |_, _, cx| on_finder(path.clone(), cx)
-                                }),
+                                PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string())
+                                    .on_click({
+                                        let on_finder = on_finder.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_finder(path.clone(), cx)
+                                    }),
                             )
                             .separator()
                             .item(
-                                PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
-                                    let on_copy = on_copy.clone();
-                                    let path = menu_path.clone();
-                                    move |_, _, cx| on_copy(path.clone(), cx)
-                                }),
+                                PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string())
+                                    .on_click({
+                                        let on_copy = on_copy.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_copy(path.clone(), cx)
+                                    }),
                             )
                         }
                     })

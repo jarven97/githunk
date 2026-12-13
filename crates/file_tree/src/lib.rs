@@ -4,19 +4,25 @@ pub mod language_icons;
 pub mod repo_files;
 pub mod tree_builder;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale);
+}
+
 pub use changed_files::{
-    FileTreeActionCallback, FileTreeBoolCallback, FileTreeCallbacks, FileTreeLabels,
-    FileTreePathCallback, FileTreePathFlagCallback, FileTreeProps, FileTreeStringCallback,
-    FileTreeViewCallback, FileTreeWindowActionCallback, FileTreeWindowPathCallback,
-    render_change_section_body, render_change_section_header, render_change_section_pane,
-    render_changed_files, render_changed_files_toolbar,
+    FileTreeActionCallback, FileTreeBoolCallback, FileTreeCallbacks, FileTreePathCallback,
+    FileTreePathFlagCallback, FileTreeProps, FileTreeStringCallback, FileTreeViewCallback,
+    FileTreeWindowActionCallback, FileTreeWindowPathCallback, render_change_section_body,
+    render_change_section_header, render_change_section_pane, render_changed_files,
+    render_changed_files_toolbar,
 };
 pub use file_order::{compare_file_names, compare_paths};
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
 pub use repo_files::{
     ChangeStatusMaps, RepoFilesActionCallback, RepoFilesBoolCallback, RepoFilesCallbacks,
-    RepoFilesLabels, RepoFilesPathCallback, RepoFilesProps, RepoFilesSearchOptionsCallback,
-    RepoFilesViewCallback, build_change_status_maps, render_repo_files,
+    RepoFilesPathCallback, RepoFilesProps, RepoFilesSearchOptionsCallback, RepoFilesViewCallback,
+    build_change_status_maps, render_repo_files,
 };
 pub use tree_builder::{
     ChangeSection, ChangedFilesIndex, FileTreeView, PreparedRepoTree, all_file_items_expanded,
@@ -191,5 +197,29 @@ mod tests {
             },
         );
         assert!(bad.is_err());
+    }
+
+    #[test]
+    fn file_tree_locales_have_identical_keys_and_switch_locale() {
+        let keys = |source: &str| {
+            source
+                .lines()
+                .filter_map(|line| {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') || line.starts_with("_version:") {
+                        return None;
+                    }
+                    line.split_once(':').map(|(key, _)| key.to_string())
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(
+            keys(include_str!("../locales/en.yml")),
+            keys(include_str!("../locales/zh-CN.yml"))
+        );
+        set_locale("zh-CN");
+        assert_eq!(rust_i18n::t!("files.stage_all"), "全部暂存");
+        set_locale("en");
+        assert_eq!(rust_i18n::t!("files.stage_all"), "Stage all");
     }
 }

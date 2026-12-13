@@ -31,46 +31,6 @@ pub type FileTreeStringCallback = Rc<dyn Fn(String, &mut App)>;
 pub type FileTreeSubmoduleConflictCallback =
     Rc<dyn Fn(PathBuf, SubmoduleConflictResolution, &mut App)>;
 
-pub struct FileTreeLabels {
-    pub changed_count: String,
-    pub reviewed: String,
-    pub refresh: String,
-    pub list_view: String,
-    pub tree_view: String,
-    pub expand_all: String,
-    pub collapse_all: String,
-    pub discard_all: String,
-    pub unstaged: String,
-    pub staged: String,
-    pub conflicted: String,
-    pub resolved: String,
-    pub empty_unstaged: String,
-    pub empty_staged: String,
-    pub empty_conflicted: String,
-    pub empty_resolved: String,
-    pub conflict_accept_current: String,
-    pub conflict_accept_incoming: String,
-    pub conflict_use_worktree: String,
-    pub stage_all: String,
-    pub unstage_all: String,
-    pub open_file: String,
-    pub stage: String,
-    pub unstage: String,
-    pub discard_changes: String,
-    pub ignore: String,
-    pub ignore_file: Rc<dyn Fn(&str) -> String>,
-    pub ignore_ext: Rc<dyn Fn(&str) -> String>,
-    pub ignore_dir: Rc<dyn Fn(&str) -> String>,
-    pub stash_file: String,
-    pub open_default: String,
-    pub show_in_finder: String,
-    pub copy_path: String,
-    pub create_patch: String,
-    pub delete_file: String,
-    pub stage_file: Rc<dyn Fn(&str) -> String>,
-    pub unstage_file: Rc<dyn Fn(&str) -> String>,
-}
-
 pub struct FileTreeProps<'a> {
     pub changes: &'a [FileChange],
     pub submodules: &'a [String],
@@ -86,7 +46,6 @@ pub struct FileTreeProps<'a> {
     pub tree: Entity<TreeState>,
     pub view: FileTreeView,
     pub expanded_tree_items: &'a HashSet<SharedString>,
-    pub labels: Rc<FileTreeLabels>,
 }
 
 pub struct FileTreeCallbacks {
@@ -130,15 +89,14 @@ pub fn render_changed_files(
     let colors = cx.theme().colors;
     let tree_state = props.tree;
     let all_expanded = index.all_expanded;
-    let labels = Rc::clone(&props.labels);
     let (view_icon, view_label) = match view {
-        FileTreeView::Tree => (AssetIconName::FolderTree, labels.list_view.clone()),
-        FileTreeView::List => (AssetIconName::List, labels.tree_view.clone()),
+        FileTreeView::Tree => (AssetIconName::FolderTree, rust_i18n::t!("files.list_view").to_string()),
+        FileTreeView::List => (AssetIconName::List, rust_i18n::t!("files.tree_view").to_string()),
     };
     let (expansion_icon, expansion_label) = if all_expanded {
-        (AssetIconName::ChevronsUp, labels.collapse_all.clone())
+        (AssetIconName::ChevronsUp, rust_i18n::t!("files.collapse_all").to_string())
     } else {
-        (AssetIconName::ChevronsDown, labels.expand_all.clone())
+        (AssetIconName::ChevronsDown, rust_i18n::t!("files.expand_all").to_string())
     };
     let on_refresh = callbacks.on_refresh;
     let on_set_view = callbacks.on_set_view;
@@ -189,7 +147,7 @@ pub fn render_changed_files(
                         .min_w_0()
                         .truncate()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(labels.changed_count.clone())
+                        .child(rust_i18n::t!("files.changed_count", count = total).to_string())
                 })
                 .child(
                     div()
@@ -223,8 +181,8 @@ pub fn render_changed_files(
                                 .ghost()
                                 .loading(discarding_all)
                                 .disabled(busy || total == 0)
-                                .accessibility_label(labels.discard_all.clone())
-                                .tooltip(labels.discard_all.clone())
+                                .accessibility_label(rust_i18n::t!("files.discard_all").to_string())
+                                .tooltip(rust_i18n::t!("files.discard_all").to_string())
                                 .on_click(move |_, window, cx| on_discard_all(window, cx)),
                         ),
                 ),
@@ -242,7 +200,6 @@ pub fn render_changed_files(
                     let on_unstage_all_menu = on_unstage_all.clone();
                     let on_stage_menu = on_stage_path.clone();
                     let on_resolve_submodule_menu = callbacks.on_resolve_submodule_conflict.clone();
-                    let menu_labels = labels.clone();
                     let row_conflicted_paths = Rc::clone(&conflicted_paths);
                     let menu_conflicted_submodules = Rc::clone(&conflicted_submodules);
                     this.child(
@@ -269,7 +226,7 @@ pub fn render_changed_files(
 
                             if let Some(section) = section_from_group_id(&id) {
                                 let count = section_counts[section as usize];
-                                let label = section_title(&labels, section, in_conflict);
+                                let label = section_title(section, in_conflict);
                                 let mut actions =
                                     div().flex_shrink_0().flex().items_center().gap_1();
                                 if count > 0 {
@@ -277,13 +234,13 @@ pub fn render_changed_files(
                                         match section {
                                             ChangeSection::Unstaged => (
                                                 "stage-all-changes",
-                                                labels.stage_all.clone(),
+                                                rust_i18n::t!("files.stage_all").to_string(),
                                                 IconName::Plus,
                                                 staging_all,
                                             ),
                                             ChangeSection::Staged => (
                                                 "unstage-all-changes",
-                                                labels.unstage_all.clone(),
+                                                rust_i18n::t!("files.unstage_all").to_string(),
                                                 IconName::Minus,
                                                 unstaging_all,
                                             ),
@@ -340,8 +297,7 @@ pub fn render_changed_files(
                             }
 
                             if let Some(section) = section_from_empty_id(&id) {
-                                let empty_label =
-                                    section_empty_title(&labels, section, in_conflict);
+                                let empty_label = section_empty_title(section, in_conflict);
                                 return ListItem::new(id)
                                     .disabled(true)
                                     .h_10()
@@ -411,9 +367,9 @@ pub fn render_changed_files(
                                 let unstage = section == ChangeSection::Staged;
                                 let path_display = path.display().to_string();
                                 let action_label = if unstage {
-                                    (labels.unstage_file)(&path_display)
+                                    rust_i18n::t!("files.unstage_file", path = path_display).to_string()
                                 } else {
-                                    (labels.stage_file)(&path_display)
+                                    rust_i18n::t!("files.stage_file", path = path_display).to_string()
                                 };
                                 let on_stage_path = on_stage_path.clone();
                                 let stage_path = path.clone();
@@ -465,7 +421,7 @@ pub fn render_changed_files(
                                 contents = contents.child(trailing);
                             }
                             let accessibility = if file_path.is_some() {
-                                labels.open_file.clone()
+                                rust_i18n::t!("files.open_file").to_string()
                             } else {
                                 item.label.to_string()
                             };
@@ -514,14 +470,14 @@ pub fn render_changed_files(
                                     }
                                     return match section {
                                         ChangeSection::Unstaged => menu.item(
-                                            PopupMenuItem::new(menu_labels.stage_all.clone())
+                                            PopupMenuItem::new(rust_i18n::t!("files.stage_all").to_string())
                                                 .on_click({
                                                     let on_stage_all = on_stage_all_menu.clone();
                                                     move |_, _, cx| on_stage_all(cx)
                                                 }),
                                         ),
                                         ChangeSection::Staged => menu.item(
-                                            PopupMenuItem::new(menu_labels.unstage_all.clone())
+                                            PopupMenuItem::new(rust_i18n::t!("files.unstage_all").to_string())
                                                 .on_click({
                                                     let on_unstage_all =
                                                         on_unstage_all_menu.clone();
@@ -540,7 +496,7 @@ pub fn render_changed_files(
                                     );
                                     return menu
                                         .item(
-                                            PopupMenuItem::new((menu_labels.ignore_dir)(&dir_pat))
+                                            PopupMenuItem::new(rust_i18n::t!("files.ignore_dir", dir = &dir_pat).to_string())
                                                 .on_click({
                                                     let on_ignore = on_ignore_menu.clone();
                                                     move |_, _, cx| on_ignore(dir_pat.clone(), cx)
@@ -548,7 +504,7 @@ pub fn render_changed_files(
                                         )
                                         .separator()
                                         .item(
-                                            PopupMenuItem::new(menu_labels.open_default.clone())
+                                            PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string())
                                                 .on_click({
                                                     let on_open = on_open_menu.clone();
                                                     let path = menu_path.clone();
@@ -556,7 +512,7 @@ pub fn render_changed_files(
                                                 }),
                                         )
                                         .item(
-                                            PopupMenuItem::new(menu_labels.show_in_finder.clone())
+                                            PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string())
                                                 .on_click({
                                                     let on_finder = on_finder_menu.clone();
                                                     let path = menu_path.clone();
@@ -565,7 +521,7 @@ pub fn render_changed_files(
                                         )
                                         .separator()
                                         .item(
-                                            PopupMenuItem::new(menu_labels.copy_path.clone())
+                                            PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string())
                                                 .on_click({
                                                     let on_copy = on_copy_menu.clone();
                                                     let path = menu_path.clone();
@@ -583,18 +539,16 @@ pub fn render_changed_files(
                                     .unwrap_or(&exact_pat)
                                     .to_owned();
                                 let stage_label = if selection_staged {
-                                    menu_labels.unstage.clone()
+                                    rust_i18n::t!("diff.unstage").to_string()
                                 } else {
-                                    menu_labels.stage.clone()
+                                    rust_i18n::t!("diff.stage").to_string()
                                 };
-                                let sub_labels = menu_labels.clone();
                                 let menu = if !selection_staged
                                     && menu_conflicted_submodules.contains(menu_path.as_path())
                                 {
                                     prepend_submodule_conflict_menu_items(
                                         menu,
                                         &menu_path,
-                                        &menu_labels,
                                         &on_resolve_submodule_menu,
                                     )
                                 } else {
@@ -606,20 +560,18 @@ pub fn render_changed_files(
                                     move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
                                 }))
                                 .item(
-                                    PopupMenuItem::new(menu_labels.discard_changes.clone())
+                                    PopupMenuItem::new(rust_i18n::t!("files.discard_changes").to_string())
                                         .on_click({
                                             let on_discard = on_discard_menu.clone();
                                             let path = menu_path.clone();
                                             move |_, window, cx| on_discard(path.clone(), window, cx)
                                         }),
                                 )
-                                .submenu(menu_labels.ignore.clone(), window, cx, {
+                                .submenu(rust_i18n::t!("files.ignore").to_string(), window, cx, {
                                     let on_ignore_sub = on_ignore_menu.clone();
                                     move |sub: PopupMenu, _, _| {
                                         let mut sub = sub.item(
-                                            PopupMenuItem::new((sub_labels.ignore_file)(
-                                                &file_name,
-                                            ))
+                                            PopupMenuItem::new(rust_i18n::t!("files.ignore_file", name = &file_name).to_string())
                                             .on_click({
                                                 let on_ignore = on_ignore_sub.clone();
                                                 let pat = exact_pat.clone();
@@ -628,7 +580,7 @@ pub fn render_changed_files(
                                         );
                                         if let Some(ext) = ext_pat.clone() {
                                             sub = sub.item(
-                                                PopupMenuItem::new((sub_labels.ignore_ext)(&ext))
+                                                PopupMenuItem::new(rust_i18n::t!("files.ignore_ext", ext = &ext).to_string())
                                                     .on_click({
                                                         let on_ignore = on_ignore_sub.clone();
                                                         move |_, _, cx| on_ignore(ext.clone(), cx)
@@ -637,7 +589,7 @@ pub fn render_changed_files(
                                         }
                                         if let Some(dir) = dir_pat.clone() {
                                             sub = sub.item(
-                                                PopupMenuItem::new((sub_labels.ignore_dir)(&dir))
+                                                PopupMenuItem::new(rust_i18n::t!("files.ignore_dir", dir = &dir).to_string())
                                                     .on_click({
                                                         let on_ignore = on_ignore_sub.clone();
                                                         move |_, _, cx| on_ignore(dir.clone(), cx)
@@ -647,7 +599,7 @@ pub fn render_changed_files(
                                         sub
                                     }
                                 })
-                                .item(PopupMenuItem::new(menu_labels.stash_file.clone()).on_click(
+                                .item(PopupMenuItem::new(rust_i18n::t!("files.stash_file").to_string()).on_click(
                                     {
                                         let on_stash = on_stash_menu.clone();
                                         let path = menu_path.clone();
@@ -656,7 +608,7 @@ pub fn render_changed_files(
                                 ))
                                 .separator()
                                 .item(
-                                    PopupMenuItem::new(menu_labels.open_default.clone()).on_click(
+                                    PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string()).on_click(
                                         {
                                             let on_open = on_open_menu.clone();
                                             let path = menu_path.clone();
@@ -665,7 +617,7 @@ pub fn render_changed_files(
                                     ),
                                 )
                                 .item(
-                                    PopupMenuItem::new(menu_labels.show_in_finder.clone())
+                                    PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string())
                                         .on_click({
                                             let on_finder = on_finder_menu.clone();
                                             let path = menu_path.clone();
@@ -673,13 +625,13 @@ pub fn render_changed_files(
                                         }),
                                 )
                                 .separator()
-                                .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                                .item(PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click({
                                     let on_copy = on_copy_menu.clone();
                                     let path = menu_path.clone();
                                     move |_, _, cx| on_copy(path.clone(), cx)
                                 }))
                                 .item(
-                                    PopupMenuItem::new(menu_labels.create_patch.clone()).on_click(
+                                    PopupMenuItem::new(rust_i18n::t!("files.create_patch").to_string()).on_click(
                                         {
                                             let on_patch = on_patch_menu.clone();
                                             let path = menu_path.clone();
@@ -691,7 +643,7 @@ pub fn render_changed_files(
                                 )
                                 .separator()
                                 .item(
-                                    PopupMenuItem::new(menu_labels.delete_file.clone()).on_click({
+                                    PopupMenuItem::new(rust_i18n::t!("files.delete_file").to_string()).on_click({
                                         let on_delete = on_delete_menu.clone();
                                         let path = menu_path.clone();
                                         move |_, window, cx| on_delete(path.clone(), window, cx)
@@ -713,25 +665,21 @@ fn status_color(status: ChangeStatus, colors: ThemeColor) -> gpui_kit::Hsla {
     }
 }
 
-fn section_title(labels: &FileTreeLabels, section: ChangeSection, in_conflict: bool) -> String {
+fn section_title(section: ChangeSection, in_conflict: bool) -> String {
     match (section, in_conflict) {
-        (ChangeSection::Unstaged, true) => labels.conflicted.clone(),
-        (ChangeSection::Staged, true) => labels.resolved.clone(),
-        (ChangeSection::Unstaged, false) => labels.unstaged.clone(),
-        (ChangeSection::Staged, false) => labels.staged.clone(),
+        (ChangeSection::Unstaged, true) => rust_i18n::t!("files.conflicted").to_string(),
+        (ChangeSection::Staged, true) => rust_i18n::t!("files.resolved").to_string(),
+        (ChangeSection::Unstaged, false) => rust_i18n::t!("files.unstaged").to_string(),
+        (ChangeSection::Staged, false) => rust_i18n::t!("files.staged").to_string(),
     }
 }
 
-fn section_empty_title(
-    labels: &FileTreeLabels,
-    section: ChangeSection,
-    in_conflict: bool,
-) -> String {
+fn section_empty_title(section: ChangeSection, in_conflict: bool) -> String {
     match (section, in_conflict) {
-        (ChangeSection::Unstaged, true) => labels.empty_conflicted.clone(),
-        (ChangeSection::Staged, true) => labels.empty_resolved.clone(),
-        (ChangeSection::Unstaged, false) => labels.empty_unstaged.clone(),
-        (ChangeSection::Staged, false) => labels.empty_staged.clone(),
+        (ChangeSection::Unstaged, true) => rust_i18n::t!("files.empty_conflicted").to_string(),
+        (ChangeSection::Staged, true) => rust_i18n::t!("files.empty_resolved").to_string(),
+        (ChangeSection::Unstaged, false) => rust_i18n::t!("files.empty_unstaged").to_string(),
+        (ChangeSection::Staged, false) => rust_i18n::t!("files.empty_staged").to_string(),
     }
 }
 
@@ -756,25 +704,24 @@ fn conflict_sets(
 fn prepend_submodule_conflict_menu_items(
     menu: PopupMenu,
     path: &Path,
-    labels: &FileTreeLabels,
     on_resolve: &FileTreeSubmoduleConflictCallback,
 ) -> PopupMenu {
     menu.item(
-        PopupMenuItem::new(labels.conflict_accept_current.clone()).on_click({
+        PopupMenuItem::new(rust_i18n::t!("conflict.accept_current").to_string()).on_click({
             let on_resolve = on_resolve.clone();
             let path = path.to_path_buf();
             move |_, _, cx| on_resolve(path.clone(), SubmoduleConflictResolution::Current, cx)
         }),
     )
     .item(
-        PopupMenuItem::new(labels.conflict_accept_incoming.clone()).on_click({
+        PopupMenuItem::new(rust_i18n::t!("conflict.accept_incoming").to_string()).on_click({
             let on_resolve = on_resolve.clone();
             let path = path.to_path_buf();
             move |_, _, cx| on_resolve(path.clone(), SubmoduleConflictResolution::Incoming, cx)
         }),
     )
     .item(
-        PopupMenuItem::new(labels.conflict_use_worktree.clone()).on_click({
+        PopupMenuItem::new(rust_i18n::t!("conflict.submodule_use_worktree").to_string()).on_click({
             let on_resolve = on_resolve.clone();
             let path = path.to_path_buf();
             move |_, _, cx| on_resolve(path.clone(), SubmoduleConflictResolution::WorkingTree, cx)
@@ -795,13 +742,13 @@ pub fn render_changed_files_toolbar(
     let colors = cx.theme().colors;
     let all_expanded = props.index.all_expanded;
     let (view_icon, view_label) = match view {
-        FileTreeView::Tree => (AssetIconName::FolderTree, props.labels.list_view.clone()),
-        FileTreeView::List => (AssetIconName::List, props.labels.tree_view.clone()),
+        FileTreeView::Tree => (AssetIconName::FolderTree, rust_i18n::t!("files.list_view").to_string()),
+        FileTreeView::List => (AssetIconName::List, rust_i18n::t!("files.tree_view").to_string()),
     };
     let (expansion_icon, expansion_label) = if all_expanded {
-        (AssetIconName::ChevronsUp, props.labels.collapse_all.clone())
+        (AssetIconName::ChevronsUp, rust_i18n::t!("files.collapse_all").to_string())
     } else {
-        (AssetIconName::ChevronsDown, props.labels.expand_all.clone())
+        (AssetIconName::ChevronsDown, rust_i18n::t!("files.expand_all").to_string())
     };
     let on_set_view = callbacks.on_set_view.clone();
     let on_set_all_expanded = callbacks.on_set_all_expanded.clone();
@@ -832,7 +779,7 @@ pub fn render_changed_files_toolbar(
                 .min_w_0()
                 .truncate()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(props.labels.changed_count.clone())
+                .child(rust_i18n::t!("files.changed_count", count = total).to_string())
         })
         .child(
             div()
@@ -866,8 +813,8 @@ pub fn render_changed_files_toolbar(
                         .ghost()
                         .loading(props.discarding_all)
                         .disabled(busy || total == 0)
-                        .accessibility_label(props.labels.discard_all.clone())
-                        .tooltip(props.labels.discard_all.clone())
+                        .accessibility_label(rust_i18n::t!("files.discard_all").to_string())
+                        .tooltip(rust_i18n::t!("files.discard_all").to_string())
                         .on_click(move |_, window, cx| on_discard_all(window, cx)),
                 ),
         )
@@ -887,19 +834,19 @@ pub fn render_change_section_header(
     let count = props.index.section_count(section);
     let in_conflict = props.in_conflict;
 
-    let label = section_title(&props.labels, section, in_conflict);
+    let label = section_title(section, in_conflict);
     let mut actions = div().flex_shrink_0().flex().items_center().gap_1();
     if count > 0 {
         let (action_id, action_label, action_icon, action_loading) = match section {
             ChangeSection::Unstaged => (
                 "stage-all-changes",
-                props.labels.stage_all.clone(),
+                rust_i18n::t!("files.stage_all").to_string(),
                 IconName::Plus,
                 props.staging_all,
             ),
             ChangeSection::Staged => (
                 "unstage-all-changes",
-                props.labels.unstage_all.clone(),
+                rust_i18n::t!("files.unstage_all").to_string(),
                 IconName::Minus,
                 props.unstaging_all,
             ),
@@ -987,7 +934,7 @@ pub fn render_change_section_body(
     if working_tree_loading {
         file_list_skeleton().into_any_element()
     } else if count == 0 {
-        let empty_label = section_empty_title(&props.labels, section, in_conflict);
+        let empty_label = section_empty_title(section, in_conflict);
         div()
             .size_full()
             .flex()
@@ -999,7 +946,6 @@ pub fn render_change_section_body(
             .child(empty_label)
             .into_any_element()
     } else {
-        let labels = Rc::clone(&props.labels);
         let on_stage_path = callbacks.on_stage_path.clone();
         let on_select_path = callbacks.on_select_path.clone();
         let on_stage_menu = on_stage_path.clone();
@@ -1012,7 +958,6 @@ pub fn render_change_section_body(
         let on_patch_menu = callbacks.on_create_patch.clone();
         let on_delete_menu = callbacks.on_delete_path.clone();
         let on_resolve_submodule_menu = callbacks.on_resolve_submodule_conflict.clone();
-        let menu_labels = labels.clone();
         let row_conflicted_paths = Rc::clone(&conflicted_paths);
         let menu_conflicted_submodules = Rc::clone(&conflicted_submodules);
         let tree_for_click = tree_state.clone();
@@ -1086,9 +1031,9 @@ pub fn render_change_section_body(
                 let unstage = section == ChangeSection::Staged;
                 let path_display = path.display().to_string();
                 let action_label = if unstage {
-                    (labels.unstage_file)(&path_display)
+                    rust_i18n::t!("files.unstage_file", path = path_display).to_string()
                 } else {
-                    (labels.stage_file)(&path_display)
+                    rust_i18n::t!("files.stage_file", path = path_display).to_string()
                 };
                 let on_stage_path = on_stage_path.clone();
                 let stage_path = path.clone();
@@ -1138,7 +1083,7 @@ pub fn render_change_section_body(
                 contents = contents.child(trailing);
             }
             let accessibility = if file_path.is_some() {
-                labels.open_file.clone()
+                rust_i18n::t!("files.open_file").to_string()
             } else {
                 item.label.to_string()
             };
@@ -1173,28 +1118,28 @@ pub fn render_change_section_body(
                 let dir_pat = format!("{}/", menu_path.to_string_lossy().trim_end_matches('/'));
                 return menu
                     .item(
-                        PopupMenuItem::new((menu_labels.ignore_dir)(&dir_pat)).on_click({
+                        PopupMenuItem::new(rust_i18n::t!("files.ignore_dir", dir = &dir_pat).to_string()).on_click({
                             let on_ignore = on_ignore_menu.clone();
                             move |_, _, cx| on_ignore(dir_pat.clone(), cx)
                         }),
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
+                        PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string()).on_click({
                             let on_open = on_open_menu.clone();
                             let path = menu_path.clone();
                             move |_, _, cx| on_open(path.clone(), cx)
                         }),
                     )
                     .item(
-                        PopupMenuItem::new(menu_labels.show_in_finder.clone()).on_click({
+                        PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string()).on_click({
                             let on_finder = on_finder_menu.clone();
                             let path = menu_path.clone();
                             move |_, _, cx| on_finder(path.clone(), cx)
                         }),
                     )
                     .separator()
-                    .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                    .item(PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click({
                         let on_copy = on_copy_menu.clone();
                         let path = menu_path.clone();
                         move |_, _, cx| on_copy(path.clone(), cx)
@@ -1208,17 +1153,15 @@ pub fn render_change_section_body(
                 .unwrap_or(&exact_pat)
                 .to_owned();
             let stage_label = if selection_staged {
-                menu_labels.unstage.clone()
+                rust_i18n::t!("diff.unstage").to_string()
             } else {
-                menu_labels.stage.clone()
+                rust_i18n::t!("diff.stage").to_string()
             };
-            let sub_labels = menu_labels.clone();
             let menu =
                 if !selection_staged && menu_conflicted_submodules.contains(menu_path.as_path()) {
                     prepend_submodule_conflict_menu_items(
                         menu,
                         &menu_path,
-                        &menu_labels,
                         &on_resolve_submodule_menu,
                     )
                 } else {
@@ -1230,17 +1173,17 @@ pub fn render_change_section_body(
                 move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
             }))
             .item(
-                PopupMenuItem::new(menu_labels.discard_changes.clone()).on_click({
+                PopupMenuItem::new(rust_i18n::t!("files.discard_changes").to_string()).on_click({
                     let on_discard = on_discard_menu.clone();
                     let path = menu_path.clone();
                     move |_, window, cx| on_discard(path.clone(), window, cx)
                 }),
             )
-            .submenu(menu_labels.ignore.clone(), window, cx, {
+            .submenu(rust_i18n::t!("files.ignore").to_string(), window, cx, {
                 let on_ignore_sub = on_ignore_menu.clone();
                 move |sub: PopupMenu, _, _| {
                     let mut sub = sub.item(
-                        PopupMenuItem::new((sub_labels.ignore_file)(&file_name)).on_click({
+                        PopupMenuItem::new(rust_i18n::t!("files.ignore_file", name = &file_name).to_string()).on_click({
                             let on_ignore = on_ignore_sub.clone();
                             let pat = exact_pat.clone();
                             move |_, _, cx| on_ignore(pat.clone(), cx)
@@ -1248,14 +1191,14 @@ pub fn render_change_section_body(
                     );
                     if let Some(ext) = ext_pat.clone() {
                         sub =
-                            sub.item(PopupMenuItem::new((sub_labels.ignore_ext)(&ext)).on_click({
+                            sub.item(PopupMenuItem::new(rust_i18n::t!("files.ignore_ext", ext = &ext).to_string()).on_click({
                                 let on_ignore = on_ignore_sub.clone();
                                 move |_, _, cx| on_ignore(ext.clone(), cx)
                             }));
                     }
                     if let Some(dir) = dir_pat.clone() {
                         sub =
-                            sub.item(PopupMenuItem::new((sub_labels.ignore_dir)(&dir)).on_click({
+                            sub.item(PopupMenuItem::new(rust_i18n::t!("files.ignore_dir", dir = &dir).to_string()).on_click({
                                 let on_ignore = on_ignore_sub.clone();
                                 move |_, _, cx| on_ignore(dir.clone(), cx)
                             }));
@@ -1264,7 +1207,7 @@ pub fn render_change_section_body(
                 }
             })
             .item(
-                PopupMenuItem::new(menu_labels.stash_file.clone()).on_click({
+                PopupMenuItem::new(rust_i18n::t!("files.stash_file").to_string()).on_click({
                     let on_stash = on_stash_menu.clone();
                     let path = menu_path.clone();
                     move |_, _, cx| on_stash(path.clone(), cx)
@@ -1272,27 +1215,27 @@ pub fn render_change_section_body(
             )
             .separator()
             .item(
-                PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
+                PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string()).on_click({
                     let on_open = on_open_menu.clone();
                     let path = menu_path.clone();
                     move |_, _, cx| on_open(path.clone(), cx)
                 }),
             )
             .item(
-                PopupMenuItem::new(menu_labels.show_in_finder.clone()).on_click({
+                PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string()).on_click({
                     let on_finder = on_finder_menu.clone();
                     let path = menu_path.clone();
                     move |_, _, cx| on_finder(path.clone(), cx)
                 }),
             )
             .separator()
-            .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+            .item(PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click({
                 let on_copy = on_copy_menu.clone();
                 let path = menu_path.clone();
                 move |_, _, cx| on_copy(path.clone(), cx)
             }))
             .item(
-                PopupMenuItem::new(menu_labels.create_patch.clone()).on_click({
+                PopupMenuItem::new(rust_i18n::t!("files.create_patch").to_string()).on_click({
                     let on_patch = on_patch_menu.clone();
                     let path = menu_path.clone();
                     move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
@@ -1300,7 +1243,7 @@ pub fn render_change_section_body(
             )
             .separator()
             .item(
-                PopupMenuItem::new(menu_labels.delete_file.clone()).on_click({
+                PopupMenuItem::new(rust_i18n::t!("files.delete_file").to_string()).on_click({
                     let on_delete = on_delete_menu.clone();
                     let path = menu_path.clone();
                     move |_, window, cx| on_delete(path.clone(), window, cx)

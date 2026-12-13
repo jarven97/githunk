@@ -223,107 +223,6 @@ impl Render for TitlebarView {
     }
 }
 
-fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
-    use std::cell::RefCell;
-    type FileTreeLabelsCacheEntry = (String, usize, usize, std::rc::Rc<ui::FileTreeLabels>);
-    thread_local! {
-        static CACHE: RefCell<Option<FileTreeLabelsCacheEntry>> =
-            const { RefCell::new(None) };
-    }
-    let locale = rust_i18n::locale();
-    CACHE.with(|cache| {
-        if let Some((cached_locale, cached_total, cached_reviewed, labels)) =
-            cache.borrow().as_ref()
-            && cached_locale.as_str() == &*locale
-            && *cached_total == total
-            && *cached_reviewed == reviewed_count
-        {
-            return std::rc::Rc::clone(labels);
-        }
-        let labels = std::rc::Rc::new(ui::FileTreeLabels {
-            changed_count: t!("files.changed_count", count = total).to_string(),
-            reviewed: t!("files.reviewed", reviewed = reviewed_count, total = total).to_string(),
-            refresh: t!("common.refresh").to_string(),
-            list_view: t!("files.list_view").to_string(),
-            tree_view: t!("files.tree_view").to_string(),
-            expand_all: t!("files.expand_all").to_string(),
-            collapse_all: t!("files.collapse_all").to_string(),
-            discard_all: t!("files.discard_all").to_string(),
-            unstaged: t!("files.unstaged").to_string(),
-            staged: t!("files.staged").to_string(),
-            conflicted: t!("files.conflicted").to_string(),
-            resolved: t!("files.resolved").to_string(),
-            empty_unstaged: t!("files.empty_unstaged").to_string(),
-            empty_staged: t!("files.empty_staged").to_string(),
-            empty_conflicted: t!("files.empty_conflicted").to_string(),
-            empty_resolved: t!("files.empty_resolved").to_string(),
-            conflict_accept_current: t!("conflict.accept_current").to_string(),
-            conflict_accept_incoming: t!("conflict.accept_incoming").to_string(),
-            conflict_use_worktree: t!("conflict.submodule_use_worktree").to_string(),
-            stage_all: t!("files.stage_all").to_string(),
-            unstage_all: t!("files.unstage_all").to_string(),
-            open_file: t!("files.open_file").to_string(),
-            stage: t!("diff.stage").to_string(),
-            unstage: t!("diff.unstage").to_string(),
-            discard_changes: t!("files.discard_changes").to_string(),
-            ignore: t!("files.ignore").to_string(),
-            ignore_file: std::rc::Rc::new(|name| t!("files.ignore_file", name = name).to_string()),
-            ignore_ext: std::rc::Rc::new(|ext| t!("files.ignore_ext", ext = ext).to_string()),
-            ignore_dir: std::rc::Rc::new(|dir| t!("files.ignore_dir", dir = dir).to_string()),
-            stash_file: t!("files.stash_file").to_string(),
-            open_default: t!("files.open_default").to_string(),
-            show_in_finder: t!("files.show_in_finder").to_string(),
-            copy_path: t!("files.copy_path").to_string(),
-            create_patch: t!("files.create_patch").to_string(),
-            delete_file: t!("files.delete_file").to_string(),
-            stage_file: std::rc::Rc::new(|path| t!("files.stage_file", path = path).to_string()),
-            unstage_file: std::rc::Rc::new(|path| {
-                t!("files.unstage_file", path = path).to_string()
-            }),
-        });
-        *cache.borrow_mut() = Some((
-            locale.to_string(),
-            total,
-            reviewed_count,
-            std::rc::Rc::clone(&labels),
-        ));
-        labels
-    })
-}
-
-fn cached_repo_files_labels() -> std::rc::Rc<githunk_file_tree::RepoFilesLabels> {
-    use std::cell::RefCell;
-    thread_local! {
-        static CACHE: RefCell<Option<(String, std::rc::Rc<githunk_file_tree::RepoFilesLabels>)>> =
-            const { RefCell::new(None) };
-    }
-    let locale = rust_i18n::locale();
-    CACHE.with(|cache| {
-        if let Some((cached_locale, labels)) = cache.borrow().as_ref()
-            && cached_locale.as_str() == &*locale
-        {
-            return std::rc::Rc::clone(labels);
-        }
-        let labels = std::rc::Rc::new(githunk_file_tree::RepoFilesLabels {
-            title: t!("sidebar.repo_files_title").to_string(),
-            search_placeholder: t!("sidebar.repo_files_search").to_string(),
-            search_match_case: t!("diff.search_match_case").to_string(),
-            search_whole_word: t!("diff.search_whole_word").to_string(),
-            search_regex: t!("diff.search_regex").to_string(),
-            empty_message: t!("sidebar.repo_files_empty").to_string(),
-            refresh: t!("common.refresh").to_string(),
-            list_view: t!("files.list_view").to_string(),
-            tree_view: t!("files.tree_view").to_string(),
-            expand_all: t!("files.expand_all").to_string(),
-            collapse_all: t!("files.collapse_all").to_string(),
-            open_default: t!("files.open_default").to_string(),
-            show_in_finder: t!("files.show_in_finder").to_string(),
-            copy_path: t!("files.copy_path").to_string(),
-        });
-        *cache.borrow_mut() = Some((locale.to_string(), std::rc::Rc::clone(&labels)));
-        labels
-    })
-}
 
 impl GitHunk {
     pub(crate) fn commit_menu_host(app: WeakEntity<Self>) -> ui::CommitMenuHost {
@@ -2826,7 +2725,6 @@ impl GitHunk {
         let changes = tab_ref.changes();
         let reviewed_count = tab_ref.reviewed_count();
         let reviewed_paths = tab_ref.viewed_paths();
-        let total = changes.len();
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
         let working_tree_loading = tab_ref.is_working_tree_loading();
@@ -2865,7 +2763,6 @@ impl GitHunk {
             tree: self.file_tree_diff.file_tree.clone(),
             view: self.file_tree_diff.file_tree_view,
             expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
-            labels: cached_file_tree_labels(total, reviewed_count),
         };
         let callbacks = Self::build_changed_files_callbacks(app_weak.clone());
 
@@ -3093,7 +2990,6 @@ impl GitHunk {
         let changes = tab_ref.changes();
         let reviewed_count = tab_ref.reviewed_count();
         let reviewed_paths = tab_ref.viewed_paths();
-        let total = changes.len();
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
         let working_tree_loading = tab_ref.is_working_tree_loading();
@@ -3125,7 +3021,6 @@ impl GitHunk {
             tree: self.file_tree_diff.file_tree.clone(),
             view: self.file_tree_diff.file_tree_view,
             expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
-            labels: cached_file_tree_labels(total, reviewed_count),
         };
         let callbacks = Self::build_changed_files_callbacks(app_weak);
         let tree_state = match section {
@@ -6766,7 +6661,6 @@ impl GitHunk {
                             view: repo_view,
                             busy: repo_busy,
                             refreshing: repo_files_loading,
-                            labels: cached_repo_files_labels(),
                         },
                         githunk_file_tree::RepoFilesCallbacks {
                             on_refresh: std::rc::Rc::new({
