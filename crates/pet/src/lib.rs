@@ -13,6 +13,23 @@ pub mod status_bar;
 #[cfg(test)]
 mod tests;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+#[inline]
+pub fn locale() -> impl std::ops::Deref<Target = str> {
+    rust_i18n::locale()
+}
+
+#[inline]
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale)
+}
+
+#[inline]
+pub fn tr(key: &str) -> gpui_kit::SharedString {
+    rust_i18n::t!(key).to_string().into()
+}
+
 pub use card::{
     PetGrowthCardCallbacks, PetGrowthCardView, PetPreviewStageView, render_pet_growth_card,
     render_pet_growth_card_with_physics, render_pet_preview_card,
@@ -21,11 +38,10 @@ pub use controller::{PetController, PetControllerEvent};
 pub use growth::{compute_achievement_progress, compute_pet_growth};
 pub use model::{
     PetAccessory, PetAchievement, PetAchievementProgress, PetActivityDay, PetActivityScope,
-    PetActivitySummary, PetBondState, PetBondTier, PetCompanionLabels, PetDailyJournal,
-    PetFocusState, PetFocusStatus, PetGitEvent, PetGrowthSnapshot, PetHabitatMode,
-    PetInteractionLabels, PetLabels, PetMood, PetPreviewPose, PetRepoAlertState, PetReviewVerdict,
-    PetScene, PetSettings, PetSpecies, PetStage, PetTouchZone, PetWanderZone, PetWeather,
-    PetWeatherMode, PetWorkspaceContext, default_roam_pos,
+    PetActivitySummary, PetBondState, PetBondTier, PetDailyJournal, PetFocusState, PetFocusStatus,
+    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetMood, PetPreviewPose, PetRepoAlertState,
+    PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetStage, PetTouchZone, PetWanderZone,
+    PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
 };
 pub use overlay::{
     FLOATING_PET_LOCAL_TOP_BASE_PX, FLOATING_PET_WINDOW_BASE_H_PX, FLOATING_PET_WINDOW_BASE_W_PX,

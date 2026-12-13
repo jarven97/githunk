@@ -14,9 +14,9 @@ use gpui_kit::{
 use crate::controller::PetController;
 use crate::growth::compute_achievement_progress;
 use crate::model::{
-    PetAccessory, PetAchievement, PetAchievementProgress, PetCompanionLabels, PetFocusState,
-    PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood,
-    PetPreviewPose, PetSettings, PetSpecies, PetTouchZone, PetWeather,
+    PetAccessory, PetAchievement, PetAchievementProgress, PetFocusState, PetFocusStatus,
+    PetGrowthSnapshot, PetHabitatMode, PetMood, PetPreviewPose, PetSettings, PetSpecies,
+    PetTouchZone, PetWeather,
 };
 use crate::physics::PetPhysicsState;
 use crate::runtime::{
@@ -181,9 +181,6 @@ impl Render for PetGrowthCardView {
             ctrl.runtime.anim_tick,
             ctrl.runtime.active_treat.map(|t| t.progress),
             ctrl.runtime.trick_progress,
-            &ctrl.labels,
-            &ctrl.interaction_labels,
-            &ctrl.companion_labels,
             callbacks,
             on_focus_action,
             on_toggle_atlas,
@@ -484,8 +481,6 @@ impl Render for PetPreviewStageView {
         let ctrl = self.controller.read(cx);
         let settings = &ctrl.settings;
         let growth = &ctrl.growth;
-        let labels = &ctrl.labels;
-        let ilabels = &ctrl.interaction_labels;
 
         let theme = cx.theme();
         let colors = theme.colors;
@@ -493,7 +488,7 @@ impl Render for PetPreviewStageView {
         let rem_scale = f32::from(window.rem_size()) / 16.0;
 
         if settings.species == PetSpecies::None {
-            return render_pet_preview_card(settings, growth, self.frame_tick, labels, window, cx);
+            return render_pet_preview_card(settings, growth, self.frame_tick, window, cx);
         }
 
         let now = Instant::now();
@@ -504,7 +499,7 @@ impl Render for PetPreviewStageView {
             PetWeather::Sunny
         };
 
-        let species_name = labels.species_name(settings.species);
+        let species_name = settings.species.label();
         let nickname = settings.display_nickname(species_name.as_ref()).to_string();
 
         let puppet = render_pet_canvas(PetSpriteParams {
@@ -677,28 +672,31 @@ impl Render for PetPreviewStageView {
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child(labels.preview_hint.clone()),
+                                .child(crate::tr("pet.preview.hint")),
                         )
                         .child(
                             h_flex()
                                 .flex_wrap()
                                 .gap_1()
-                                .child(pose_btn(PetPreviewPose::Idle, labels.preview_idle.clone()))
-                                .child(pose_btn(PetPreviewPose::Busy, labels.preview_busy.clone()))
+                                .child(pose_btn(PetPreviewPose::Idle, crate::tr("pet.preview.idle")))
+                                .child(pose_btn(PetPreviewPose::Busy, crate::tr("pet.preview.busy")))
                                 .child(pose_btn(
                                     PetPreviewPose::Celebrate,
-                                    labels.preview_celebrate.clone(),
+                                    crate::tr("pet.preview.celebrate"),
                                 ))
                                 .child(pose_btn(
                                     PetPreviewPose::Sleep,
-                                    labels.preview_sleep.clone(),
+                                    crate::tr("pet.preview.sleep"),
                                 ))
-                                .child(pose_btn(PetPreviewPose::Rainy, labels.preview_rain.clone()))
+                                .child(pose_btn(
+                                    PetPreviewPose::Rainy,
+                                    crate::tr("pet.preview.rain"),
+                                ))
                                 .child(
                                     Button::new("settings-pet-feed-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label(ilabels.action_feed_treat.clone())
+                                        .label(crate::tr("pet.action.feed_treat"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.trigger_local_feed(cx);
                                         })),
@@ -707,7 +705,7 @@ impl Render for PetPreviewStageView {
                                     Button::new("settings-pet-trick-btn")
                                         .xsmall()
                                         .ghost()
-                                        .label(ilabels.action_do_trick.clone())
+                                        .label(crate::tr("pet.action.do_trick"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.trigger_local_trick(cx);
                                         })),
@@ -725,12 +723,10 @@ pub fn render_pet_growth_card(
     growth: &PetGrowthSnapshot,
     motion: PetMotion,
     frame_tick: u32,
-    labels: &PetLabels,
     callbacks: PetGrowthCardCallbacks,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    let ilabels = PetInteractionLabels::default();
     render_pet_growth_card_with_physics(
         settings,
         growth,
@@ -741,8 +737,6 @@ pub fn render_pet_growth_card(
         frame_tick,
         None,
         0.0,
-        labels,
-        &ilabels,
         callbacks,
         window,
         cx,
@@ -760,8 +754,6 @@ pub fn render_pet_growth_card_with_physics(
     frame_tick: u32,
     treat_progress: Option<f32>,
     trick_progress: f32,
-    labels: &PetLabels,
-    ilabels: &PetInteractionLabels,
     callbacks: PetGrowthCardCallbacks,
     window: &Window,
     cx: &App,
@@ -774,21 +766,21 @@ pub fn render_pet_growth_card_with_physics(
     let colors = theme.colors;
     let is_dark = theme.is_dark();
     let rem_scale = f32::from(window.rem_size()) / 16.0;
-    let species_name = labels.species_name(settings.species);
+    let species_name = settings.species.label();
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
-    let mood_name = labels.mood_name(growth.mood);
+    let mood_name = growth.mood.label();
 
     let footer_text = format!(
         "{} {}d · {} {}",
-        labels.streak_label,
+        rust_i18n::t!("pet.streak_label"),
         growth.current_streak,
-        labels.today_commits_label,
+        rust_i18n::t!("pet.today_commits_label"),
         growth.today_commits,
     );
 
     let habitat_label = match settings.habitat {
-        PetHabitatMode::Docked => labels.action_undock.clone(),
-        PetHabitatMode::FreeRoam => labels.action_dock.clone(),
+        PetHabitatMode::Docked => crate::tr("pet.action.undock"),
+        PetHabitatMode::FreeRoam => crate::tr("pet.action.dock"),
     };
 
     let sprite = render_pet_canvas(PetSpriteParams {
@@ -890,7 +882,7 @@ pub fn render_pet_growth_card_with_physics(
                     .child(
                         Button::new("activity-pet-feed-btn")
                             .debug_selector(|| "activity-pet-feed-btn".into())
-                            .label(ilabels.action_feed_treat.clone())
+                            .label(crate::tr("pet.action.feed_treat"))
                             .small()
                             .ghost()
                             .on_click(move |_, window, cx| {
@@ -900,7 +892,7 @@ pub fn render_pet_growth_card_with_physics(
                     .child(
                         Button::new("activity-pet-trick-btn")
                             .debug_selector(|| "activity-pet-trick-btn".into())
-                            .label(ilabels.action_do_trick.clone())
+                            .label(crate::tr("pet.action.do_trick"))
                             .small()
                             .ghost()
                             .on_click(move |_, window, cx| {
@@ -920,7 +912,7 @@ pub fn render_pet_growth_card_with_physics(
                     .child(
                         Button::new("activity-pet-open-settings")
                             .debug_selector(|| "activity-pet-open-settings".into())
-                            .label(labels.action_open_settings.clone())
+                            .label(crate::tr("pet.action.open_settings"))
                             .small()
                             .ghost()
                             .on_click(move |_, window, cx| {
@@ -932,37 +924,31 @@ pub fn render_pet_growth_card_with_physics(
     )
 }
 
-fn achievement_reward_label(achievement: PetAchievement, labels: &PetLabels) -> Option<String> {
+fn achievement_reward_label(achievement: PetAchievement) -> Option<String> {
     match achievement {
         PetAchievement::FirstCommit | PetAchievement::ReviewMentor => None,
-        PetAchievement::EarlyBird => {
-            Some(labels.accessory_name(PetAccessory::CoffeeCup).to_string())
-        }
-        PetAchievement::NightOwl => Some(labels.accessory_name(PetAccessory::StarHat).to_string()),
-        PetAchievement::Streak7 => Some(labels.accessory_name(PetAccessory::Scarf).to_string()),
+        PetAchievement::EarlyBird => Some(PetAccessory::CoffeeCup.label().to_string()),
+        PetAchievement::NightOwl => Some(PetAccessory::StarHat.label().to_string()),
+        PetAchievement::Streak7 => Some(PetAccessory::Scarf.label().to_string()),
         PetAchievement::Streak30 => Some(format!(
             "{} + {}",
-            labels.accessory_name(PetAccessory::Cape),
-            labels.species_name(PetSpecies::Fox),
+            PetAccessory::Cape.label(),
+            PetSpecies::Fox.label(),
         )),
         PetAchievement::MultiRepo => Some(format!(
             "{} + {}",
-            labels.accessory_name(PetAccessory::Goggles),
-            labels.species_name(PetSpecies::Dino),
+            PetAccessory::Goggles.label(),
+            PetSpecies::Dino.label(),
         )),
-        PetAchievement::CodeCleaner => Some(labels.accessory_name(PetAccessory::Halo).to_string()),
+        PetAchievement::CodeCleaner => Some(PetAccessory::Halo.label().to_string()),
         PetAchievement::LegendRank => Some(format!(
             "{} + {}",
-            labels.accessory_name(PetAccessory::Crown),
-            labels.species_name(PetSpecies::Shiba),
+            PetAccessory::Crown.label(),
+            PetSpecies::Shiba.label(),
         )),
-        PetAchievement::FocusCompanion => {
-            Some(labels.accessory_name(PetAccessory::Glasses).to_string())
-        }
-        PetAchievement::BondSynced => Some(labels.accessory_name(PetAccessory::Bowtie).to_string()),
-        PetAchievement::ConflictSolver => {
-            Some(labels.accessory_name(PetAccessory::HardHat).to_string())
-        }
+        PetAchievement::FocusCompanion => Some(PetAccessory::Glasses.label().to_string()),
+        PetAchievement::BondSynced => Some(PetAccessory::Bowtie.label().to_string()),
+        PetAchievement::ConflictSolver => Some(PetAccessory::HardHat.label().to_string()),
     }
 }
 
@@ -982,9 +968,6 @@ fn render_pet_growth_card_v3(
     frame_tick: u32,
     treat_progress: Option<f32>,
     trick_progress: f32,
-    labels: &PetLabels,
-    ilabels: &PetInteractionLabels,
-    clabels: &PetCompanionLabels,
     callbacks: PetGrowthCardCallbacks,
     on_focus_action: PetCardActionFn,
     on_toggle_atlas: PetCardActionFn,
@@ -999,12 +982,12 @@ fn render_pet_growth_card_v3(
     let colors = theme.colors;
     let is_dark = theme.is_dark();
     let rem_scale = f32::from(window.rem_size()) / 16.0;
-    let species_name = labels.species_name(settings.species);
+    let species_name = settings.species.label();
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
-    let mood_name = labels.mood_name(growth.mood);
+    let mood_name = growth.mood.label();
 
     let bond_tier = settings.bond.tier();
-    let bond_tier_name = clabels.bond_tier_name(bond_tier);
+    let bond_tier_name = bond_tier.label();
     let bond_ratio = bond_tier.progress_ratio(settings.bond.total_points);
     let bond_summary = if let Some(next_pts) = bond_tier.next_tier_points() {
         format!(
@@ -1026,44 +1009,44 @@ fn render_pet_growth_card_v3(
     };
     let journal_line = format!(
         "{}: {} · {}: {} · {}: {}m",
-        clabels.journal_commits,
+        rust_i18n::t!("pet.journal.commits"),
         j_commits,
-        clabels.journal_reviewed,
+        rust_i18n::t!("pet.journal.reviewed"),
         j_reviewed,
-        clabels.journal_focus_mins,
+        rust_i18n::t!("pet.journal.focus_mins"),
         j_focus,
     );
 
     let footer_text = format!(
         "{} {}d · {} {}",
-        labels.streak_label,
+        rust_i18n::t!("pet.streak_label"),
         growth.current_streak,
-        labels.today_commits_label,
+        rust_i18n::t!("pet.today_commits_label"),
         growth.today_commits,
     );
 
     let habitat_label = match settings.habitat {
-        PetHabitatMode::Docked => labels.action_undock.clone(),
-        PetHabitatMode::FreeRoam => labels.action_dock.clone(),
+        PetHabitatMode::Docked => crate::tr("pet.action.undock"),
+        PetHabitatMode::FreeRoam => crate::tr("pet.action.dock"),
     };
 
     let focus_label: SharedString = match focus.status {
-        PetFocusStatus::Idle => clabels.action_focus_25.clone(),
+        PetFocusStatus::Idle => crate::tr("pet.action.focus_25"),
         PetFocusStatus::Running => format!(
             "{} {} · {}",
-            clabels.focus_running_prefix,
+            rust_i18n::t!("pet.focus.running_prefix"),
             focus.formatted_remaining(),
-            clabels.action_focus_stop,
+            rust_i18n::t!("pet.action.focus_stop"),
         )
         .into(),
         PetFocusStatus::Paused => format!(
             "{} {} · {}",
-            clabels.focus_paused_prefix,
+            rust_i18n::t!("pet.focus.paused_prefix"),
             focus.formatted_remaining(),
-            clabels.action_focus_stop,
+            rust_i18n::t!("pet.action.focus_stop"),
         )
         .into(),
-        PetFocusStatus::Completed => clabels.focus_break_btn.clone(),
+        PetFocusStatus::Completed => crate::tr("pet.focus.break_btn"),
     };
 
     let sprite = render_pet_canvas(PetSpriteParams {
@@ -1230,7 +1213,7 @@ fn render_pet_growth_card_v3(
                             .child(
                                 Button::new("activity-pet-feed-btn")
                                     .debug_selector(|| "activity-pet-feed-btn".into())
-                                    .label(ilabels.action_feed_treat.clone())
+                                    .label(crate::tr("pet.action.feed_treat"))
                                     .small()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
@@ -1240,7 +1223,7 @@ fn render_pet_growth_card_v3(
                             .child(
                                 Button::new("activity-pet-trick-btn")
                                     .debug_selector(|| "activity-pet-trick-btn".into())
-                                    .label(ilabels.action_do_trick.clone())
+                                    .label(crate::tr("pet.action.do_trick"))
                                     .small()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
@@ -1251,7 +1234,7 @@ fn render_pet_growth_card_v3(
                             .child(
                                 Button::new("activity-pet-atlas-btn")
                                     .debug_selector(|| "activity-pet-atlas-btn".into())
-                                    .label(clabels.action_open_atlas.clone())
+                                    .label(crate::tr("pet.action.open_atlas"))
                                     .small()
                                     .when(atlas_open, |b| b.secondary())
                                     .when(!atlas_open, |b| b.ghost())
@@ -1274,7 +1257,7 @@ fn render_pet_growth_card_v3(
                             .child(
                                 Button::new("activity-pet-open-settings")
                                     .debug_selector(|| "activity-pet-open-settings".into())
-                                    .label(labels.action_open_settings.clone())
+                                    .label(crate::tr("pet.action.open_settings"))
                                     .small()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
@@ -1302,7 +1285,7 @@ fn render_pet_growth_card_v3(
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(colors.foreground)
-                                        .child(clabels.atlas_title.clone()),
+                                        .child(crate::tr("pet.atlas.title")),
                                 )
                                 .child(
                                     div()
@@ -1319,14 +1302,14 @@ fn render_pet_growth_card_v3(
                                     let ratio = (item.current as f32 / item.target.max(1) as f32)
                                         .clamp(0.0, 1.0);
                                     let status_tag = if item.unlocked {
-                                        Tag::primary().small().child(clabels.atlas_unlocked.clone())
+                                        Tag::primary().small().child(crate::tr("pet.atlas.unlocked"))
                                     } else {
                                         Tag::secondary()
                                             .outline()
                                             .small()
-                                            .child(clabels.atlas_locked.clone())
+                                            .child(crate::tr("pet.atlas.locked"))
                                     };
-                                    let reward = achievement_reward_label(item.achievement, labels);
+                                    let reward = achievement_reward_label(item.achievement);
                                     v_flex()
                                         .w(px((196.0 * rem_scale).round()))
                                         .px_2p5()
@@ -1357,10 +1340,7 @@ fn render_pet_growth_card_v3(
                                                         .text_xs()
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(colors.foreground)
-                                                        .child(
-                                                            clabels
-                                                                .achievement_name(item.achievement),
-                                                        ),
+                                                        .child(item.achievement.label()),
                                                 )
                                                 .child(status_tag),
                                         )
@@ -1420,7 +1400,6 @@ pub fn render_pet_preview_card(
     settings: &PetSettings,
     growth: &PetGrowthSnapshot,
     frame_tick: u32,
-    labels: &PetLabels,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -1454,12 +1433,12 @@ pub fn render_pet_preview_card(
                 div()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(labels.species_none.clone()),
+                    .child(PetSpecies::None.label()),
             )
             .into_any_element();
     }
 
-    let species_name = labels.species_name(settings.species);
+    let species_name = settings.species.label();
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
 
     let elapsed = frame_tick as f32 * 0.033;

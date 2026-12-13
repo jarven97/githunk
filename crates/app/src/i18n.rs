@@ -15,6 +15,7 @@ pub(crate) fn apply(preference: LanguagePreference) {
     let locale = resolve(preference);
     rust_i18n::set_locale(locale);
     gpui_kit::component::set_locale(locale);
+    githunk_pet::set_locale(locale);
     log::info!("UI locale: {locale}");
 }
 

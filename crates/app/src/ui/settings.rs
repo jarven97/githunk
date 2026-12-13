@@ -8,7 +8,7 @@ use crate::settings::{
 };
 use githunk_activity::cache::DiskCacheSummary;
 use githunk_activity::format_bytes_human;
-use githunk_pet::{PetFacing, PetGrowthSnapshot, PetLabels, PetMotion, PetSpriteParams};
+use githunk_pet::{PetFacing, PetGrowthSnapshot, PetMotion, PetSpriteParams};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -55,7 +55,6 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) pet_growth: &'a PetGrowthSnapshot,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
     pub(crate) pet_preview_stage: Entity<githunk_pet::PetPreviewStageView>,
-    pub(crate) pet_labels: PetLabels,
     pub(crate) current_language: LanguagePreference,
     pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps>,
     pub(crate) custom_commands: Vec<CustomCommandRowProps>,
@@ -312,7 +311,6 @@ pub(crate) fn render(
     let pet_growth = props.pet_growth.clone();
     let pet_nickname_input = props.pet_nickname_input.clone();
     let pet_preview_stage = props.pet_preview_stage.clone();
-    let pet_labels = props.pet_labels.clone();
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
@@ -441,7 +439,7 @@ pub(crate) fn render(
                         let selected = pet_settings.species == species;
                         let cb = on_set_species.clone();
                         let id = format!("settings-pet-species-{species:?}").to_lowercase();
-                        let label = pet_labels.species_name(species).to_string();
+                        let label = species.label().to_string();
                         Button::new(id)
                             .when(selected, |button| button.secondary())
                             .when(!selected, |button| button.ghost())
@@ -481,8 +479,8 @@ pub(crate) fn render(
                             None => "settings-pet-accessory-none".to_owned(),
                         };
                         let label = match acc {
-                            Some(a) => pet_labels.accessory_name(a).to_string(),
-                            None => pet_labels.accessory_none.to_string(),
+                            Some(a) => a.label().to_string(),
+                            None => githunk_pet::tr("pet.accessory.none").to_string(),
                         };
                         Button::new(id)
                             .small()

@@ -25,47 +25,31 @@ pub fn build_status_bar_pet_context_menu(
     let Some(ctrl_entity) = controller.upgrade() else {
         return menu;
     };
-    let (
-        label_feed_treat,
-        label_do_trick,
-        label_throw_toy,
-        label_menu_focus,
-        label_focus_25,
-        label_focus_50,
-        label_focus_pause,
-        label_focus_stop,
-        focus_active,
-        label_undock,
-        label_quiet_mode,
-        quiet_mode,
-        label_open_card,
-        label_open_settings,
-        label_hide,
-    ) = {
+    let (focus_active, focus_paused, quiet_mode) = {
         let ctrl = ctrl_entity.read(cx);
-        let focus_pause_label = if ctrl.runtime.focus.status == PetFocusStatus::Paused {
-            ctrl.companion_labels.action_focus_resume.clone()
-        } else {
-            ctrl.companion_labels.action_focus_pause.clone()
-        };
         (
-            ctrl.interaction_labels.action_feed_treat.clone(),
-            ctrl.interaction_labels.action_do_trick.clone(),
-            ctrl.labels.action_throw_toy.clone(),
-            ctrl.companion_labels.menu_focus.clone(),
-            ctrl.companion_labels.action_focus_25.clone(),
-            ctrl.companion_labels.action_focus_50.clone(),
-            focus_pause_label,
-            ctrl.companion_labels.action_focus_stop.clone(),
             ctrl.runtime.focus.is_active(),
-            ctrl.labels.action_undock.clone(),
-            ctrl.companion_labels.action_quiet_mode.clone(),
+            ctrl.runtime.focus.status == PetFocusStatus::Paused,
             ctrl.settings.quiet_mode,
-            ctrl.labels.action_open_card.clone(),
-            ctrl.labels.action_open_settings.clone(),
-            ctrl.labels.action_hide.clone(),
         )
     };
+    let label_feed_treat = crate::tr("pet.action.feed_treat");
+    let label_do_trick = crate::tr("pet.action.do_trick");
+    let label_throw_toy = crate::tr("pet.action.throw_toy");
+    let label_menu_focus = crate::tr("pet.menu.focus");
+    let label_focus_25 = crate::tr("pet.action.focus_25");
+    let label_focus_50 = crate::tr("pet.action.focus_50");
+    let label_focus_pause = if focus_paused {
+        crate::tr("pet.action.focus_resume")
+    } else {
+        crate::tr("pet.action.focus_pause")
+    };
+    let label_focus_stop = crate::tr("pet.action.focus_stop");
+    let label_undock = crate::tr("pet.action.undock");
+    let label_quiet_mode = crate::tr("pet.action.quiet_mode");
+    let label_open_card = crate::tr("pet.action.open_card");
+    let label_open_settings = crate::tr("pet.action.open_settings");
+    let label_hide = crate::tr("pet.action.hide");
 
     let c_feed = controller.clone();
     let c_trick = controller.clone();
@@ -239,8 +223,6 @@ fn render_status_bar_pet_slot_for_controller(
     let settings = &ctrl.settings;
     let growth = &ctrl.growth;
     let runtime = &ctrl.runtime;
-    let labels = &ctrl.labels;
-    let clabels = &ctrl.companion_labels;
 
     let theme = cx.theme();
     let colors = theme.colors;
@@ -254,7 +236,7 @@ fn render_status_bar_pet_slot_for_controller(
         let tip = runtime
             .busy_label
             .clone()
-            .unwrap_or_else(|| labels.busy_fallback_tooltip.to_string());
+            .unwrap_or_else(|| rust_i18n::t!("pet.busy_fallback_tooltip").to_string());
         let indicator_px = px((14.0 * rem_scale).round());
         return Some(
             div()
@@ -284,7 +266,7 @@ fn render_status_bar_pet_slot_for_controller(
             return None;
         }
         let highlight = runtime.hovering_dock_zone;
-        let hint_text = labels.dock_hint.clone();
+        let hint_text = crate::tr("pet.dock_hint");
         return Some(
             div()
                 .id("status-bar-pet-dock-target")
@@ -318,17 +300,10 @@ fn render_status_bar_pet_slot_for_controller(
         );
     }
 
-    let species_name = labels.species_name(settings.species);
+    let species_name = settings.species.label();
     let nickname = settings.display_nickname(species_name.as_ref());
-    let mood_text = labels.mood_name(growth.mood);
-    let tooltip_text = format_pet_tooltip(
-        nickname,
-        &mood_text,
-        labels,
-        clabels,
-        growth,
-        runtime,
-    );
+    let mood_text = growth.mood.label();
+    let tooltip_text = format_pet_tooltip(nickname, &mood_text, growth, runtime);
 
     let now = Instant::now();
     let bubble_text = runtime.active_speech_bubble(now).map(str::to_owned);

@@ -1591,14 +1591,10 @@ impl GitHunk {
             chrono::Local::now().date_naive(),
         );
         let pet_controller = cx.new(|_| {
-            let mut ctrl = githunk_pet::PetController::new(
+            githunk_pet::PetController::new(
                 settings_form.settings.pet.clone(),
                 pet_growth.clone(),
-                Self::pet_labels(),
-            );
-            ctrl.interaction_labels = Self::pet_interaction_labels();
-            ctrl.companion_labels = Self::pet_companion_labels();
-            ctrl
+            )
         });
         let pet_status_bar_view =
             cx.new(|cx| githunk_pet::PetStatusBarView::new(pet_controller.clone(), cx));

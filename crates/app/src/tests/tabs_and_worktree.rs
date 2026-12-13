@@ -2550,12 +2550,9 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     let now = std::time::Instant::now();
 
     // 1. Feed treat once -> Eating; 3 feeds -> TummyFull.
-    app.read_with(cx, |app, cx| {
-        let ilabels = &app.pet_controller.read(cx).interaction_labels;
-        assert!(!ilabels.action_feed_treat.is_empty());
-        assert!(!ilabels.action_do_trick.is_empty());
-        assert!(!ilabels.action_chase_cursor.is_empty());
-    });
+    assert!(!githunk_pet::tr("pet.action.feed_treat").is_empty());
+    assert!(!githunk_pet::tr("pet.action.do_trick").is_empty());
+    assert!(!githunk_pet::tr("pet.action.chase_cursor").is_empty());
 
     app.update(cx, |app, cx| {
         app.pet_controller.update(cx, |ctrl, cx| {
@@ -2567,10 +2564,10 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
         let ctrl = app.pet_controller.read(cx);
         assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Eating);
         assert!(ctrl.runtime.active_treat.is_some());
-        let expected_msg = ctrl.interaction_labels.feed_message(ctrl.settings.species);
+        let expected_msg = ctrl.settings.species.feed_message();
         assert_eq!(
             ctrl.runtime.active_speech_bubble(now),
-            Some(expected_msg.as_ref())
+            Some(expected_msg.as_str())
         );
     });
 
@@ -2584,9 +2581,10 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     app.read_with(cx, |app, cx| {
         let ctrl = app.pet_controller.read(cx);
         assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::TummyFull);
+        let expected_full = githunk_pet::tr("pet.feed.full");
         assert_eq!(
             ctrl.runtime.active_speech_bubble(now),
-            Some(ctrl.interaction_labels.feed_full.as_ref())
+            Some(expected_full.as_str())
         );
     });
 
@@ -2600,10 +2598,10 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     app.read_with(cx, |app, cx| {
         let ctrl = app.pet_controller.read(cx);
         assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Trick);
-        let expected_trick = ctrl.interaction_labels.trick_message(ctrl.settings.species);
+        let expected_trick = ctrl.settings.species.trick_message();
         assert_eq!(
             ctrl.runtime.active_speech_bubble(now),
-            Some(expected_trick.as_ref())
+            Some(expected_trick.as_str())
         );
     });
 
@@ -2616,9 +2614,10 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     app.read_with(cx, |app, cx| {
         let ctrl = app.pet_controller.read(cx);
         assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::BellyTickle);
+        let expected_belly = githunk_pet::tr("pet.touch.belly_tickle");
         assert_eq!(
             ctrl.runtime.active_speech_bubble(now),
-            Some(ctrl.interaction_labels.belly_tickle.as_ref())
+            Some(expected_belly.as_str())
         );
     });
 
@@ -2677,9 +2676,10 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     app.read_with(cx, |app, cx| {
         let ctrl = app.pet_controller.read(cx);
         assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Celebrate);
+        let expected_stash = githunk_pet::tr("pet.event.stash");
         assert_eq!(
             ctrl.runtime.active_speech_bubble(now),
-            Some(ctrl.interaction_labels.event_stash.as_ref())
+            Some(expected_stash.as_str())
         );
     });
 
@@ -2689,9 +2689,10 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     app.read_with(cx, |app, cx| {
         let ctrl = app.pet_controller.read(cx);
         assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Celebrate);
+        let expected_tag = githunk_pet::tr("pet.event.tag");
         assert_eq!(
             ctrl.runtime.active_speech_bubble(now),
-            Some(ctrl.interaction_labels.event_tag.as_ref())
+            Some(expected_tag.as_str())
         );
     });
 }
@@ -2999,11 +3000,7 @@ fn floating_pet_pointer_hover_tracks_pet_bounds(cx: &mut gpui_kit::TestAppContex
         ..Default::default()
     };
     let controller = cx.new(|_| {
-        githunk_pet::PetController::new(
-            settings,
-            githunk_pet::PetGrowthSnapshot::default(),
-            GitHunk::pet_labels(),
-        )
+        githunk_pet::PetController::new(settings, githunk_pet::PetGrowthSnapshot::default())
     });
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = cx.update(|cx| {
@@ -3091,11 +3088,7 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
             ..Default::default()
         };
         let controller = cx.new(|_| {
-            githunk_pet::PetController::new(
-                settings,
-                githunk_pet::PetGrowthSnapshot::default(),
-                GitHunk::pet_labels(),
-            )
+            githunk_pet::PetController::new(settings, githunk_pet::PetGrowthSnapshot::default())
         });
         let status_bar = cx.new(|cx| githunk_pet::PetStatusBarView::new(controller.clone(), cx));
         let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));

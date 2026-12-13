@@ -214,7 +214,6 @@ pub struct ActivityLabels {
     pub format_review_counts: Rc<dyn Fn(u32, u32, u32) -> String>,
     pub format_year_label: Rc<dyn Fn(i32) -> String>,
     pub format_files_reviewed: Rc<dyn Fn(u32, u32, u64, u64) -> String>,
-    pub pet_labels: githunk_pet::PetLabels,
 }
 
 impl ActivityLabels {
@@ -346,7 +345,6 @@ impl ActivityLabels {
             format_files_reviewed: Rc::new(|done, total, ins, del| {
                 format!("{done}/{total} files · +{ins} / -{del}")
             }),
-            pet_labels: githunk_pet::PetLabels::english_defaults(),
         }
     }
 

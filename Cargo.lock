@@ -2552,6 +2552,7 @@ version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "rust-i18n",
  "serde",
  "serde_json",
 ]

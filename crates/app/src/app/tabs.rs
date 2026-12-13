@@ -770,7 +770,6 @@ impl GitHunk {
                 )
                 .to_string()
             }),
-            pet_labels: Self::pet_labels(),
         }
     }
 

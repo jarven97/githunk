@@ -780,486 +780,116 @@ impl PetGrowthSnapshot {
     }
 }
 
-#[derive(Clone)]
-pub struct PetLabels {
-    pub species_cat: SharedString,
-    pub species_dog: SharedString,
-    pub species_fox: SharedString,
-    pub species_shiba: SharedString,
-    pub species_dino: SharedString,
-    pub species_none: SharedString,
-    pub stage_baby: SharedString,
-    pub stage_junior: SharedString,
-    pub stage_adult: SharedString,
-    pub stage_legend: SharedString,
-    pub mood_on_fire: SharedString,
-    pub mood_chill: SharedString,
-    pub mood_sleepy: SharedString,
-    pub mood_hibernate: SharedString,
-    pub accessory_none: SharedString,
-    pub accessory_coffee_cup: SharedString,
-    pub accessory_star_hat: SharedString,
-    pub accessory_scarf: SharedString,
-    pub accessory_cape: SharedString,
-    pub accessory_goggles: SharedString,
-    pub accessory_halo: SharedString,
-    pub accessory_crown: SharedString,
-    pub accessory_glasses: SharedString,
-    pub accessory_bowtie: SharedString,
-    pub accessory_hard_hat: SharedString,
-    pub action_undock: SharedString,
-    pub action_dock: SharedString,
-    pub action_toggle_wander: SharedString,
-    pub action_open_card: SharedString,
-    pub action_open_settings: SharedString,
-    pub action_hide: SharedString,
-    pub dock_hint: SharedString,
-    pub click_to_pet_hint: SharedString,
-    pub busy_fallback_tooltip: SharedString,
-    pub streak_label: SharedString,
-    pub today_commits_label: SharedString,
-    pub xp_to_next_label: SharedString,
-    pub max_stage_label: SharedString,
-    pub petted_today_template: SharedString,
-    pub petted_idle_message: SharedString,
-    pub weather_auto: SharedString,
-    pub weather_sunny: SharedString,
-    pub weather_rainy: SharedString,
-    pub weather_thunder: SharedString,
-    pub weather_snowy: SharedString,
-    pub scene_beach: SharedString,
-    pub scene_night_sleep: SharedString,
-    pub scene_mischief: SharedString,
-    pub scene_stroll: SharedString,
-    pub action_throw_toy: SharedString,
-    pub menu_scenes: SharedString,
-    pub menu_weather: SharedString,
-    pub weather_short_auto: SharedString,
-    pub weather_short_sunny: SharedString,
-    pub weather_short_rainy: SharedString,
-    pub weather_short_thunder: SharedString,
-    pub weather_short_snowy: SharedString,
-    pub scene_short_beach: SharedString,
-    pub scene_short_night_sleep: SharedString,
-    pub scene_short_mischief: SharedString,
-    pub rub_purr_message: SharedString,
-    pub combo_delight_message: SharedString,
-    pub toy_play_message: SharedString,
-    pub stumble_default_message: SharedString,
-    pub event_commit: SharedString,
-    pub event_push: SharedString,
-    pub event_pull: SharedString,
-    pub event_merge: SharedString,
-    pub event_branch_switch: SharedString,
-    pub event_conflict: SharedString,
-    pub event_level_up: SharedString,
-    pub event_unlock: SharedString,
-    pub preview_idle: SharedString,
-    pub preview_busy: SharedString,
-    pub preview_celebrate: SharedString,
-    pub preview_sleep: SharedString,
-    pub preview_rain: SharedString,
-    pub preview_hint: SharedString,
-}
 
-impl PetLabels {
-    pub fn english_defaults() -> Self {
-        Self {
-            species_cat: "Cat".into(),
-            species_dog: "Dog".into(),
-            species_fox: "Fox".into(),
-            species_shiba: "Shiba".into(),
-            species_dino: "Dino".into(),
-            species_none: "Off".into(),
-            stage_baby: "Baby".into(),
-            stage_junior: "Junior".into(),
-            stage_adult: "Adult".into(),
-            stage_legend: "Legend".into(),
-            mood_on_fire: "On fire".into(),
-            mood_chill: "Chill".into(),
-            mood_sleepy: "Sleepy".into(),
-            mood_hibernate: "Hibernating".into(),
-            accessory_none: "None".into(),
-            accessory_coffee_cup: "Coffee Cup".into(),
-            accessory_star_hat: "Star Hat".into(),
-            accessory_scarf: "Red Scarf".into(),
-            accessory_cape: "Mini Cape".into(),
-            accessory_goggles: "Goggles".into(),
-            accessory_halo: "Halo".into(),
-            accessory_crown: "Crown".into(),
-            accessory_glasses: "Round Glasses".into(),
-            accessory_bowtie: "Bowtie".into(),
-            accessory_hard_hat: "Hard Hat".into(),
-            action_undock: "Let out to roam".into(),
-            action_dock: "Return to status bar".into(),
-            action_toggle_wander: "Allow autonomous wandering".into(),
-            action_open_card: "View growth card".into(),
-            action_open_settings: "Pet settings…".into(),
-            action_hide: "Hide pet".into(),
-            dock_hint: "Drop to dock in status bar".into(),
-            click_to_pet_hint: "Click to pet".into(),
-            busy_fallback_tooltip: "Working…".into(),
-            streak_label: "Streak".into(),
-            today_commits_label: "Today".into(),
-            xp_to_next_label: "XP to next stage".into(),
-            max_stage_label: "Max stage reached".into(),
-            petted_today_template: "commits today".into(),
-            petted_idle_message: "Ready to code!".into(),
-            weather_auto: "Weather: Auto".into(),
-            weather_sunny: "Weather: Sunny".into(),
-            weather_rainy: "Weather: Rainy".into(),
-            weather_thunder: "Weather: Thunder".into(),
-            weather_snowy: "Weather: Snowy".into(),
-            scene_beach: "Scene: Beach sunbathe".into(),
-            scene_night_sleep: "Scene: Lights-off nap".into(),
-            scene_mischief: "Scene: Be mischievous".into(),
-            scene_stroll: "Go for a stroll".into(),
-            action_throw_toy: "Toss a toy".into(),
-            menu_scenes: "Scenes".into(),
-            menu_weather: "Weather".into(),
-            weather_short_auto: "Auto".into(),
-            weather_short_sunny: "Sunny".into(),
-            weather_short_rainy: "Rainy".into(),
-            weather_short_thunder: "Thunder".into(),
-            weather_short_snowy: "Snowy".into(),
-            scene_short_beach: "Beach sunbathe".into(),
-            scene_short_night_sleep: "Lights-off nap".into(),
-            scene_short_mischief: "Be mischievous".into(),
-            rub_purr_message: "Purring happily~".into(),
-            combo_delight_message: "Best friends forever!".into(),
-            toy_play_message: "Caught it!".into(),
-            stumble_default_message: "Oops, check the error!".into(),
-            event_commit: "Fresh commit!".into(),
-            event_push: "Shipped it!".into(),
-            event_pull: "All caught up!".into(),
-            event_merge: "Clean merge!".into(),
-            event_branch_switch: "New branch, new vibes!".into(),
-            event_conflict: "Whoa, merge conflict!".into(),
-            event_level_up: "Leveled up!".into(),
-            event_unlock: "New reward unlocked!".into(),
-            preview_idle: "Idle".into(),
-            preview_busy: "Busy".into(),
-            preview_celebrate: "Celebrate".into(),
-            preview_sleep: "Sleep".into(),
-            preview_rain: "Rainy".into(),
-            preview_hint: "Hover, rub head, or click to pet".into(),
+impl PetSpecies {
+    pub fn label(self) -> SharedString {
+        match self {
+            PetSpecies::Cat => rust_i18n::t!("pet.species.cat").to_string().into(),
+            PetSpecies::Dog => rust_i18n::t!("pet.species.dog").to_string().into(),
+            PetSpecies::Fox => rust_i18n::t!("pet.species.fox").to_string().into(),
+            PetSpecies::Shiba => rust_i18n::t!("pet.species.shiba").to_string().into(),
+            PetSpecies::Dino => rust_i18n::t!("pet.species.dino").to_string().into(),
+            PetSpecies::None => rust_i18n::t!("pet.species.none").to_string().into(),
         }
     }
 
-    pub fn species_name(&self, species: PetSpecies) -> SharedString {
-        match species {
-            PetSpecies::Cat => self.species_cat.clone(),
-            PetSpecies::Dog => self.species_dog.clone(),
-            PetSpecies::Fox => self.species_fox.clone(),
-            PetSpecies::Shiba => self.species_shiba.clone(),
-            PetSpecies::Dino => self.species_dino.clone(),
-            PetSpecies::None => self.species_none.clone(),
+    pub fn feed_message(self) -> String {
+        match self {
+            PetSpecies::Cat | PetSpecies::None => rust_i18n::t!("pet.feed.cat").to_string(),
+            PetSpecies::Dog => rust_i18n::t!("pet.feed.dog").to_string(),
+            PetSpecies::Fox => rust_i18n::t!("pet.feed.fox").to_string(),
+            PetSpecies::Shiba => rust_i18n::t!("pet.feed.shiba").to_string(),
+            PetSpecies::Dino => rust_i18n::t!("pet.feed.dino").to_string(),
         }
     }
 
-    pub fn stage_name(&self, stage: PetStage) -> SharedString {
-        match stage {
-            PetStage::Baby => self.stage_baby.clone(),
-            PetStage::Junior => self.stage_junior.clone(),
-            PetStage::Adult => self.stage_adult.clone(),
-            PetStage::Legend => self.stage_legend.clone(),
-        }
-    }
-
-    pub fn mood_name(&self, mood: PetMood) -> SharedString {
-        match mood {
-            PetMood::OnFire => self.mood_on_fire.clone(),
-            PetMood::Chill => self.mood_chill.clone(),
-            PetMood::Sleepy => self.mood_sleepy.clone(),
-            PetMood::Hibernate => self.mood_hibernate.clone(),
-        }
-    }
-
-    pub fn accessory_name(&self, accessory: PetAccessory) -> SharedString {
-        match accessory {
-            PetAccessory::CoffeeCup => self.accessory_coffee_cup.clone(),
-            PetAccessory::StarHat => self.accessory_star_hat.clone(),
-            PetAccessory::Scarf => self.accessory_scarf.clone(),
-            PetAccessory::Cape => self.accessory_cape.clone(),
-            PetAccessory::Goggles => self.accessory_goggles.clone(),
-            PetAccessory::Halo => self.accessory_halo.clone(),
-            PetAccessory::Crown => self.accessory_crown.clone(),
-            PetAccessory::Glasses => self.accessory_glasses.clone(),
-            PetAccessory::Bowtie => self.accessory_bowtie.clone(),
-            PetAccessory::HardHat => self.accessory_hard_hat.clone(),
+    pub fn trick_message(self) -> String {
+        match self {
+            PetSpecies::Cat | PetSpecies::None => rust_i18n::t!("pet.trick.cat").to_string(),
+            PetSpecies::Dog => rust_i18n::t!("pet.trick.dog").to_string(),
+            PetSpecies::Fox => rust_i18n::t!("pet.trick.fox").to_string(),
+            PetSpecies::Shiba => rust_i18n::t!("pet.trick.shiba").to_string(),
+            PetSpecies::Dino => rust_i18n::t!("pet.trick.dino").to_string(),
         }
     }
 }
 
-/// Companion v3.0 labels (workflow awareness, focus timer, bond tiers, atlas, and greetings)
-/// kept separate from [`PetLabels`] so existing callers remain non-breaking.
-#[derive(Clone, Debug)]
-pub struct PetCompanionLabels {
-    pub event_conflict_resolved: SharedString,
-    pub event_rebase_success: SharedString,
-    pub event_operation_aborted: SharedString,
-    pub event_cherry_pick: SharedString,
-    pub event_revert: SharedString,
-    pub event_bisect_marked: SharedString,
-    pub event_bisect_found: SharedString,
-    pub event_stash_popped: SharedString,
-    pub event_worktree_switched: SharedString,
-    pub event_submodule_entered: SharedString,
-    pub event_hard_reset: SharedString,
-    pub event_repo_opened: SharedString,
-    pub event_review_all_viewed: SharedString,
-    pub event_review_approved: SharedString,
-    pub event_review_changes_requested: SharedString,
-    pub event_review_commented: SharedString,
-    pub event_terminal_done: SharedString,
-    pub commit_feat: SharedString,
-    pub commit_fix: SharedString,
-    pub commit_refactor: SharedString,
-    pub commit_docs: SharedString,
-    pub commit_chore: SharedString,
-    pub dirty_backlog_reminder: SharedString,
-    pub workspace_clean: SharedString,
-    pub alert_conflict_prefix: SharedString,
-    pub alert_rebasing: SharedString,
-    pub alert_bisecting: SharedString,
-    pub menu_focus: SharedString,
-    pub action_focus_25: SharedString,
-    pub action_focus_50: SharedString,
-    pub action_focus_pause: SharedString,
-    pub action_focus_resume: SharedString,
-    pub action_focus_stop: SharedString,
-    pub action_quiet_mode: SharedString,
-    pub action_open_atlas: SharedString,
-    pub focus_running_prefix: SharedString,
-    pub focus_paused_prefix: SharedString,
-    pub focus_done_bubble: SharedString,
-    pub focus_break_btn: SharedString,
-    pub bond_acquaintance: SharedString,
-    pub bond_familiar: SharedString,
-    pub bond_synced: SharedString,
-    pub bond_soulmate: SharedString,
-    pub journal_commits: SharedString,
-    pub journal_reviewed: SharedString,
-    pub journal_focus_mins: SharedString,
-    pub atlas_title: SharedString,
-    pub atlas_unlocked: SharedString,
-    pub atlas_locked: SharedString,
-    pub achievement_first_commit: SharedString,
-    pub achievement_early_bird: SharedString,
-    pub achievement_night_owl: SharedString,
-    pub achievement_streak_7: SharedString,
-    pub achievement_streak_30: SharedString,
-    pub achievement_multi_repo: SharedString,
-    pub achievement_code_cleaner: SharedString,
-    pub achievement_legend_rank: SharedString,
-    pub achievement_focus_companion: SharedString,
-    pub achievement_bond_synced: SharedString,
-    pub achievement_conflict_solver: SharedString,
-    pub achievement_review_mentor: SharedString,
-    pub greeting_morning: SharedString,
-    pub greeting_afternoon: SharedString,
-    pub greeting_late_night: SharedString,
-    pub toy_rally_message: SharedString,
-}
-
-impl Default for PetCompanionLabels {
-    fn default() -> Self {
-        Self {
-            event_conflict_resolved: "All conflicts resolved!".into(),
-            event_rebase_success: "Clean rebase!".into(),
-            event_operation_aborted: "Whew, safely aborted!".into(),
-            event_cherry_pick: "Picked that commit cleanly!".into(),
-            event_revert: "Cleanly reverted!".into(),
-            event_bisect_marked: "Noted in bisect log~".into(),
-            event_bisect_found: "Found the culprit commit!".into(),
-            event_stash_popped: "Unpacked from stash!".into(),
-            event_worktree_switched: "New worktree, ready!".into(),
-            event_submodule_entered: "Exploring submodule~".into(),
-            event_hard_reset: "Whoa! Clean slate reset!".into(),
-            event_repo_opened: "Welcome back to the repo!".into(),
-            event_review_all_viewed: "All files reviewed!".into(),
-            event_review_approved: "LGTM! Approved!".into(),
-            event_review_changes_requested: "Review notes saved!".into(),
-            event_review_commented: "Left review feedback!".into(),
-            event_terminal_done: "Terminal command finished".into(),
-            commit_feat: "Shiny new feature!".into(),
-            commit_fix: "Squashed another bug!".into(),
-            commit_refactor: "Cleaner code feels great!".into(),
-            commit_docs: "Docs matter too!".into(),
-            commit_chore: "Tidy repo, happy pet!".into(),
-            dirty_backlog_reminder: "Lots of changes queued — ready to commit?".into(),
-            workspace_clean: "Squeaky clean working tree!".into(),
-            alert_conflict_prefix: "Conflicts".into(),
-            alert_rebasing: "Rebasing".into(),
-            alert_bisecting: "Bisecting".into(),
-            menu_focus: "Focus session".into(),
-            action_focus_25: "Start focus (25m)".into(),
-            action_focus_50: "Start focus (50m)".into(),
-            action_focus_pause: "Pause focus".into(),
-            action_focus_resume: "Resume focus".into(),
-            action_focus_stop: "End focus".into(),
-            action_quiet_mode: "Quiet mode".into(),
-            action_open_atlas: "Achievement atlas".into(),
-            focus_running_prefix: "Focusing".into(),
-            focus_paused_prefix: "Focus paused".into(),
-            focus_done_bubble: "Focus complete — take a short break!".into(),
-            focus_break_btn: "5m rest".into(),
-            bond_acquaintance: "Acquaintance".into(),
-            bond_familiar: "Familiar".into(),
-            bond_synced: "Synced".into(),
-            bond_soulmate: "Soulmate".into(),
-            journal_commits: "commits".into(),
-            journal_reviewed: "reviewed".into(),
-            journal_focus_mins: "focus".into(),
-            atlas_title: "Achievements & Rewards".into(),
-            atlas_unlocked: "Unlocked".into(),
-            atlas_locked: "In progress".into(),
-            achievement_first_commit: "First Commit".into(),
-            achievement_early_bird: "Early Bird".into(),
-            achievement_night_owl: "Night Owl".into(),
-            achievement_streak_7: "7-Day Streak".into(),
-            achievement_streak_30: "30-Day Streak".into(),
-            achievement_multi_repo: "Multi-Repo Explorer".into(),
-            achievement_code_cleaner: "Code Cleaner".into(),
-            achievement_legend_rank: "Legend Partner".into(),
-            achievement_focus_companion: "Focus Companion".into(),
-            achievement_bond_synced: "Synced Bond".into(),
-            achievement_conflict_solver: "Conflict Solver".into(),
-            achievement_review_mentor: "Review Mentor".into(),
-            greeting_morning: "Good morning! Ready to ship?".into(),
-            greeting_afternoon: "Afternoon check-in — stretch a little!".into(),
-            greeting_late_night: "Late night coding — rest your eyes soon!".into(),
-            toy_rally_message: "Nice volley!".into(),
+impl PetMood {
+    pub fn label(self) -> SharedString {
+        match self {
+            PetMood::OnFire => rust_i18n::t!("pet.mood.on_fire").to_string().into(),
+            PetMood::Chill => rust_i18n::t!("pet.mood.chill").to_string().into(),
+            PetMood::Sleepy => rust_i18n::t!("pet.mood.sleepy").to_string().into(),
+            PetMood::Hibernate => rust_i18n::t!("pet.mood.hibernate").to_string().into(),
         }
     }
 }
 
-impl PetCompanionLabels {
-    pub fn bond_tier_name(&self, tier: PetBondTier) -> SharedString {
-        match tier {
-            PetBondTier::Acquaintance => self.bond_acquaintance.clone(),
-            PetBondTier::Familiar => self.bond_familiar.clone(),
-            PetBondTier::Synced => self.bond_synced.clone(),
-            PetBondTier::Soulmate => self.bond_soulmate.clone(),
-        }
-    }
-
-    pub fn achievement_name(&self, achievement: PetAchievement) -> SharedString {
-        match achievement {
-            PetAchievement::FirstCommit => self.achievement_first_commit.clone(),
-            PetAchievement::EarlyBird => self.achievement_early_bird.clone(),
-            PetAchievement::NightOwl => self.achievement_night_owl.clone(),
-            PetAchievement::Streak7 => self.achievement_streak_7.clone(),
-            PetAchievement::Streak30 => self.achievement_streak_30.clone(),
-            PetAchievement::MultiRepo => self.achievement_multi_repo.clone(),
-            PetAchievement::CodeCleaner => self.achievement_code_cleaner.clone(),
-            PetAchievement::LegendRank => self.achievement_legend_rank.clone(),
-            PetAchievement::FocusCompanion => self.achievement_focus_companion.clone(),
-            PetAchievement::BondSynced => self.achievement_bond_synced.clone(),
-            PetAchievement::ConflictSolver => self.achievement_conflict_solver.clone(),
-            PetAchievement::ReviewMentor => self.achievement_review_mentor.clone(),
+impl PetAccessory {
+    pub fn label(self) -> SharedString {
+        match self {
+            PetAccessory::CoffeeCup => rust_i18n::t!("pet.accessory.coffee_cup").to_string().into(),
+            PetAccessory::StarHat => rust_i18n::t!("pet.accessory.star_hat").to_string().into(),
+            PetAccessory::Scarf => rust_i18n::t!("pet.accessory.scarf").to_string().into(),
+            PetAccessory::Cape => rust_i18n::t!("pet.accessory.cape").to_string().into(),
+            PetAccessory::Goggles => rust_i18n::t!("pet.accessory.goggles").to_string().into(),
+            PetAccessory::Halo => rust_i18n::t!("pet.accessory.halo").to_string().into(),
+            PetAccessory::Crown => rust_i18n::t!("pet.accessory.crown").to_string().into(),
+            PetAccessory::Glasses => rust_i18n::t!("pet.accessory.glasses").to_string().into(),
+            PetAccessory::Bowtie => rust_i18n::t!("pet.accessory.bowtie").to_string().into(),
+            PetAccessory::HardHat => rust_i18n::t!("pet.accessory.hard_hat").to_string().into(),
         }
     }
 }
 
-/// Interaction & snack labels stored separately from [`PetLabels`] so callers can
-/// adopt localized v2.0 interaction strings incrementally.
-#[derive(Clone, Debug)]
-pub struct PetInteractionLabels {
-    pub action_feed_treat: SharedString,
-    pub action_do_trick: SharedString,
-    pub action_chase_cursor: SharedString,
-    pub feed_cat: SharedString,
-    pub feed_dog: SharedString,
-    pub feed_fox: SharedString,
-    pub feed_shiba: SharedString,
-    pub feed_dino: SharedString,
-    pub feed_full: SharedString,
-    pub trick_cat: SharedString,
-    pub trick_dog: SharedString,
-    pub trick_fox: SharedString,
-    pub trick_shiba: SharedString,
-    pub trick_dino: SharedString,
-    pub belly_tickle: SharedString,
-    pub tail_poke: SharedString,
-    pub chase_start: SharedString,
-    pub chase_stop: SharedString,
-    pub event_stash: SharedString,
-    pub event_tag: SharedString,
-    pub click_quips: Vec<SharedString>,
-    pub click_celebrate: SharedString,
-    pub click_rainbow: SharedString,
-    pub click_mischief: SharedString,
-    pub click_stroll: SharedString,
-    pub click_micro_stretch: SharedString,
-    pub click_micro_yawn: SharedString,
-    pub click_micro_look: SharedString,
-    pub click_micro_paw: SharedString,
-}
-
-impl Default for PetInteractionLabels {
-    fn default() -> Self {
-        Self {
-            action_feed_treat: "Feed a treat".into(),
-            action_do_trick: "Do a trick".into(),
-            action_chase_cursor: "Chase cursor".into(),
-            feed_cat: "Nom nom~ dried fish!".into(),
-            feed_dog: "Crunch crunch~ bone treat!".into(),
-            feed_fox: "Sweet forest berry~".into(),
-            feed_shiba: "Yum! Happy shiba crunch~".into(),
-            feed_dino: "Chomp! Crunchy leaf snack~".into(),
-            feed_full: "So full~ happy tummy!".into(),
-            trick_cat: "Ta-da! 360° backflip!".into(),
-            trick_dog: "Reporting for duty! Woof!".into(),
-            trick_fox: "Tail whirl! Whoosh~".into(),
-            trick_shiba: "Confused shiba head tilt~".into(),
-            trick_dino: "Mini flame roar! Rawr~".into(),
-            belly_tickle: "Hehe, that tickles!".into(),
-            tail_poke: "Hey! Watch the tail!".into(),
-            chase_start: "Ooh, chase the cursor!".into(),
-            chase_stop: "Phew, taking a breather~".into(),
-            event_stash: "Tucked away safely in stash!".into(),
-            event_tag: "Shiny new tag stamped!".into(),
-            click_quips: vec![
-                "Remember to sip some water~".into(),
-                "Zero-bug luck charm activated!".into(),
-                "Your code is looking super clean today~".into(),
-                "Time to relax your shoulders for 5 seconds!".into(),
-                "May all your tests pass on the first run!".into(),
-                "Boop! Right here cheering you on~".into(),
-            ],
-            click_celebrate: "Yay! High five!".into(),
-            click_rainbow: "Lucky rainbow! First-try green build incoming~".into(),
-            click_mischief: "Hehe, caught me scheming~".into(),
-            click_stroll: "Let's patrol around the window!".into(),
-            click_micro_stretch: "Biiig stretch~ loosen up those shoulders!".into(),
-            click_micro_yawn: "*Yawn*... still cheering you on!".into(),
-            click_micro_look: "Scanning the repo for sneaky bugs~".into(),
-            click_micro_paw: "Grooming paws~ staying sharp!".into(),
+impl PetBondTier {
+    pub fn label(self) -> SharedString {
+        match self {
+            PetBondTier::Acquaintance => rust_i18n::t!("pet.bond.acquaintance").to_string().into(),
+            PetBondTier::Familiar => rust_i18n::t!("pet.bond.familiar").to_string().into(),
+            PetBondTier::Synced => rust_i18n::t!("pet.bond.synced").to_string().into(),
+            PetBondTier::Soulmate => rust_i18n::t!("pet.bond.soulmate").to_string().into(),
         }
     }
 }
 
-impl PetInteractionLabels {
-    pub fn feed_message(&self, species: PetSpecies) -> SharedString {
-        match species {
-            PetSpecies::Cat => self.feed_cat.clone(),
-            PetSpecies::Dog => self.feed_dog.clone(),
-            PetSpecies::Fox => self.feed_fox.clone(),
-            PetSpecies::Shiba => self.feed_shiba.clone(),
-            PetSpecies::Dino => self.feed_dino.clone(),
-            PetSpecies::None => self.feed_cat.clone(),
-        }
-    }
-
-    pub fn trick_message(&self, species: PetSpecies) -> SharedString {
-        match species {
-            PetSpecies::Cat => self.trick_cat.clone(),
-            PetSpecies::Dog => self.trick_dog.clone(),
-            PetSpecies::Fox => self.trick_fox.clone(),
-            PetSpecies::Shiba => self.trick_shiba.clone(),
-            PetSpecies::Dino => self.trick_dino.clone(),
-            PetSpecies::None => self.trick_cat.clone(),
+impl PetAchievement {
+    pub fn label(self) -> SharedString {
+        match self {
+            PetAchievement::FirstCommit => {
+                rust_i18n::t!("pet.achievement.first_commit").to_string().into()
+            }
+            PetAchievement::EarlyBird => {
+                rust_i18n::t!("pet.achievement.early_bird").to_string().into()
+            }
+            PetAchievement::NightOwl => {
+                rust_i18n::t!("pet.achievement.night_owl").to_string().into()
+            }
+            PetAchievement::Streak7 => rust_i18n::t!("pet.achievement.streak_7").to_string().into(),
+            PetAchievement::Streak30 => {
+                rust_i18n::t!("pet.achievement.streak_30").to_string().into()
+            }
+            PetAchievement::MultiRepo => {
+                rust_i18n::t!("pet.achievement.multi_repo").to_string().into()
+            }
+            PetAchievement::CodeCleaner => {
+                rust_i18n::t!("pet.achievement.code_cleaner").to_string().into()
+            }
+            PetAchievement::LegendRank => {
+                rust_i18n::t!("pet.achievement.legend_rank").to_string().into()
+            }
+            PetAchievement::FocusCompanion => rust_i18n::t!("pet.achievement.focus_companion")
+                .to_string()
+                .into(),
+            PetAchievement::BondSynced => {
+                rust_i18n::t!("pet.achievement.bond_synced").to_string().into()
+            }
+            PetAchievement::ConflictSolver => rust_i18n::t!("pet.achievement.conflict_solver")
+                .to_string()
+                .into(),
+            PetAchievement::ReviewMentor => rust_i18n::t!("pet.achievement.review_mentor")
+                .to_string()
+                .into(),
         }
     }
 }

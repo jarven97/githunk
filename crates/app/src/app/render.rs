@@ -4579,7 +4579,6 @@ impl GitHunk {
         let cache_summary = self.settings_form.activity_cache_summary;
         let log_storage_summary = self.settings_form.log_storage_summary;
         let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
-        let pet_labels = Self::pet_labels();
         ui::render_settings(
             ui::SettingsProps {
                 settings_state: self
@@ -4592,7 +4591,6 @@ impl GitHunk {
                 pet_growth: &self.pet_growth,
                 pet_nickname_input: self.settings_form.pet_nickname_input.clone(),
                 pet_preview_stage: self.pet_preview_stage_view.clone(),
-                pet_labels,
                 current_language: self.settings_form.settings.language,
                 branch_grouping_rules,
                 custom_commands,

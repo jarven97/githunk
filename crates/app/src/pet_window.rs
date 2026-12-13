@@ -996,7 +996,6 @@ mod tests {
             githunk_pet::PetController::new(
                 settings,
                 githunk_pet::PetGrowthSnapshot::default(),
-                githunk_pet::PetLabels::english_defaults(),
             )
         })
     }

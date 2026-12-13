@@ -3,10 +3,9 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, Local, Timelike};
 
 use crate::model::{
-    PetBondTier, PetCompanionLabels, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode,
-    PetInteractionLabels, PetLabels, PetMood, PetRepoAlertState, PetReviewVerdict, PetScene,
-    PetSettings, PetSpecies, PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode,
-    PetWorkspaceContext, default_roam_pos,
+    PetBondTier, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode, PetMood,
+    PetRepoAlertState, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone,
+    PetWanderZone, PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
 };
 use crate::physics::PetPhysicsState;
 
@@ -410,7 +409,6 @@ impl PetRuntimeState {
         date_str: &str,
         hour: u32,
         minute: u32,
-        clabels: &PetCompanionLabels,
         mood: PetMood,
         now: Instant,
     ) -> bool {
@@ -435,9 +433,9 @@ impl PetRuntimeState {
         }
         self.last_greeting_slot = Some((date_str.to_owned(), slot));
         let msg = match slot {
-            PetGreetingSlot::Morning => clabels.greeting_morning.to_string(),
-            PetGreetingSlot::Afternoon => clabels.greeting_afternoon.to_string(),
-            PetGreetingSlot::LateNight => clabels.greeting_late_night.to_string(),
+            PetGreetingSlot::Morning => rust_i18n::t!("pet.greeting.morning").into_owned(),
+            PetGreetingSlot::Afternoon => rust_i18n::t!("pet.greeting.afternoon").into_owned(),
+            PetGreetingSlot::LateNight => rust_i18n::t!("pet.greeting.late_night").into_owned(),
         };
         self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
         true
@@ -835,13 +833,7 @@ impl PetRuntimeState {
         self.motion = self.resolve_motion(mood, now);
     }
 
-    pub fn trigger_feed_treat(
-        &mut self,
-        species: PetSpecies,
-        ilabels: &PetInteractionLabels,
-        mood: PetMood,
-        now: Instant,
-    ) {
+    pub fn trigger_feed_treat(&mut self, species: PetSpecies, mood: PetMood, now: Instant) {
         self.clear_scene();
         self.micro_action = PetMicroAction::None;
         self.target_norm = None;
@@ -865,7 +857,7 @@ impl PetRuntimeState {
             self.transient_motion = Some((PetMotion::TummyFull, now + TUMMY_FULL_DURATION));
             self.physics.trigger_belly_wiggle();
             self.set_speech_bubble(
-                ilabels.feed_full.to_string(),
+                rust_i18n::t!("pet.feed.full").into_owned(),
                 SPEECH_BUBBLE_DURATION,
                 None,
                 now,
@@ -879,7 +871,7 @@ impl PetRuntimeState {
             self.transient_motion = Some((PetMotion::Eating, now + EATING_DURATION));
             self.physics.trigger_munch_nod();
             self.set_speech_bubble(
-                ilabels.feed_message(species).to_string(),
+                species.feed_message(),
                 SPEECH_BUBBLE_DURATION,
                 None,
                 now,
@@ -888,13 +880,7 @@ impl PetRuntimeState {
         self.motion = self.resolve_motion(mood, now);
     }
 
-    pub fn trigger_trick(
-        &mut self,
-        species: PetSpecies,
-        ilabels: &PetInteractionLabels,
-        mood: PetMood,
-        now: Instant,
-    ) {
+    pub fn trigger_trick(&mut self, species: PetSpecies, mood: PetMood, now: Instant) {
         self.clear_scene();
         self.micro_action = PetMicroAction::None;
         self.target_norm = None;
@@ -903,12 +889,7 @@ impl PetRuntimeState {
         self.trick_progress = 0.0;
         self.transient_motion = Some((PetMotion::Trick, now + TRICK_DURATION));
         self.physics.trigger_trick_spin();
-        self.set_speech_bubble(
-            ilabels.trick_message(species).to_string(),
-            SPEECH_BUBBLE_DURATION,
-            None,
-            now,
-        );
+        self.set_speech_bubble(species.trick_message(), SPEECH_BUBBLE_DURATION, None, now);
         self.motion = self.resolve_motion(mood, now);
     }
 
@@ -916,7 +897,6 @@ impl PetRuntimeState {
         &mut self,
         zone: PetTouchZone,
         head_message: String,
-        ilabels: &PetInteractionLabels,
         mood: PetMood,
         now: Instant,
     ) {
@@ -931,7 +911,7 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::BellyTickle, now + BELLY_TICKLE_DURATION));
                 self.physics.trigger_belly_wiggle();
                 self.set_speech_bubble(
-                    ilabels.belly_tickle.to_string(),
+                    rust_i18n::t!("pet.touch.belly_tickle").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -948,7 +928,7 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::TailPoke, now + TAIL_POKE_DURATION));
                 self.physics.trigger_tail_startle();
                 self.set_speech_bubble(
-                    ilabels.tail_poke.to_string(),
+                    rust_i18n::t!("pet.touch.tail_poke").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -958,17 +938,27 @@ impl PetRuntimeState {
         }
     }
 
-    fn pick_random_click_quip(&mut self, ilabels: &PetInteractionLabels, fallback: &str) -> String {
-        if ilabels.click_quips.is_empty() {
-            return fallback.to_owned();
-        }
-        let len = ilabels.click_quips.len();
+    fn pick_random_click_quip(&mut self, fallback: &str) -> String {
+        const KEYS: [&str; 6] = [
+            "pet.click.quip_1",
+            "pet.click.quip_2",
+            "pet.click.quip_3",
+            "pet.click.quip_4",
+            "pet.click.quip_5",
+            "pet.click.quip_6",
+        ];
+        let len = KEYS.len();
         let mut idx = (self.next_u64() as usize) % len;
         if len > 1 && self.last_click_quip_idx == Some(idx) {
             idx = (idx + 1) % len;
         }
         self.last_click_quip_idx = Some(idx);
-        ilabels.click_quips[idx].to_string()
+        let msg = rust_i18n::t!(KEYS[idx]).into_owned();
+        if msg.is_empty() {
+            fallback.to_owned()
+        } else {
+            msg
+        }
     }
 
     /// Dispatches a lively, non-repeating random interaction when the user clicks the pet.
@@ -980,8 +970,6 @@ impl PetRuntimeState {
         zone: PetTouchZone,
         species: PetSpecies,
         head_fallback_msg: String,
-        labels: &PetLabels,
-        ilabels: &PetInteractionLabels,
         window_size_px: (f32, f32),
         rem_scale: f32,
         wander_zone: PetWanderZone,
@@ -1009,7 +997,7 @@ impl PetRuntimeState {
             self.physics.trigger_jump(1.15);
             self.trigger_rainbow(Duration::from_secs(6), now);
             self.set_speech_bubble(
-                labels.combo_delight_message.to_string(),
+                rust_i18n::t!("pet.combo_delight").into_owned(),
                 SPEECH_BUBBLE_DURATION,
                 None,
                 now,
@@ -1088,18 +1076,22 @@ impl PetRuntimeState {
                 self.micro_action = PetMicroAction::None;
                 self.physics.trigger_pet_squish();
                 self.transient_motion = Some((PetMotion::Petted, now + PETTED_DURATION));
-                let msg = self.pick_random_click_quip(ilabels, &head_fallback_msg);
+                let msg = self.pick_random_click_quip(&head_fallback_msg);
                 self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
                 self.motion = self.resolve_motion(mood, now);
             }
             PetClickOutcome::CelebrateJump => {
-                self.trigger_celebrate(Some(ilabels.click_celebrate.to_string()), mood, now);
+                self.trigger_celebrate(
+                    Some(rust_i18n::t!("pet.click.celebrate").into_owned()),
+                    mood,
+                    now,
+                );
             }
             PetClickOutcome::SpontaneousTrick => {
-                self.trigger_trick(species, ilabels, mood, now);
+                self.trigger_trick(species, mood, now);
             }
             PetClickOutcome::SurpriseSnack => {
-                self.trigger_feed_treat(species, ilabels, mood, now);
+                self.trigger_feed_treat(species, mood, now);
             }
             PetClickOutcome::RainbowSurprise => {
                 self.clear_scene();
@@ -1108,7 +1100,7 @@ impl PetRuntimeState {
                 self.physics.trigger_jump(1.15);
                 self.trigger_rainbow(Duration::from_secs(6), now);
                 self.set_speech_bubble(
-                    ilabels.click_rainbow.to_string(),
+                    rust_i18n::t!("pet.click.rainbow").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -1120,10 +1112,22 @@ impl PetRuntimeState {
                 self.transient_motion = None;
                 self.physics.trigger_pet_squish();
                 let (action, msg) = match (self.next_u64() % 4) as u8 {
-                    0 => (PetMicroAction::Stretch, ilabels.click_micro_stretch.to_string()),
-                    1 => (PetMicroAction::LickPaw, ilabels.click_micro_paw.to_string()),
-                    2 => (PetMicroAction::Yawn, ilabels.click_micro_yawn.to_string()),
-                    _ => (PetMicroAction::LookAround, ilabels.click_micro_look.to_string()),
+                    0 => (
+                        PetMicroAction::Stretch,
+                        rust_i18n::t!("pet.click.micro_stretch").into_owned(),
+                    ),
+                    1 => (
+                        PetMicroAction::LickPaw,
+                        rust_i18n::t!("pet.click.micro_paw").into_owned(),
+                    ),
+                    2 => (
+                        PetMicroAction::Yawn,
+                        rust_i18n::t!("pet.click.micro_yawn").into_owned(),
+                    ),
+                    _ => (
+                        PetMicroAction::LookAround,
+                        rust_i18n::t!("pet.click.micro_look").into_owned(),
+                    ),
                 };
                 self.micro_action = action;
                 self.micro_until = Some(now + Duration::from_millis(2_400));
@@ -1134,7 +1138,7 @@ impl PetRuntimeState {
                 self.trigger_scene(
                     PetScene::Mischief,
                     Duration::from_secs(5),
-                    Some(ilabels.click_mischief.to_string()),
+                    Some(rust_i18n::t!("pet.click.mischief").into_owned()),
                     mood,
                     now,
                 );
@@ -1146,7 +1150,7 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::BellyTickle, now + BELLY_TICKLE_DURATION));
                 self.physics.trigger_belly_wiggle();
                 self.set_speech_bubble(
-                    ilabels.belly_tickle.to_string(),
+                    rust_i18n::t!("pet.touch.belly_tickle").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -1163,7 +1167,7 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::TailPoke, now + TAIL_POKE_DURATION));
                 self.physics.trigger_tail_startle();
                 self.set_speech_bubble(
-                    ilabels.tail_poke.to_string(),
+                    rust_i18n::t!("pet.touch.tail_poke").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -1173,7 +1177,7 @@ impl PetRuntimeState {
             PetClickOutcome::ToyToss => {
                 self.throw_toy(window_size_px, rem_scale, mood, now);
                 self.set_speech_bubble(
-                    labels.toy_play_message.to_string(),
+                    rust_i18n::t!("pet.toy_play").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -1189,7 +1193,7 @@ impl PetRuntimeState {
                     now,
                 );
                 self.set_speech_bubble(
-                    ilabels.click_stroll.to_string(),
+                    rust_i18n::t!("pet.click.stroll").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -1200,13 +1204,7 @@ impl PetRuntimeState {
         outcome
     }
 
-    pub fn set_cursor_chase(
-        &mut self,
-        enabled: bool,
-        ilabels: &PetInteractionLabels,
-        mood: PetMood,
-        now: Instant,
-    ) {
+    pub fn set_cursor_chase(&mut self, enabled: bool, mood: PetMood, now: Instant) {
         self.cursor_chase = enabled;
         self.cursor_chase_moving = false;
         self.cursor_chase_until = enabled.then(|| now + CURSOR_CHASE_MAX_DURATION);
@@ -1220,14 +1218,14 @@ impl PetRuntimeState {
             self.physics.trigger_ear_twitch(true);
             self.physics.trigger_ear_twitch(false);
             self.set_speech_bubble(
-                ilabels.chase_start.to_string(),
+                rust_i18n::t!("pet.chase.start").into_owned(),
                 SPEECH_BUBBLE_DURATION,
                 None,
                 now,
             );
         } else {
             self.set_speech_bubble(
-                ilabels.chase_stop.to_string(),
+                rust_i18n::t!("pet.chase.stop").into_owned(),
                 SPEECH_BUBBLE_DURATION,
                 None,
                 now,
@@ -1408,11 +1406,7 @@ impl PetRuntimeState {
         self.motion = self.resolve_motion(mood, now);
     }
 
-    pub fn conventional_commit_message(
-        summary: &str,
-        clabels: &PetCompanionLabels,
-        fallback: &str,
-    ) -> String {
+    pub fn conventional_commit_message(summary: &str, fallback: &str) -> String {
         let lower = summary.trim_start().to_ascii_lowercase();
         let has_prefix = |kind: &str| {
             lower
@@ -1420,29 +1414,23 @@ impl PetRuntimeState {
                 .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('('))
         };
         if has_prefix("feat") {
-            clabels.commit_feat.to_string()
+            rust_i18n::t!("pet.commit.feat").into_owned()
         } else if has_prefix("fix") {
-            clabels.commit_fix.to_string()
+            rust_i18n::t!("pet.commit.fix").into_owned()
         } else if has_prefix("refactor") {
-            clabels.commit_refactor.to_string()
+            rust_i18n::t!("pet.commit.refactor").into_owned()
         } else if has_prefix("docs") {
-            clabels.commit_docs.to_string()
+            rust_i18n::t!("pet.commit.docs").into_owned()
         } else if has_prefix("chore") {
-            clabels.commit_chore.to_string()
+            rust_i18n::t!("pet.commit.chore").into_owned()
         } else {
             fallback.to_owned()
         }
     }
 
-    pub fn trigger_commit_with_summary(
-        &mut self,
-        summary: &str,
-        labels: &PetLabels,
-        clabels: &PetCompanionLabels,
-        mood: PetMood,
-        now: Instant,
-    ) {
-        let msg = Self::conventional_commit_message(summary, clabels, labels.event_commit.as_ref());
+    pub fn trigger_commit_with_summary(&mut self, summary: &str, mood: PetMood, now: Instant) {
+        let fallback = rust_i18n::t!("pet.event.commit");
+        let msg = Self::conventional_commit_message(summary, fallback.as_ref());
         self.trigger_git_event(PetGitEvent::CommitSuccess, Some(msg), mood, now);
     }
 
@@ -1474,7 +1462,6 @@ impl PetRuntimeState {
         &mut self,
         next: PetWorkspaceContext,
         settings: &PetSettings,
-        clabels: &PetCompanionLabels,
         mood: PetMood,
         now: Instant,
     ) -> bool {
@@ -1491,7 +1478,7 @@ impl PetRuntimeState {
                 && self.active_speech_bubble(now).is_none()
             {
                 self.set_speech_bubble(
-                    clabels.workspace_clean.to_string(),
+                    rust_i18n::t!("pet.workspace_clean").into_owned(),
                     SPEECH_BUBBLE_DURATION,
                     None,
                     now,
@@ -1508,7 +1495,7 @@ impl PetRuntimeState {
                 if cooldown_ok {
                     self.last_dirty_remind = Some((next.repo_name, now));
                     self.set_speech_bubble(
-                        clabels.dirty_backlog_reminder.to_string(),
+                        rust_i18n::t!("pet.dirty_backlog_reminder").into_owned(),
                         SPEECH_BUBBLE_DURATION,
                         None,
                         now,

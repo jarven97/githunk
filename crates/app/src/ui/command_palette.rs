@@ -1419,14 +1419,18 @@ impl CommandPaletteCatalog {
             )]
         } else {
             let toggle_habitat_label = match snapshot.pet.habitat {
-                githunk_pet::PetHabitatMode::FreeRoam => crate::t!("pet.action.dock").to_string(),
-                githunk_pet::PetHabitatMode::Docked => crate::t!("pet.action.undock").to_string(),
+                githunk_pet::PetHabitatMode::FreeRoam => {
+                    githunk_pet::tr("pet.action.dock").to_string()
+                }
+                githunk_pet::PetHabitatMode::Docked => {
+                    githunk_pet::tr("pet.action.undock").to_string()
+                }
             };
             vec![
                 entry(
                     PaletteEntryKind::Command,
                     cat_pet.clone(),
-                    crate::t!("pet.action.feed_treat").to_string(),
+                    githunk_pet::tr("pet.action.feed_treat").to_string(),
                     None,
                     None,
                     AssetIconName::Activity,
@@ -1438,7 +1442,7 @@ impl CommandPaletteCatalog {
                 entry(
                     PaletteEntryKind::Command,
                     cat_pet.clone(),
-                    crate::t!("pet.action.do_trick").to_string(),
+                    githunk_pet::tr("pet.action.do_trick").to_string(),
                     None,
                     None,
                     AssetIconName::Activity,
@@ -1450,7 +1454,7 @@ impl CommandPaletteCatalog {
                 entry(
                     PaletteEntryKind::Command,
                     cat_pet.clone(),
-                    crate::t!("pet.action.throw_toy").to_string(),
+                    githunk_pet::tr("pet.action.throw_toy").to_string(),
                     None,
                     None,
                     AssetIconName::Activity,
@@ -1462,7 +1466,7 @@ impl CommandPaletteCatalog {
                 entry(
                     PaletteEntryKind::Command,
                     cat_pet.clone(),
-                    crate::t!("pet.action.chase_cursor").to_string(),
+                    githunk_pet::tr("pet.action.chase_cursor").to_string(),
                     None,
                     None,
                     AssetIconName::Eye,
@@ -1486,7 +1490,7 @@ impl CommandPaletteCatalog {
                 entry(
                     PaletteEntryKind::Command,
                     cat_pet.clone(),
-                    crate::t!("pet.action.quiet_mode").to_string(),
+                    githunk_pet::tr("pet.action.quiet_mode").to_string(),
                     None,
                     None,
                     AssetIconName::Eye,
@@ -1518,7 +1522,7 @@ impl CommandPaletteCatalog {
                 entry(
                     PaletteEntryKind::Command,
                     cat_pet.clone(),
-                    crate::t!("pet.action.open_card").to_string(),
+                    githunk_pet::tr("pet.action.open_card").to_string(),
                     None,
                     None,
                     AssetIconName::Activity,

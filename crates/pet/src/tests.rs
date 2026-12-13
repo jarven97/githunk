@@ -6,9 +6,9 @@ use crate::painter::Affine2D;
 use crate::{
     ACTIVE_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX,
     IDLE_TICK_INTERVAL, PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary,
-    PetBondState, PetBondTier, PetBubbleAction, PetCompanionLabels, PetDailyJournal, PetFacing,
-    PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetLabels,
-    PetMicroAction, PetMood, PetMotion, PetPhysicsState, PetPointerReleaseOutcome,
+    PetBondState, PetBondTier, PetBubbleAction, PetDailyJournal, PetFacing, PetFocusState,
+    PetFocusStatus, PetGitEvent, PetHabitatMode, PetMicroAction, PetMood, PetMotion,
+    PetPhysicsState, PetPointerReleaseOutcome,
     PetRepoAlertState, PetReviewVerdict, PetRuntimeState, PetSettings, PetSpecies, PetStage,
     PetTouchZone, PetWanderZone, PetWorkspaceContext, Spring1D, bubble_horizontal_align,
     compute_achievement_progress, compute_pet_growth, detect_touch_zone, evaluate_rig,
@@ -598,18 +598,15 @@ fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
 #[test]
 fn feed_treat_sets_eating_and_triple_feed_triggers_tummy_full() {
     let mut now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let settings = PetSettings::default();
     let mut rt = PetRuntimeState::default();
 
-    rt.trigger_feed_treat(PetSpecies::Cat, &ilabels, PetMood::Chill, now);
+    rt.trigger_feed_treat(PetSpecies::Cat, PetMood::Chill, now);
     assert_eq!(rt.motion, PetMotion::Eating);
     assert!(rt.active_treat.is_some());
     assert_eq!(rt.feed_combo_count, 1);
-    assert_eq!(
-        rt.active_speech_bubble(now),
-        Some(ilabels.feed_cat.as_ref())
-    );
+    let expected_feed = PetSpecies::Cat.feed_message();
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_feed.as_str()));
 
     // Step midway through eating and confirm treat progress advances cleanly
     now += Duration::from_millis(800);
@@ -630,35 +627,30 @@ fn feed_treat_sets_eating_and_triple_feed_triggers_tummy_full() {
 
     // Second feed inside combo window keeps Eating; third feed triggers TummyFull
     now += Duration::from_millis(500);
-    rt.trigger_feed_treat(PetSpecies::Cat, &ilabels, PetMood::Chill, now);
+    rt.trigger_feed_treat(PetSpecies::Cat, PetMood::Chill, now);
     assert_eq!(rt.motion, PetMotion::Eating);
     assert_eq!(rt.feed_combo_count, 2);
 
     now += Duration::from_millis(400);
-    rt.trigger_feed_treat(PetSpecies::Cat, &ilabels, PetMood::Chill, now);
+    rt.trigger_feed_treat(PetSpecies::Cat, PetMood::Chill, now);
     assert_eq!(rt.motion, PetMotion::TummyFull);
     assert!(rt.active_treat.is_none());
     assert_eq!(rt.feed_combo_count, 0);
-    assert_eq!(
-        rt.active_speech_bubble(now),
-        Some(ilabels.feed_full.as_ref())
-    );
+    let expected_full = crate::tr("pet.feed.full");
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_full.as_str()));
 }
 
 #[test]
 fn species_tricks_advance_progress_and_evaluate_distinct_rigs_for_all_species() {
     let mut now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let settings = PetSettings::default();
 
     for &species in &PetSpecies::ALL_ANIMALS {
         let mut rt = PetRuntimeState::default();
-        rt.trigger_trick(species, &ilabels, PetMood::OnFire, now);
+        rt.trigger_trick(species, PetMood::OnFire, now);
         assert_eq!(rt.motion, PetMotion::Trick);
-        assert_eq!(
-            rt.active_speech_bubble(now),
-            Some(ilabels.trick_message(species).as_ref())
-        );
+        let expected_trick = species.trick_message();
+        assert_eq!(rt.active_speech_bubble(now), Some(expected_trick.as_str()));
 
         for _ in 0..20 {
             now += Duration::from_millis(40);
@@ -727,49 +719,39 @@ fn detect_touch_zone_respects_head_belly_tail_for_both_facings() {
 #[test]
 fn zone_petting_triggers_belly_tickle_and_tail_poke_facing_flip() {
     let now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let mut rt = PetRuntimeState::default();
     assert_eq!(rt.facing, PetFacing::Right);
 
-    rt.trigger_zone_touch(
-        PetTouchZone::Belly,
-        "head".into(),
-        &ilabels,
-        PetMood::Chill,
-        now,
-    );
+    rt.trigger_zone_touch(PetTouchZone::Belly, "head".into(), PetMood::Chill, now);
     assert_eq!(rt.motion, PetMotion::BellyTickle);
-    assert_eq!(
-        rt.active_speech_bubble(now),
-        Some(ilabels.belly_tickle.as_ref())
-    );
+    let expected_belly = crate::tr("pet.touch.belly_tickle");
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_belly.as_str()));
 
     rt.trigger_zone_touch(
         PetTouchZone::Tail,
         "head".into(),
-        &ilabels,
         PetMood::Chill,
         now + Duration::from_millis(50),
     );
     assert_eq!(rt.motion, PetMotion::TailPoke);
     assert_eq!(rt.facing, PetFacing::Left);
+    let expected_tail = crate::tr("pet.touch.tail_poke");
     assert_eq!(
         rt.active_speech_bubble(now + Duration::from_millis(50)),
-        Some(ilabels.tail_poke.as_ref())
+        Some(expected_tail.as_str())
     );
 }
 
 #[test]
 fn cursor_chase_approaches_stops_at_safe_distance_and_cancels_on_modal() {
     let mut now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let settings = PetSettings {
         habitat: PetHabitatMode::FreeRoam,
         ..Default::default()
     };
     let win = (1280.0, 800.0);
     let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.1, 0.5));
-    rt.set_cursor_chase(true, &ilabels, PetMood::Chill, now);
+    rt.set_cursor_chase(true, PetMood::Chill, now);
     assert!(rt.cursor_chase);
 
     let cursor = (900.0, 420.0);
@@ -846,38 +828,35 @@ fn scroll_tickle_and_toss_momentum_stay_within_safe_area() {
 #[test]
 fn git_events_stash_saved_and_tag_created_celebrate_with_labels() {
     let now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let mut rt = PetRuntimeState::default();
+    let expected_stash = crate::tr("pet.event.stash").to_string();
+    let expected_tag = crate::tr("pet.event.tag").to_string();
 
     rt.trigger_git_event(
         PetGitEvent::StashSaved,
-        Some(ilabels.event_stash.to_string()),
+        Some(expected_stash.clone()),
         PetMood::Chill,
         now,
     );
     assert_eq!(rt.motion, PetMotion::Celebrate);
-    assert_eq!(
-        rt.active_speech_bubble(now),
-        Some(ilabels.event_stash.as_ref())
-    );
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_stash.as_str()));
 
     rt.trigger_git_event(
         PetGitEvent::TagCreated,
-        Some(ilabels.event_tag.to_string()),
+        Some(expected_tag.clone()),
         PetMood::Chill,
         now + Duration::from_millis(100),
     );
     assert_eq!(rt.motion, PetMotion::Celebrate);
     assert_eq!(
         rt.active_speech_bubble(now + Duration::from_millis(100)),
-        Some(ilabels.event_tag.as_ref())
+        Some(expected_tag.as_str())
     );
 }
 
 #[test]
 fn cursor_chase_stops_running_after_reaching_dot_or_window_edge() {
     let mut now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let settings = PetSettings {
         habitat: PetHabitatMode::FreeRoam,
         allow_wander: true,
@@ -885,7 +864,7 @@ fn cursor_chase_stops_running_after_reaching_dot_or_window_edge() {
     };
     let mut rt = PetRuntimeState::from_settings(&settings);
     rt.pos_norm = (0.2, 0.5);
-    rt.set_cursor_chase(true, &ilabels, PetMood::Chill, now);
+    rt.set_cursor_chase(true, PetMood::Chill, now);
 
     // 1. Stationary cursor inside the safe area: pet runs to it, then settles to Idle.
     let center_dot = (640.0, 400.0);
@@ -999,13 +978,7 @@ fn floating_pet_window_visibility_pauses_and_resumes_ticks(cx: &mut gpui_kit::Te
         allow_wander: true,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     controller.update(cx, |ctrl, cx| {
         ctrl.trigger_stroll_now(cx);
@@ -1033,13 +1006,7 @@ fn floating_pet_tooltip_clears_when_pointer_leaves_or_dragging(cx: &mut gpui_kit
         habitat: PetHabitatMode::FreeRoam,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     controller.update(cx, |ctrl, cx| {
         ctrl.sync_viewport((1280.0, 800.0), 1.0, cx);
     });
@@ -1115,10 +1082,9 @@ fn eating_and_trick_rigs_have_smooth_continuous_curves_without_snaps() {
     );
 
     let now = Instant::now();
-    let ilabels = PetInteractionLabels::default();
     let settings = PetSettings::default();
     let mut rt = PetRuntimeState::default();
-    rt.trigger_trick(PetSpecies::Cat, &ilabels, PetMood::OnFire, now);
+    rt.trigger_trick(PetSpecies::Cat, PetMood::OnFire, now);
     // Wall-clock progress must track real elapsed duration even with a single small dt step.
     rt.step(
         0.016,
@@ -1396,7 +1362,6 @@ fn workspace_context_dirty_backlog_cooldown_and_clean_celebration() {
     let now = Instant::now();
     let mut rt = PetRuntimeState::default();
     let settings = PetSettings::default();
-    let clabels = PetCompanionLabels::default();
 
     let dirty_ctx = PetWorkspaceContext {
         repo_name: "githunk".into(),
@@ -1406,18 +1371,16 @@ fn workspace_context_dirty_backlog_cooldown_and_clean_celebration() {
         review_viewed: 0,
         review_total: 0,
     };
-    assert!(rt.sync_workspace_context(dirty_ctx.clone(), &settings, &clabels, PetMood::Chill, now));
-    assert_eq!(
-        rt.active_speech_bubble(now),
-        Some(clabels.dirty_backlog_reminder.as_ref())
-    );
+    assert!(rt.sync_workspace_context(dirty_ctx.clone(), &settings, PetMood::Chill, now));
+    let expected_dirty = crate::tr("pet.dirty_backlog_reminder");
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_dirty.as_str()));
 
     // Clear bubble and test 30-min cooldown suppresses re-remind on same repo.
     rt.speech_bubble = None;
     let later = now + Duration::from_secs(60);
     let mut dirty_ctx_17 = dirty_ctx;
     dirty_ctx_17.dirty_count = 17;
-    assert!(rt.sync_workspace_context(dirty_ctx_17, &settings, &clabels, PetMood::Chill, later));
+    assert!(rt.sync_workspace_context(dirty_ctx_17, &settings, PetMood::Chill, later));
     assert_eq!(rt.active_speech_bubble(later), None);
 
     // Cleaning working tree triggers clean celebration bubble.
@@ -1429,10 +1392,11 @@ fn workspace_context_dirty_backlog_cooldown_and_clean_celebration() {
         review_viewed: 0,
         review_total: 0,
     };
-    assert!(rt.sync_workspace_context(clean_ctx, &settings, &clabels, PetMood::Chill, later));
+    assert!(rt.sync_workspace_context(clean_ctx, &settings, PetMood::Chill, later));
+    let expected_clean = crate::tr("pet.workspace_clean");
     assert_eq!(
         rt.active_speech_bubble(later),
-        Some(clabels.workspace_clean.as_ref())
+        Some(expected_clean.as_str())
     );
 }
 
@@ -1440,25 +1404,15 @@ fn workspace_context_dirty_backlog_cooldown_and_clean_celebration() {
 fn conventional_commit_prefix_and_extended_git_events_work() {
     let now = Instant::now();
     let mut rt = PetRuntimeState::default();
-    let labels = PetLabels::english_defaults();
-    let clabels = PetCompanionLabels::default();
 
-    rt.trigger_commit_with_summary(
-        "fix(pet): prevent stutter",
-        &labels,
-        &clabels,
-        PetMood::OnFire,
-        now,
-    );
+    rt.trigger_commit_with_summary("fix(pet): prevent stutter", PetMood::OnFire, now);
     assert_eq!(rt.motion, PetMotion::Celebrate);
-    assert_eq!(
-        rt.active_speech_bubble(now),
-        Some(clabels.commit_fix.as_ref())
-    );
+    let expected_fix = crate::tr("pet.commit.fix");
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_fix.as_str()));
 
     rt.trigger_git_event(
         PetGitEvent::ReviewSubmitted(PetReviewVerdict::Approved),
-        Some(clabels.event_review_approved.to_string()),
+        Some(crate::tr("pet.event.review_approved").to_string()),
         PetMood::Chill,
         now + Duration::from_secs(3),
     );
@@ -1466,7 +1420,7 @@ fn conventional_commit_prefix_and_extended_git_events_work() {
 
     rt.trigger_git_event(
         PetGitEvent::TerminalCommandFinished,
-        Some(clabels.event_terminal_done.to_string()),
+        Some(crate::tr("pet.event.terminal_done").to_string()),
         PetMood::Chill,
         now + Duration::from_secs(6),
     );
@@ -1734,14 +1688,14 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
     assert_eq!(detect_greeting_slot(3, 1), None);
 
     let now = Instant::now();
-    let clabels = PetCompanionLabels::default();
     let mut rt = PetRuntimeState::default();
 
     // First morning greeting triggers once.
-    assert!(rt.maybe_trigger_time_greeting("2026-12-12", 8, 15, &clabels, PetMood::Chill, now,));
+    assert!(rt.maybe_trigger_time_greeting("2026-12-12", 8, 15, PetMood::Chill, now));
+    let expected_morning = crate::tr("pet.greeting.morning");
     assert_eq!(
         rt.active_speech_bubble(now),
-        Some(clabels.greeting_morning.as_ref())
+        Some(expected_morning.as_str())
     );
 
     // Same day + same slot is deduplicated.
@@ -1749,7 +1703,6 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
         "2026-12-12",
         8,
         45,
-        &clabels,
         PetMood::Chill,
         now + Duration::from_secs(10),
     ));
@@ -1759,13 +1712,13 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
         "2026-12-12",
         14,
         0,
-        &clabels,
         PetMood::Chill,
         now + Duration::from_secs(20),
     ));
+    let expected_afternoon = crate::tr("pet.greeting.afternoon");
     assert_eq!(
         rt.active_speech_bubble(now + Duration::from_secs(20)),
-        Some(clabels.greeting_afternoon.as_ref())
+        Some(expected_afternoon.as_str())
     );
 
     // Next day resets deduplication for Morning.
@@ -1773,7 +1726,6 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
         "2026-12-13",
         7,
         0,
-        &clabels,
         PetMood::Chill,
         now + Duration::from_secs(30),
     ));
@@ -1784,7 +1736,6 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
         "2026-12-14",
         8,
         0,
-        &clabels,
         PetMood::Chill,
         now + Duration::from_secs(40),
     ));
@@ -1794,7 +1745,6 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
         "2026-12-14",
         8,
         0,
-        &clabels,
         PetMood::Chill,
         now + Duration::from_secs(40),
     ));
@@ -1803,7 +1753,6 @@ fn time_greeting_slot_boundaries_and_deduplication_work() {
         "2026-12-14",
         8,
         0,
-        &clabels,
         PetMood::Sleepy,
         now + Duration::from_secs(40),
     ));
@@ -1913,13 +1862,7 @@ fn growth_card_v3_toggles_achievement_atlas_panel(cx: &mut gpui_kit::TestAppCont
         species: PetSpecies::Cat,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     let ctrl_for_win = controller.clone();
     let window = cx.add_window(|window, cx| {
@@ -1953,13 +1896,7 @@ fn pet_growth_card_suppresses_notifications_while_hidden_and_flushes_on_show(
         species: PetSpecies::Cat,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     let card = cx.new(|cx| crate::PetGrowthCardView::new(controller.clone(), cx));
     let notify_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let notify_count_obs = notify_count.clone();
@@ -2010,13 +1947,7 @@ fn floating_pet_view_skips_notifications_when_hidden_or_docked(cx: &mut gpui_kit
         habitat: PetHabitatMode::FreeRoam,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     let view = cx.new(|cx| {
         crate::PetFloatingWindowView::new(
             controller.clone(),
@@ -2099,22 +2030,13 @@ fn is_visually_animating_respects_quiet_reduced_motion_and_stationary_chase() {
 
 #[test]
 fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
-    let labels = PetLabels::english_defaults();
-    let clabels = PetCompanionLabels::default();
     let growth = crate::PetGrowthSnapshot {
         today_commits: 7,
         ..Default::default()
     };
     let mut rt = PetRuntimeState::default();
 
-    let normal = crate::overlay::format_pet_tooltip(
-        "Mochi",
-        "On Fire",
-        &labels,
-        &clabels,
-        &growth,
-        &rt,
-    );
+    let normal = crate::overlay::format_pet_tooltip("Mochi", "On Fire", &growth, &rt);
     assert!(normal.contains("Mochi · On Fire"));
     assert!(!normal.contains("Lv."));
     assert!(normal.contains("7"));
@@ -2122,27 +2044,13 @@ fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
     rt.workspace.alert_state = PetRepoAlertState::Conflict;
     rt.workspace.conflict_count = 2;
     rt.focus.start(25);
-    let alert_and_focus = crate::overlay::format_pet_tooltip(
-        "Mochi",
-        "On Fire",
-        &labels,
-        &clabels,
-        &growth,
-        &rt,
-    );
+    let alert_and_focus = crate::overlay::format_pet_tooltip("Mochi", "On Fire", &growth, &rt);
     assert!(alert_and_focus.contains("2"));
     assert!(alert_and_focus.contains("25:00"));
     assert!(!alert_and_focus.contains("Lv."));
 
     rt.busy_label = Some("Fetching…".into());
-    let busy = crate::overlay::format_pet_tooltip(
-        "Mochi",
-        "On Fire",
-        &labels,
-        &clabels,
-        &growth,
-        &rt,
-    );
+    let busy = crate::overlay::format_pet_tooltip("Mochi", "On Fire", &growth, &rt);
     assert_eq!(busy, "Mochi · Fetching…");
 }
 
@@ -2241,13 +2149,7 @@ fn unfocused_window_pauses_ambient_pet_ticks_except_focus_and_busy(
         allow_wander: true,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     controller.update(cx, |ctrl, cx| {
         assert!(ctrl.is_window_active());
@@ -2288,13 +2190,7 @@ fn click_and_interaction_animations_keep_ticking_when_window_unfocused(
         allow_wander: false,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(
-            settings,
-            crate::PetGrowthSnapshot::default(),
-            crate::PetLabels::english_defaults(),
-        )
-    });
+    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     controller.update(cx, |ctrl, cx| {
         ctrl.set_window_active(false, cx);
@@ -2354,8 +2250,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
     use crate::PetClickOutcome;
     use std::collections::HashSet;
 
-    let labels = PetLabels::english_defaults();
-    let ilabels = PetInteractionLabels::default();
     let win = (1280.0, 800.0);
 
     // 1. Docked mode: clicks produce varied outcomes, never repeat back-to-back,
@@ -2371,8 +2265,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
             PetTouchZone::Head,
             PetSpecies::Cat,
             "Meow!".into(),
-            &labels,
-            &ilabels,
             win,
             1.0,
             PetWanderZone::EdgesPreferred,
@@ -2404,8 +2296,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
             PetTouchZone::Head,
             PetSpecies::Cat,
             "Meow!".into(),
-            &labels,
-            &ilabels,
             win,
             1.0,
             PetWanderZone::FullWindow,
@@ -2433,8 +2323,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
             PetTouchZone::Belly,
             PetSpecies::Cat,
             "Meow!".into(),
-            &labels,
-            &ilabels,
             win,
             1.0,
             PetWanderZone::FullWindow,
@@ -2449,8 +2337,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
         PetTouchZone::Belly,
         PetSpecies::Cat,
         "Meow!".into(),
-        &labels,
-        &ilabels,
         win,
         1.0,
         PetWanderZone::FullWindow,
@@ -2467,8 +2353,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
             PetTouchZone::Tail,
             PetSpecies::Cat,
             "Meow!".into(),
-            &labels,
-            &ilabels,
             win,
             1.0,
             PetWanderZone::FullWindow,
@@ -2487,8 +2371,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
         PetTouchZone::Head,
         PetSpecies::Cat,
         "Meow!".into(),
-        &labels,
-        &ilabels,
         win,
         1.0,
         PetWanderZone::FullWindow,
@@ -2500,8 +2382,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
         PetTouchZone::Head,
         PetSpecies::Cat,
         "Meow!".into(),
-        &labels,
-        &ilabels,
         win,
         1.0,
         PetWanderZone::FullWindow,
@@ -2513,8 +2393,6 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
         PetTouchZone::Head,
         PetSpecies::Cat,
         "Meow!".into(),
-        &labels,
-        &ilabels,
         win,
         1.0,
         PetWanderZone::FullWindow,
@@ -2525,8 +2403,41 @@ fn random_click_interactions_vary_avoid_repeats_and_respect_habitat() {
     assert_eq!(third, PetClickOutcome::ComboDelight);
     assert_eq!(combo_rt.motion, PetMotion::ComboDelight);
     assert!(combo_rt.is_rainbow_active(t0 + Duration::from_millis(360)));
+    let expected_combo = crate::tr("pet.combo_delight");
     assert_eq!(
         combo_rt.active_speech_bubble(t0 + Duration::from_millis(360)),
-        Some(labels.combo_delight_message.as_ref())
+        Some(expected_combo.as_str())
     );
+}
+
+#[test]
+fn pet_i18n_locale_switching_and_key_parity() {
+    let prev = crate::locale();
+    crate::set_locale("en");
+    assert_eq!(crate::tr("pet.species.cat"), "Cat");
+    assert_eq!(PetSpecies::Cat.label(), "Cat");
+
+    crate::set_locale("zh-CN");
+    assert_eq!(crate::tr("pet.species.cat"), "小猫");
+    assert_eq!(PetSpecies::Cat.label(), "小猫");
+
+    crate::set_locale(&prev);
+
+    // Verify en.yml and zh-CN.yml contain the exact same set of keys.
+    let parse_keys = |src: &str| -> std::collections::BTreeSet<String> {
+        src.lines()
+            .filter_map(|line| {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("_version") {
+                    None
+                } else {
+                    trimmed.split_once(':').map(|(k, _)| k.trim().to_string())
+                }
+            })
+            .collect()
+    };
+    let en_keys = parse_keys(include_str!("../locales/en.yml"));
+    let zh_keys = parse_keys(include_str!("../locales/zh-CN.yml"));
+    assert!(!en_keys.is_empty());
+    assert_eq!(en_keys, zh_keys, "pet locale keys must match between en and zh-CN");
 }

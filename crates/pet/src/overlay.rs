@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use crate::controller::PetController;
 use crate::model::{
-    PetCompanionLabels, PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetLabels,
-    PetRepoAlertState, PetScene, PetSettings, PetSpecies, PetWeatherMode,
+    PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetRepoAlertState, PetScene, PetSettings,
+    PetSpecies, PetWeatherMode,
 };
 use crate::painter::fx::paint_standalone_toy;
 use crate::runtime::{
@@ -96,8 +96,6 @@ pub fn compute_pet_floating_geometry(
 pub(crate) fn format_pet_tooltip(
     nickname: &str,
     mood_text: &str,
-    labels: &PetLabels,
-    clabels: &PetCompanionLabels,
     growth: &PetGrowthSnapshot,
     runtime: &PetRuntimeState,
 ) -> String {
@@ -108,26 +106,28 @@ pub(crate) fn format_pet_tooltip(
         PetRepoAlertState::Normal => None,
         PetRepoAlertState::Conflict => Some(format!(
             "{}: {}",
-            clabels.alert_conflict_prefix, runtime.workspace.conflict_count
+            rust_i18n::t!("pet.alert.conflict_prefix"),
+            runtime.workspace.conflict_count
         )),
-        PetRepoAlertState::Rebasing => Some(clabels.alert_rebasing.to_string()),
-        PetRepoAlertState::Bisecting => Some(clabels.alert_bisecting.to_string()),
+        PetRepoAlertState::Rebasing => Some(rust_i18n::t!("pet.alert.rebasing").into_owned()),
+        PetRepoAlertState::Bisecting => Some(rust_i18n::t!("pet.alert.bisecting").into_owned()),
     };
+    let today_commits_label = rust_i18n::t!("pet.today_commits_label");
     let base = if let Some(alert) = alert_part {
         format!(
-            "{nickname} · {alert} · {mood_text} · {}: {}",
-            labels.today_commits_label, growth.today_commits
+            "{nickname} · {alert} · {mood_text} · {today_commits_label}: {}",
+            growth.today_commits
         )
     } else {
         format!(
-            "{nickname} · {mood_text} · {}: {}",
-            labels.today_commits_label, growth.today_commits
+            "{nickname} · {mood_text} · {today_commits_label}: {}",
+            growth.today_commits
         )
     };
     if runtime.focus.is_active() {
         let prefix = match runtime.focus.status {
-            PetFocusStatus::Paused => &clabels.focus_paused_prefix,
-            _ => &clabels.focus_running_prefix,
+            PetFocusStatus::Paused => rust_i18n::t!("pet.focus.paused_prefix"),
+            _ => rust_i18n::t!("pet.focus.running_prefix"),
         };
         format!("{base} · {prefix} {}", runtime.focus.formatted_remaining())
     } else {
@@ -149,78 +149,54 @@ pub fn build_pet_context_menu(
         return menu;
     };
     let (
-        label_feed_treat,
-        label_do_trick,
-        label_throw_toy,
-        label_chase_cursor,
         cursor_chase_active,
-        label_menu_focus,
-        label_focus_25,
-        label_focus_50,
-        label_focus_pause,
-        label_focus_stop,
         focus_active,
-        label_menu_scenes,
-        label_menu_weather,
-        label_scene_stroll,
-        label_scene_beach,
-        label_scene_night,
-        label_scene_mischief,
-        label_weather_auto,
-        label_weather_sunny,
-        label_weather_rainy,
-        label_weather_thunder,
-        label_weather_snowy,
-        label_dock,
-        label_toggle_wander,
-        label_quiet_mode,
-        label_open_card,
-        label_open_settings,
+        focus_paused,
         allow_wander,
         quiet_mode,
         weather_mode,
         active_scene,
     ) = {
         let ctrl = ctrl_entity.read(cx);
-        let focus_pause_label = if ctrl.runtime.focus.status == PetFocusStatus::Paused {
-            ctrl.companion_labels.action_focus_resume.clone()
-        } else {
-            ctrl.companion_labels.action_focus_pause.clone()
-        };
         (
-            ctrl.interaction_labels.action_feed_treat.clone(),
-            ctrl.interaction_labels.action_do_trick.clone(),
-            ctrl.labels.action_throw_toy.clone(),
-            ctrl.interaction_labels.action_chase_cursor.clone(),
             ctrl.runtime.cursor_chase,
-            ctrl.companion_labels.menu_focus.clone(),
-            ctrl.companion_labels.action_focus_25.clone(),
-            ctrl.companion_labels.action_focus_50.clone(),
-            focus_pause_label,
-            ctrl.companion_labels.action_focus_stop.clone(),
             ctrl.runtime.focus.is_active(),
-            ctrl.labels.menu_scenes.clone(),
-            ctrl.labels.menu_weather.clone(),
-            ctrl.labels.scene_stroll.clone(),
-            ctrl.labels.scene_short_beach.clone(),
-            ctrl.labels.scene_short_night_sleep.clone(),
-            ctrl.labels.scene_short_mischief.clone(),
-            ctrl.labels.weather_short_auto.clone(),
-            ctrl.labels.weather_short_sunny.clone(),
-            ctrl.labels.weather_short_rainy.clone(),
-            ctrl.labels.weather_short_thunder.clone(),
-            ctrl.labels.weather_short_snowy.clone(),
-            ctrl.labels.action_dock.clone(),
-            ctrl.labels.action_toggle_wander.clone(),
-            ctrl.companion_labels.action_quiet_mode.clone(),
-            ctrl.labels.action_open_card.clone(),
-            ctrl.labels.action_open_settings.clone(),
+            ctrl.runtime.focus.status == PetFocusStatus::Paused,
             ctrl.settings.allow_wander,
             ctrl.settings.quiet_mode,
             ctrl.settings.weather_mode,
             ctrl.runtime.active_scene,
         )
     };
+    let label_feed_treat = crate::tr("pet.action.feed_treat");
+    let label_do_trick = crate::tr("pet.action.do_trick");
+    let label_throw_toy = crate::tr("pet.action.throw_toy");
+    let label_chase_cursor = crate::tr("pet.action.chase_cursor");
+    let label_menu_focus = crate::tr("pet.menu.focus");
+    let label_focus_25 = crate::tr("pet.action.focus_25");
+    let label_focus_50 = crate::tr("pet.action.focus_50");
+    let label_focus_pause = if focus_paused {
+        crate::tr("pet.action.focus_resume")
+    } else {
+        crate::tr("pet.action.focus_pause")
+    };
+    let label_focus_stop = crate::tr("pet.action.focus_stop");
+    let label_menu_scenes = crate::tr("pet.menu.scenes");
+    let label_menu_weather = crate::tr("pet.menu.weather");
+    let label_scene_stroll = crate::tr("pet.scene.stroll");
+    let label_scene_beach = crate::tr("pet.scene_short.beach");
+    let label_scene_night = crate::tr("pet.scene_short.night_sleep");
+    let label_scene_mischief = crate::tr("pet.scene_short.mischief");
+    let label_weather_auto = crate::tr("pet.weather_short.auto");
+    let label_weather_sunny = crate::tr("pet.weather_short.sunny");
+    let label_weather_rainy = crate::tr("pet.weather_short.rainy");
+    let label_weather_thunder = crate::tr("pet.weather_short.thunder");
+    let label_weather_snowy = crate::tr("pet.weather_short.snowy");
+    let label_dock = crate::tr("pet.action.dock");
+    let label_toggle_wander = crate::tr("pet.action.toggle_wander");
+    let label_quiet_mode = crate::tr("pet.action.quiet_mode");
+    let label_open_card = crate::tr("pet.action.open_card");
+    let label_open_settings = crate::tr("pet.action.open_settings");
 
     let c_feed = controller.clone();
     let c_trick = controller.clone();
@@ -645,17 +621,10 @@ impl Render for PetFloatingWindowView {
 
         let show_tooltip = Self::should_show_tooltip(ctrl);
         let tooltip_text = show_tooltip.then(|| {
-            let species_name = ctrl.labels.species_name(ctrl.settings.species);
+            let species_name = ctrl.settings.species.label();
             let nickname = ctrl.settings.display_nickname(species_name.as_ref());
-            let mood_text = ctrl.labels.mood_name(ctrl.growth.mood);
-            format_pet_tooltip(
-                nickname,
-                &mood_text,
-                &ctrl.labels,
-                &ctrl.companion_labels,
-                &ctrl.growth,
-                &ctrl.runtime,
-            )
+            let mood_text = ctrl.growth.mood.label();
+            format_pet_tooltip(nickname, &mood_text, &ctrl.growth, &ctrl.runtime)
         });
 
         let now = Instant::now();
@@ -1014,17 +983,10 @@ fn render_pet_roam_overlay_for_controller(
     let (left_px, top_px) = runtime.clamped_pixel_pos(win_size, (pet_w, pet_h));
 
     let tooltip_text = (!runtime.dragging).then(|| {
-        let species_name = ctrl.labels.species_name(settings.species);
+        let species_name = settings.species.label();
         let nickname = settings.display_nickname(species_name.as_ref());
-        let mood_text = ctrl.labels.mood_name(growth.mood);
-        format_pet_tooltip(
-            nickname,
-            &mood_text,
-            &ctrl.labels,
-            &ctrl.companion_labels,
-            growth,
-            runtime,
-        )
+        let mood_text = growth.mood.label();
+        format_pet_tooltip(nickname, &mood_text, growth, runtime)
     });
 
     let now = Instant::now();
