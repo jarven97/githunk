@@ -478,6 +478,7 @@ pub(crate) struct CustomCommandInput {
     pub(crate) name: Entity<InputState>,
     pub(crate) program: Entity<InputState>,
     pub(crate) args: Entity<InputState>,
+    pub(crate) confirm_before_run: bool,
 }
 
 impl CustomCommandInput {
@@ -495,6 +496,10 @@ impl CustomCommandInput {
 
     pub(crate) fn args(&self) -> &Entity<InputState> {
         &self.args
+    }
+
+    pub(crate) fn confirm_before_run(&self) -> bool {
+        self.confirm_before_run
     }
 }
 

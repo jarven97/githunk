@@ -740,6 +740,10 @@ custom_command.args_label: 参数
 custom_command.name_placeholder: 在编辑器中打开
 custom_command.program_placeholder: /usr/bin/true
 custom_command.args_placeholder: "\"{file}\" {short_commit}"
+custom_command.confirm_before_run_label: 运行前确认
+custom_command.confirm_title: "确定运行“%{name}”？"
+custom_command.confirm_body: "将执行命令：%{command}"
+custom_command.confirm_run: 运行
 custom_command.help: "占位符：{commit}、{short_commit}、{repo}、{worktree}、{branch}、{file}。使用 {{ 和 }} 表示字面大括号。"
 custom_command.running: "正在运行 %{name}…"
 custom_command.completed: "%{name} 已完成"

@@ -4450,6 +4450,7 @@ impl GitHunk {
                 name: row.name().clone(),
                 program: row.program().clone(),
                 args: row.args().clone(),
+                confirm_before_run: row.confirm_before_run(),
             })
             .collect();
         let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
@@ -4627,6 +4628,15 @@ impl GitHunk {
                     move |window, cx| {
                         app.update(cx, |app, cx| app.add_custom_command(window, cx))
                             .ok();
+                    }
+                }),
+                on_set_custom_command_confirm: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |id, confirm, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_custom_command_confirm(&id, confirm, cx)
+                        })
+                        .ok();
                     }
                 }),
                 on_remove_custom_command: std::rc::Rc::new({

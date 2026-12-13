@@ -30,6 +30,7 @@ pub(crate) struct CustomCommandRowProps {
     pub(crate) name: Entity<InputState>,
     pub(crate) program: Entity<InputState>,
     pub(crate) args: Entity<InputState>,
+    pub(crate) confirm_before_run: bool,
 }
 
 #[derive(Clone)]
@@ -87,6 +88,7 @@ pub(crate) type SetLogRetentionCallback = Rc<dyn Fn(Option<u32>, &mut App)>;
 pub(crate) type AppActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
+pub(crate) type SetItemBoolCallback = Rc<dyn Fn(String, bool, &mut App)>;
 
 pub(crate) struct SettingsCallbacks {
     #[allow(dead_code)]
@@ -106,6 +108,7 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_add_branch_rule: WindowActionCallback,
     pub(crate) on_remove_branch_rule: RemoveItemCallback,
     pub(crate) on_add_custom_command: WindowActionCallback,
+    pub(crate) on_set_custom_command_confirm: SetItemBoolCallback,
     pub(crate) on_remove_custom_command: RemoveItemCallback,
     pub(crate) on_set_activity_branch_scope: SetActivityBranchScopeCallback,
     pub(crate) on_set_activity_include_merges: SetActivityBoolCallback,
@@ -125,10 +128,13 @@ pub(crate) struct SettingsCallbacks {
 
 fn custom_command_row(
     row: &CustomCommandRowProps,
+    on_set_confirm: SetItemBoolCallback,
     on_remove: RemoveItemCallback,
 ) -> impl IntoElement {
     let id = row.id.clone();
+    let confirm_id = id.clone();
     let remove_id = id.clone();
+    let confirm_before_run = row.confirm_before_run;
     let field = |label: String, state: &Entity<InputState>, key: &str| {
         let input_id = ElementId::Name(format!("custom-command-{key}-{id}").into());
         v_flex()
@@ -156,12 +162,28 @@ fn custom_command_row(
             "args",
         ))
         .child(
-            Button::new(ElementId::Name(
-                format!("custom-command-remove-{id}").into(),
-            ))
-            .ghost()
-            .label(crate::t!("custom_command.remove").to_string())
-            .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    Switch::new(ElementId::Name(
+                        format!("custom-command-confirm-{id}").into(),
+                    ))
+                    .checked(confirm_before_run)
+                    .label(crate::t!("custom_command.confirm_before_run_label").to_string())
+                    .on_click(move |checked, _, cx| {
+                        on_set_confirm(confirm_id.clone(), *checked, cx)
+                    }),
+                )
+                .child(
+                    Button::new(ElementId::Name(
+                        format!("custom-command-remove-{id}").into(),
+                    ))
+                    .ghost()
+                    .label(crate::t!("custom_command.remove").to_string())
+                    .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
+                ),
         )
 }
 
@@ -824,6 +846,7 @@ pub(crate) fn render(
 
     let custom_commands_group = {
         let commands = props.custom_commands;
+        let on_set_confirm = callbacks.on_set_custom_command_confirm.clone();
         let on_remove = callbacks.on_remove_custom_command.clone();
         let on_add = callbacks.on_add_custom_command.clone();
         SettingGroup::new()
@@ -838,11 +861,13 @@ pub(crate) fn render(
                         .gap_3()
                         .when(has_commands, |content| {
                             content.child(
-                                v_flex().gap_3().children(
-                                    commands
-                                        .iter()
-                                        .map(|row| custom_command_row(row, on_remove.clone())),
-                                ),
+                                v_flex().gap_3().children(commands.iter().map(|row| {
+                                    custom_command_row(
+                                        row,
+                                        on_set_confirm.clone(),
+                                        on_remove.clone(),
+                                    )
+                                })),
                             )
                         })
                         .when(!has_commands, |content| {

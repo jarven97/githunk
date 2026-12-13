@@ -1541,12 +1541,14 @@ fn commit_menu_lists_only_configured_custom_commands() {
                 name: "Open file".into(),
                 program: "/usr/bin/true".into(),
                 args: "\"{file}\"".into(),
+                confirm_before_run: false,
             },
             CustomCommand {
                 id: "second".into(),
                 name: "Log commit".into(),
                 program: "/usr/bin/echo".into(),
                 args: "{short_commit}".into(),
+                confirm_before_run: true,
             },
             CustomCommand::empty(),
         ];
@@ -1575,6 +1577,7 @@ fn custom_command_reports_unavailable_file_placeholder() {
                 name: "Open file".into(),
                 program: "/usr/bin/true".into(),
                 args: "{file}".into(),
+                confirm_before_run: false,
             };
             let started = app.update(cx, |app, cx| {
                 let tab = app.active_tab().expect("active repository tab");
@@ -1608,6 +1611,7 @@ fn configured_custom_command_is_reachable_from_the_context_menu() {
                     name: "UI Command".into(),
                     program: "git".into(),
                     args: "--version".into(),
+                    confirm_before_run: false,
                 }];
                 cx.notify();
             });
@@ -1653,6 +1657,7 @@ fn custom_command_runs_in_background_and_reports_success() {
                 name: "Check commit".into(),
                 program: "/usr/bin/true".into(),
                 args: "{commit} {short_commit}".into(),
+                confirm_before_run: false,
             };
             let started = app.update(cx, |app, cx| {
                 let tab = app.active_tab().expect("active repository tab");

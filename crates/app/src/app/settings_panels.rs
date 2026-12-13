@@ -541,6 +541,7 @@ impl GitHunk {
                 name,
                 program,
                 args,
+                confirm_before_run: command.confirm_before_run,
             },
             subscriptions,
         )
@@ -556,6 +557,7 @@ impl GitHunk {
                 name: row.name.read(cx).value().to_string(),
                 program: row.program.read(cx).value().to_string(),
                 args: row.args.read(cx).value().to_string(),
+                confirm_before_run: row.confirm_before_run,
             })
             .collect();
         self.settings_form.settings.custom_commands = commands;
@@ -572,6 +574,23 @@ impl GitHunk {
             .custom_command_subscriptions
             .extend(subscriptions);
         self.sync_custom_commands(cx);
+    }
+
+    pub(crate) fn set_custom_command_confirm(
+        &mut self,
+        id: &str,
+        confirm_before_run: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(row) = self
+            .settings_form
+            .custom_command_inputs
+            .iter_mut()
+            .find(|row| row.id == id)
+        {
+            row.confirm_before_run = confirm_before_run;
+            self.sync_custom_commands(cx);
+        }
     }
 
     pub(crate) fn remove_custom_command(&mut self, id: &str, cx: &mut Context<Self>) {

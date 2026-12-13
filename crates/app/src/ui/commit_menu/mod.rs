@@ -966,8 +966,19 @@ pub(super) fn build(
                 PopupMenuItem::new(label)
                     .icon(Icon::new(IconName::Terminal))
                     .disabled(custom_disabled)
-                    .on_click(move |_, _, cx| {
-                        on_run(tab.clone(), command.clone(), oid, cx);
+                    .on_click(move |_, window, cx| {
+                        if command.confirm_before_run {
+                            dialogs::confirm_custom_command(
+                                tab.clone(),
+                                command.clone(),
+                                oid,
+                                on_run.clone(),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            on_run(tab.clone(), command.clone(), oid, cx);
+                        }
                     }),
             );
         }

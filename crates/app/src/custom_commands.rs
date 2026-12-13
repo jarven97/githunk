@@ -18,6 +18,8 @@ pub(crate) struct CustomCommand {
     pub(crate) name: String,
     pub(crate) program: String,
     pub(crate) args: String,
+    #[serde(default)]
+    pub(crate) confirm_before_run: bool,
 }
 
 impl CustomCommand {
@@ -36,6 +38,17 @@ impl CustomCommand {
             name: String::new(),
             program: String::new(),
             args: String::new(),
+            confirm_before_run: false,
+        }
+    }
+
+    pub(crate) fn command_preview(&self) -> String {
+        let program = self.program.trim();
+        let args = self.args.trim();
+        if args.is_empty() {
+            program.to_owned()
+        } else {
+            format!("{program} {args}")
         }
     }
 }
@@ -393,11 +406,35 @@ mod tests {
             name: "Empty".into(),
             program: "  ".into(),
             args: String::new(),
+            confirm_before_run: false,
         };
         assert_eq!(
             parse_command(&command, &placeholders(None)).unwrap_err(),
             TemplateError::EmptyProgram
         );
+    }
+
+    #[test]
+    fn confirm_before_run_defaults_to_false_in_legacy_json_and_previews_command() {
+        let legacy: CustomCommand = serde_json::from_str(
+            r#"{"id":"1","name":"Deploy","program":"./deploy.sh","args":"--prod {short_commit}"}"#,
+        )
+        .expect("legacy JSON without confirm_before_run should deserialize");
+        assert!(!legacy.confirm_before_run);
+        assert_eq!(
+            legacy.command_preview(),
+            "./deploy.sh --prod {short_commit}"
+        );
+
+        let confirmed = CustomCommand {
+            confirm_before_run: true,
+            args: "  ".into(),
+            ..legacy
+        };
+        assert_eq!(confirmed.command_preview(), "./deploy.sh");
+        let json = serde_json::to_string(&confirmed).unwrap();
+        let roundtrip: CustomCommand = serde_json::from_str(&json).unwrap();
+        assert!(roundtrip.confirm_before_run);
     }
 
     #[test]

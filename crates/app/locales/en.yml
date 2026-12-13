@@ -740,6 +740,10 @@ custom_command.args_label: Arguments
 custom_command.name_placeholder: Open in editor
 custom_command.program_placeholder: /usr/bin/true
 custom_command.args_placeholder: "\"{file}\" {short_commit}"
+custom_command.confirm_before_run_label: Confirm before running
+custom_command.confirm_title: "Run \"%{name}\"?"
+custom_command.confirm_body: "Command: %{command}"
+custom_command.confirm_run: Run
 custom_command.help: "Placeholders: {commit}, {short_commit}, {repo}, {worktree}, {branch}, {file}. Use {{ and }} for literal braces."
 custom_command.running: "Running %{name}…"
 custom_command.completed: "%{name} finished"
