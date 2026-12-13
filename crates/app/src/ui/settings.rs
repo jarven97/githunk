@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::app::SettingsSection;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivitySettings,
-    ActivityWeekStartPreference, LanguagePreference, PetAccessory, PetActivityScope,
+    ActivityWeekStartPreference, LanguagePreference, PetActivityScope,
     PetHabitatMode, PetSettings, PetSpecies, PetWanderZone, ThemePreference,
 };
 use githunk_activity::cache::DiskCacheSummary;
@@ -69,7 +69,7 @@ pub(crate) struct SettingsProps<'a> {
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
 pub(crate) type SetPetSpeciesCallback = Rc<dyn Fn(PetSpecies, &mut App)>;
-pub(crate) type SetPetAccessoryCallback = Rc<dyn Fn(Option<PetAccessory>, &mut App)>;
+
 pub(crate) type SetPetHabitatCallback = Rc<dyn Fn(PetHabitatMode, &mut App)>;
 pub(crate) type SetPetWanderZoneCallback = Rc<dyn Fn(PetWanderZone, &mut App)>;
 pub(crate) type SetPetActivityScopeCallback = Rc<dyn Fn(PetActivityScope, &mut App)>;
@@ -93,7 +93,7 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_section: SetSettingsSectionCallback,
     pub(crate) on_set_theme: SetThemeCallback,
     pub(crate) on_set_pet_species: SetPetSpeciesCallback,
-    pub(crate) on_set_pet_accessory: SetPetAccessoryCallback,
+
     pub(crate) on_set_pet_habitat: SetPetHabitatCallback,
     pub(crate) on_set_pet_allow_wander: SetActivityBoolCallback,
     pub(crate) on_set_pet_wander_zone: SetPetWanderZoneCallback,
@@ -420,7 +420,7 @@ pub(crate) fn render(
 
     let desktop_pet_group = {
         let on_set_species = callbacks.on_set_pet_species.clone();
-        let on_set_accessory = callbacks.on_set_pet_accessory.clone();
+
         let on_set_habitat = callbacks.on_set_pet_habitat.clone();
         let on_set_allow_wander = callbacks.on_set_pet_allow_wander.clone();
         let on_set_wander_zone = callbacks.on_set_pet_wander_zone.clone();
@@ -471,26 +471,7 @@ pub(crate) fn render(
                             .on_click(move |_, _, cx| cb(species, cx))
                     };
 
-                    let accessory_button = |acc: Option<PetAccessory>| {
-                        let selected = pet_settings.accessory == acc;
-                        let cb = on_set_accessory.clone();
-                        let id = match acc {
-                            Some(a) => format!("settings-pet-accessory-{a:?}").to_lowercase(),
-                            None => "settings-pet-accessory-none".to_owned(),
-                        };
-                        let label = match acc {
-                            Some(a) => a.label().to_string(),
-                            None => githunk_pet::tr("pet.accessory.none").to_string(),
-                        };
-                        Button::new(id)
-                            .small()
-                            .when(selected, |button| button.secondary())
-                            .when(!selected, |button| button.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .label(label)
-                            .on_click(move |_, _, cx| cb(acc, cx))
-                    };
+
 
                     let habitat_button = |id: &'static str, label: String, mode: PetHabitatMode| {
                         let selected = pet_settings.habitat == mode;
@@ -574,35 +555,7 @@ pub(crate) fn render(
                                         ),
                                 )
                             })
-                            .child(
-                                v_flex()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(crate::t!("settings.pet.accessory").to_string()),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .id("settings-pet-accessory-options")
-                                            .flex_wrap()
-                                            .gap_1p5()
-                                            .children([
-                                                accessory_button(None),
-                                                accessory_button(Some(PetAccessory::CoffeeCup)),
-                                                accessory_button(Some(PetAccessory::StarHat)),
-                                                accessory_button(Some(PetAccessory::Scarf)),
-                                                accessory_button(Some(PetAccessory::Cape)),
-                                                accessory_button(Some(PetAccessory::Goggles)),
-                                                accessory_button(Some(PetAccessory::Halo)),
-                                                accessory_button(Some(PetAccessory::Crown)),
-                                                accessory_button(Some(PetAccessory::Glasses)),
-                                                accessory_button(Some(PetAccessory::Bowtie)),
-                                                accessory_button(Some(PetAccessory::HardHat)),
-                                            ]),
-                                    ),
-                            )
+
                             .child(
                                 v_flex()
                                     .gap_1p5()

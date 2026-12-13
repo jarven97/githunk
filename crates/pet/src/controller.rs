@@ -5,13 +5,14 @@ use gpui_kit::{Context, EventEmitter, Task};
 
 use crate::growth::compute_pet_growth;
 use crate::model::{
-    PetActivitySummary, PetFocusStatus, PetGitEvent, PetGrowthSnapshot, PetHabitatMode,
-    PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone, PetWeatherMode,
-    PetWorkspaceContext,
+    PetAccessory, PetActivitySummary, PetFocusStatus, PetGitEvent, PetGrowthSnapshot,
+    PetHabitatMode, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone,
+    PetWeatherMode, PetWorkspaceContext,
 };
 use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{
-    PetBubbleAction, PetMotion, PetPointerReleaseOutcome, PetRuntimeState, SPEECH_BUBBLE_DURATION,
+    PetBubbleAction, PetClickOutcome, PetMotion, PetPointerReleaseOutcome, PetRuntimeState,
+    SPEECH_BUBBLE_DURATION,
 };
 
 #[derive(Clone, Debug)]
@@ -693,7 +694,7 @@ impl PetController {
         }
         let now = Instant::now();
         let fallback_msg = self.click_head_message(now);
-        self.runtime.trigger_random_click_interaction(
+        let outcome = self.runtime.trigger_random_click_interaction(
             zone,
             self.settings.species,
             fallback_msg,
@@ -704,9 +705,37 @@ impl PetController {
             self.growth.mood,
             now,
         );
+        if outcome == PetClickOutcome::OutfitChange {
+            let seed = self.runtime.next_rand_u64();
+            let next = PetAccessory::random_other(self.settings.accessory, seed);
+            self.settings.accessory = next;
+            let label = next.map(|a| a.label());
+            self.runtime
+                .trigger_outfit_change(label.as_deref(), self.growth.mood, now);
+            cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
+        }
         self.award_bond(2, true, cx);
         self.ensure_ticker(cx);
         cx.notify();
+    }
+
+    /// Randomly switches the pet to a different outfit (or bare look) and persists the change.
+    pub fn randomize_outfit(&mut self, cx: &mut Context<Self>) -> Option<PetAccessory> {
+        if !self.settings.species.is_visible() {
+            return self.settings.accessory;
+        }
+        let now = Instant::now();
+        let seed = self.runtime.next_rand_u64();
+        let next = PetAccessory::random_other(self.settings.accessory, seed);
+        self.settings.accessory = next;
+        let label = next.map(|a| a.label());
+        self.runtime
+            .trigger_outfit_change(label.as_deref(), self.growth.mood, now);
+        cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
+        self.award_bond(2, true, cx);
+        self.ensure_ticker(cx);
+        cx.notify();
+        next
     }
 
     pub fn feed_treat(&mut self, cx: &mut Context<Self>) {

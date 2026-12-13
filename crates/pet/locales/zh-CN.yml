@@ -179,3 +179,6 @@ pet.greeting.morning: 早安！今天也要元气满满地提交代码～
 pet.greeting.afternoon: 下午好呀，起来活动一下肩颈吧！
 pet.greeting.late_night: 夜深啦，注意护眼早点休息哦～
 pet.toy_rally: 漂亮接力！
+pet.action.random_outfit: 随机换装
+pet.outfit.changed: "换上新装扮：%{name}！"
+pet.outfit.cleared: 轻装上阵～

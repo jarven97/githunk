@@ -4623,13 +4623,6 @@ impl GitHunk {
                             .ok();
                     }
                 }),
-                on_set_pet_accessory: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |acc, cx| {
-                        app.update(cx, |app, cx| app.set_pet_accessory(acc, cx))
-                            .ok();
-                    }
-                }),
                 on_set_pet_habitat: std::rc::Rc::new({
                     let app = app_entity.clone();
                     move |mode, cx| {

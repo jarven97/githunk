@@ -386,6 +386,11 @@ impl GitHunk {
             CommandPaletteAction::PetDoTrick => {
                 self.pet_controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
             }
+            CommandPaletteAction::PetRandomOutfit => {
+                self.pet_controller.update(cx, |ctrl, cx| {
+                    ctrl.randomize_outfit(cx);
+                });
+            }
             CommandPaletteAction::PetThrowToy => {
                 self.pet_controller
                     .update(cx, |ctrl, cx| ctrl.throw_toy(cx));

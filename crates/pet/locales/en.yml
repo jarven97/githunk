@@ -179,3 +179,6 @@ pet.greeting.morning: Good morning! Ready to ship?
 pet.greeting.afternoon: Afternoon check-in — stretch a little!
 pet.greeting.late_night: Late night coding — rest your eyes soon!
 pet.toy_rally: Nice volley!
+pet.action.random_outfit: Random outfit
+pet.outfit.changed: "New look: %{name}!"
+pet.outfit.cleared: Going au naturel~

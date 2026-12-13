@@ -35,6 +35,7 @@ pub fn build_status_bar_pet_context_menu(
     };
     let label_feed_treat = crate::tr("pet.action.feed_treat");
     let label_do_trick = crate::tr("pet.action.do_trick");
+    let label_random_outfit = crate::tr("pet.action.random_outfit");
     let label_throw_toy = crate::tr("pet.action.throw_toy");
     let label_menu_focus = crate::tr("pet.menu.focus");
     let label_focus_25 = crate::tr("pet.action.focus_25");
@@ -53,6 +54,7 @@ pub fn build_status_bar_pet_context_menu(
 
     let c_feed = controller.clone();
     let c_trick = controller.clone();
+    let c_outfit = controller.clone();
     let c_toy = controller.clone();
     let c_focus = controller.clone();
     let c_undock = controller.clone();
@@ -69,6 +71,13 @@ pub fn build_status_bar_pet_context_menu(
     .item(
         PopupMenuItem::new(label_do_trick).on_click(move |_, _, cx| {
             c_trick.update(cx, |this, cx| this.do_trick(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_random_outfit).on_click(move |_, _, cx| {
+            c_outfit.update(cx, |this, cx| {
+                this.randomize_outfit(cx);
+            }).ok();
         }),
     )
     .item(

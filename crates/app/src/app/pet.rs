@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use githunk_pet::{
-    PetAccessory, PetActivityDay, PetActivityScope, PetActivitySummary, PetGitEvent,
+    PetActivityDay, PetActivityScope, PetActivitySummary, PetGitEvent,
     PetHabitatMode, PetRepoAlertState, PetSpecies, PetWanderZone, PetWorkspaceContext,
     compute_pet_growth,
 };
@@ -694,19 +694,6 @@ impl GitHunk {
         let sanitized = settings::PetSettings::sanitized_nickname(&nickname);
         if self.settings_form.settings.pet.nickname != sanitized {
             self.settings_form.settings.pet.nickname = sanitized;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_pet_accessory(
-        &mut self,
-        accessory: Option<PetAccessory>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settings_form.settings.pet.accessory != accessory {
-            self.settings_form.settings.pet.accessory = accessory;
             self.save_settings();
             self.sync_pet_controller_settings(cx);
             cx.notify();

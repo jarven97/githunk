@@ -175,6 +175,31 @@ impl PetAccessory {
         PetAccessory::Bowtie,
         PetAccessory::HardHat,
     ];
+
+    /// Picks a random outfit (`Some(accessory)` or `None`) distinct from `current`.
+    pub fn random_other(current: Option<PetAccessory>, seed: u64) -> Option<PetAccessory> {
+        let mut candidates: [Option<PetAccessory>; 11] = [
+            None,
+            Some(PetAccessory::CoffeeCup),
+            Some(PetAccessory::StarHat),
+            Some(PetAccessory::Scarf),
+            Some(PetAccessory::Cape),
+            Some(PetAccessory::Goggles),
+            Some(PetAccessory::Halo),
+            Some(PetAccessory::Crown),
+            Some(PetAccessory::Glasses),
+            Some(PetAccessory::Bowtie),
+            Some(PetAccessory::HardHat),
+        ];
+        let mut len = 0usize;
+        for item in candidates {
+            if item != current {
+                candidates[len] = item;
+                len += 1;
+            }
+        }
+        candidates[(seed as usize) % len]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

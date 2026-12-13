@@ -199,6 +199,7 @@ pub enum PetClickOutcome {
     TailPoke,
     ToyToss,
     QuickStroll,
+    OutfitChange,
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +372,10 @@ impl PetRuntimeState {
         let s = if seed == 0 { 1 } else { seed };
         self.rng_state = s;
         self.physics.set_rng_seed(s ^ 0x517C_C1B7_2722_0A95);
+    }
+
+    pub fn next_rand_u64(&mut self) -> u64 {
+        self.next_u64()
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -1026,6 +1031,7 @@ impl PetRuntimeState {
                             PetClickOutcome::RainbowSurprise,
                             PetClickOutcome::PlayfulMicroAction,
                             PetClickOutcome::MischiefPose,
+                            PetClickOutcome::OutfitChange,
                         ];
                         if is_roam {
                             p.push(PetClickOutcome::ToyToss);
@@ -1040,6 +1046,7 @@ impl PetRuntimeState {
                             PetClickOutcome::SurpriseSnack,
                             PetClickOutcome::PlayfulMicroAction,
                             PetClickOutcome::RainbowSurprise,
+                            PetClickOutcome::OutfitChange,
                         ];
                         if is_roam {
                             p.push(PetClickOutcome::ToyToss);
@@ -1052,6 +1059,7 @@ impl PetRuntimeState {
                             PetClickOutcome::MischiefPose,
                             PetClickOutcome::SpontaneousTrick,
                             PetClickOutcome::PlayfulMicroAction,
+                            PetClickOutcome::OutfitChange,
                         ];
                         if is_roam {
                             p.push(PetClickOutcome::QuickStroll);
@@ -1142,6 +1150,7 @@ impl PetRuntimeState {
                     mood,
                     now,
                 );
+                self.physics.trigger_pet_squish();
                 self.physics.trigger_ear_twitch(true);
             }
             PetClickOutcome::BellyTickle => {
@@ -1184,6 +1193,7 @@ impl PetRuntimeState {
                 );
             }
             PetClickOutcome::QuickStroll => {
+                self.physics.trigger_pet_squish();
                 self.trigger_stroll_now(
                     window_size_px,
                     rem_scale,
@@ -1199,9 +1209,30 @@ impl PetRuntimeState {
                     now,
                 );
             }
+            PetClickOutcome::OutfitChange => {
+                self.trigger_outfit_change(None, mood, now);
+            }
         }
         self.last_click_outcome = Some(outcome);
         outcome
+    }
+
+    pub fn trigger_outfit_change(
+        &mut self,
+        outfit_label: Option<&str>,
+        mood: PetMood,
+        now: Instant,
+    ) {
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.physics.trigger_jump(1.0);
+        self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
+        let msg = match outfit_label {
+            Some(name) => rust_i18n::t!("pet.outfit.changed", name = name).into_owned(),
+            None => rust_i18n::t!("pet.outfit.cleared").into_owned(),
+        };
+        self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
+        self.motion = self.resolve_motion(mood, now);
     }
 
     pub fn set_cursor_chase(&mut self, enabled: bool, mood: PetMood, now: Instant) {
@@ -1792,6 +1823,7 @@ impl PetRuntimeState {
             || self.physics.is_animating_actively()
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
+            || self.target_norm.is_some()
     }
 
     pub fn is_visually_animating(&self) -> bool {

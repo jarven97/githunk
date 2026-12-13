@@ -2441,3 +2441,53 @@ fn pet_i18n_locale_switching_and_key_parity() {
     assert!(!en_keys.is_empty());
     assert_eq!(en_keys, zh_keys, "pet locale keys must match between en and zh-CN");
 }
+
+#[test]
+fn random_outfit_never_repeats_current_and_covers_all_accessories() {
+    use std::collections::HashSet;
+    let mut current: Option<PetAccessory> = None;
+    let mut seen = HashSet::new();
+    for seed in 0..64u64 {
+        let next = PetAccessory::random_other(current, seed);
+        assert_ne!(next, current, "random_other must never repeat the current outfit");
+        seen.insert(next);
+        current = next;
+    }
+    for acc in PetAccessory::ALL {
+        assert!(seen.contains(&Some(acc)), "missing accessory {acc:?} in random outfit pool");
+    }
+}
+
+#[gpui_kit::test]
+fn pet_controller_randomize_outfit_updates_settings_and_emits_event(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+    let settings = PetSettings {
+        species: PetSpecies::Cat,
+        accessory: None,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(settings, crate::PetGrowthSnapshot::default())
+    });
+    let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _sub = cx.update(|cx| {
+        let emitted = emitted.clone();
+        cx.subscribe(
+            &controller,
+            move |_, event: &crate::PetControllerEvent, _| {
+                if let crate::PetControllerEvent::SettingsChanged(s) = event {
+                    emitted.borrow_mut().push(s.accessory);
+                }
+            },
+        )
+    });
+
+    let first = controller.update(cx, |ctrl, cx| ctrl.randomize_outfit(cx));
+    assert!(first.is_some());
+    let second = controller.update(cx, |ctrl, cx| ctrl.randomize_outfit(cx));
+    assert_ne!(second, first);
+    cx.run_until_parked();
+    assert!(emitted.borrow().len() >= 2);
+}
