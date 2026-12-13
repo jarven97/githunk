@@ -49,6 +49,7 @@ pub struct PetController {
     last_rub_bond_at: Option<Instant>,
     window_visible: bool,
     window_active: bool,
+    card_revision: u64,
 }
 
 impl EventEmitter<PetControllerEvent> for PetController {}
@@ -75,7 +76,16 @@ impl PetController {
             last_rub_bond_at: None,
             window_visible: true,
             window_active: true,
+            card_revision: 0,
         }
+    }
+
+    pub fn card_revision(&self) -> u64 {
+        self.card_revision
+    }
+
+    fn bump_card_revision(&mut self) {
+        self.card_revision = self.card_revision.wrapping_add(1);
     }
 
     fn maybe_check_time_greeting(&mut self, now: Instant) -> bool {
@@ -124,8 +134,8 @@ impl PetController {
             // Freeze ambient pet animations (weather, wander, scenes) to 0% CPU
             // while the app is unfocused; keep active ticks for direct interactions,
             // physics settling, speech bubble expiry, or 1s ticks for a running focus timer.
-            if self.runtime.has_active_interaction_animation() {
-                return Some(crate::runtime::ACTIVE_TICK_INTERVAL);
+            if let Some(interval) = self.runtime.unfocused_interaction_tick_interval() {
+                return Some(interval);
             }
             if self.runtime.speech_bubble.is_some() {
                 return Some(Duration::from_millis(250));
@@ -148,6 +158,8 @@ impl PetController {
             self.ticker_interval = None;
             self.last_tick_at = None;
             if !self.runtime.is_pointer_tracking() {
+                self.cursor_px = None;
+                self.runtime.physics.clear_cursor_attention();
                 self.clear_floating_pointer(cx);
             }
             return;
@@ -164,6 +176,8 @@ impl PetController {
         self.window_active = active;
         if !active {
             if !self.runtime.is_pointer_tracking() {
+                self.cursor_px = None;
+                self.runtime.physics.clear_cursor_attention();
                 self.clear_floating_pointer(cx);
             }
             self.ensure_ticker(cx);
@@ -178,10 +192,40 @@ impl PetController {
         self.floating_pointer_over
     }
 
+    pub fn floating_pointer_px(&self) -> Option<(f32, f32)> {
+        self.floating_pointer_px
+    }
+
     /// Records the pointer position in main-window coordinates so the floating
     /// pet window only captures the mouse while the pointer is over the pet.
     pub fn update_floating_pointer(&mut self, cursor_main: (f32, f32), cx: &mut Context<Self>) {
         self.floating_pointer_px = Some(cursor_main);
+        if !self.floating_pointer_over && !self.runtime.is_pointer_tracking() {
+            let scale = self.rem_scale.clamp(0.5, 4.0);
+            let pet_w = (crate::runtime::ROAM_PET_BASE_W_PX * scale)
+                .round()
+                .max(1.0);
+            let pet_h = (crate::runtime::ROAM_PET_BASE_H_PX * scale)
+                .round()
+                .max(1.0);
+            let win_w = (crate::overlay::FLOATING_PET_WINDOW_BASE_W_PX * scale)
+                .round()
+                .max(pet_w);
+            let win_h = (crate::overlay::FLOATING_PET_WINDOW_BASE_H_PX * scale)
+                .round()
+                .max(pet_h);
+            let (pet_main_x, pet_main_y) = self
+                .runtime
+                .clamped_pixel_pos(self.window_size_px, (pet_w, pet_h));
+            let (x, y) = cursor_main;
+            if x < pet_main_x - win_w
+                || x > pet_main_x + pet_w + win_w
+                || y < pet_main_y - win_h
+                || y > pet_main_y + pet_h + win_h
+            {
+                return;
+            }
+        }
         self.refresh_floating_pointer_over(cx);
     }
 
@@ -269,6 +313,7 @@ impl PetController {
             self.ensure_ticker(cx);
         }
         if changed || species_changed || habitat_changed || weather_changed {
+            self.bump_card_revision();
             cx.notify();
         }
     }
@@ -280,10 +325,12 @@ impl PetController {
         self.growth = growth;
         let now = Instant::now();
         self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        self.bump_card_revision();
         cx.notify();
     }
 
     pub fn refresh_locale(&mut self, cx: &mut Context<Self>) {
+        self.bump_card_revision();
         cx.notify();
     }
 
@@ -292,6 +339,7 @@ impl PetController {
             return;
         }
         self.activity_summary = summary;
+        self.bump_card_revision();
         cx.notify();
     }
 
@@ -301,12 +349,10 @@ impl PetController {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        if self.runtime.sync_workspace_context(
-            workspace,
-            &self.settings,
-            self.growth.mood,
-            now,
-        ) {
+        if self
+            .runtime
+            .sync_workspace_context(workspace, &self.settings, self.growth.mood, now)
+        {
             if self.effective_tick_interval().is_some() {
                 self.ensure_ticker(cx);
             }
@@ -444,8 +490,7 @@ impl PetController {
                     break;
                 };
                 let now_before_sleep = Instant::now();
-                if prev_interval != Some(sleep_dur)
-                    || now_before_sleep >= next_deadline + sleep_dur
+                if prev_interval != Some(sleep_dur) || now_before_sleep >= next_deadline + sleep_dur
                 {
                     next_deadline = now_before_sleep + sleep_dur;
                 } else {
@@ -504,6 +549,7 @@ impl PetController {
                             this.growth =
                                 compute_pet_growth(&this.activity_summary, &this.settings, today);
                             this.settings.merge_unlocks(&this.growth);
+                            this.bump_card_revision();
                             if !this.settings.quiet_mode {
                                 this.runtime.set_speech_bubble(
                                     crate::tr("pet.focus.done_bubble").to_string(),
@@ -638,6 +684,7 @@ impl PetController {
             );
         }
         if added > 0 || record_interaction || unlocked_new {
+            self.bump_card_revision();
             cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         }
     }
@@ -731,6 +778,7 @@ impl PetController {
         let label = next.map(|a| a.label());
         self.runtime
             .trigger_outfit_change(label.as_deref(), self.growth.mood, now);
+        self.bump_card_revision();
         cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         self.award_bond(2, true, cx);
         self.ensure_ticker(cx);
@@ -791,8 +839,7 @@ impl PetController {
                 .set_habitat(PetHabitatMode::FreeRoam, self.growth.mood, now);
             cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         }
-        self.runtime
-            .set_cursor_chase(next, self.growth.mood, now);
+        self.runtime.set_cursor_chase(next, self.growth.mood, now);
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -880,7 +927,7 @@ impl PetController {
             return;
         }
 
-        if self.settings.species.is_visible() && self.settings.habitat == PetHabitatMode::FreeRoam {
+        if self.settings.species.is_visible() && self.runtime.habitat == PetHabitatMode::FreeRoam {
             let rub_activated = self.runtime.update_roam_cursor_attention(
                 Some(cursor),
                 window_size_px,
@@ -927,6 +974,11 @@ impl PetController {
         );
         match outcome {
             PetPointerReleaseOutcome::Clicked => {
+                if self.settings.habitat != self.runtime.habitat {
+                    self.settings.habitat = self.runtime.habitat;
+                    self.settings.roam_pos = self.runtime.pos_norm;
+                    cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
+                }
                 let zone = self
                     .runtime
                     .pending_click_zone
@@ -959,6 +1011,7 @@ impl PetController {
         self.settings.habitat = habitat;
         self.runtime
             .set_habitat(habitat, self.growth.mood, Instant::now());
+        self.bump_card_revision();
         cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         if self.settings.species.is_visible() {
             self.ensure_ticker(cx);
@@ -976,6 +1029,7 @@ impl PetController {
         self.runtime.pending_focus_completed_minutes = None;
         self.runtime.focus.start(minutes);
         self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        self.bump_card_revision();
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -988,6 +1042,7 @@ impl PetController {
         }
         let now = Instant::now();
         self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        self.bump_card_revision();
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -997,6 +1052,7 @@ impl PetController {
         self.runtime.pending_focus_completed_minutes = None;
         let now = Instant::now();
         self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        self.bump_card_revision();
         cx.notify();
     }
 
@@ -1011,6 +1067,7 @@ impl PetController {
             self.growth.mood,
             now,
         );
+        self.bump_card_revision();
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -1048,6 +1105,7 @@ impl PetController {
                 .runtime
                 .resolve_motion(self.growth.mood, Instant::now());
         }
+        self.bump_card_revision();
         cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         cx.notify();
     }
@@ -1101,6 +1159,7 @@ impl PetController {
         );
         if was_docked {
             self.settings.habitat = PetHabitatMode::FreeRoam;
+            self.bump_card_revision();
             cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         }
         self.ensure_ticker(cx);
@@ -1152,6 +1211,7 @@ impl PetController {
 
     pub fn hide_pet(&mut self, cx: &mut Context<Self>) {
         self.settings.species = PetSpecies::None;
+        self.bump_card_revision();
         cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
         cx.notify();
     }

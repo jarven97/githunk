@@ -51,10 +51,10 @@ pub use overlay::{
 pub use physics::{CURSOR_LOOK_RADIUS_PX, PetPhysicsState, Spring1D};
 pub use rig::{EvaluatedRig, EyeStyle, MouthStyle, evaluate_rig};
 pub use runtime::{
-    ACTIVE_TICK_INTERVAL, AMBIENT_FX_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX,
-    DOCK_DRAG_OUT_THRESHOLD_PX, DOCK_SNAP_BOTTOM_PX, IDLE_TICK_INTERVAL, PET_COMBO_WINDOW,
-    PetBubbleAction, PetClickOutcome, PetFacing, PetGreetingSlot, PetMicroAction, PetMotion,
-    PetPointerReleaseOutcome, PetRuntimeState, PetToy, PetTreat, RAINBOW_DURATION,
+    ACTIVE_TICK_INTERVAL, AMBIENT_FX_TICK_INTERVAL, BubbleHorizontalAlign, CALM_ANIM_TICK_INTERVAL,
+    CURSOR_AVOID_RADIUS_PX, DOCK_DRAG_OUT_THRESHOLD_PX, DOCK_SNAP_BOTTOM_PX, IDLE_TICK_INTERVAL,
+    PET_COMBO_WINDOW, PetBubbleAction, PetClickOutcome, PetFacing, PetGreetingSlot, PetMicroAction,
+    PetMotion, PetPointerReleaseOutcome, PetRuntimeState, PetToy, PetTreat, RAINBOW_DURATION,
     ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX, bubble_horizontal_align, detect_greeting_slot,
     detect_touch_zone,
 };

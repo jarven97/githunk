@@ -43,7 +43,8 @@ pub const DIRTY_REMIND_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 pub const DIRTY_REMIND_THRESHOLD: usize = 15;
 
 pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(16);
-pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(33);
+pub const CALM_ANIM_TICK_INTERVAL: Duration = Duration::from_millis(33);
+pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(66);
 pub const IDLE_TICK_INTERVAL: Duration = Duration::from_millis(1_000);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -589,13 +590,13 @@ impl PetRuntimeState {
         mood: PetMood,
         now: Instant,
     ) -> PetWeather {
-        let mut w_sunny = 0.45f32;
-        let mut w_rainy = 0.27f32;
-        let mut w_snowy = 0.18f32;
-        let w_thunder = 0.10f32;
+        let mut w_sunny = 0.65f32;
+        let mut w_rainy = 0.16f32;
+        let mut w_snowy = 0.12f32;
+        let w_thunder = 0.07f32;
 
         if matches!(month, 12 | 1 | 2) {
-            w_snowy += 0.30;
+            w_snowy += 0.15;
         }
         if mood == PetMood::OnFire || self.recent_positive_until.is_some_and(|u| now < u) {
             w_sunny += 0.35;
@@ -901,12 +902,7 @@ impl PetRuntimeState {
             });
             self.transient_motion = Some((PetMotion::Eating, now + EATING_DURATION));
             self.physics.trigger_munch_nod();
-            self.set_speech_bubble(
-                species.feed_message(),
-                SPEECH_BUBBLE_DURATION,
-                None,
-                now,
-            );
+            self.set_speech_bubble(species.feed_message(), SPEECH_BUBBLE_DURATION, None, now);
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -1040,7 +1036,9 @@ impl PetRuntimeState {
 
         let is_roam = self.habitat == PetHabitatMode::FreeRoam;
         let outcome = match zone {
-            PetTouchZone::Belly if self.last_click_outcome != Some(PetClickOutcome::BellyTickle) => {
+            PetTouchZone::Belly
+                if self.last_click_outcome != Some(PetClickOutcome::BellyTickle) =>
+            {
                 PetClickOutcome::BellyTickle
             }
             PetTouchZone::Tail if self.last_click_outcome != Some(PetClickOutcome::TailPoke) => {
@@ -1280,7 +1278,11 @@ impl PetRuntimeState {
         self.clear_scene();
         self.micro_action = PetMicroAction::None;
         self.physics.trigger_pet_squish();
-        let target = if self.dock_offset_norm > 0.5 { 0.08 } else { 0.92 };
+        let target = if self.dock_offset_norm > 0.5 {
+            0.08
+        } else {
+            0.92
+        };
         self.dock_target_norm = Some(target);
         self.facing = if target < self.dock_offset_norm {
             PetFacing::Left
@@ -1359,6 +1361,8 @@ impl PetRuntimeState {
             self.edge_perch = None;
             self.micro_action = PetMicroAction::None;
             self.target_norm = None;
+            self.dock_target_norm = None;
+            self.perimeter_lap = None;
             self.active_toy = None;
             self.toss_vx_px = 0.0;
             self.physics.trigger_ear_twitch(true);
@@ -1665,6 +1669,8 @@ impl PetRuntimeState {
         self.drag_moved_past_threshold = false;
         self.hovering_dock_zone = false;
         self.target_norm = None;
+        self.dock_target_norm = None;
+        self.perimeter_lap = None;
         self.edge_perch = None;
         self.active_toy = None;
         self.cursor_chase = false;
@@ -1703,6 +1709,7 @@ impl PetRuntimeState {
         self.drag_origin_px = Some(origin_px);
         self.drag_moved_past_threshold = false;
         self.target_norm = None;
+        self.perimeter_lap = None;
         self.active_toy = None;
         self.cursor_chase = false;
         self.cursor_chase_until = None;
@@ -1930,17 +1937,28 @@ impl PetRuntimeState {
     }
 
     pub fn has_active_interaction_animation(&self) -> bool {
-        self.is_busy
+        self.unfocused_interaction_tick_interval().is_some()
+    }
+
+    pub fn unfocused_interaction_tick_interval(&self) -> Option<Duration> {
+        if self.is_busy
             || self.dragging
             || self.transient_motion.is_some()
             || self.active_toy.is_some()
             || self.active_treat.is_some()
             || self.physics.is_animating_actively()
             || self.toss_vx_px.abs() > 8.0
-            || self.micro_action != PetMicroAction::None
+        {
+            return Some(ACTIVE_TICK_INTERVAL);
+        }
+        if self.micro_action != PetMicroAction::None
             || self.target_norm.is_some()
             || self.dock_target_norm.is_some()
             || self.perimeter_lap.is_some()
+        {
+            return Some(CALM_ANIM_TICK_INTERVAL);
+        }
+        None
     }
 
     pub fn is_visually_animating(&self) -> bool {
@@ -1975,15 +1993,12 @@ impl PetRuntimeState {
             || self.active_treat.is_some()
             || self.typing_until.is_some()
             || self.lgtm_stamp_until.is_some()
-            || (self.cursor_chase && self.cursor_chase_moving)
             || self.toss_vx_px.abs() > 8.0
-            || self.micro_action != PetMicroAction::None
         {
             return Some(ACTIVE_TICK_INTERVAL);
         }
         match self.motion {
             PetMotion::Busy
-            | PetMotion::Walk
             | PetMotion::PickedUp
             | PetMotion::Celebrate
             | PetMotion::Stumble
@@ -1992,7 +2007,6 @@ impl PetRuntimeState {
             | PetMotion::ComboDelight
             | PetMotion::ToyChase
             | PetMotion::LevelUp
-            | PetMotion::Mischief
             | PetMotion::Eating
             | PetMotion::TummyFull
             | PetMotion::Trick
@@ -2000,9 +2014,15 @@ impl PetRuntimeState {
             | PetMotion::TailPoke
             | PetMotion::Typing
             | PetMotion::Alert => Some(ACTIVE_TICK_INTERVAL),
+            PetMotion::Walk | PetMotion::Mischief => Some(CALM_ANIM_TICK_INTERVAL),
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
             PetMotion::Focusing => Some(IDLE_TICK_INTERVAL),
             PetMotion::Idle | PetMotion::Sleep | PetMotion::EdgePerch => {
+                if (self.cursor_chase && self.cursor_chase_moving)
+                    || self.micro_action != PetMicroAction::None
+                {
+                    return Some(CALM_ANIM_TICK_INTERVAL);
+                }
                 if self.focus.status == PetFocusStatus::Running {
                     return Some(IDLE_TICK_INTERVAL);
                 }
@@ -2066,8 +2086,8 @@ impl PetRuntimeState {
 
     pub fn schedule_next_wander(&mut self, mood: PetMood, now: Instant) {
         let (min_s, max_s) = match mood {
-            PetMood::OnFire => (10.0f32, 22.0f32),
-            PetMood::Chill => (16.0f32, 32.0f32),
+            PetMood::OnFire => (22.0f32, 42.0f32),
+            PetMood::Chill => (35.0f32, 65.0f32),
             PetMood::Sleepy | PetMood::Hibernate => {
                 self.next_wander_at = None;
                 return;
@@ -2082,7 +2102,7 @@ impl PetRuntimeState {
             self.next_micro_at = None;
             return;
         }
-        let delay = 8.0 + self.next_f32() * 10.0;
+        let delay = 20.0 + self.next_f32() * 20.0;
         self.next_micro_at = Some(now + Duration::from_secs_f32(delay));
     }
 
@@ -2511,7 +2531,8 @@ impl PetRuntimeState {
                     } else {
                         0.63 + self.next_f32() * 0.25
                     };
-                    let next_y = (self.pos_norm.1 + (self.next_f32() - 0.5) * 0.22).clamp(0.1, 0.95);
+                    let next_y =
+                        (self.pos_norm.1 + (self.next_f32() - 0.5) * 0.22).clamp(0.1, 0.95);
                     let t = (next_x, next_y);
                     self.target_norm = Some(t);
                     t
@@ -2546,62 +2567,63 @@ impl PetRuntimeState {
         }
 
         // Perimeter lap around the app window edges (can start from Docked and return to Docked).
-        if !self.dragging && !self.is_busy && self.perimeter_lap.is_some() {
-            if let Some(mut lap) = self.perimeter_lap.take() {
-                let pet_size = (
-                    ROAM_PET_BASE_W_PX * rem_scale,
-                    ROAM_PET_BASE_H_PX * rem_scale,
-                );
-                let (min_x, max_x, min_y, max_y) = Self::safe_area_px(window_size_px, pet_size);
-                let span_x = (max_x - min_x).max(1.0);
-                let span_y = (max_y - min_y).max(1.0);
-                let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
-                let step_px = 150.0 * rem_scale * dt;
-                if let Some(&target) = lap.waypoints.get(lap.current_idx) {
-                    let tgt_px = (min_x + target.0 * span_x, min_y + target.1 * span_y);
-                    let dx = tgt_px.0 - cur_px.0;
-                    let dy = tgt_px.1 - cur_px.1;
-                    let dist = dx.hypot(dy);
-                    if dx.abs() > 1.0 {
-                        self.facing = if dx < 0.0 {
-                            PetFacing::Left
-                        } else {
-                            PetFacing::Right
-                        };
-                    }
-                    if dist <= step_px.max(4.0) {
-                        self.pos_norm = target;
-                        lap.current_idx += 1;
-                        pos_changed = true;
+        if !self.dragging
+            && !self.is_busy
+            && let Some(mut lap) = self.perimeter_lap.take()
+        {
+            let pet_size = (
+                ROAM_PET_BASE_W_PX * rem_scale,
+                ROAM_PET_BASE_H_PX * rem_scale,
+            );
+            let (min_x, max_x, min_y, max_y) = Self::safe_area_px(window_size_px, pet_size);
+            let span_x = (max_x - min_x).max(1.0);
+            let span_y = (max_y - min_y).max(1.0);
+            let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
+            let step_px = 150.0 * rem_scale * dt;
+            if let Some(&target) = lap.waypoints.get(lap.current_idx) {
+                let tgt_px = (min_x + target.0 * span_x, min_y + target.1 * span_y);
+                let dx = tgt_px.0 - cur_px.0;
+                let dy = tgt_px.1 - cur_px.1;
+                let dist = dx.hypot(dy);
+                if dx.abs() > 1.0 {
+                    self.facing = if dx < 0.0 {
+                        PetFacing::Left
                     } else {
-                        let ratio = step_px / dist;
-                        let next_x = (cur_px.0 + dx * ratio).clamp(min_x, max_x);
-                        let next_y = (cur_px.1 + dy * ratio).clamp(min_y, max_y);
-                        self.pos_norm = (
-                            ((next_x - min_x) / span_x).clamp(0.0, 1.0),
-                            ((next_y - min_y) / span_y).clamp(0.0, 1.0),
-                        );
-                        pos_changed = true;
-                    }
+                        PetFacing::Right
+                    };
                 }
-                if lap.current_idx >= lap.waypoints.len() {
-                    self.physics.trigger_drop_bounce();
-                    self.set_speech_bubble(
-                        rust_i18n::t!("pet.click.lap_done").into_owned(),
-                        SPEECH_BUBBLE_DURATION,
-                        None,
-                        now,
-                    );
-                    if lap.return_to_docked {
-                        self.habitat = PetHabitatMode::Docked;
-                        let delay = 6.0 + self.next_f32() * 7.0;
-                        self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
-                    } else {
-                        self.schedule_next_wander(mood, now);
-                    }
+                if dist <= step_px.max(4.0) {
+                    self.pos_norm = target;
+                    lap.current_idx += 1;
+                    pos_changed = true;
                 } else {
-                    self.perimeter_lap = Some(lap);
+                    let ratio = step_px / dist;
+                    let next_x = (cur_px.0 + dx * ratio).clamp(min_x, max_x);
+                    let next_y = (cur_px.1 + dy * ratio).clamp(min_y, max_y);
+                    self.pos_norm = (
+                        ((next_x - min_x) / span_x).clamp(0.0, 1.0),
+                        ((next_y - min_y) / span_y).clamp(0.0, 1.0),
+                    );
+                    pos_changed = true;
                 }
+            }
+            if lap.current_idx >= lap.waypoints.len() {
+                self.physics.trigger_drop_bounce();
+                self.set_speech_bubble(
+                    rust_i18n::t!("pet.click.lap_done").into_owned(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+                if lap.return_to_docked {
+                    self.habitat = PetHabitatMode::Docked;
+                    let delay = 25.0 + self.next_f32() * 25.0;
+                    self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
+                } else {
+                    self.schedule_next_wander(mood, now);
+                }
+            } else {
+                self.perimeter_lap = Some(lap);
             }
         }
 
@@ -2634,7 +2656,7 @@ impl PetRuntimeState {
                 if delta.abs() <= step_norm.max(0.01) {
                     self.dock_offset_norm = target.clamp(0.05, 0.95);
                     self.dock_target_norm = None;
-                    let delay = 5.0 + self.next_f32() * 7.0;
+                    let delay = 25.0 + self.next_f32() * 25.0;
                     self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
                 } else {
                     self.dock_offset_norm =
@@ -2643,17 +2665,21 @@ impl PetRuntimeState {
             } else if !modal_open {
                 match self.dock_next_wander_at {
                     None => {
-                        let delay = 5.0 + self.next_f32() * 6.0;
+                        let delay = 25.0 + self.next_f32() * 25.0;
                         self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
                     }
                     Some(due) if now >= due => {
                         let roll = self.next_f32();
-                        if !settings.reduced_motion && roll < 0.18 {
+                        if !settings.reduced_motion && roll < 0.08 {
                             self.trigger_perimeter_lap(mood, now);
                         } else {
                             let mut candidate = 0.08 + self.next_f32() * 0.84;
                             if (candidate - self.dock_offset_norm).abs() < 0.25 {
-                                candidate = if self.dock_offset_norm > 0.5 { 0.1 } else { 0.9 };
+                                candidate = if self.dock_offset_norm > 0.5 {
+                                    0.1
+                                } else {
+                                    0.9
+                                };
                             }
                             self.dock_target_norm = Some(candidate);
                             self.facing = if candidate < self.dock_offset_norm {

@@ -4,11 +4,11 @@ use chrono::NaiveDate;
 
 use crate::painter::Affine2D;
 use crate::{
-    ACTIVE_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX,
-    IDLE_TICK_INTERVAL, PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary,
-    PetBondState, PetBondTier, PetBubbleAction, PetDailyJournal, PetFacing, PetFocusState,
-    PetFocusStatus, PetGitEvent, PetHabitatMode, PetMicroAction, PetMood, PetMotion,
-    PetPhysicsState, PetPointerReleaseOutcome,
+    ACTIVE_TICK_INTERVAL, AMBIENT_FX_TICK_INTERVAL, BubbleHorizontalAlign, CALM_ANIM_TICK_INTERVAL,
+    CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX, IDLE_TICK_INTERVAL, PetAccessory,
+    PetAchievement, PetActivityDay, PetActivitySummary, PetBondState, PetBondTier, PetBubbleAction,
+    PetDailyJournal, PetFacing, PetFocusState, PetFocusStatus, PetGitEvent, PetGrowthCardView,
+    PetHabitatMode, PetMicroAction, PetMood, PetMotion, PetPhysicsState, PetPointerReleaseOutcome,
     PetRepoAlertState, PetReviewVerdict, PetRuntimeState, PetSettings, PetSpecies, PetStage,
     PetTouchZone, PetWanderZone, PetWorkspaceContext, Spring1D, bubble_horizontal_align,
     compute_achievement_progress, compute_pet_growth, detect_touch_zone, evaluate_rig,
@@ -569,6 +569,9 @@ fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
     );
     assert_eq!(rt.motion, PetMotion::NightSleep);
 
+    assert_eq!(AMBIENT_FX_TICK_INTERVAL, Duration::from_millis(66));
+    assert_eq!(CALM_ANIM_TICK_INTERVAL, Duration::from_millis(33));
+
     rt.trigger_scene(
         crate::PetScene::Mischief,
         Duration::from_secs(12),
@@ -579,7 +582,7 @@ fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
     assert_eq!(rt.motion, PetMotion::Mischief);
     assert_eq!(
         rt.desired_tick_interval(PetSpecies::Cat),
-        Some(ACTIVE_TICK_INTERVAL)
+        Some(CALM_ANIM_TICK_INTERVAL)
     );
 
     // Trigger grounded stroll clears active scene and enters Walk
@@ -593,6 +596,10 @@ fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
     );
     assert_eq!(rt.active_scene, crate::PetScene::None);
     assert_eq!(rt.motion, PetMotion::Walk);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(CALM_ANIM_TICK_INTERVAL)
+    );
 }
 
 #[test]
@@ -978,7 +985,8 @@ fn floating_pet_window_visibility_pauses_and_resumes_ticks(cx: &mut gpui_kit::Te
         allow_wander: true,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     controller.update(cx, |ctrl, cx| {
         ctrl.trigger_stroll_now(cx);
@@ -1006,7 +1014,8 @@ fn floating_pet_tooltip_clears_when_pointer_leaves_or_dragging(cx: &mut gpui_kit
         habitat: PetHabitatMode::FreeRoam,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     controller.update(cx, |ctrl, cx| {
         ctrl.sync_viewport((1280.0, 800.0), 1.0, cx);
     });
@@ -1862,7 +1871,8 @@ fn growth_card_v3_toggles_achievement_atlas_panel(cx: &mut gpui_kit::TestAppCont
         species: PetSpecies::Cat,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     let ctrl_for_win = controller.clone();
     let window = cx.add_window(|window, cx| {
@@ -1896,7 +1906,8 @@ fn pet_growth_card_suppresses_notifications_while_hidden_and_flushes_on_show(
         species: PetSpecies::Cat,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     let card = cx.new(|cx| crate::PetGrowthCardView::new(controller.clone(), cx));
     let notify_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let notify_count_obs = notify_count.clone();
@@ -1947,7 +1958,8 @@ fn floating_pet_view_skips_notifications_when_hidden_or_docked(cx: &mut gpui_kit
         habitat: PetHabitatMode::FreeRoam,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     let view = cx.new(|cx| {
         crate::PetFloatingWindowView::new(
             controller.clone(),
@@ -2069,7 +2081,10 @@ fn pet_settings_sanitize_guards_non_finite_roam_pos_and_bond_cap() {
 
     settings.sanitize();
 
-    assert_eq!(settings.nickname.chars().count(), PetSettings::MAX_NICKNAME_CHARS);
+    assert_eq!(
+        settings.nickname.chars().count(),
+        PetSettings::MAX_NICKNAME_CHARS
+    );
     assert_eq!(settings.roam_pos, crate::default_roam_pos());
     assert_eq!(settings.bond.today_points, PetBondState::DAILY_BOND_CAP);
     assert_eq!(
@@ -2149,7 +2164,8 @@ fn unfocused_window_pauses_ambient_pet_ticks_except_focus_and_busy(
         allow_wander: true,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     controller.update(cx, |ctrl, cx| {
         assert!(ctrl.is_window_active());
@@ -2190,7 +2206,8 @@ fn click_and_interaction_animations_keep_ticking_when_window_unfocused(
         allow_wander: false,
         ..Default::default()
     };
-    let controller = cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
 
     controller.update(cx, |ctrl, cx| {
         ctrl.set_window_active(false, cx);
@@ -2428,7 +2445,8 @@ fn pet_i18n_locale_switching_and_key_parity() {
         src.lines()
             .filter_map(|line| {
                 let trimmed = line.trim();
-                if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("_version") {
+                if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("_version")
+                {
                     None
                 } else {
                     trimmed.split_once(':').map(|(k, _)| k.trim().to_string())
@@ -2439,7 +2457,10 @@ fn pet_i18n_locale_switching_and_key_parity() {
     let en_keys = parse_keys(include_str!("../locales/en.yml"));
     let zh_keys = parse_keys(include_str!("../locales/zh-CN.yml"));
     assert!(!en_keys.is_empty());
-    assert_eq!(en_keys, zh_keys, "pet locale keys must match between en and zh-CN");
+    assert_eq!(
+        en_keys, zh_keys,
+        "pet locale keys must match between en and zh-CN"
+    );
 }
 
 #[test]
@@ -2449,12 +2470,18 @@ fn random_outfit_never_repeats_current_and_covers_all_accessories() {
     let mut seen = HashSet::new();
     for seed in 0..64u64 {
         let next = PetAccessory::random_other(current, seed);
-        assert_ne!(next, current, "random_other must never repeat the current outfit");
+        assert_ne!(
+            next, current,
+            "random_other must never repeat the current outfit"
+        );
         seen.insert(next);
         current = next;
     }
     for acc in PetAccessory::ALL {
-        assert!(seen.contains(&Some(acc)), "missing accessory {acc:?} in random outfit pool");
+        assert!(
+            seen.contains(&Some(acc)),
+            "missing accessory {acc:?} in random outfit pool"
+        );
     }
 }
 
@@ -2468,9 +2495,8 @@ fn pet_controller_randomize_outfit_updates_settings_and_emits_event(
         accessory: None,
         ..Default::default()
     };
-    let controller = cx.new(|_| {
-        crate::PetController::new(settings, crate::PetGrowthSnapshot::default())
-    });
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
     let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _sub = cx.update(|cx| {
         let emitted = emitted.clone();
@@ -2508,7 +2534,16 @@ fn docked_pet_wanders_in_status_bar_and_patrols_while_busy() {
     assert_eq!(rt.motion, PetMotion::Walk);
     for _ in 0..25 {
         now += Duration::from_millis(32);
-        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+        rt.step(
+            0.032,
+            (1280.0, 800.0),
+            1.0,
+            &settings,
+            PetMood::Chill,
+            None,
+            false,
+            now,
+        );
     }
     assert!((rt.dock_offset_norm - initial_offset).abs() > 0.15);
 
@@ -2518,7 +2553,16 @@ fn docked_pet_wanders_in_status_bar_and_patrols_while_busy() {
     let mut moved = false;
     for _ in 0..40 {
         now += Duration::from_millis(32);
-        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+        rt.step(
+            0.032,
+            (1280.0, 800.0),
+            1.0,
+            &settings,
+            PetMood::Chill,
+            None,
+            false,
+            now,
+        );
         if (rt.dock_offset_norm - busy_start).abs() > 0.2 {
             moved = true;
             break;
@@ -2541,10 +2585,22 @@ fn free_roam_busy_pet_moves_instead_of_running_in_place() {
 
     for _ in 0..40 {
         now += Duration::from_millis(32);
-        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+        rt.step(
+            0.032,
+            (1280.0, 800.0),
+            1.0,
+            &settings,
+            PetMood::Chill,
+            None,
+            false,
+            now,
+        );
     }
     let dist = (rt.pos_norm.0 - start_pos.0).hypot(rt.pos_norm.1 - start_pos.1);
-    assert!(dist > 0.05, "busy free-roam pet should move around, dist={dist}");
+    assert!(
+        dist > 0.05,
+        "busy free-roam pet should move around, dist={dist}"
+    );
 }
 
 #[test]
@@ -2565,7 +2621,16 @@ fn perimeter_lap_runs_around_app_and_returns_to_docked() {
     let mut min_y = rt.pos_norm.1;
     for _ in 0..1200 {
         now += Duration::from_millis(32);
-        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+        rt.step(
+            0.032,
+            (1280.0, 800.0),
+            1.0,
+            &settings,
+            PetMood::Chill,
+            None,
+            false,
+            now,
+        );
         min_x = min_x.min(rt.pos_norm.0);
         min_y = min_y.min(rt.pos_norm.1);
         if rt.perimeter_lap.is_none() {
@@ -2573,6 +2638,295 @@ fn perimeter_lap_runs_around_app_and_returns_to_docked() {
         }
     }
     assert!(rt.perimeter_lap.is_none(), "perimeter lap should complete");
-    assert_eq!(rt.habitat, PetHabitatMode::Docked, "docked pet should return to Docked after lap");
-    assert!(min_x < 0.1 && min_y < 0.1, "lap should visit top-left edge: min=({min_x}, {min_y})");
+    assert_eq!(
+        rt.habitat,
+        PetHabitatMode::Docked,
+        "docked pet should return to Docked after lap"
+    );
+    assert!(
+        min_x < 0.1 && min_y < 0.1,
+        "lap should visit top-left edge: min=({min_x}, {min_y})"
+    );
+}
+
+#[test]
+fn clicking_pet_stops_perimeter_lap() {
+    let mut now = Instant::now();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        allow_wander: false,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::from_settings(&settings);
+    rt.trigger_perimeter_lap(PetMood::Chill, now);
+    assert!(rt.perimeter_lap.is_some());
+
+    now += Duration::from_millis(100);
+    rt.step(
+        0.1,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+    assert!(rt.perimeter_lap.is_some());
+
+    rt.begin_roam_press((640.0, 400.0));
+    let outcome = rt.finish_pointer_up((640.0, 400.0), (1280.0, 800.0), PetMood::Chill, now);
+    assert_eq!(outcome, PetPointerReleaseOutcome::Clicked);
+    assert!(
+        rt.perimeter_lap.is_none(),
+        "clicking pet must cancel active perimeter lap"
+    );
+
+    let stopped_pos = rt.pos_norm;
+    now += Duration::from_millis(500);
+    rt.step(
+        0.5,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+    assert_eq!(
+        rt.pos_norm, stopped_pos,
+        "pet must stay stopped after lap is cancelled"
+    );
+}
+
+#[test]
+fn cursor_chase_cancels_perimeter_lap_and_chases_cursor() {
+    let mut now = Instant::now();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        allow_wander: false,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::from_settings(&settings);
+    rt.pos_norm = (0.1, 0.9);
+    rt.trigger_perimeter_lap(PetMood::Chill, now);
+    assert!(rt.perimeter_lap.is_some());
+
+    rt.set_cursor_chase(true, PetMood::Chill, now);
+    assert!(
+        rt.perimeter_lap.is_none(),
+        "enabling cursor chase must cancel perimeter lap"
+    );
+    assert!(rt.cursor_chase);
+
+    let start_pos = rt.pos_norm;
+    let cursor = Some((1000.0, 180.0));
+    now += Duration::from_millis(100);
+    let moved = rt.step(
+        0.1,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        cursor,
+        false,
+        now,
+    );
+    assert!(moved);
+    assert!(rt.cursor_chase_moving);
+    assert!(rt.pos_norm.0 > start_pos.0 && rt.pos_norm.1 < start_pos.1);
+}
+
+#[gpui_kit::test]
+fn non_zero_spring_targets_settle_to_idle_for_cursor_focus_and_edge_perch(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        weather_mode: crate::PetWeatherMode::Sunny,
+        allow_wander: false,
+        ..Default::default()
+    };
+    let controller = cx
+        .new(|_| crate::PetController::new(settings.clone(), crate::PetGrowthSnapshot::default()));
+
+    // 1. Stationary cursor near the pet (look target != 0) must settle and stop active physics.
+    controller.update(cx, |ctrl, cx| {
+        let mut now = Instant::now();
+        let geom = crate::compute_pet_floating_geometry(
+            &ctrl.runtime,
+            ctrl.window_size_px,
+            ctrl.rem_scale,
+        );
+        let near = (geom.pet_main_x + geom.pet_w + 30.0, geom.pet_main_y + 10.0);
+        ctrl.handle_window_mouse_move(near, ctrl.window_size_px, cx);
+        assert!(ctrl.runtime.physics.has_cursor_look_target());
+
+        for _ in 0..80 {
+            now += Duration::from_millis(20);
+            ctrl.runtime.step(
+                0.02,
+                ctrl.window_size_px,
+                ctrl.rem_scale,
+                &settings,
+                PetMood::Chill,
+                Some(near),
+                false,
+                now,
+            );
+        }
+        assert!(
+            !ctrl.runtime.physics.is_animating_actively(),
+            "cursor-near non-zero head springs must settle cleanly at target"
+        );
+        assert_eq!(ctrl.effective_tick_interval(), Some(IDLE_TICK_INTERVAL));
+
+        // Blurring the window clears cursor attention and settles to 0 FPS (None).
+        ctrl.set_window_active(false, cx);
+        for _ in 0..80 {
+            now += Duration::from_millis(20);
+            ctrl.runtime.step(
+                0.02,
+                ctrl.window_size_px,
+                ctrl.rem_scale,
+                &settings,
+                PetMood::Chill,
+                None,
+                false,
+                now,
+            );
+        }
+        assert!(!ctrl.runtime.physics.has_cursor_look_target());
+        assert!(!ctrl.runtime.physics.is_animating_actively());
+        assert_eq!(ctrl.effective_tick_interval(), None);
+    });
+
+    // 2. Focusing (non-zero head/ear targets) must settle to 1s IDLE_TICK_INTERVAL.
+    controller.update(cx, |ctrl, cx| {
+        ctrl.set_window_active(true, cx);
+        ctrl.start_focus_session(25, cx);
+        let mut now = Instant::now();
+        for _ in 0..80 {
+            now += Duration::from_millis(20);
+            ctrl.runtime.step(
+                0.02,
+                ctrl.window_size_px,
+                ctrl.rem_scale,
+                &settings,
+                PetMood::Chill,
+                None,
+                false,
+                now,
+            );
+        }
+        assert_eq!(ctrl.runtime.motion, PetMotion::Focusing);
+        assert!(!ctrl.runtime.physics.is_animating_actively());
+        assert_eq!(ctrl.effective_tick_interval(), Some(IDLE_TICK_INTERVAL));
+        ctrl.set_window_active(false, cx);
+        assert_eq!(ctrl.effective_tick_interval(), Some(IDLE_TICK_INTERVAL));
+        ctrl.stop_focus_session(cx);
+    });
+
+    // 3. EdgePerch (non-zero head/ear targets) must settle cleanly and drop to None unfocused.
+    controller.update(cx, |ctrl, cx| {
+        ctrl.set_window_active(true, cx);
+        ctrl.runtime.edge_perch = Some(PetFacing::Right);
+        let mut now = Instant::now();
+        for _ in 0..80 {
+            now += Duration::from_millis(20);
+            ctrl.runtime.step(
+                0.02,
+                ctrl.window_size_px,
+                ctrl.rem_scale,
+                &settings,
+                PetMood::Chill,
+                None,
+                false,
+                now,
+            );
+        }
+        assert_eq!(ctrl.runtime.motion, PetMotion::EdgePerch);
+        assert!(!ctrl.runtime.physics.is_animating_actively());
+        assert_eq!(ctrl.effective_tick_interval(), Some(IDLE_TICK_INTERVAL));
+        ctrl.set_window_active(false, cx);
+        assert_eq!(ctrl.effective_tick_interval(), None);
+    });
+}
+
+#[test]
+fn floating_geometry_quantizes_origin_when_not_dragging() {
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    let main_win = (1280.0, 800.0);
+    let g0 = crate::compute_pet_floating_geometry(&rt, main_win, 1.0);
+    // Tiny 0.5px horizontal step while walking must keep win_origin unchanged and pet alignment exact.
+    rt.pos_norm.0 += 0.5 / 1280.0;
+    let g1 = crate::compute_pet_floating_geometry(&rt, main_win, 1.0);
+    assert_eq!(g0.win_origin_x, g1.win_origin_x);
+    assert!(((g1.win_origin_x + g1.pet_local_x) - g1.pet_main_x).abs() < 0.01);
+}
+
+#[gpui_kit::test]
+fn growth_card_skips_notify_on_ambient_and_walk_ticks_when_visible(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        weather_mode: crate::PetWeatherMode::Rainy,
+        ..Default::default()
+    };
+    let controller =
+        cx.new(|_| crate::PetController::new(settings, crate::PetGrowthSnapshot::default()));
+    let card = cx.new(|cx| PetGrowthCardView::new(controller.clone(), cx));
+    let notifications = Rc::new(Cell::new(0usize));
+    let n_ref = notifications.clone();
+    let _obs = cx.update(|cx| {
+        cx.observe(&card, move |_, _| {
+            n_ref.set(n_ref.get() + 1);
+        })
+    });
+
+    // First notify establishes snapshot key.
+    controller.update(cx, |ctrl, cx| {
+        ctrl.runtime.anim_tick = ctrl.runtime.anim_tick.wrapping_add(1);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let after_initial = notifications.get();
+    assert_eq!(after_initial, 1);
+
+    // Subsequent ambient rain / idle ticks must NOT notify the card view.
+    for _ in 0..10 {
+        controller.update(cx, |ctrl, cx| {
+            ctrl.runtime.anim_tick = ctrl.runtime.anim_tick.wrapping_add(1);
+            ctrl.runtime.elapsed_secs += 0.066;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        notifications.get(),
+        after_initial,
+        "ambient rain ticks must not trigger Activity card re-renders"
+    );
+
+    // Changing growth/mood DOES bump card_revision and notifies immediately.
+    controller.update(cx, |ctrl, cx| {
+        ctrl.set_growth(
+            crate::PetGrowthSnapshot {
+                today_commits: 7,
+                mood: PetMood::OnFire,
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(notifications.get() > after_initial);
 }

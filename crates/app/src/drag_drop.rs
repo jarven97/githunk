@@ -115,21 +115,25 @@ impl<V: Render> DropTarget<V> {
         let cursor = (f32::from(position.x), f32::from(position.y));
         let viewport = window.viewport_size();
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));
-        let (should_track, roaming, suppress_floating_capture) = {
+        let (should_track, roaming, suppress_floating_capture, skip_floating_update) = {
             let ctrl = pet_controller.read(cx);
             let roaming = ctrl.settings.species.is_visible()
-                && ctrl.settings.habitat == githunk_pet::PetHabitatMode::FreeRoam;
+                && ctrl.runtime.habitat == githunk_pet::PetHabitatMode::FreeRoam;
             let pointer_tracking = ctrl.runtime.is_pointer_tracking();
             let suppress_floating_capture = pressed_button.is_some() && !pointer_tracking;
+            let rem_scale = ctrl.rem_scale.clamp(0.5, 4.0);
+            let pet_size = (
+                (githunk_pet::ROAM_PET_BASE_W_PX * rem_scale)
+                    .round()
+                    .max(1.0),
+                (githunk_pet::ROAM_PET_BASE_H_PX * rem_scale)
+                    .round()
+                    .max(1.0),
+            );
+            let (px_left, px_top) = ctrl.runtime.clamped_pixel_pos(win_size, pet_size);
             let should_track = if pointer_tracking || ctrl.runtime.cursor_chase {
                 true
             } else if roaming {
-                let rem_scale = ctrl.rem_scale.max(0.5);
-                let pet_size = (
-                    githunk_pet::ROAM_PET_BASE_W_PX * rem_scale,
-                    githunk_pet::ROAM_PET_BASE_H_PX * rem_scale,
-                );
-                let (px_left, px_top) = ctrl.runtime.clamped_pixel_pos(win_size, pet_size);
                 let cx_pet = px_left + pet_size.0 * 0.5;
                 let cy_pet = px_top + pet_size.1 * 0.5;
                 let dx = cursor.0 - cx_pet;
@@ -140,9 +144,36 @@ impl<V: Render> DropTarget<V> {
             } else {
                 false
             };
-            (should_track, roaming, suppress_floating_capture)
+            let skip_floating_update = if !roaming
+                || should_track
+                || suppress_floating_capture
+                || ctrl.floating_pointer_over()
+            {
+                false
+            } else {
+                let win_w = (githunk_pet::FLOATING_PET_WINDOW_BASE_W_PX * rem_scale)
+                    .round()
+                    .max(pet_size.0);
+                let win_h = (githunk_pet::FLOATING_PET_WINDOW_BASE_H_PX * rem_scale)
+                    .round()
+                    .max(pet_size.1);
+                let near_floating = cursor.0 >= px_left - win_w
+                    && cursor.0 <= px_left + pet_size.0 + win_w
+                    && cursor.1 >= px_top - win_h
+                    && cursor.1 <= px_top + pet_size.1 + win_h;
+                !near_floating
+                    && ctrl.floating_pointer_px().is_some_and(|prev| {
+                        (cursor.0 - prev.0).abs() < 8.0 && (cursor.1 - prev.1).abs() < 8.0
+                    })
+            };
+            (
+                should_track,
+                roaming,
+                suppress_floating_capture,
+                skip_floating_update,
+            )
         };
-        if !should_track && !roaming {
+        if !should_track && (!roaming || skip_floating_update) {
             return;
         }
         pet_controller.update(cx, |ctrl, cx| {

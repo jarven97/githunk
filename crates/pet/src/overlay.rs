@@ -62,8 +62,16 @@ pub fn compute_pet_floating_geometry(
 
     let (pet_main_x, pet_main_y) = runtime.clamped_pixel_pos(main_win_size, (pet_w, pet_h));
     let desired_local_y = (FLOATING_PET_LOCAL_TOP_BASE_PX * scale).round();
-    let raw_origin_x = (pet_main_x + pet_w * 0.5 - win_w * 0.5).round();
-    let raw_origin_y = (pet_main_y - desired_local_y).round();
+    let raw_origin_x = if runtime.dragging {
+        (pet_main_x + pet_w * 0.5 - win_w * 0.5).round()
+    } else {
+        ((pet_main_x + pet_w * 0.5 - win_w * 0.5) / 2.0).round() * 2.0
+    };
+    let raw_origin_y = if runtime.dragging {
+        (pet_main_y - desired_local_y).round()
+    } else {
+        ((pet_main_y - desired_local_y) / 2.0).round() * 2.0
+    };
     let max_origin_x = (main_win_size.0 - win_w).max(0.0);
     let max_origin_y = (main_win_size.1 - win_h).max(0.0);
     let win_origin_x = if main_win_size.0 >= win_w {
@@ -227,14 +235,18 @@ pub fn build_pet_context_menu(
     )
     .item(
         PopupMenuItem::new(label_random_outfit).on_click(move |_, _, cx| {
-            c_outfit.update(cx, |this, cx| {
-                this.randomize_outfit(cx);
-            }).ok();
+            c_outfit
+                .update(cx, |this, cx| {
+                    this.randomize_outfit(cx);
+                })
+                .ok();
         }),
     )
     .item(
         PopupMenuItem::new(label_perimeter_lap).on_click(move |_, _, cx| {
-            c_lap.update(cx, |this, cx| this.trigger_perimeter_lap(cx)).ok();
+            c_lap
+                .update(cx, |this, cx| this.trigger_perimeter_lap(cx))
+                .ok();
         }),
     )
     .item(
@@ -593,7 +605,8 @@ impl PetFloatingWindowView {
     }
 
     fn should_render_pet(ctrl: &PetController) -> bool {
-        ctrl.settings.species != PetSpecies::None && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
+        ctrl.settings.species != PetSpecies::None
+            && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
     }
 
     pub fn should_show_tooltip(ctrl: &PetController) -> bool {
@@ -1040,22 +1053,26 @@ fn render_pet_roam_overlay_for_controller(
         reduced_motion: settings.reduced_motion,
     });
 
-    let toy_element = runtime.active_toy.is_some().then(|| {
-        let c_toy = controller_weak.clone();
-        let on_toy_click: PetOverlayActionFn = Rc::new(move |_, cx| {
-            c_toy.update(cx, |this, cx| this.rally_toy(cx)).ok();
-        });
-        build_roam_toy_element(
-            settings,
-            runtime,
-            win_size,
-            rem_scale,
-            (pet_w, pet_h),
-            is_dark,
-            now,
-            on_toy_click,
-        )
-    }).flatten();
+    let toy_element = runtime
+        .active_toy
+        .is_some()
+        .then(|| {
+            let c_toy = controller_weak.clone();
+            let on_toy_click: PetOverlayActionFn = Rc::new(move |_, cx| {
+                c_toy.update(cx, |this, cx| this.rally_toy(cx)).ok();
+            });
+            build_roam_toy_element(
+                settings,
+                runtime,
+                win_size,
+                rem_scale,
+                (pet_w, pet_h),
+                is_dark,
+                now,
+                on_toy_click,
+            )
+        })
+        .flatten();
 
     let c_down = controller_weak.clone();
     let c_scroll = controller_weak.clone();
@@ -1138,17 +1155,15 @@ fn render_pet_roam_overlay_for_controller(
                     .shadow_sm()
                     .when(has_bubble_action, |el| {
                         let c_bubble = c_bubble.clone();
-                        el.cursor_pointer().on_mouse_down(
-                            MouseButton::Left,
-                            move |_, _, cx| {
+                        el.cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                 cx.stop_propagation();
                                 c_bubble
                                     .update(cx, |this, cx| {
                                         this.activate_bubble_action(cx);
                                     })
                                     .ok();
-                            },
-                        )
+                            })
                     })
                     .child(msg),
             )

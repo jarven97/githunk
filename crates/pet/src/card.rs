@@ -35,6 +35,37 @@ pub struct PetGrowthCardCallbacks {
     pub on_open_settings: PetCardActionFn,
 }
 
+const CARD_REACTION_NOTIFY_INTERVAL: Duration = Duration::from_millis(80);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PetGrowthCardSnapshotKey {
+    card_revision: u64,
+    focus_status: PetFocusStatus,
+    focus_remaining_secs: u32,
+    motion: PetMotion,
+    micro_action: PetMicroAction,
+    show_rainbow: bool,
+    has_treat: bool,
+    has_trick: bool,
+}
+
+impl PetGrowthCardSnapshotKey {
+    fn from_controller(ctrl: &PetController, now: Instant) -> Self {
+        Self {
+            card_revision: ctrl.card_revision(),
+            focus_status: ctrl.runtime.focus.status,
+            focus_remaining_secs: ctrl.runtime.focus.remaining_secs.ceil() as u32,
+            motion: ctrl.runtime.motion,
+            micro_action: ctrl.runtime.micro_action,
+            show_rainbow: ctrl.runtime.is_rainbow_active(now)
+                && !ctrl.settings.quiet_mode
+                && !ctrl.settings.reduced_motion,
+            has_treat: ctrl.runtime.active_treat.is_some(),
+            has_trick: ctrl.runtime.trick_progress > 0.0,
+        }
+    }
+}
+
 /// Independent Activity-page Pet Growth Card view observing `PetController`.
 pub struct PetGrowthCardView {
     controller: Entity<PetController>,
@@ -42,16 +73,32 @@ pub struct PetGrowthCardView {
     visible: bool,
     dirty_while_hidden: bool,
     cached_today: Option<(Instant, String)>,
+    last_snapshot: Option<PetGrowthCardSnapshotKey>,
+    last_anim_notify_at: Option<Instant>,
     _subscription: Subscription,
 }
 
 impl PetGrowthCardView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&controller, |this, _, cx| {
-            if this.visible {
-                cx.notify();
-            } else {
+        let subscription = cx.observe(&controller, |this, controller, cx| {
+            if !this.visible {
                 this.dirty_while_hidden = true;
+                return;
+            }
+            let now = Instant::now();
+            let ctrl = controller.read(cx);
+            let key = PetGrowthCardSnapshotKey::from_controller(ctrl, now);
+            if this.last_snapshot != Some(key) {
+                this.last_snapshot = Some(key);
+                this.last_anim_notify_at = Some(now);
+                cx.notify();
+            } else if Self::is_card_reaction_animating(ctrl)
+                && this.last_anim_notify_at.is_none_or(|prev| {
+                    now.saturating_duration_since(prev) >= CARD_REACTION_NOTIFY_INTERVAL
+                })
+            {
+                this.last_anim_notify_at = Some(now);
+                cx.notify();
             }
         });
         Self {
@@ -60,8 +107,27 @@ impl PetGrowthCardView {
             visible: true,
             dirty_while_hidden: false,
             cached_today: None,
+            last_snapshot: None,
+            last_anim_notify_at: None,
             _subscription: subscription,
         }
+    }
+
+    fn is_card_reaction_animating(ctrl: &PetController) -> bool {
+        ctrl.runtime.active_treat.is_some()
+            || ctrl.runtime.trick_progress > 0.0
+            || matches!(
+                ctrl.runtime.motion,
+                PetMotion::Petted
+                    | PetMotion::Rubbing
+                    | PetMotion::Celebrate
+                    | PetMotion::LevelUp
+                    | PetMotion::ComboDelight
+                    | PetMotion::Eating
+                    | PetMotion::Trick
+                    | PetMotion::BellyTickle
+                    | PetMotion::TailPoke
+            )
     }
 
     /// Suppresses observer-driven re-renders while the parent Activity view is
@@ -74,6 +140,7 @@ impl PetGrowthCardView {
         self.visible = visible;
         if visible && self.dirty_while_hidden {
             self.dirty_while_hidden = false;
+            self.last_snapshot = None;
             cx.notify();
         }
     }
@@ -110,7 +177,6 @@ impl Render for PetGrowthCardView {
         let show_rainbow = ctrl.runtime.is_rainbow_active(now)
             && !ctrl.settings.quiet_mode
             && !ctrl.settings.reduced_motion;
-
 
         let callbacks = PetGrowthCardCallbacks {
             on_pet_click: Rc::new({
@@ -678,8 +744,14 @@ impl Render for PetPreviewStageView {
                             h_flex()
                                 .flex_wrap()
                                 .gap_1()
-                                .child(pose_btn(PetPreviewPose::Idle, crate::tr("pet.preview.idle")))
-                                .child(pose_btn(PetPreviewPose::Busy, crate::tr("pet.preview.busy")))
+                                .child(pose_btn(
+                                    PetPreviewPose::Idle,
+                                    crate::tr("pet.preview.idle"),
+                                ))
+                                .child(pose_btn(
+                                    PetPreviewPose::Busy,
+                                    crate::tr("pet.preview.busy"),
+                                ))
                                 .child(pose_btn(
                                     PetPreviewPose::Celebrate,
                                     crate::tr("pet.preview.celebrate"),
@@ -1302,7 +1374,9 @@ fn render_pet_growth_card_v3(
                                     let ratio = (item.current as f32 / item.target.max(1) as f32)
                                         .clamp(0.0, 1.0);
                                     let status_tag = if item.unlocked {
-                                        Tag::primary().small().child(crate::tr("pet.atlas.unlocked"))
+                                        Tag::primary()
+                                            .small()
+                                            .child(crate::tr("pet.atlas.unlocked"))
                                     } else {
                                         Tag::secondary()
                                             .outline()

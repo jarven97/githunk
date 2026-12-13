@@ -8,6 +8,7 @@ const GRAVITY_PX_PER_SEC2: f32 = 360.0;
 pub struct Spring1D {
     pub value: f32,
     pub velocity: f32,
+    target: f32,
 }
 
 impl Default for Spring1D {
@@ -21,6 +22,7 @@ impl Spring1D {
         Self {
             value: initial,
             velocity: 0.0,
+            target: initial,
         }
     }
 
@@ -31,6 +33,7 @@ impl Spring1D {
     }
 
     pub fn step(&mut self, target: f32, stiffness: f32, damping: f32, dt: f32) {
+        self.target = target;
         let dt = dt.clamp(0.001, 0.05);
         let force = (target - self.value) * stiffness;
         self.velocity += force * dt;
@@ -45,6 +48,10 @@ impl Spring1D {
 
     pub fn is_settled(&self, target: f32, eps: f32) -> bool {
         (self.value - target).abs() <= eps && self.velocity.abs() <= eps * 4.0
+    }
+
+    pub fn is_settled_at_target(&self, eps: f32) -> bool {
+        self.is_settled(self.target, eps)
     }
 }
 
@@ -429,14 +436,23 @@ impl PetPhysicsState {
         self.look_target_x.abs() > 0.01 || self.look_target_y.abs() > 0.01
     }
 
+    pub fn clear_cursor_attention(&mut self) {
+        self.look_target_x = 0.0;
+        self.look_target_y = 0.0;
+        self.cursor_near = false;
+        self.rub_last_x = None;
+        self.rub_last_dir = 0;
+        self.rub_energy = 0.0;
+    }
+
     pub fn is_animating_actively(&self) -> bool {
-        !self.squash_x.is_settled(1.0, 0.008)
-            || !self.squash_y.is_settled(1.0, 0.008)
-            || !self.pendulum_angle.is_settled(0.0, 0.008)
-            || !self.ear_l.is_settled(0.0, 0.015)
-            || !self.ear_r.is_settled(0.0, 0.015)
-            || !self.head_tilt.is_settled(0.0, 0.015)
-            || !self.head_nod.is_settled(0.0, 0.015)
+        !self.squash_x.is_settled_at_target(0.008)
+            || !self.squash_y.is_settled_at_target(0.008)
+            || !self.pendulum_angle.is_settled_at_target(0.008)
+            || !self.ear_l.is_settled_at_target(0.015)
+            || !self.ear_r.is_settled_at_target(0.015)
+            || !self.head_tilt.is_settled_at_target(0.015)
+            || !self.head_nod.is_settled_at_target(0.015)
             || (self.look_x - self.look_target_x).abs() > 0.015
             || (self.look_y - self.look_target_y).abs() > 0.015
             || self.jump_y > 0.002
