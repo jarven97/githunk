@@ -1,0 +1,1322 @@
+use super::*;
+
+impl GitHunk {
+    pub(crate) fn select_sidebar_panel(
+        &mut self,
+        panel: settings::SidebarPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (tab_id, worktree, was_collapsed) = {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.id,
+                tab_ref.active_worktree.clone(),
+                tab_ref.is_sidebar_collapsed(),
+            )
+        };
+        let next_collapsed = if was_collapsed {
+            false
+        } else {
+            self.active_sidebar_panel == panel
+        };
+        self.active_sidebar_panel = panel;
+        self.sidebar_panel_overrides
+            .insert((tab_id, worktree), panel);
+        self.settings_form.settings.dock.left_collapsed = next_collapsed;
+        self.save_settings();
+
+        tab.update(cx, |tab, cx| {
+            tab.set_sidebar_collapsed(next_collapsed);
+            cx.notify();
+        });
+        let width = self.sidebar_expanded_width;
+        self.workspace_dock
+            .set_sidebar_width(next_collapsed, width, window, cx);
+
+        if !next_collapsed && panel == settings::SidebarPanel::FileTree {
+            if !tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
+                self.load_repo_files(tab, cx);
+            } else {
+                self.sync_repo_file_tree(cx);
+            }
+        } else {
+            if !next_collapsed
+                && panel == settings::SidebarPanel::Worktrees
+                && tab
+                    .read(cx)
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.worktrees.len() > 1)
+            {
+                self.refresh_tab_scoped(
+                    tab,
+                    githunk_git_core::WatchScope::WORKTREES_META,
+                    true,
+                    cx,
+                );
+            }
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn load_repo_files(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            if tab.repo_files_loading() {
+                return None;
+            }
+            let context = tab.snapshot.as_ref()?.context.clone();
+            tab.set_repo_files_loading(true);
+            cx.notify();
+            Some((tab.id, context, tab.active_worktree.clone(), tab.generation))
+        }) else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::list_repository_files(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || tab.generation != generation {
+                        tab.set_repo_files_loading(false);
+                        return;
+                    }
+                    match result {
+                        Ok(files) => {
+                            tab.set_repo_files(files);
+                            cx.notify();
+                        }
+                        Err(error) => {
+                            tab.set_repo_files_loading(false);
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                        }
+                    }
+                });
+                app.sync_repo_file_tree(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn sync_repo_file_tree(&mut self, cx: &mut Context<Self>) {
+        const REPO_FILE_TREE_ASYNC_THRESHOLD: usize = 2_000;
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (id, worktree, files_len) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone(), tab.repo_files().len())
+        };
+        let view = self.file_tree_diff.repo_file_tree_view;
+        let query = self.search_inputs.repo_files_search_query.clone();
+        let options = self.search_inputs.repo_files_search_options;
+        let revision = (id, worktree, files_len, view, query.clone(), options);
+        if self.file_tree_diff.repo_file_tree_revision.as_ref() == Some(&revision) {
+            return;
+        }
+        self.file_tree_diff.repo_file_tree_revision = Some(revision.clone());
+        let files = tab.read(cx).repo_files_arc();
+        if cfg!(test) || files_len <= REPO_FILE_TREE_ASYNC_THRESHOLD {
+            match githunk_file_tree::build_repo_file_items_with_options(
+                &files,
+                &self.file_tree_diff.repo_file_expanded_items,
+                view,
+                &query,
+                options,
+            ) {
+                Ok(items) => {
+                    self.search_inputs.repo_files_search_error = None;
+                    self.file_tree_diff.repo_files_all_expanded =
+                        githunk_file_tree::repo_items_all_expanded(
+                            &files,
+                            &self.file_tree_diff.repo_file_expanded_items,
+                        );
+                    self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                        tree.set_items(items, cx);
+                    });
+                }
+                Err(err) => {
+                    self.search_inputs.repo_files_search_error = Some(err);
+                    self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                        tree.set_items(Vec::new(), cx);
+                    });
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let expanded = self.file_tree_diff.repo_file_expanded_items.clone();
+        let slot = self.git_slots.repo_file_tree.clone();
+        cx.spawn(async move |app, cx| {
+            let Some(prepared) = run_git_latest(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || {
+                    githunk_file_tree::prepare_repo_file_tree_with_options(
+                        &files, &expanded, view, &query, options,
+                    )
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                if app.file_tree_diff.repo_file_tree_revision.as_ref() != Some(&revision) {
+                    return;
+                }
+                match prepared {
+                    Ok(prepared) => {
+                        app.search_inputs.repo_files_search_error = None;
+                        let all_expanded = prepared.all_expanded;
+                        let items = prepared.into_tree_items();
+                        app.file_tree_diff.repo_files_all_expanded = all_expanded;
+                        app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                            tree.set_items(items, cx);
+                        });
+                    }
+                    Err(err) => {
+                        app.search_inputs.repo_files_search_error = Some(err);
+                        app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                            tree.set_items(Vec::new(), cx);
+                        });
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn ensure_repo_files_status_maps(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Arc<ui::ChangeStatusMaps> {
+        let Some(tab) = self.active_tab() else {
+            self.file_tree_diff.repo_files_status_revision = None;
+            self.file_tree_diff.repo_files_status_maps = Arc::default();
+            return Arc::clone(&self.file_tree_diff.repo_files_status_maps);
+        };
+        let revision = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone(), tab.generation)
+        };
+        if self.file_tree_diff.repo_files_status_revision.as_ref() != Some(&revision) {
+            let maps = ui::build_change_status_maps(tab.read(cx).changes());
+            self.file_tree_diff.repo_files_status_maps = Arc::new(maps);
+            self.file_tree_diff.repo_files_status_revision = Some(revision);
+        }
+        Arc::clone(&self.file_tree_diff.repo_files_status_maps)
+    }
+
+    pub(crate) fn set_repo_file_tree_view(
+        &mut self,
+        view: ui::FileTreeView,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_tree_diff.repo_file_tree_view == view {
+            return;
+        }
+        self.file_tree_diff.repo_file_tree_view = view;
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
+    }
+
+    pub(crate) fn set_all_repo_file_items_expanded(
+        &mut self,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if expanded {
+            if let Some(tab) = self.active_tab() {
+                self.file_tree_diff.repo_file_expanded_items =
+                    githunk_file_tree::repo_file_expansion_ids(tab.read(cx).repo_files());
+            }
+        } else {
+            self.file_tree_diff.repo_file_expanded_items.clear();
+        }
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
+    }
+
+    pub(crate) fn set_repo_files_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        const REPO_FILES_SEARCH_DEBOUNCE_MS: u64 = 250;
+        if self.search_inputs.repo_files_search_query == query {
+            return;
+        }
+        self.search_inputs.repo_files_search_query = query.clone();
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.search_inputs.repo_files_search_debounce_gen = self
+            .search_inputs
+            .repo_files_search_debounce_gen
+            .wrapping_add(1);
+        let debounce_gen = self.search_inputs.repo_files_search_debounce_gen;
+        if cfg!(test) || query.trim().is_empty() {
+            self.sync_repo_file_tree(cx);
+            return;
+        }
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(REPO_FILES_SEARCH_DEBOUNCE_MS))
+                .await;
+            app.update(cx, |app, cx| {
+                if app.search_inputs.repo_files_search_debounce_gen == debounce_gen {
+                    app.sync_repo_file_tree(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_repo_files_search_options(
+        &mut self,
+        options: githunk_git_core::SearchOptions,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_inputs.repo_files_search_options == options {
+            return;
+        }
+        self.search_inputs.repo_files_search_options = options;
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
+    }
+
+    pub(crate) fn open_repo_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.reset_blame_view();
+        self.reset_code_pointer_state();
+        self.file_tree_diff.file_history_range = None;
+        self.file_tree_diff.file_history_expanded_oid = None;
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.file_tree_diff.file_preview_editor_key = None;
+        let Some((id, context, worktree, generation, preview_generation)) =
+            tab.update(cx, |tab, cx| {
+                let context = tab.snapshot.as_ref()?.context.clone();
+                let preview_generation = tab.open_file_preview(path.clone());
+                tab.error = None;
+                cx.notify();
+                Some((
+                    tab.id,
+                    context,
+                    tab.active_worktree.clone(),
+                    tab.generation,
+                    preview_generation,
+                ))
+            })
+        else {
+            return;
+        };
+        cx.notify();
+        let slot = self.git_slots.file_preview.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let path_for_load = path.clone();
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || {
+                    githunk_git_core::load_repo_file_content(&context, &path_for_load)
+                        .map_err(|err| err.to_string())
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.generation != generation || tab.active_worktree != worktree {
+                        return;
+                    }
+                    match result {
+                        Ok(preview) => {
+                            tab.apply_file_preview(preview_generation, preview);
+                        }
+                        Err(error) => {
+                            tab.error = Some(error);
+                        }
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_interactive_rebase(
+        &mut self,
+        tab: Entity<RepoTab>,
+        base_oid: [u8; 20],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let base_hex = githunk_git_core::oid_hex(&base_oid);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        let window_handle = window.window_handle();
+        tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("rebase.loading_plan").to_string());
+            tab.error = None;
+            cx.notify();
+        });
+        cx.spawn(async move |_, cx| {
+            let base_for_load = base_hex.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || githunk_git_core::load_rebase_plan(&cli, &context, &base_for_load),
+            )
+            .await
+            else {
+                return;
+            };
+            let _ = window_handle.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    let Some(current) = app.repository_tab(id, cx) else {
+                        return;
+                    };
+                    if current.read(cx).active_worktree != worktree {
+                        return;
+                    }
+                    current.update(cx, |tab, cx| {
+                        tab.busy = None;
+                        cx.notify();
+                    });
+                    match result {
+                        Ok(items) => {
+                            let app_weak = cx.weak_entity();
+                            let tab_for_submit = current.clone();
+                            ui::open_interactive_rebase_dialog(
+                                base_hex,
+                                items,
+                                std::rc::Rc::new(move |base, plan, cx| {
+                                    app_weak
+                                        .update(cx, |app, cx| {
+                                            app.execute_interactive_rebase_plan(
+                                                tab_for_submit.clone(),
+                                                base,
+                                                plan,
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }),
+                                window,
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            current.update(cx, |tab, cx| {
+                                tab.error = Some(err.to_string());
+                                cx.notify();
+                            });
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn execute_interactive_rebase_plan(
+        &mut self,
+        tab: Entity<RepoTab>,
+        base_oid: String,
+        plan: Vec<githunk_git_core::RebasePlanItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("rebase.running").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::execute_interactive_rebase(
+                            &cli,
+                            &context,
+                            Some(&base_oid),
+                            &plan,
+                        )
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed(
+                                "git",
+                                "interactive-rebase",
+                                "completed".to_string(),
+                                started,
+                            );
+                            tab.notice = Some(t!("rebase.completed").to_string());
+                            tab.finish_operation(operation_generation)
+                        }
+                        Err(err) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "interactive-rebase",
+                                err.to_string(),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(err.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else {
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn continue_rebase_tab(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.run_rebase_step(tab.clone(), false, cx);
+    }
+
+    pub(crate) fn skip_rebase_tab(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.run_rebase_step(tab.clone(), true, cx);
+    }
+
+    fn run_rebase_step(&mut self, tab: Entity<RepoTab>, skip: bool, cx: &mut Context<Self>) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let busy_label = if skip {
+            t!("rebase.skipping").to_string()
+        } else {
+            t!("rebase.continuing").to_string()
+        };
+        let done_label = if skip {
+            t!("rebase.skipped").to_string()
+        } else {
+            t!("rebase.continued").to_string()
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(busy_label);
+            tab.active_toolbar_op = Some(if skip {
+                state::ActiveToolbarOperation::SkipRebase
+            } else {
+                state::ActiveToolbarOperation::ContinueRebase
+            });
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        if skip {
+                            githunk_git_core::skip_rebase(&cli, &context)
+                        } else {
+                            githunk_git_core::continue_rebase(&cli, &context)
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => {
+                            tab.notice = Some(done_label);
+                            cx.notify();
+                            true
+                        }
+                        Err(err) => {
+                            tab.error = Some(err.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.pet_git_event(githunk_pet::PetGitEvent::RebaseSuccess, cx);
+                }
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn ensure_reflog_loaded(&mut self, force: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            self.bottom_panel.reflog_entries.clear();
+            self.bottom_panel.reflog_error = None;
+            self.bottom_panel.reflog_loading = false;
+            self.bottom_panel.reflog_loaded_scope = None;
+            return;
+        };
+        let Some((id, context, worktree, generation)) = tab.read(cx).snapshot.as_ref().map(|s| {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.id,
+                s.context.clone(),
+                tab_ref.active_worktree.clone(),
+                tab_ref.generation,
+            )
+        }) else {
+            return;
+        };
+        let scope = (id, worktree.clone(), generation);
+        if !force
+            && (self.bottom_panel.reflog_loading
+                || self.bottom_panel.reflog_loaded_scope.as_ref() == Some(&scope))
+        {
+            return;
+        }
+        self.bottom_panel.reflog_loading = true;
+        self.bottom_panel.reflog_error = None;
+        self.bottom_panel.reflog_loaded_scope = Some(scope.clone());
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::load_reflog(&context, &cli, 100),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                if app.bottom_panel.reflog_loaded_scope.as_ref() != Some(&scope) {
+                    return;
+                }
+                app.bottom_panel.reflog_loading = false;
+                match result {
+                    Ok(entries) => {
+                        app.bottom_panel.reflog_entries = entries;
+                        app.bottom_panel.reflog_error = None;
+                    }
+                    Err(err) => {
+                        app.bottom_panel.reflog_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn recover_reflog_entry(
+        &mut self,
+        oid: [u8; 20],
+        action: ui::ReflogRecoveryAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("reflog.recovering").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let oid_hex = githunk_git_core::oid_hex(&oid);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        match action {
+                            ui::ReflogRecoveryAction::Checkout => {
+                                checkout_commit(&cli, &context, &oid_hex)
+                            }
+                            ui::ReflogRecoveryAction::CreateBranch(name) => {
+                                create_branch(&cli, &context, &name, &oid_hex)
+                            }
+                            ui::ReflogRecoveryAction::ResetMixed => {
+                                reset_commit(&cli, &context, &oid_hex, ResetMode::Mixed)
+                            }
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => {
+                            tab.notice = Some(t!("reflog.recovered").to_string());
+                            app.bottom_panel.reflog_loaded_scope = None;
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+                if app.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog
+                    && !app.bottom_panel.log_panel_minimized
+                {
+                    app.ensure_reflog_loaded(true, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn start_bisect_good(
+        &mut self,
+        tab: Entity<RepoTab>,
+        good_oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("bisect.starting").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let good_hex = githunk_git_core::oid_hex(&good_oid);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::bisect_start(&cli, &context, "HEAD", &good_hex)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut bisect_event: Option<githunk_pet::PetGitEvent> = None;
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(msg) => {
+                            let is_found =
+                                msg.to_ascii_lowercase().contains("is the first bad commit");
+                            bisect_event = Some(if is_found {
+                                githunk_pet::PetGitEvent::BisectFound
+                            } else {
+                                githunk_pet::PetGitEvent::BisectMarked
+                            });
+                            let summary = msg.lines().next().unwrap_or("").to_owned();
+                            tab.notice = Some(summary.clone());
+                            app.graph_ui.bisect_last_message = Some(summary);
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                if let Some(event) = bisect_event {
+                    app.pet_git_event(event, cx);
+                }
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn bisect_mark_active(
+        &mut self,
+        mark: githunk_git_core::BisectMark,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("bisect.marking").to_string());
+            tab.active_toolbar_op = Some(match mark {
+                githunk_git_core::BisectMark::Good => state::ActiveToolbarOperation::BisectGood,
+                githunk_git_core::BisectMark::Bad => state::ActiveToolbarOperation::BisectBad,
+                githunk_git_core::BisectMark::Skip => state::ActiveToolbarOperation::BisectSkip,
+            });
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::bisect_mark(&cli, &context, mark)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut bisect_event: Option<githunk_pet::PetGitEvent> = None;
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(msg) => {
+                            let is_found =
+                                msg.to_ascii_lowercase().contains("is the first bad commit");
+                            bisect_event = Some(if is_found {
+                                githunk_pet::PetGitEvent::BisectFound
+                            } else {
+                                githunk_pet::PetGitEvent::BisectMarked
+                            });
+                            let summary = msg.lines().next().unwrap_or("").to_owned();
+                            tab.notice = Some(summary.clone());
+                            app.graph_ui.bisect_last_message = Some(summary);
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                if let Some(event) = bisect_event {
+                    app.pet_git_event(event, cx);
+                }
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn bisect_reset_active(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("bisect.resetting").to_string());
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::BisectReset);
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::bisect_reset(&cli, &context)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => {
+                            app.graph_ui.bisect_last_message = None;
+                            tab.notice = Some(t!("bisect.reset_done").to_string());
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn render_bisect_banner(
+        &self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tab_ref = tab.read(cx);
+        let snapshot = tab_ref.snapshot.as_ref()?;
+        if !snapshot.bisect_in_progress {
+            return None;
+        }
+        let head_short = tab_ref
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.head)
+            .map(|oid| githunk_git_core::oid_hex(&oid)[..7].to_owned())
+            .unwrap_or_else(|| "HEAD".to_owned());
+        let busy = tab_ref.busy.is_some();
+        let active_op = tab_ref.active_toolbar_op;
+        let colors = cx.theme().colors;
+        let detail = self.graph_ui.bisect_last_message.clone();
+        Some(
+            div()
+                .debug_selector(|| "graph-bisect-banner".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_1p5()
+                .px_3()
+                .bg(colors.warning.opacity(0.12))
+                .border_b_1()
+                .border_color(colors.border)
+                .text_xs()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.warning)
+                        .child(t!("bisect.banner_title", oid = head_short).to_string()),
+                )
+                .when_some(detail, |row, msg| {
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.muted_foreground)
+                            .child(msg),
+                    )
+                })
+                .when(self.graph_ui.bisect_last_message.is_none(), |row| {
+                    row.child(div().flex_1())
+                })
+                .child(
+                    Button::new("bisect-mark-good")
+                        .label(t!("bisect.good").to_string())
+                        .secondary()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectGood))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_mark_active(githunk_git_core::BisectMark::Good, cx);
+                        })),
+                )
+                .child(
+                    Button::new("bisect-mark-bad")
+                        .label(t!("bisect.bad").to_string())
+                        .danger()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectBad))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_mark_active(githunk_git_core::BisectMark::Bad, cx);
+                        })),
+                )
+                .child(
+                    Button::new("bisect-mark-skip")
+                        .label(t!("bisect.skip").to_string())
+                        .ghost()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectSkip))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_mark_active(githunk_git_core::BisectMark::Skip, cx);
+                        })),
+                )
+                .child(
+                    Button::new("bisect-reset")
+                        .label(t!("bisect.reset").to_string())
+                        .ghost()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectReset))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_reset_active(cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    pub(crate) fn apply_conventional_commit_preset(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        tab.update(cx, |tab, cx| {
+            let (summary, description) = ui::split_commit_message(tab.commit_message());
+            let next_summary = ui::apply_conventional_commit_type(&summary, kind);
+            let joined = ui::join_commit_message(&next_summary, &description);
+            tab.set_commit_message(joined);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn load_commit_template_into_box(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::load_commit_template(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree {
+                        return;
+                    }
+                    match result {
+                        Ok(Some(template)) => {
+                            tab.set_commit_message(template);
+                            tab.notice = Some(t!("commit.template_loaded").to_string());
+                        }
+                        Ok(None) => {
+                            tab.notice = Some(t!("commit.template_missing").to_string());
+                        }
+                        Err(err) => {
+                            tab.error = Some(err.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn delete_local_tag_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_tag_delete_op(tab, tag, None, false, cx);
+    }
+
+    pub(crate) fn delete_remote_tag_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote: String,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_tag_delete_op(tab, tag, Some(remote), false, cx);
+    }
+
+    pub(crate) fn delete_tag_everywhere_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote: String,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_tag_delete_op(tab, tag, Some(remote), true, cx);
+    }
+
+    fn run_tag_delete_op(
+        &mut self,
+        tab: Entity<RepoTab>,
+        tag: String,
+        remote: Option<String>,
+        delete_local_too: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let busy_label = if remote.is_some() {
+            t!("commit_menu.deleting_remote_tag").to_string()
+        } else {
+            t!("sidebar_menu.deleting_tag").to_string()
+        };
+        let done_label = match (&remote, delete_local_too) {
+            (Some(_), true) => t!("commit_menu.tag_deleted_everywhere", name = &tag).to_string(),
+            (Some(remote), false) => t!(
+                "commit_menu.remote_tag_deleted",
+                name = &tag,
+                remote = remote
+            )
+            .to_string(),
+            (None, _) => t!("sidebar_menu.tag_deleted", name = &tag).to_string(),
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(busy_label);
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        match (remote.as_deref(), delete_local_too) {
+                            (Some(remote), true) => {
+                                githunk_git_core::delete_remote_tag(&cli, &context, remote, &tag)?;
+                                githunk_git_core::delete_tag(&cli, &context, &tag)
+                            }
+                            (Some(remote), false) => {
+                                githunk_git_core::delete_remote_tag(&cli, &context, remote, &tag)
+                            }
+                            (None, _) => githunk_git_core::delete_tag(&cli, &context, &tag),
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => tab.notice = Some(done_label),
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+}
