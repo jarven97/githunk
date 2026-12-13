@@ -1255,16 +1255,6 @@ impl GitHunk {
         cx.notify();
     }
 
-    fn terminal_labels() -> ui::TerminalLabels {
-        ui::TerminalLabels {
-            spawn_failed: std::rc::Rc::new(|error| {
-                t!("terminal.spawn_failed", error = error).to_string()
-            }),
-            exited: std::rc::Rc::new(|code| t!("terminal.exited", code = code).to_string()),
-            exited_unknown: std::rc::Rc::new(|| t!("terminal.exited_unknown").to_string()),
-            restart: std::rc::Rc::new(|| t!("terminal.restart").to_string()),
-        }
-    }
 
     fn default_terminal_dir() -> PathBuf {
         std::env::var_os("HOME")
@@ -1292,8 +1282,7 @@ impl GitHunk {
     ) -> TerminalInstance {
         let id = self.bottom_panel.next_terminal_id;
         self.bottom_panel.next_terminal_id += 1;
-        let labels = Self::terminal_labels();
-        let view = cx.new(|cx| ui::TerminalView::with_labels(dir, labels, cx));
+        let view = cx.new(|cx| ui::TerminalView::new(dir, cx));
         let _subscription = cx.observe(&view, |_, _, cx| cx.notify());
         let _event_subscription =
             cx.subscribe(&view, |app, view, _event: &ui::TerminalViewEvent, cx| {

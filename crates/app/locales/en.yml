@@ -807,9 +807,6 @@ terminal.new: New terminal
 terminal.close: Close terminal
 terminal.restart: Restart
 terminal.clear: Clear
-terminal.exited: "Shell exited with status %{code}"
-terminal.exited_unknown: Shell exited
-terminal.spawn_failed: "Failed to start shell: %{error}"
 common.dismiss: Dismiss
 worktree.main: Main worktree
 worktree.linked: Linked worktree

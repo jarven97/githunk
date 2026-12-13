@@ -2,10 +2,15 @@ mod element;
 mod keymap;
 mod session;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale);
+}
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -66,28 +71,6 @@ use element::*;
 use keymap::*;
 use session::*;
 
-pub type TerminalErrorLabelFn = Rc<dyn Fn(&str) -> String>;
-pub type TerminalExitCodeLabelFn = Rc<dyn Fn(i32) -> String>;
-pub type TerminalLabelFn = Rc<dyn Fn() -> String>;
-
-#[derive(Clone)]
-pub struct TerminalLabels {
-    pub spawn_failed: TerminalErrorLabelFn,
-    pub exited: TerminalExitCodeLabelFn,
-    pub exited_unknown: TerminalLabelFn,
-    pub restart: TerminalLabelFn,
-}
-
-impl Default for TerminalLabels {
-    fn default() -> Self {
-        Self {
-            spawn_failed: Rc::new(|error| format!("Failed to start terminal: {error}")),
-            exited: Rc::new(|code| format!("Terminal exited (code {code})")),
-            exited_unknown: Rc::new(|| "Terminal exited".to_owned()),
-            restart: Rc::new(|| "Restart".to_owned()),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalViewEvent {
@@ -99,7 +82,6 @@ impl gpui_kit::EventEmitter<TerminalViewEvent> for TerminalView {}
 
 pub struct TerminalView {
     working_dir: PathBuf,
-    labels: TerminalLabels,
     shell_name: String,
     session: Option<TerminalSession>,
     spawn_error: Option<String>,
@@ -121,17 +103,8 @@ pub struct TerminalView {
 
 impl TerminalView {
     pub fn new(working_dir: PathBuf, cx: &mut Context<Self>) -> Self {
-        Self::with_labels(working_dir, TerminalLabels::default(), cx)
-    }
-
-    pub fn with_labels(
-        working_dir: PathBuf,
-        labels: TerminalLabels,
-        cx: &mut Context<Self>,
-    ) -> Self {
         let mut view = Self {
             working_dir,
-            labels,
             shell_name: default_shell_name(),
             session: None,
             spawn_error: None,
@@ -727,14 +700,14 @@ impl Render for TerminalView {
         let colors = cx.theme().colors;
         let focus_handle = self.focus_handle.clone();
         let banner = if let Some(error) = &self.spawn_error {
-            Some((self.labels.spawn_failed)(error))
+            Some(rust_i18n::t!("terminal.spawn_failed", error = error).to_string())
         } else {
             self.exited.map(|code| match code {
-                Some(code) => (self.labels.exited)(code),
-                None => (self.labels.exited_unknown)(),
+                Some(code) => rust_i18n::t!("terminal.exited", code = code).to_string(),
+                None => rust_i18n::t!("terminal.exited_unknown").to_string(),
             })
         };
-        let restart_label = (self.labels.restart)();
+        let restart_label = rust_i18n::t!("terminal.restart").to_string();
 
         div()
             .id(("terminal-view", cx.entity_id().as_u64()))
@@ -791,3 +764,30 @@ impl Render for TerminalView {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod i18n_tests {
+    #[test]
+    fn terminal_locales_have_identical_keys_and_switch_locale() {
+        let keys = |source: &str| {
+            source
+                .lines()
+                .filter_map(|line| {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with('#') || line.starts_with("_version:") {
+                        return None;
+                    }
+                    line.split_once(':').map(|(key, _)| key.to_string())
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(
+            keys(include_str!("../locales/en.yml")),
+            keys(include_str!("../locales/zh-CN.yml"))
+        );
+        super::set_locale("zh-CN");
+        assert_eq!(rust_i18n::t!("terminal.restart"), "重启");
+        super::set_locale("en");
+        assert_eq!(rust_i18n::t!("terminal.restart"), "Restart");
+    }
+}

@@ -1,0 +1,4 @@
+terminal.restart: Restart
+terminal.exited: "Shell exited with status %{code}"
+terminal.exited_unknown: Shell exited
+terminal.spawn_failed: "Failed to start shell: %{error}"

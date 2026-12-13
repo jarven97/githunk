@@ -2587,6 +2587,7 @@ dependencies = [
  "futures",
  "githunk-logger",
  "gpui-kit",
+ "rust-i18n",
 ]
 
 [[package]]

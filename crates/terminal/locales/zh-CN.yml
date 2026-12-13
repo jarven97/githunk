@@ -1,0 +1,4 @@
+terminal.restart: 重启
+terminal.exited: "终端已退出（状态码 %{code}）"
+terminal.exited_unknown: 终端已退出
+terminal.spawn_failed: "无法启动终端：%{error}"

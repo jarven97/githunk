@@ -807,9 +807,6 @@ terminal.new: 新建终端
 terminal.close: 关闭终端
 terminal.restart: 重启
 terminal.clear: 清屏
-terminal.exited: "终端已退出（状态码 %{code}）"
-terminal.exited_unknown: 终端已退出
-terminal.spawn_failed: "无法启动终端：%{error}"
 common.dismiss: 关闭
 worktree.main: 主工作树
 worktree.linked: 关联工作树
