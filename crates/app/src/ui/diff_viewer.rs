@@ -2859,25 +2859,6 @@ pub(crate) fn clear_diff_viewer_caches() {
     });
 }
 
-fn detect_blame_language(path: &Path) -> Option<String> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())?
-        .to_ascii_lowercase();
-    if ext == "vue" {
-        return Some("vue".to_owned());
-    }
-    if ext == "scss" || ext == "sass" {
-        return Some("scss".to_owned());
-    }
-    let lang = gpui_kit::component::highlighter::Language::from_str(&ext);
-    let name = lang.name();
-    if name == "plain" || name == "text" || name == "unknown" {
-        None
-    } else {
-        Some(name.to_owned())
-    }
-}
 
 fn cached_blame_render(
     path: &Path,
@@ -2959,7 +2940,7 @@ fn cached_blame_render(
 
         // Skip tree-sitter parsing on huge files (> 1 MB) to keep opening instant.
         let highlighter = if full_text.len() <= 1024 * 1024 {
-            detect_blame_language(path).map(|lang| {
+            super::language::detect_language(path).map(|lang| {
                 if lang == "vue" || lang == "scss" {
                     crate::app::register_extra_languages();
                 }

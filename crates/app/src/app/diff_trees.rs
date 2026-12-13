@@ -1371,7 +1371,7 @@ impl GitHunk {
         };
         let editor = self.ensure_file_preview_editor(window, cx);
         if self.file_tree_diff.file_preview_editor_key.as_ref() != Some(&key) {
-            let lang = ui::detect_conflict_language(&path).unwrap_or_else(|| "plain".to_owned());
+            let lang = ui::detect_language(&path).unwrap_or_else(|| "plain".to_owned());
             *self.file_tree_diff.file_preview_editor_language.borrow_mut() = lang.clone();
             let display_text = ensure_display_trailing_newline(text.as_str()).into_owned();
             editor.update(cx, |input, cx| {
@@ -1466,7 +1466,7 @@ impl GitHunk {
         if has_conflicts {
             self.scroll_conflict_to_hunk(0);
         }
-        let lang = ui::detect_conflict_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
+        let lang = ui::detect_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
         *self.file_tree_diff.conflict_editor_language.borrow_mut() = lang.clone();
         self.file_tree_diff.conflict_diagnostics_task = None;
         let editor = self.ensure_conflict_result_textarea(window, cx);

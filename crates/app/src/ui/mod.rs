@@ -10,6 +10,7 @@ mod editor_intelligence;
 mod file_preview;
 mod hub;
 mod image_viewer;
+mod language;
 mod log_panel;
 mod pane_stack;
 mod rebase_dialog;
@@ -64,7 +65,7 @@ pub(crate) use conflict_editor::{
     ConflictWorkspaceCallbacks, ConflictWorkspaceProps, ThreeWayConflictModel,
     clear_conflict_editor_caches, configure_conflict_result_scrollbar,
     conflict_inline_row_index_for_hunk, conflict_row_index_for_hunk, conflict_row_index_for_line,
-    conflict_side_line_numbers, detect_conflict_language, render_conflict_workspace,
+    conflict_side_line_numbers, render_conflict_workspace,
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
@@ -101,6 +102,7 @@ pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
     image_view_key_for_side,
 };
+pub(crate) use language::detect_language;
 pub(crate) use log_panel::{
     AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,
     RepoLogCache, TerminalTabItem, build_app_log_cache, build_repo_log_cache,

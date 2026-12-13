@@ -792,25 +792,7 @@ pub(crate) fn clear_conflict_editor_caches() {
     CONFLICT_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
 }
 
-pub(crate) fn detect_conflict_language(path: &Path) -> Option<String> {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())?
-        .to_ascii_lowercase();
-    if ext == "vue" {
-        return Some("vue".to_owned());
-    }
-    if ext == "scss" || ext == "sass" {
-        return Some("scss".to_owned());
-    }
-    let lang = gpui_kit::component::highlighter::Language::from_str(&ext);
-    let name = lang.name();
-    if name == "plain" || name == "text" || name == "unknown" {
-        None
-    } else {
-        Some(name.to_owned())
-    }
-}
+
 
 type SideHighlighterResult = (
     Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
@@ -846,7 +828,7 @@ fn side_highlighter_for(
         }
     }
 
-    let lang = path.and_then(detect_conflict_language);
+    let lang = path.and_then(super::language::detect_language);
     let mut full_text = String::new();
     let mut line_ranges = HashMap::new();
     let mut max_line_no = 1usize;
