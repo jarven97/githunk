@@ -199,15 +199,13 @@ pub fn interactive_worker_threads() -> usize {
 }
 
 pub fn repo_load_worker_threads() -> usize {
-    thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(1).clamp(1, 2))
-        .unwrap_or(1)
+    1
 }
 
 pub fn diff_worker_threads() -> usize {
     thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(2, 4))
-        .unwrap_or(2)
+        .map(|n| (n.get() / 4).clamp(1, 2))
+        .unwrap_or(1)
 }
 
 /// Process-wide isolated thread pools for Git CLI and `gix` work.

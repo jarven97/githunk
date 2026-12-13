@@ -200,7 +200,7 @@ fn repo_display_name(context: &RepoContext) -> String {
 }
 
 fn read_local_branches(work_dir: &Path) -> Result<Vec<String>, ActivityError> {
-    let repo = crate::open_repo_cached(work_dir)?;
+    let repo = crate::open_repo_uncached(work_dir)?;
     let mut branches = Vec::new();
     for reference in repo.references()?.all()? {
         let reference = reference?;
@@ -339,7 +339,7 @@ pub fn compute_activity_refs_fingerprint(
     context: &RepoContext,
     scope: &ActivityBranchScope,
 ) -> Result<u64, ActivityError> {
-    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let repo = crate::open_repo_uncached(&context.work_dir)?;
     Ok(inspect_scope_refs(&repo, scope)?.refs_fingerprint)
 }
 
@@ -368,7 +368,7 @@ pub fn read_configured_user_emails(repo_dirs: &[PathBuf], cli: &GitCli) -> HashS
     }
 
     for dir in repo_dirs {
-        let Ok(repo) = crate::open_repo_cached(dir) else {
+        let Ok(repo) = crate::open_repo_uncached(dir) else {
             continue;
         };
         let config = repo.config_snapshot();
@@ -670,9 +670,9 @@ fn compute_incremental_new_tips(
             continue;
         }
         if new_tips.len() <= MAX_INCREMENTAL_FALLBACK_TIPS
-            && new_tips
-                .iter()
-                .any(|&new_tip| !new_only.contains(&new_tip) && is_gix_ancestor(repo, old_tip, new_tip))
+            && new_tips.iter().any(|&new_tip| {
+                !new_only.contains(&new_tip) && is_gix_ancestor(repo, old_tip, new_tip)
+            })
         {
             continue;
         }
@@ -736,7 +736,7 @@ pub fn scan_repo_activity_headers(
     scope: &ActivityBranchScope,
     use_mailmap: bool,
 ) -> Result<RepoActivityHeaderScan, ActivityError> {
-    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let repo = crate::open_repo_uncached(&context.work_dir)?;
     let availability = inspect_scope_refs(&repo, scope)?;
     scan_repo_activity_headers_with_availability(context, cli, scope, use_mailmap, &availability)
 }
@@ -751,7 +751,7 @@ pub fn scan_repo_activity_headers_incremental(
     use_mailmap: bool,
     cached: Option<&RepoActivityHeaderScan>,
 ) -> Result<IncrementalHeaderScanOutcome, ActivityError> {
-    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let repo = crate::open_repo_uncached(&context.work_dir)?;
     let availability = inspect_scope_refs(&repo, scope)?;
 
     if let Some(prev) = cached {
@@ -928,7 +928,7 @@ pub fn scan_repo_line_stats_since(
     scope: &ActivityBranchScope,
     since_ts: Option<i64>,
 ) -> Result<HashMap<[u8; 20], CommitLineStats>, ActivityError> {
-    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let repo = crate::open_repo_uncached(&context.work_dir)?;
     let availability = inspect_scope_refs(&repo, scope)?;
 
     let mut owned_args = vec![
@@ -1035,7 +1035,7 @@ pub fn merge_base_oid(
     if right.is_empty() || right.starts_with('-') {
         return Err(ActivityError::InvalidRef(right.to_owned()));
     }
-    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+    if let Ok(repo) = crate::open_repo_uncached(&context.work_dir) {
         let left_id = repo
             .rev_parse_single(left)
             .ok()
@@ -1073,7 +1073,7 @@ pub fn is_ancestor_oid(
     if ancestor == descendant {
         return Ok(true);
     }
-    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+    if let Ok(repo) = crate::open_repo_uncached(&context.work_dir) {
         let anc_id = gix::ObjectId::from(ancestor);
         let desc_id = gix::ObjectId::from(descendant);
         return Ok(repo

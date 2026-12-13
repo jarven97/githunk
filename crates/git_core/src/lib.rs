@@ -99,6 +99,22 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
     Ok(local)
 }
 
+/// Opens a `gix::Repository` for one-shot background scans (Activity, Pet)
+/// without inserting into or evicting from the shared MRU cache. If the
+/// repository is already cached and fresh (for example, the active tab), reuses
+/// its open packfile handles read-only.
+pub(crate) fn open_repo_uncached(dir: &Path) -> Result<gix::Repository, gix::Error> {
+    {
+        let entries = repo_cache().lock();
+        if let Some(entry) = entries.iter().find(|e| e.dir == dir)
+            && file_stamp(&entry.config_path) == entry.config_stamp
+        {
+            return Ok(entry.repo.to_thread_local());
+        }
+    }
+    gix::open(dir)
+}
+
 pub use bisect::{
     BisectMark, BisectStatus, bisect_mark, bisect_reset, bisect_start, bisect_status,
 };
@@ -192,10 +208,9 @@ pub use operations::{
     push_branch_force, push_force, push_tag, push_to_remote_branch_and_track, rebase_onto,
     remove_remote, remove_submodule, remove_worktree, rename_branch, reset_branch_to_remote,
     reset_commit, resolve_head_hex, resolve_ref_hex, resolve_submodule_conflict, revert_commit,
-    set_upstream, stage_all_changes,
-    stage_file, stage_patch, stash_apply, stash_drop, stash_file, stash_pop, stash_push,
-    tag_annotation, unstage_all_changes, unstage_file, unstage_patch, update_submodule,
-    write_resolved_file,
+    set_upstream, stage_all_changes, stage_file, stage_patch, stash_apply, stash_drop, stash_file,
+    stash_pop, stash_push, tag_annotation, unstage_all_changes, unstage_file, unstage_patch,
+    update_submodule, write_resolved_file,
 };
 
 #[cfg(test)]
@@ -238,8 +253,14 @@ mod repo_cache_tests {
         repo_cache().lock().iter().any(|entry| entry.dir == dir)
     }
 
+    fn test_lock() -> &'static Mutex<()> {
+        static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        TEST_LOCK.get_or_init(|| Mutex::new(()))
+    }
+
     #[test]
     fn repo_cache_caps_at_4_mru_entries_and_evicts_by_work_or_common_dir() {
+        let _guard = test_lock().lock();
         let repos: Vec<_> = (0..5)
             .map(|idx| TempDirGuard::new(&format!("r{idx}")))
             .collect();
@@ -260,5 +281,36 @@ mod repo_cache_tests {
         evict_cached_repo(Path::new("/nonexistent"), Some(&cached_r4_common));
         assert!(!is_cached(&repos[4].0));
         let _ = r4_common;
+    }
+
+    #[test]
+    fn open_repo_uncached_does_not_pollute_cache_and_reuses_existing_entries() {
+        let _guard = test_lock().lock();
+        let active: Vec<_> = (0..4)
+            .map(|idx| TempDirGuard::new(&format!("uncached-active-{idx}")))
+            .collect();
+        let bg = TempDirGuard::new("uncached-bg");
+
+        for repo in &active {
+            open_repo_cached(&repo.0).expect("cache active repo");
+        }
+        for repo in &active {
+            assert!(is_cached(&repo.0));
+        }
+
+        open_repo_uncached(&bg.0).expect("open bg uncached");
+        assert!(
+            !is_cached(&bg.0),
+            "uncached scan must not insert into MRU cache"
+        );
+        for repo in &active {
+            assert!(
+                is_cached(&repo.0),
+                "uncached scan must not evict cached active repo"
+            );
+        }
+
+        open_repo_uncached(&active[0].0).expect("reuse active repo via uncached helper");
+        assert!(is_cached(&active[0].0));
     }
 }
