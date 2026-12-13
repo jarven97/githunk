@@ -50,7 +50,15 @@ impl GitHunk {
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    let result = githunk_git_core::load_snapshot_head_only(&fast_path);
+                    let result = githunk_git_core::load_snapshot_head_only(&fast_path).map_err(
+                        |error| {
+                            let missing = matches!(
+                                std::fs::metadata(&fast_path),
+                                Err(err) if err.kind() == std::io::ErrorKind::NotFound
+                            );
+                            (error, missing)
+                        },
+                    );
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
@@ -90,7 +98,7 @@ impl GitHunk {
                         );
                         app.paint_repository_tab(id, &path, snapshot, cx);
                     }
-                    Err(error) => {
+                    Err((error, missing)) => {
                         app_log::timed_level(
                             app_log::AppLogLevel::Error,
                             "repo",
@@ -100,7 +108,7 @@ impl GitHunk {
                         );
                         app.tab_state.pending_repositories.remove(&path);
                         let error = error.to_string();
-                        app.fail_repository_load(id, &path, &error, report_error, cx);
+                        app.fail_repository_load(id, &path, &error, missing, report_error, cx);
                     }
                 }
             });
@@ -563,46 +571,54 @@ impl GitHunk {
         had_merge: bool,
         cx: &mut Context<Self>,
     ) {
-        let should_fill = {
+        let (should_fill, merge_msg_path, conflict_paths) = {
             let tab_ref = tab.read(cx);
-            tab_ref.merge_head().is_some()
-                && (!had_merge || tab_ref.commit_message().trim().is_empty())
+            let should_fill = tab_ref.merge_head().is_some()
+                && (!had_merge || tab_ref.commit_message().trim().is_empty());
+            let merge_msg_path = tab_ref
+                .snapshot
+                .as_ref()
+                .map(|s| s.context.git_dir.join("MERGE_MSG"));
+            let conflict_paths: Vec<String> = if should_fill {
+                tab_ref
+                    .changes()
+                    .iter()
+                    .filter(|c| c.is_conflict())
+                    .map(|c| c.path.display().to_string())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (should_fill, merge_msg_path, conflict_paths)
         };
         if !should_fill {
             return;
         }
-        let message = {
-            let tab_ref = tab.read(cx);
-            let merge_msg = tab_ref
-                .snapshot
-                .as_ref()
-                .and_then(|s| std::fs::read_to_string(s.context.git_dir.join("MERGE_MSG")).ok());
-            let summary = merge_msg
-                .as_deref()
-                .and_then(|raw| {
-                    raw.lines()
-                        .map(str::trim)
-                        .find(|line| !line.is_empty() && !line.starts_with('#'))
-                })
-                .map(ToOwned::to_owned)
-                .unwrap_or_else(|| "Merge branch".to_owned());
-            let conflict_paths: Vec<String> = tab_ref
-                .changes()
-                .iter()
-                .filter(|c| c.is_conflict())
-                .map(|c| c.path.display().to_string())
-                .collect();
-            let description = if conflict_paths.is_empty() {
-                String::new()
-            } else {
-                format!("Conflicts:\n{}", conflict_paths.join("\n"))
-            };
-            ui::join_commit_message(&summary, &description)
+        let Some(merge_msg_path) = merge_msg_path else {
+            let message = format_merge_commit_message(None, &conflict_paths);
+            tab.update(cx, |tab, cx| {
+                tab.set_commit_message(message);
+                cx.notify();
+            });
+            return;
         };
-        tab.update(cx, |tab, cx| {
-            tab.set_commit_message(message);
-            cx.notify();
-        });
+        let tab_weak = tab.downgrade();
+        cx.spawn(async move |_, cx| {
+            let merge_msg = cx
+                .background_executor()
+                .spawn(async move { std::fs::read_to_string(merge_msg_path).ok() })
+                .await;
+            let message = format_merge_commit_message(merge_msg.as_deref(), &conflict_paths);
+            let _ = tab_weak.update(cx, |tab, cx| {
+                if tab.merge_head().is_some()
+                    && (!had_merge || tab.commit_message().trim().is_empty())
+                {
+                    tab.set_commit_message(message);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Releases the sidebar skeleton of a tab whose working tree failed to load.
@@ -622,14 +638,11 @@ impl GitHunk {
         id: u64,
         path: &Path,
         error: &str,
+        missing: bool,
         report_error: bool,
         cx: &mut Context<Self>,
     ) {
         log::warn!("Could not load repository {}: {error}", path.display());
-        let missing = matches!(
-            std::fs::metadata(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        );
         // Closing the placeholder clears the last active repository. When
         // restoring a previous session (`!report_error`) for a directory that
         // still exists, keep it recorded; when the user explicitly tries to
@@ -1601,5 +1614,42 @@ impl GitHunk {
                 }
             }
         }));
+    }
+}
+
+fn format_merge_commit_message(merge_msg: Option<&str>, conflict_paths: &[String]) -> String {
+    let summary = merge_msg
+        .and_then(|raw| {
+            raw.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+        })
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| "Merge branch".to_owned());
+    let description = if conflict_paths.is_empty() {
+        String::new()
+    } else {
+        format!("Conflicts:\n{}", conflict_paths.join("\n"))
+    };
+    ui::join_commit_message(&summary, &description)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_merge_commit_message;
+
+    #[test]
+    fn format_merge_commit_message_skips_comments_and_lists_conflicts() {
+        let raw = "# comment\n\nMerge branch 'feature/x' into main\n# Conflicts:\n";
+        let conflicts = vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()];
+        let msg = format_merge_commit_message(Some(raw), &conflicts);
+        assert!(msg.starts_with("Merge branch 'feature/x' into main"));
+        assert!(msg.contains("Conflicts:\nsrc/a.rs\nsrc/b.rs"));
+    }
+
+    #[test]
+    fn format_merge_commit_message_falls_back_when_missing() {
+        let msg = format_merge_commit_message(None, &[]);
+        assert_eq!(msg, "Merge branch");
     }
 }

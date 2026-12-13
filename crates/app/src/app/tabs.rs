@@ -2162,14 +2162,30 @@ impl GitHunk {
                 let cache_path = self.tab_state.shell_environment_path.clone();
                 cx.spawn(async move |_, cx| {
                     let shell_for_capture = shell.clone();
-                    let Some(environment) =
+                    let cache_path_for_save = cache_path.clone();
+                    let Some((environment, save_error)) =
                         run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
-                            capture_login_shell_environment(&shell_for_capture)
+                            let environment = capture_login_shell_environment(&shell_for_capture);
+                            let save_error = match (&environment, cache_path_for_save.as_deref()) {
+                                (Ok(env), Some(path)) => {
+                                    shell_environment::save(path, &shell_for_capture, env)
+                                        .err()
+                                        .map(|err| (path.to_path_buf(), err.to_string()))
+                                }
+                                _ => None,
+                            };
+                            (environment, save_error)
                         })
                         .await
                     else {
                         return;
                     };
+                    if let Some((path, error)) = save_error {
+                        log::warn!(
+                            "Could not cache the login shell environment in {}: {error}",
+                            path.display()
+                        );
+                    }
                     match environment {
                         Ok(environment) => {
                             app_log::timed(
@@ -2178,15 +2194,6 @@ impl GitHunk {
                                 format!("{} (cached_before={reused})", shell.display()),
                                 started,
                             );
-                            if let Some(path) = cache_path.as_deref()
-                                && let Err(error) =
-                                    shell_environment::save(path, &shell, &environment)
-                            {
-                                log::warn!(
-                                    "Could not cache the login shell environment in {}: {error}",
-                                    path.display()
-                                );
-                            }
                             app.update(cx, |app, cx| {
                                 app.cli = GitCli::with_environment(environment);
                                 cx.notify();
