@@ -356,12 +356,46 @@ pub fn prepare_repo_file_tree(
     view: FileTreeView,
     search_query: &str,
 ) -> PreparedRepoTree {
+    prepare_repo_file_tree_with_options(
+        paths,
+        expanded,
+        view,
+        search_query,
+        githunk_git_core::SearchOptions::default(),
+    )
+    .unwrap_or(PreparedRepoTree {
+        nodes: Vec::new(),
+        all_expanded: false,
+    })
+}
+
+/// Variant of [`prepare_repo_file_tree`] supporting VS Code-style case-sensitive,
+/// whole-word, and regular-expression matching.
+pub fn prepare_repo_file_tree_with_options(
+    paths: &[PathBuf],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    search_query: &str,
+    options: githunk_git_core::SearchOptions,
+) -> Result<PreparedRepoTree, String> {
     let query = search_query.trim();
+    let compiled = if !query.is_empty() && !options.is_default() {
+        githunk_git_core::CompiledSearchQuery::compile(query, options)?
+    } else {
+        None
+    };
     let filtered = paths
         .iter()
         .filter(|path| {
-            query.is_empty()
-                || contains_ascii_case_insensitive(path.to_string_lossy().as_ref(), query)
+            if query.is_empty() {
+                return true;
+            }
+            let path_str = path.to_string_lossy();
+            if let Some(compiled) = &compiled {
+                compiled.matches(path_str.as_ref())
+            } else {
+                contains_ascii_case_insensitive(path_str.as_ref(), query)
+            }
         })
         .map(PathBuf::as_path);
 
@@ -406,10 +440,10 @@ pub fn prepare_repo_file_tree(
         }
     };
     let all_expanded = repo_items_all_expanded(paths, expanded);
-    PreparedRepoTree {
+    Ok(PreparedRepoTree {
         nodes,
         all_expanded,
-    }
+    })
 }
 
 pub fn build_repo_file_items(
@@ -418,16 +452,45 @@ pub fn build_repo_file_items(
     view: FileTreeView,
     search_query: &str,
 ) -> Vec<TreeItem> {
+    build_repo_file_items_with_options(
+        paths,
+        expanded,
+        view,
+        search_query,
+        githunk_git_core::SearchOptions::default(),
+    )
+    .unwrap_or_default()
+}
+
+pub fn build_repo_file_items_with_options(
+    paths: &[PathBuf],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    search_query: &str,
+    options: githunk_git_core::SearchOptions,
+) -> Result<Vec<TreeItem>, String> {
     let query = search_query.trim();
+    let compiled = if !query.is_empty() && !options.is_default() {
+        githunk_git_core::CompiledSearchQuery::compile(query, options)?
+    } else {
+        None
+    };
     let filtered = paths
         .iter()
         .filter(|path| {
-            query.is_empty()
-                || contains_ascii_case_insensitive(path.to_string_lossy().as_ref(), query)
+            if query.is_empty() {
+                return true;
+            }
+            let path_str = path.to_string_lossy();
+            if let Some(compiled) = &compiled {
+                compiled.matches(path_str.as_ref())
+            } else {
+                contains_ascii_case_insensitive(path_str.as_ref(), query)
+            }
         })
         .map(PathBuf::as_path);
 
-    match view {
+    let items = match view {
         FileTreeView::Tree => build_tree_items_for_paths(filtered, expanded, ""),
         FileTreeView::List => {
             let mut list = filtered.collect::<Vec<_>>();
@@ -441,7 +504,8 @@ pub fn build_repo_file_items(
                 })
                 .collect()
         }
-    }
+    };
+    Ok(items)
 }
 
 pub fn repo_file_expansion_ids(paths: &[PathBuf]) -> HashSet<SharedString> {

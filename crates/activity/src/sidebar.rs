@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_git_core::{ActivityRepoEntry, ActivityRepoStatus};
+use githunk_git_core::{ActivityRepoEntry, ActivityRepoStatus, CompiledSearchQuery, SearchOptions};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{ElementExt as _, HandleEdge};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -63,6 +63,7 @@ pub struct SidebarProps<'a> {
     pub me_canonical_ids: &'a HashSet<String>,
     pub search_input: &'a Entity<InputState>,
     pub search_query: &'a str,
+    pub search_options: SearchOptions,
     pub labels: &'a ActivityLabels,
 }
 
@@ -74,12 +75,14 @@ pub type SelectAllAuthorsFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type SidebarActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
 pub type CommitSidebarWidthFn = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
+pub type SetSearchOptionsFn = Rc<dyn Fn(SearchOptions, &mut Window, &mut App)>;
 
 pub struct SidebarCallbacks {
     pub on_open_hub: crate::types::WindowActionFn,
     pub on_select_dimension: SelectDimensionFn,
     pub on_notify: SidebarNotifyFn,
     pub on_commit_sidebar_width: CommitSidebarWidthFn,
+    pub on_set_search_options: SetSearchOptionsFn,
     pub on_toggle_repo: ToggleRepoFn,
     pub on_select_all_repos: SelectAllReposFn,
     pub on_toggle_author: ToggleAuthorFn,
@@ -231,15 +234,81 @@ pub fn render_sidebar(
                             .truncate()
                             .child(panel_title),
                     )
-                    .child(
-                        div().px_2p5().child(
-                            Input::new(props.search_input)
-                                .id("activity-sidebar-search")
-                                .small()
-                                .aria_label(search_placeholder)
-                                .w_full(),
-                        ),
-                    )
+                    .child({
+                        let options = props.search_options;
+                        let regex_error = CompiledSearchQuery::compile(
+                            props.search_query,
+                            options,
+                        )
+                        .err();
+                        let has_error = regex_error.is_some();
+                        let on_toggle_case = callbacks.on_set_search_options.clone();
+                        let on_toggle_word = callbacks.on_set_search_options.clone();
+                        let on_toggle_regex = callbacks.on_set_search_options.clone();
+                        h_flex()
+                            .px_2p5()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .when(has_error, |el| {
+                                        el.rounded_md().border_1().border_color(colors.danger)
+                                    })
+                                    .child(
+                                        Input::new(props.search_input)
+                                            .id("activity-sidebar-search")
+                                            .small()
+                                            .aria_label(search_placeholder)
+                                            .w_full(),
+                                    ),
+                            )
+                            .child(
+                                Button::new("activity-sidebar-search-case")
+                                    .label("Aa")
+                                    .xsmall()
+                                    .when(options.case_sensitive, |b| b.secondary())
+                                    .when(!options.case_sensitive, |b| b.ghost())
+                                    .toggled(options.case_sensitive)
+                                    .tooltip(props.labels.search_match_case.clone())
+                                    .on_click(move |_, window, cx| {
+                                        let mut next = options;
+                                        next.case_sensitive = !next.case_sensitive;
+                                        on_toggle_case(next, window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("activity-sidebar-search-word")
+                                    .label("ab")
+                                    .xsmall()
+                                    .when(options.whole_word, |b| b.secondary())
+                                    .when(!options.whole_word, |b| b.ghost())
+                                    .toggled(options.whole_word)
+                                    .tooltip(props.labels.search_whole_word.clone())
+                                    .on_click(move |_, window, cx| {
+                                        let mut next = options;
+                                        next.whole_word = !next.whole_word;
+                                        on_toggle_word(next, window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("activity-sidebar-search-regex")
+                                    .label(".*")
+                                    .xsmall()
+                                    .when(options.regex, |b| b.secondary())
+                                    .when(!options.regex, |b| b.ghost())
+                                    .toggled(options.regex)
+                                    .tooltip(regex_error.unwrap_or_else(|| {
+                                        props.labels.search_regex.to_string()
+                                    }))
+                                    .on_click(move |_, window, cx| {
+                                        let mut next = options;
+                                        next.regex = !next.regex;
+                                        on_toggle_regex(next, window, cx);
+                                    }),
+                            )
+                    })
                     .child(filter_section),
             )
             .child(activity_sidebar_resize_handle(
@@ -507,7 +576,16 @@ fn filter_repo_rows(
     repo_commit_counts: &HashMap<PathBuf, u64>,
     selected_repos: &Option<HashSet<PathBuf>>,
     query: &str,
+    options: SearchOptions,
 ) -> Vec<FilteredRepoRow> {
+    let compiled = if !query.trim().is_empty() && !options.is_default() {
+        match CompiledSearchQuery::compile(query, options) {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        }
+    } else {
+        None
+    };
     repos
         .iter()
         .filter_map(|entry| {
@@ -536,8 +614,15 @@ fn filter_repo_rows(
                     (entry.input_path.clone(), name, false)
                 }
             };
-            if !query.is_empty() && !contains_case_insensitive(&name, query) {
-                return None;
+            if !query.is_empty() {
+                let matched = if let Some(compiled) = &compiled {
+                    compiled.matches(&name)
+                } else {
+                    contains_case_insensitive(&name, query)
+                };
+                if !matched {
+                    return None;
+                }
             }
             let checked = selected_repos
                 .as_ref()
@@ -558,18 +643,32 @@ fn filter_author_rows(
     all_authors: &[CanonicalAuthorInfo],
     selected_authors: &HashSet<String>,
     query: &str,
+    options: SearchOptions,
 ) -> Vec<FilteredAuthorRow> {
+    let compiled = if !query.trim().is_empty() && !options.is_default() {
+        match CompiledSearchQuery::compile(query, options) {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        }
+    } else {
+        None
+    };
     all_authors
         .iter()
         .filter(|author| {
             if query.is_empty() {
                 return true;
             }
-            contains_case_insensitive(&author.display_name, query)
-                || author
-                    .emails
-                    .iter()
-                    .any(|email| contains_case_insensitive(email, query))
+            if let Some(compiled) = &compiled {
+                compiled.matches(&author.display_name)
+                    || author.emails.iter().any(|email| compiled.matches(email))
+            } else {
+                contains_case_insensitive(&author.display_name, query)
+                    || author
+                        .emails
+                        .iter()
+                        .any(|email| contains_case_insensitive(email, query))
+            }
         })
         .map(|author| FilteredAuthorRow {
             canonical_id: author.canonical_id.clone(),
@@ -607,6 +706,7 @@ fn render_repo_multi_list(
         props.repo_commit_counts,
         props.selected_repos,
         query,
+        props.search_options,
     );
     let row_count = filtered_rows.len();
     let on_toggle_repo = callbacks.on_toggle_repo.clone();
@@ -785,7 +885,12 @@ fn render_author_multi_list(
         && props.selected_authors.len() == props.me_canonical_ids.len();
     let on_toggle_me = callbacks.on_toggle_me.clone();
 
-    let filtered_rows = filter_author_rows(props.all_authors, props.selected_authors, query);
+    let filtered_rows = filter_author_rows(
+        props.all_authors,
+        props.selected_authors,
+        query,
+        props.search_options,
+    );
     let row_count = filtered_rows.len();
     let on_toggle_author = callbacks.on_toggle_author.clone();
     let me_chip_label = props.labels.me_chip.clone();
@@ -1065,7 +1170,7 @@ mod tests {
         counts.insert(ready_dir.clone(), 42);
         let selected = Some(HashSet::from([ready_dir.clone()]));
 
-        let all = filter_repo_rows(&repos, &counts, &selected, "");
+        let all = filter_repo_rows(&repos, &counts, &selected, "", SearchOptions::default());
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].name, "GitHunk");
         assert!(all[0].available);
@@ -1075,9 +1180,36 @@ mod tests {
         assert!(!all[1].available);
         assert!(!all[1].checked);
 
-        let filtered = filter_repo_rows(&repos, &counts, &selected, "hunk");
+        let filtered = filter_repo_rows(&repos, &counts, &selected, "hunk", SearchOptions::default());
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "GitHunk");
+
+        let case_miss = filter_repo_rows(
+            &repos,
+            &counts,
+            &selected,
+            "hunk",
+            SearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+        );
+        assert!(case_miss.is_empty());
+
+        let regex_hit = filter_repo_rows(
+            &repos,
+            &counts,
+            &selected,
+            "^Git.*$",
+            SearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+            },
+        );
+        assert_eq!(regex_hit.len(), 1);
+        assert_eq!(regex_hit[0].name, "GitHunk");
     }
 
     #[test]
@@ -1102,13 +1234,30 @@ mod tests {
         ];
         let selected = HashSet::from(["bob".to_owned()]);
 
-        let by_email = filter_author_rows(&authors, &selected, "corp.dev");
+        let by_email = filter_author_rows(
+            &authors,
+            &selected,
+            "corp.dev",
+            SearchOptions::default(),
+        );
         assert_eq!(by_email.len(), 1);
         assert_eq!(by_email[0].canonical_id, "bob");
         assert!(by_email[0].checked);
         assert_eq!(by_email[0].subtitle, "bob@corp.dev");
 
-        let all = filter_author_rows(&authors, &selected, "");
+        let whole_word = filter_author_rows(
+            &authors,
+            &selected,
+            "Ali",
+            SearchOptions {
+                case_sensitive: false,
+                whole_word: true,
+                regex: false,
+            },
+        );
+        assert!(whole_word.is_empty());
+
+        let all = filter_author_rows(&authors, &selected, "", SearchOptions::default());
         assert_eq!(all.len(), 2);
         assert!(all[0].is_me);
         assert!(!all[0].checked);

@@ -197,6 +197,7 @@ pub(super) struct CommitGraphBodyState {
     pub(super) comparison_pair: Option<githunk_git_core::CommitPair>,
     pub(super) search_match: Option<[u8; 20]>,
     pub(super) search_query: SharedString,
+    pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) author_filter_active: bool,
     pub(super) author_filter_matches: Arc<HashSet<[u8; 20]>>,
     pub(super) ref_metadata: Arc<RefSlotMetadata>,
@@ -218,6 +219,7 @@ impl CommitGraphBodyState {
             && self.comparison_pair == other.comparison_pair
             && self.search_match == other.search_match
             && self.search_query == other.search_query
+            && self.search_options == other.search_options
             && self.author_filter_active == other.author_filter_active
             && Arc::ptr_eq(&self.author_filter_matches, &other.author_filter_matches)
             && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
@@ -596,6 +598,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let comparison_pair = state.comparison_pair;
         let search_match = state.search_match;
         let search_query = state.search_query;
+        let search_options = state.search_options;
         let author_filter_active = state.author_filter_active;
         let author_filter_matches = state.author_filter_matches;
         let visible_columns = state.visible_columns;
@@ -702,6 +705,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 author_filter_active,
                 is_dimmed,
                 &search_query,
+                search_options,
                 window,
             );
             let text = fitted.tooltip_text(target.column)?.to_owned();
@@ -729,6 +733,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_commits = commits.clone();
         let paint_layout = layout.clone();
         let paint_search_query = search_query.clone();
+        let paint_search_options = search_options;
         let paint_author_filter_matches = author_filter_matches.clone();
         let paint_ref_metadata = state.ref_metadata.clone();
         let paint_horizontal_scroll = self.horizontal_scroll.clone();
@@ -781,6 +786,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     comparison_pair,
                                     search_match,
                                     &paint_search_query,
+                                    paint_search_options,
                                     author_filter_active,
                                     &paint_author_filter_matches,
                                     &paint_ref_metadata,

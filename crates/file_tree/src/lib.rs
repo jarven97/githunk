@@ -15,17 +15,18 @@ pub use file_order::{compare_file_names, compare_paths};
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
 pub use repo_files::{
     ChangeStatusMaps, RepoFilesActionCallback, RepoFilesBoolCallback, RepoFilesCallbacks,
-    RepoFilesLabels, RepoFilesPathCallback, RepoFilesProps, RepoFilesViewCallback,
-    build_change_status_maps, render_repo_files,
+    RepoFilesLabels, RepoFilesPathCallback, RepoFilesProps, RepoFilesSearchOptionsCallback,
+    RepoFilesViewCallback, build_change_status_maps, render_repo_files,
 };
 pub use tree_builder::{
     ChangeSection, ChangedFilesIndex, FileTreeView, PreparedRepoTree, all_file_items_expanded,
-    build_change_items, build_commit_items, build_repo_file_items, build_section_change_items,
-    change_expansion_ids, commit_expansion_ids, commit_items_all_expanded, file_action_id,
-    file_path_from_tree_id, file_selection_from_item_id, path_from_file_tree_id, path_from_item_id,
-    prepare_repo_file_tree, repo_file_expansion_ids, repo_items_all_expanded,
-    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
-    selection_from_item_id,
+    build_change_items, build_commit_items, build_repo_file_items,
+    build_repo_file_items_with_options, build_section_change_items, change_expansion_ids,
+    commit_expansion_ids, commit_items_all_expanded, file_action_id, file_path_from_tree_id,
+    file_selection_from_item_id, path_from_file_tree_id, path_from_item_id,
+    prepare_repo_file_tree, prepare_repo_file_tree_with_options, repo_file_expansion_ids,
+    repo_items_all_expanded, selected_file_id_for_section, selected_item_id_for_section,
+    selected_tree_item_id, selection_from_item_id,
 };
 
 #[cfg(test)]
@@ -123,5 +124,72 @@ mod tests {
         assert!(commit_items_all_expanded(&changes, &commit_expanded));
         assert!(commit_expanded.remove("dir:a/b"));
         assert!(!commit_items_all_expanded(&changes, &commit_expanded));
+    }
+
+    #[test]
+    fn repo_file_tree_search_supports_case_whole_word_and_regex() {
+        let files = vec![
+            PathBuf::from("src/Main.rs"),
+            PathBuf::from("src/main_helper.rs"),
+            PathBuf::from("src/lib.rs"),
+        ];
+        let expanded = repo_file_expansion_ids(&files);
+
+        let cs = build_repo_file_items_with_options(
+            &files,
+            &expanded,
+            FileTreeView::List,
+            "Main",
+            githunk_git_core::SearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(cs.len(), 1);
+        assert_eq!(cs[0].id.as_ref(), "file:src/Main.rs");
+
+        let ww = build_repo_file_items_with_options(
+            &files,
+            &expanded,
+            FileTreeView::List,
+            "main",
+            githunk_git_core::SearchOptions {
+                case_sensitive: false,
+                whole_word: true,
+                regex: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(ww.len(), 1);
+        assert_eq!(ww[0].id.as_ref(), "file:src/Main.rs");
+
+        let re = build_repo_file_items_with_options(
+            &files,
+            &expanded,
+            FileTreeView::List,
+            r"(Main|lib)\.rs$",
+            githunk_git_core::SearchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(re.len(), 2);
+
+        let bad = build_repo_file_items_with_options(
+            &files,
+            &expanded,
+            FileTreeView::List,
+            "[bad",
+            githunk_git_core::SearchOptions {
+                case_sensitive: false,
+                whole_word: false,
+                regex: true,
+            },
+        );
+        assert!(bad.is_err());
     }
 }

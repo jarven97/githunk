@@ -1311,11 +1311,12 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (scope, history) = {
+        let (scope, history, options) = {
             let tab = tab.read(cx);
             (
                 (tab.id, tab.active_worktree.clone()),
                 tab.history().cloned(),
+                tab.commit_search_options(),
             )
         };
         if self.search_inputs.commit_search_input_scope.as_ref() != Some(&scope) {
@@ -1360,7 +1361,13 @@ impl GitHunk {
                     cx,
                     githunk_executor::GitExecutorPool::DiffAndMetadata,
                     &slot,
-                    move || githunk_git_core::matching_commit_indexes(&history, &query_for_task),
+                    move || {
+                        githunk_git_core::matching_commit_indexes_with_options(
+                            &history,
+                            &query_for_task,
+                            options,
+                        )
+                    },
                 )
                 .await
                 else {
@@ -1417,6 +1424,22 @@ impl GitHunk {
             }
         })
         .detach();
+    }
+
+    pub(crate) fn set_commit_search_options(
+        &mut self,
+        options: githunk_git_core::SearchOptions,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.read(cx).commit_search_options() == options {
+            return;
+        }
+        let oid = tab.update(cx, |tab, _| tab.set_commit_search_options(options));
+        self.activate_commit_search_match(tab, oid, cx);
+        cx.notify();
     }
 
     pub(crate) fn step_commit_search(&mut self, forward: bool, cx: &mut Context<Self>) {

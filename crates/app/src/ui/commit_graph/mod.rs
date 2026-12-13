@@ -65,6 +65,7 @@ pub(crate) type GraphColumnDragMoveFn =
     Rc<dyn Fn(Option<(CommitGraphColumn, DragInsertSide)>, &mut App)>;
 pub(crate) type GraphColumnDropFn = Rc<dyn Fn(CommitGraphColumn, CommitGraphColumn, &mut App)>;
 pub(crate) type GraphBoolActionFn = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type GraphSearchOptionsFn = Rc<dyn Fn(githunk_git_core::SearchOptions, &mut App)>;
 pub(crate) type GraphWindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(crate) struct CommitGraphProps<'a> {
@@ -98,6 +99,7 @@ pub(crate) struct CommitGraphCallbacks {
     pub(crate) on_reset_columns: GraphActionFn,
     pub(crate) on_scroll_to_top: GraphActionFn,
     pub(crate) on_step_search: GraphBoolActionFn,
+    pub(crate) on_set_search_options: GraphSearchOptionsFn,
     pub(crate) on_clear_search: GraphWindowActionFn,
     pub(crate) on_clear_visibility: GraphActionFn,
 }
@@ -381,6 +383,8 @@ pub(crate) fn render(
     let comparison_pair = tab.read(cx).comparison_pair();
     let search_match = tab.read(cx).commit_search_match_oid();
     let search_query = SharedString::from(tab.read(cx).commit_search_query().trim().to_owned());
+    let search_options = tab.read(cx).commit_search_options();
+    let search_error = tab.read(cx).commit_search_error().map(ToOwned::to_owned);
     let search_query_active = !search_query.is_empty();
     let search_count = tab.read(cx).commit_search_match_count();
     let search_position = tab.read(cx).commit_search_match_position();
@@ -465,6 +469,7 @@ pub(crate) fn render(
                     comparison_pair,
                     search_match,
                     search_query,
+                    search_options,
                     author_filter_active,
                     author_filter_matches,
                     ref_metadata,
@@ -648,7 +653,11 @@ pub(crate) fn render(
         .bg(colors.popover)
         .text_color(colors.popover_foreground)
         .border_1()
-        .border_color(colors.border)
+        .border_color(if search_error.is_some() {
+            colors.danger
+        } else {
+            colors.border
+        })
         .rounded_md()
         .shadow_lg()
         .track_focus(&search_focus_handle)
@@ -678,14 +687,71 @@ pub(crate) fn render(
                         .w_full(),
                 ),
         )
+        .child({
+            let on_toggle_case = callbacks.on_set_search_options.clone();
+            Button::new("commit-search-case")
+                .label("Aa")
+                .small()
+                .when(search_options.case_sensitive, |b| b.secondary())
+                .when(!search_options.case_sensitive, |b| b.ghost())
+                .toggled(search_options.case_sensitive)
+                .tooltip(crate::t!("diff.search_match_case").to_string())
+                .debug_selector(|| "commit-search-case".into())
+                .on_click(move |_, _, cx| {
+                    let mut next = search_options;
+                    next.case_sensitive = !next.case_sensitive;
+                    on_toggle_case(next, cx);
+                })
+        })
+        .child({
+            let on_toggle_word = callbacks.on_set_search_options.clone();
+            Button::new("commit-search-word")
+                .label("ab")
+                .small()
+                .when(search_options.whole_word, |b| b.secondary())
+                .when(!search_options.whole_word, |b| b.ghost())
+                .toggled(search_options.whole_word)
+                .tooltip(crate::t!("diff.search_whole_word").to_string())
+                .debug_selector(|| "commit-search-word".into())
+                .on_click(move |_, _, cx| {
+                    let mut next = search_options;
+                    next.whole_word = !next.whole_word;
+                    on_toggle_word(next, cx);
+                })
+        })
+        .child({
+            let on_toggle_regex = callbacks.on_set_search_options.clone();
+            let regex_tooltip = search_error
+                .clone()
+                .unwrap_or_else(|| crate::t!("diff.search_regex").to_string());
+            Button::new("commit-search-regex")
+                .label(".*")
+                .small()
+                .when(search_options.regex, |b| b.secondary())
+                .when(!search_options.regex, |b| b.ghost())
+                .toggled(search_options.regex)
+                .tooltip(regex_tooltip)
+                .debug_selector(|| "commit-search-regex".into())
+                .on_click(move |_, _, cx| {
+                    let mut next = search_options;
+                    next.regex = !next.regex;
+                    on_toggle_regex(next, cx);
+                })
+        })
         .child(
             div()
                 .w(rems(3.25))
                 .flex_shrink_0()
                 .text_right()
                 .truncate()
-                .text_color(colors.muted_foreground)
-                .child(if search_query_active {
+                .text_color(if search_error.is_some() {
+                    colors.danger
+                } else {
+                    colors.muted_foreground
+                })
+                .child(if let Some(err) = search_error {
+                    err
+                } else if search_query_active {
                     search_position.map_or_else(
                         || crate::t!("graph.search_empty", count = 0).to_string(),
                         |position| {

@@ -245,6 +245,7 @@ pub(super) fn paint_history(
     comparison_pair: Option<githunk_git_core::CommitPair>,
     search_match: Option<[u8; 20]>,
     search_query: &SharedString,
+    search_options: githunk_git_core::SearchOptions,
     author_filter_active: bool,
     author_filter_matches: &HashSet<[u8; 20]>,
     ref_metadata: &RefSlotMetadata,
@@ -441,6 +442,7 @@ pub(super) fn paint_history(
         colors,
         author_filter_active,
         search_query,
+        search_options,
     );
 
     // Collect HEAD branch connector lines when Ref sits immediately to the
@@ -498,6 +500,7 @@ pub(super) fn paint_history(
                 author_filter_active,
                 visuals.opacity < 1.0,
                 search_query.as_ref(),
+                search_options,
                 window,
             );
             if let Some(slot) = &text.refs {
@@ -1252,6 +1255,7 @@ pub(super) fn paint_history(
             author_filter_active,
             visuals.opacity < 1.0,
             search_query.as_ref(),
+            search_options,
             window,
         );
         if let Some(refs_left) = refs_left {

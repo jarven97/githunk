@@ -163,13 +163,14 @@ pub use commit_store::{
     load_commit_pair_files, load_history, load_history_at_head_with_visibility,
     load_history_first_page_fast, load_history_for, load_history_page, load_history_page_at_head,
     load_history_page_for, load_history_page_with_visibility, load_history_with_visibility,
-    matching_commit_indexes, next_history_window, oid_hex,
+    matching_commit_indexes, matching_commit_indexes_with_options, next_history_window, oid_hex,
 };
 pub use context::{ContextError, RepoContext};
 pub use error::ActivityError;
 pub use fuzzy::{
-    ParsedFuzzyQuery, ParsedSubstringQuery, fuzzy_match_ranges, fuzzy_match_score_and_ranges,
-    fuzzy_matches, oid_prefix_match_range, substring_match_ranges,
+    CompiledSearchQuery, ParsedFuzzyQuery, ParsedSubstringQuery, SearchOptions, fuzzy_match_ranges,
+    fuzzy_match_score_and_ranges, fuzzy_matches, oid_prefix_match_range, search_match_ranges,
+    substring_match_ranges,
 };
 pub use githunk_executor::{
     CancelOnDrop, CancellationToken, GitExecutor, GitExecutorMetrics, GitExecutorPool,

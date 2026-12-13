@@ -128,6 +128,7 @@ pub struct ActivityView {
     _range_picker_subscription: Subscription,
     sidebar_search_input: Entity<InputState>,
     sidebar_search_query: String,
+    sidebar_search_options: githunk_git_core::SearchOptions,
     _sidebar_search_subscription: Subscription,
     heatmap_focus_handle: FocusHandle,
     pet_growth_card: Option<Entity<githunk_pet::PetGrowthCardView>>,
@@ -337,6 +338,7 @@ impl ActivityView {
             _range_picker_subscription,
             sidebar_search_input,
             sidebar_search_query: String::new(),
+            sidebar_search_options: githunk_git_core::SearchOptions::default(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
             pet_growth_card,
@@ -2941,6 +2943,7 @@ impl Render for ActivityView {
             .unwrap_or(&[]);
         let view_notify = cx.weak_entity();
         let view_commit_sidebar = cx.weak_entity();
+        let view_search_options = cx.weak_entity();
         let sidebar = render_sidebar(
             SidebarProps {
                 dimension: self.dimension,
@@ -2958,6 +2961,7 @@ impl Render for ActivityView {
                 me_canonical_ids: &self.me_canonical_ids,
                 search_input: &self.sidebar_search_input,
                 search_query: &self.sidebar_search_query,
+                search_options: self.sidebar_search_options,
                 labels: &self.labels,
             },
             SidebarCallbacks {
@@ -2982,6 +2986,16 @@ impl Render for ActivityView {
                 on_commit_sidebar_width: Rc::new(move |live, window, cx| {
                     view_commit_sidebar
                         .update(cx, |v, cx| v.commit_sidebar_live_width(live, window, cx))
+                        .ok();
+                }),
+                on_set_search_options: Rc::new(move |options, _, cx| {
+                    view_search_options
+                        .update(cx, |v, cx| {
+                            if v.sidebar_search_options != options {
+                                v.sidebar_search_options = options;
+                                cx.notify();
+                            }
+                        })
                         .ok();
                 }),
                 on_toggle_repo: Rc::new(move |common_dir, checked, _, cx| {

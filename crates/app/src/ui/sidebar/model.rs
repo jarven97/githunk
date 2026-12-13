@@ -14,6 +14,7 @@ pub(super) struct SidebarKey {
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
+    pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) history_visibility: HistoryVisibility,
 }
 
@@ -41,6 +42,7 @@ impl SidebarKey {
             grouping_separator: separator.to_owned(),
             collapsed_folders: tab.collapsed_sidebar_folders().clone(),
             search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
+            search_options: tab.sidebar_search_options(),
             history_visibility: tab.history_visibility().clone(),
         }
     }
@@ -65,6 +67,7 @@ impl SidebarKey {
             && GROUPS
                 .iter()
                 .all(|&group| self.search_queries[group.index()] == tab.sidebar_search_query(group))
+            && self.search_options == tab.sidebar_search_options()
             && self.history_visibility == *tab.history_visibility()
             && self.locale == crate::i18n::current()
     }
@@ -488,6 +491,7 @@ impl SidebarGitAction {
 
 pub(crate) type SidebarScopeActiveFn = Rc<dyn Fn(u64, &Path, &App) -> bool>;
 pub(crate) type SidebarWindowFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type SidebarSearchOptionsFn = Rc<dyn Fn(githunk_git_core::SearchOptions, &mut App)>;
 pub(crate) type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
 pub(crate) type SidebarRunGitActionFn =
     Rc<dyn Fn(Entity<RepoTab>, SidebarGitAction, PathBuf, &mut Window, &mut App)>;
@@ -509,6 +513,7 @@ pub(crate) type SidebarClearBookmarkFn = Rc<dyn Fn(String, &mut App)>;
 pub(crate) struct SidebarHost {
     pub(crate) is_scope_active: SidebarScopeActiveFn,
     pub(crate) on_clear_search: SidebarWindowFn,
+    pub(crate) on_set_search_options: SidebarSearchOptionsFn,
     pub(crate) on_notify: SidebarNotifyFn,
     pub(crate) on_run_git_action: SidebarRunGitActionFn,
     pub(crate) on_switch_worktree: SidebarTabPathFn,

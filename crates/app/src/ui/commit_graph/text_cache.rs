@@ -20,6 +20,7 @@ pub(super) struct CommitTextEpoch {
     pub(super) palette_hash: u64,
     pub(super) author_filter_active: bool,
     pub(super) search_query: SharedString,
+    pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) ref_metadata_fingerprint: u64,
     pub(super) locale: String,
 }
@@ -99,6 +100,7 @@ impl CommitTextCache {
         colors: ThemeColor,
         author_filter_active: bool,
         search_query: &SharedString,
+        search_options: githunk_git_core::SearchOptions,
     ) {
         let palette_hash = lane_palette_hash(colors);
         let locale = rust_i18n::locale();
@@ -141,6 +143,7 @@ impl CommitTextCache {
             && current.palette_hash == palette_hash
             && current.author_filter_active == author_filter_active
             && &current.search_query == search_query
+            && current.search_options == search_options
             && current.ref_metadata_fingerprint == ref_metadata.fingerprint
             && current.locale.as_str() == &*locale
         {
@@ -158,6 +161,7 @@ impl CommitTextCache {
             palette_hash,
             author_filter_active,
             search_query: search_query.clone(),
+            search_options,
             ref_metadata_fingerprint: ref_metadata.fingerprint,
             locale: locale.to_string(),
         });
@@ -190,6 +194,7 @@ impl CommitTextCache {
             column_text_width(column_widths, CommitGraphColumn::Ref, rem_size),
             colors.muted_foreground.opacity(0.85),
             "",
+            githunk_git_core::SearchOptions::default(),
             None,
             true,
             window,
@@ -258,6 +263,7 @@ impl CommitTextCache {
         author_filter_active: bool,
         is_dimmed: bool,
         search_query: &str,
+        search_options: githunk_git_core::SearchOptions,
         window: &mut gpui_kit::Window,
     ) -> Rc<PreparedCommitText> {
         let key = CommitTextRowKey {
@@ -282,6 +288,7 @@ impl CommitTextCache {
             author_filter_active,
             is_dimmed,
             search_query,
+            search_options,
             window,
         ));
         self.rows.put(key, Rc::clone(&fitted));
@@ -305,6 +312,7 @@ impl CommitTextCache {
         author_filter_active: bool,
         is_dimmed: bool,
         search_query: &SharedString,
+        search_options: githunk_git_core::SearchOptions,
         window: &mut gpui_kit::Window,
     ) -> Rc<PreparedCommitText> {
         self.sync_epoch(
@@ -316,6 +324,7 @@ impl CommitTextCache {
             colors,
             author_filter_active,
             search_query,
+            search_options,
         );
         self.get_or_fit_synced(
             commits,
@@ -331,6 +340,7 @@ impl CommitTextCache {
             author_filter_active,
             is_dimmed,
             search_query.as_ref(),
+            search_options,
             window,
         )
     }
@@ -713,6 +723,7 @@ pub(super) fn fitted_commit_text(
     author_filter_active: bool,
     is_dimmed: bool,
     search_query: &str,
+    search_options: githunk_git_core::SearchOptions,
     window: &mut gpui_kit::Window,
 ) -> PreparedCommitText {
     let subject = display_subject(&commit.subject);
@@ -765,12 +776,13 @@ pub(super) fn fitted_commit_text(
     });
 
     let subject_ranges = if !search_query.is_empty() {
-        githunk_git_core::substring_match_ranges(subject, search_query).unwrap_or_default()
+        githunk_git_core::search_match_ranges(subject, search_query, search_options)
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
     let author_ranges = if !search_query.is_empty() {
-        githunk_git_core::substring_match_ranges(commit.author_name(), search_query)
+        githunk_git_core::search_match_ranges(commit.author_name(), search_query, search_options)
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -802,6 +814,7 @@ pub(super) fn fitted_commit_text(
             column_text_width(column_widths, CommitGraphColumn::Ref, rem_size),
             ref_color,
             search_query,
+            search_options,
             ref_highlight,
             window,
         ),

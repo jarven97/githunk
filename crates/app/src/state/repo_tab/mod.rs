@@ -11,7 +11,6 @@ use std::sync::{Arc, OnceLock};
 
 use githunk_git_core::{
     CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility, RepoSnapshot,
-    matching_commit_indexes,
 };
 use githunk_review_model::GraphLayout;
 use lru::LruCache;
@@ -173,9 +172,12 @@ struct WorktreeReview {
     comparison_files: LruCache<Comparison, Vec<FileChange>>,
     comparison_files_loading: HashSet<Comparison>,
     commit_search_query: String,
+    commit_search_options: githunk_git_core::SearchOptions,
+    commit_search_error: Option<String>,
     commit_search_matches: Vec<usize>,
     commit_search_match_index: usize,
     sidebar_search_queries: [String; 6],
+    sidebar_search_options: githunk_git_core::SearchOptions,
     commit_author_filter: HashSet<String>,
     commit_author_matches: Arc<HashSet<[u8; 20]>>,
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
@@ -245,9 +247,12 @@ impl Default for WorktreeReview {
             ),
             comparison_files_loading: HashSet::new(),
             commit_search_query: String::new(),
+            commit_search_options: githunk_git_core::SearchOptions::default(),
+            commit_search_error: None,
             commit_search_matches: Vec::new(),
             commit_search_match_index: 0,
             sidebar_search_queries: std::array::from_fn(|_| String::new()),
+            sidebar_search_options: githunk_git_core::SearchOptions::default(),
             commit_author_filter: HashSet::new(),
             commit_author_matches: Arc::default(),
             commit_authors: OnceLock::new(),
@@ -331,6 +336,7 @@ impl WorktreeReview {
             self.loaded_history_limit = None;
             self.history_target_limit = Some(initial_window);
             self.commit_search_matches.clear();
+            self.commit_search_error = None;
             self.commit_search_match_index = 0;
             self.commit_author_matches = Arc::default();
             self.wip_relayout_pending = false;
@@ -524,9 +530,26 @@ impl WorktreeReview {
     }
 
     fn refresh_commit_search(&mut self, preferred_oid: Option<[u8; 20]>) {
-        self.commit_search_matches = self.history.as_ref().map_or_else(Vec::new, |history| {
-            matching_commit_indexes(history, &self.commit_search_query)
-        });
+        match self.history.as_ref() {
+            Some(history) => match githunk_git_core::matching_commit_indexes_with_options(
+                history,
+                &self.commit_search_query,
+                self.commit_search_options,
+            ) {
+                Ok(matches) => {
+                    self.commit_search_matches = matches;
+                    self.commit_search_error = None;
+                }
+                Err(err) => {
+                    self.commit_search_matches.clear();
+                    self.commit_search_error = Some(err);
+                }
+            },
+            None => {
+                self.commit_search_matches.clear();
+                self.commit_search_error = None;
+            }
+        }
         self.commit_search_match_index = preferred_oid
             .and_then(|oid| {
                 self.commit_search_matches.iter().position(|&row| {

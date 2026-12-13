@@ -15,6 +15,7 @@ fn key(tab: &RepoTab) -> SidebarKey {
         grouping_separator: "/".to_owned(),
         collapsed_folders: tab.collapsed_sidebar_folders().clone(),
         search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
+        search_options: tab.sidebar_search_options(),
         history_visibility: tab.history_visibility().clone(),
     }
 }
@@ -719,4 +720,34 @@ fn sidebar_cache_reuses_entries_rc_and_filters_via_indices_without_cloning() {
     let local = &cache.groups[SidebarGroup::Local.index()];
     assert_eq!(local.visible_indices.len(), 1);
     assert_eq!(local.entries[local.visible_indices[0]].label, "main");
+
+    // Case-sensitive miss and regex hit via SearchOptions
+    tab.set_sidebar_search_query(SidebarGroup::Local, "MAIN".into());
+    tab.set_sidebar_search_options(githunk_git_core::SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+        regex: false,
+    });
+    let k3 = key(&tab);
+    cache.sync(&tab, &k3, needed_groups_for(&k3, false, false, None));
+    assert!(
+        cache.groups[SidebarGroup::Local.index()]
+            .visible_indices
+            .is_empty()
+    );
+
+    tab.set_sidebar_search_query(SidebarGroup::Local, "^main$".into());
+    tab.set_sidebar_search_options(githunk_git_core::SearchOptions {
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    });
+    let k4 = key(&tab);
+    cache.sync(&tab, &k4, needed_groups_for(&k4, false, false, None));
+    assert_eq!(
+        cache.groups[SidebarGroup::Local.index()]
+            .visible_indices
+            .len(),
+        1
+    );
 }

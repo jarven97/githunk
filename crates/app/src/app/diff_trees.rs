@@ -3782,27 +3782,39 @@ impl GitHunk {
         };
         let view = self.file_tree_diff.repo_file_tree_view;
         let query = self.search_inputs.repo_files_search_query.clone();
-        let revision = (id, worktree, files_len, view, query.clone());
+        let options = self.search_inputs.repo_files_search_options;
+        let revision = (id, worktree, files_len, view, query.clone(), options);
         if self.file_tree_diff.repo_file_tree_revision.as_ref() == Some(&revision) {
             return;
         }
         self.file_tree_diff.repo_file_tree_revision = Some(revision.clone());
         let files = tab.read(cx).repo_files_arc();
         if cfg!(test) || files_len <= REPO_FILE_TREE_ASYNC_THRESHOLD {
-            let items = githunk_file_tree::build_repo_file_items(
+            match githunk_file_tree::build_repo_file_items_with_options(
                 &files,
                 &self.file_tree_diff.repo_file_expanded_items,
                 view,
                 &query,
-            );
-            self.file_tree_diff.repo_files_all_expanded =
-                githunk_file_tree::repo_items_all_expanded(
-                    &files,
-                    &self.file_tree_diff.repo_file_expanded_items,
-                );
-            self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
-                tree.set_items(items, cx);
-            });
+                options,
+            ) {
+                Ok(items) => {
+                    self.search_inputs.repo_files_search_error = None;
+                    self.file_tree_diff.repo_files_all_expanded =
+                        githunk_file_tree::repo_items_all_expanded(
+                            &files,
+                            &self.file_tree_diff.repo_file_expanded_items,
+                        );
+                    self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                        tree.set_items(items, cx);
+                    });
+                }
+                Err(err) => {
+                    self.search_inputs.repo_files_search_error = Some(err);
+                    self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                        tree.set_items(Vec::new(), cx);
+                    });
+                }
+            }
             cx.notify();
             return;
         }
@@ -3813,7 +3825,11 @@ impl GitHunk {
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
-                move || githunk_file_tree::prepare_repo_file_tree(&files, &expanded, view, &query),
+                move || {
+                    githunk_file_tree::prepare_repo_file_tree_with_options(
+                        &files, &expanded, view, &query, options,
+                    )
+                },
             )
             .await
             else {
@@ -3823,12 +3839,23 @@ impl GitHunk {
                 if app.file_tree_diff.repo_file_tree_revision.as_ref() != Some(&revision) {
                     return;
                 }
-                let all_expanded = prepared.all_expanded;
-                let items = prepared.into_tree_items();
-                app.file_tree_diff.repo_files_all_expanded = all_expanded;
-                app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
-                    tree.set_items(items, cx);
-                });
+                match prepared {
+                    Ok(prepared) => {
+                        app.search_inputs.repo_files_search_error = None;
+                        let all_expanded = prepared.all_expanded;
+                        let items = prepared.into_tree_items();
+                        app.file_tree_diff.repo_files_all_expanded = all_expanded;
+                        app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                            tree.set_items(items, cx);
+                        });
+                    }
+                    Err(err) => {
+                        app.search_inputs.repo_files_search_error = Some(err);
+                        app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                            tree.set_items(Vec::new(), cx);
+                        });
+                    }
+                }
                 cx.notify();
             })
             .ok();
@@ -3915,6 +3942,19 @@ impl GitHunk {
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn set_repo_files_search_options(
+        &mut self,
+        options: githunk_git_core::SearchOptions,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_inputs.repo_files_search_options == options {
+            return;
+        }
+        self.search_inputs.repo_files_search_options = options;
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
     }
 
     pub(crate) fn open_repo_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {

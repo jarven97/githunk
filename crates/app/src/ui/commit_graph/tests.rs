@@ -1412,6 +1412,7 @@ fn prepared_text_and_utf8_prefix_fallback_keep_all_five_column_budgets(
                 false,
                 false,
                 "",
+                githunk_git_core::SearchOptions::default(),
                 window,
             );
             let ref_slot = prepared.refs.as_ref().unwrap();
@@ -2668,6 +2669,7 @@ fn commit_text_cache_hits_and_invalidates_on_width_or_history_change(
             false,
             false,
             &empty_query,
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         let second = cache.get_or_fit(
@@ -2685,6 +2687,7 @@ fn commit_text_cache_hits_and_invalidates_on_width_or_history_change(
             false,
             false,
             &empty_query,
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(Rc::ptr_eq(&first, &second));
@@ -2706,6 +2709,7 @@ fn commit_text_cache_hits_and_invalidates_on_width_or_history_change(
             false,
             false,
             &empty_query,
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(!Rc::ptr_eq(&first, &resized));
@@ -2725,6 +2729,7 @@ fn commit_text_cache_hits_and_invalidates_on_width_or_history_change(
             false,
             false,
             &empty_query,
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(!Rc::ptr_eq(&resized, &reloaded));
@@ -2745,6 +2750,7 @@ fn commit_text_cache_hits_and_invalidates_on_width_or_history_change(
             false,
             false,
             &search_query,
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(!Rc::ptr_eq(&reloaded, &highlighted));
@@ -3357,6 +3363,7 @@ fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_ki
             false,
             false,
             "login",
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(subject_match.subject.has_highlights);
@@ -3376,6 +3383,7 @@ fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_ki
             false,
             false,
             "Ada",
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(author_match.author.has_highlights);
@@ -3393,6 +3401,7 @@ fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_ki
             false,
             false,
             &short_oid[..4],
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(oid_match.commit.has_highlights);
@@ -3411,6 +3420,7 @@ fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_ki
             false,
             false,
             "Fix graph",
+            githunk_git_core::SearchOptions::default(),
             window,
         );
         assert!(truncated_match.subject.truncated);
@@ -3613,6 +3623,7 @@ fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branche
             px(300.0),
             ThemeColor::default().foreground,
             "",
+            githunk_git_core::SearchOptions::default(),
             None,
             window,
         )
@@ -3633,6 +3644,7 @@ fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branche
             px(300.0),
             ThemeColor::default().foreground,
             "",
+            githunk_git_core::SearchOptions::default(),
             None,
             window,
         )

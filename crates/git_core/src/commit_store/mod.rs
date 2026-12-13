@@ -296,9 +296,18 @@ fn load_stash_reflog_entries(context: &RepoContext) -> Vec<(String, [u8; 20], St
 }
 
 pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usize> {
+    matching_commit_indexes_with_options(history, query, crate::SearchOptions::default())
+        .unwrap_or_default()
+}
+
+pub fn matching_commit_indexes_with_options(
+    history: &CommitHistory,
+    query: &str,
+    options: crate::SearchOptions,
+) -> Result<Vec<usize>, String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut since: Option<&str> = None;
@@ -340,22 +349,27 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
     }
 
     let free_query = free_tokens.join(" ");
-    let parsed_free = crate::fuzzy::ParsedSubstringQuery::new(&free_query);
-    let parsed_authors: Vec<crate::fuzzy::ParsedSubstringQuery> = author_terms
-        .iter()
-        .filter_map(|term| crate::fuzzy::ParsedSubstringQuery::new(term))
-        .collect();
-    let parsed_refs: Vec<crate::fuzzy::ParsedSubstringQuery> = ref_terms
-        .iter()
-        .filter_map(|term| crate::fuzzy::ParsedSubstringQuery::new(term))
-        .collect();
+    let parsed_free = crate::fuzzy::CompiledSearchQuery::compile(&free_query, options)?;
+    let mut parsed_authors = Vec::with_capacity(author_terms.len());
+    for term in &author_terms {
+        if let Some(compiled) = crate::fuzzy::CompiledSearchQuery::compile(term, options)? {
+            parsed_authors.push(compiled);
+        }
+    }
+    let mut parsed_refs = Vec::with_capacity(ref_terms.len());
+    for term in &ref_terms {
+        if let Some(compiled) = crate::fuzzy::CompiledSearchQuery::compile(term, options)? {
+            parsed_refs.push(compiled);
+        }
+    }
     let hex_query = free_query.to_ascii_lowercase();
-    let hex_bytes = (!hex_query.is_empty()
+    let hex_bytes = (!options.regex
+        && !hex_query.is_empty()
         && hex_query.len() <= 40
         && hex_query.bytes().all(|b| b.is_ascii_hexdigit()))
     .then_some(hex_query.as_bytes());
 
-    history
+    let matches = history
         .commits
         .iter()
         .enumerate()
@@ -397,16 +411,20 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
             let Some(free) = &parsed_free else {
                 return Some(index);
             };
-            let matches_text = free.matches_across(|token| {
-                token.matches(&commit.subject)
-                    || token.matches(commit.author_name())
-                    || token.matches(commit.author_email())
-                    || commit.refs.iter().any(|reference| token.matches(reference))
-            });
+            let mut fields: smallvec::SmallVec<[&str; 8]> = smallvec::smallvec![
+                commit.subject.as_str(),
+                commit.author_name(),
+                commit.author_email(),
+            ];
+            for reference in commit.refs.iter() {
+                fields.push(reference.as_str());
+            }
+            let matches_text = free.matches_any_field(&fields);
             let matches_oid = hex_bytes.is_some_and(|hex| oid_contains(&commit.oid, hex));
             (matches_text || matches_oid).then_some(index)
         })
-        .collect()
+        .collect();
+    Ok(matches)
 }
 
 fn oid_contains(oid: &[u8; 20], query: &[u8]) -> bool {

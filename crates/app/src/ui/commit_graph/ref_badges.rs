@@ -578,6 +578,7 @@ pub(super) fn prepare_ref_slot(
     max_width: gpui_kit::Pixels,
     ref_color: gpui_kit::Hsla,
     search_query: &str,
+    search_options: githunk_git_core::SearchOptions,
     ref_highlight: Option<SearchHighlightStyle>,
     window: &mut gpui_kit::Window,
 ) -> Option<PreparedRefSlot> {
@@ -587,6 +588,7 @@ pub(super) fn prepare_ref_slot(
         max_width,
         ref_color,
         search_query,
+        search_options,
         ref_highlight,
         false,
         window,
@@ -600,6 +602,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     max_width: gpui_kit::Pixels,
     ref_color: gpui_kit::Hsla,
     search_query: &str,
+    search_options: githunk_git_core::SearchOptions,
     ref_highlight: Option<SearchHighlightStyle>,
     ghost: bool,
     window: &mut gpui_kit::Window,
@@ -681,7 +684,8 @@ pub(super) fn prepare_ref_slot_with_mode(
     );
     let text_budget = (max_width - used_decor).max(px(0.0));
     let ref_ranges = if !search_query.is_empty() {
-        githunk_git_core::substring_match_ranges(&primary.label, search_query).unwrap_or_default()
+        githunk_git_core::search_match_ranges(&primary.label, search_query, search_options)
+            .unwrap_or_default()
     } else {
         Vec::new()
     };

@@ -307,6 +307,9 @@ fn cached_repo_files_labels() -> std::rc::Rc<githunk_file_tree::RepoFilesLabels>
         let labels = std::rc::Rc::new(githunk_file_tree::RepoFilesLabels {
             title: t!("sidebar.repo_files_title").to_string(),
             search_placeholder: t!("sidebar.repo_files_search").to_string(),
+            search_match_case: t!("diff.search_match_case").to_string(),
+            search_whole_word: t!("diff.search_whole_word").to_string(),
+            search_regex: t!("diff.search_regex").to_string(),
             empty_message: t!("sidebar.repo_files_empty").to_string(),
             refresh: t!("common.refresh").to_string(),
             list_view: t!("files.list_view").to_string(),
@@ -487,6 +490,22 @@ impl GitHunk {
                 move |window, cx| {
                     app.update(cx, |app, cx| app.clear_sidebar_search(window, cx))
                         .ok();
+                }
+            }),
+            on_set_search_options: std::rc::Rc::new({
+                let app = app.clone();
+                move |options, cx| {
+                    app.update(cx, |app, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            tab.update(cx, |tab, cx| {
+                                tab.set_sidebar_search_options(options);
+                                cx.notify();
+                            });
+                            app.sidebar_view.update(cx, |_, cx| cx.notify());
+                            cx.notify();
+                        }
+                    })
+                    .ok();
                 }
             }),
             on_notify: std::rc::Rc::new({
@@ -1139,6 +1158,15 @@ impl GitHunk {
                             move |forward, cx| {
                                 app.update(cx, |app, cx| app.step_commit_search(forward, cx))
                                     .ok();
+                            }
+                        }),
+                        on_set_search_options: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |options, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.set_commit_search_options(options, cx);
+                                })
+                                .ok();
                             }
                         }),
                         on_clear_search: std::rc::Rc::new({
@@ -6663,6 +6691,8 @@ impl GitHunk {
         let repo_all_expanded = self.file_tree_diff.repo_files_all_expanded;
         let repo_tree = self.file_tree_diff.repo_file_tree.clone();
         let repo_search_input = self.search_inputs.repo_files_search_input.clone();
+        let repo_search_options = self.search_inputs.repo_files_search_options;
+        let repo_search_error = self.search_inputs.repo_files_search_error.clone();
         let repo_view = self.file_tree_diff.repo_file_tree_view;
         let repo_files_loading = active_tab
             .as_ref()
@@ -6731,6 +6761,8 @@ impl GitHunk {
                             all_expanded: repo_all_expanded,
                             tree: repo_tree.clone(),
                             search_input: repo_search_input.clone(),
+                            search_options: repo_search_options,
+                            search_error: repo_search_error.as_deref(),
                             view: repo_view,
                             busy: repo_busy,
                             refreshing: repo_files_loading,
@@ -6760,6 +6792,15 @@ impl GitHunk {
                                 move |expanded, cx| {
                                     app.update(cx, |app, cx| {
                                         app.set_all_repo_file_items_expanded(expanded, cx)
+                                    })
+                                    .ok();
+                                }
+                            }),
+                            on_set_search_options: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |options, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.set_repo_files_search_options(options, cx)
                                     })
                                     .ok();
                                 }

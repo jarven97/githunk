@@ -47,6 +47,7 @@ impl GroupCache {
         &mut self,
         collapsed_folders: &HashSet<SidebarFolderId>,
         search_query: &str,
+        search_options: githunk_git_core::SearchOptions,
         rem_size: Pixels,
     ) {
         if !self.materialized {
@@ -65,7 +66,7 @@ impl GroupCache {
             );
             (visible, self.leaf_count)
         } else {
-            filter_matching_entry_indices(&self.entries, trimmed)
+            filter_matching_entry_indices_with_options(&self.entries, trimmed, search_options)
         };
         let row_size = gpui_kit::size(px(0.), rems(ROW_HEIGHT).to_pixels(rem_size));
         self.filtered_leaf_count = filtered_count;
@@ -105,12 +106,38 @@ fn entry_matches_parsed_query(
             .is_some_and(|suffix| parsed.matches(suffix))
 }
 
-pub(super) fn filter_matching_entry_indices(
+fn entry_matches_compiled_query(
+    entry: &SidebarEntry,
+    compiled: &githunk_git_core::CompiledSearchQuery,
+) -> bool {
+    compiled.matches(entry.search_text())
+        || compiled.matches(&entry.label)
+        || entry
+            .suffix
+            .as_ref()
+            .is_some_and(|suffix| compiled.matches(suffix))
+}
+
+pub(super) fn filter_matching_entry_indices_with_options(
     entries: &[SidebarEntry],
     query: &str,
+    options: githunk_git_core::SearchOptions,
 ) -> (Vec<usize>, usize) {
-    let Some(parsed) = githunk_git_core::ParsedFuzzyQuery::new(query) else {
-        return (Vec::new(), 0);
+    let compiled = if options.is_default() {
+        None
+    } else {
+        match githunk_git_core::CompiledSearchQuery::compile(query, options) {
+            Ok(Some(c)) => Some(c),
+            Ok(None) | Err(_) => return (Vec::new(), 0),
+        }
+    };
+    let parsed = if compiled.is_none() {
+        match githunk_git_core::ParsedFuzzyQuery::new(query) {
+            Some(p) => Some(p),
+            None => return (Vec::new(), 0),
+        }
+    } else {
+        None
     };
     let mut keep = vec![false; entries.len()];
     let mut folder_stack: Vec<(usize, usize)> = Vec::new();
@@ -127,7 +154,14 @@ pub(super) fn filter_matching_entry_indices(
             folder_stack.push((entry.depth, index));
             continue;
         }
-        if entry_matches_parsed_query(entry, &parsed) {
+        let matched = if let Some(compiled) = &compiled {
+            entry_matches_compiled_query(entry, compiled)
+        } else if let Some(parsed) = &parsed {
+            entry_matches_parsed_query(entry, parsed)
+        } else {
+            false
+        };
+        if matched {
             keep[index] = true;
             if entry.remote_host.is_none() {
                 matched_leaves += 1;
@@ -154,6 +188,7 @@ pub(super) struct SidebarCache {
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
+    pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) rem_size: Pixels,
     pub(super) groups: [GroupCache; 6],
     pub(super) selected_id: Option<ElementId>,
@@ -271,6 +306,7 @@ impl SidebarCache {
             grouping_separator: String::new(),
             collapsed_folders: HashSet::new(),
             search_queries: std::array::from_fn(|_| String::new()),
+            search_options: githunk_git_core::SearchOptions::default(),
             rem_size: px(0.),
             groups: std::array::from_fn(|_| GroupCache::default()),
             selected_id: None,
@@ -361,6 +397,10 @@ impl SidebarCache {
             }
             self.collapsed_folders = key.collapsed_folders.clone();
         }
+        let options_changed = self.search_options != key.search_options;
+        if options_changed {
+            self.search_options = key.search_options;
+        }
         for (index, group) in self.groups.iter_mut().enumerate() {
             let query_changed = self.search_queries[index] != key.search_queries[index];
             if query_changed {
@@ -372,11 +412,13 @@ impl SidebarCache {
             if rebuilt_groups[index]
                 || dirty_folder_groups[index]
                 || query_changed
+                || options_changed
                 || (group.visible_indices.is_empty() && !group.entries.is_empty() && needed[index])
             {
                 group.rebuild_visible(
                     &key.collapsed_folders,
                     &key.search_queries[index],
+                    key.search_options,
                     key.rem_size,
                 );
             } else if rem_changed {

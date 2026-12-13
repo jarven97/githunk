@@ -95,6 +95,13 @@ pub(super) fn render_sidebar<V: Render>(
         group_match_count(cached)
     };
     let on_clear_search = host.on_clear_search.clone();
+    let on_set_search_options = host.on_set_search_options.clone();
+    let search_options = data.key.search_options;
+    let search_error = githunk_git_core::CompiledSearchQuery::compile(
+        data.key.search_query(group),
+        search_options,
+    )
+    .err();
     let search_input = data.search_input;
     let selection_view = view_entity.clone();
     let (tab_loading, local_loading, remote_loading) = {
@@ -375,17 +382,28 @@ pub(super) fn render_sidebar<V: Render>(
         .border_r_1()
         .border_color(colors.border)
         .child(header)
-        .child(
+        .child({
+            let on_toggle_case = on_set_search_options.clone();
+            let on_toggle_word = on_set_search_options.clone();
+            let on_toggle_regex = on_set_search_options.clone();
+            let has_error = search_error.is_some();
+            let regex_tooltip = search_error
+                .clone()
+                .unwrap_or_else(|| crate::t!("diff.search_regex").to_string());
             div()
                 .flex_shrink_0()
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .py_1p5()
                 .px_2()
                 .border_b_1()
-                .border_color(colors.sidebar_border)
+                .border_color(if has_error {
+                    colors.danger
+                } else {
+                    colors.sidebar_border
+                })
                 .child(
                     div()
                         .flex_1()
@@ -411,15 +429,64 @@ pub(super) fn render_sidebar<V: Render>(
                                         input.suffix(
                                             div()
                                                 .debug_selector(|| "sidebar-search-count".into())
-                                                .text_color(colors.muted_foreground)
+                                                .text_color(if has_error {
+                                                    colors.danger
+                                                } else {
+                                                    colors.muted_foreground
+                                                })
                                                 .whitespace_nowrap()
                                                 .child(match_count.to_string()),
                                         )
                                     }),
                             )
                         }),
-                ),
-        )
+                )
+                .child(
+                    Button::new("sidebar-search-case")
+                        .label("Aa")
+                        .xsmall()
+                        .when(search_options.case_sensitive, |b| b.secondary())
+                        .when(!search_options.case_sensitive, |b| b.ghost())
+                        .toggled(search_options.case_sensitive)
+                        .tooltip(crate::t!("diff.search_match_case").to_string())
+                        .debug_selector(|| "sidebar-search-case".into())
+                        .on_click(move |_, _, cx| {
+                            let mut next = search_options;
+                            next.case_sensitive = !next.case_sensitive;
+                            on_toggle_case(next, cx);
+                        }),
+                )
+                .child(
+                    Button::new("sidebar-search-word")
+                        .label("ab")
+                        .xsmall()
+                        .when(search_options.whole_word, |b| b.secondary())
+                        .when(!search_options.whole_word, |b| b.ghost())
+                        .toggled(search_options.whole_word)
+                        .tooltip(crate::t!("diff.search_whole_word").to_string())
+                        .debug_selector(|| "sidebar-search-word".into())
+                        .on_click(move |_, _, cx| {
+                            let mut next = search_options;
+                            next.whole_word = !next.whole_word;
+                            on_toggle_word(next, cx);
+                        }),
+                )
+                .child(
+                    Button::new("sidebar-search-regex")
+                        .label(".*")
+                        .xsmall()
+                        .when(search_options.regex, |b| b.secondary())
+                        .when(!search_options.regex, |b| b.ghost())
+                        .toggled(search_options.regex)
+                        .tooltip(regex_tooltip)
+                        .debug_selector(|| "sidebar-search-regex".into())
+                        .on_click(move |_, _, cx| {
+                            let mut next = search_options;
+                            next.regex = !next.regex;
+                            on_toggle_regex(next, cx);
+                        }),
+                )
+        })
         .child(body)
         .into_any_element()
 }
@@ -444,6 +511,7 @@ pub(super) fn render_entries<V: Render>(
     let on_select = actions.on_select;
     let compact = actions.compact;
     let search_query = SharedString::from(key.search_query(group).trim().to_owned());
+    let search_options = key.search_options;
     let visibility = key.history_visibility.clone();
     let scroll_owner = owner.clone();
     div()
@@ -485,6 +553,7 @@ pub(super) fn render_entries<V: Render>(
                                         selected_id.as_ref() == Some(&entry.id),
                                         compact,
                                         search_query.as_ref(),
+                                        search_options,
                                         &visibility,
                                         tab.clone(),
                                         host.clone(),
@@ -1091,6 +1160,7 @@ pub(super) fn highlighted_sidebar_text(
     full_search_text: Option<&str>,
     is_folder: bool,
     query: &str,
+    options: githunk_git_core::SearchOptions,
     selected_or_active: bool,
     colors: ThemeColor,
 ) -> gpui_kit::AnyElement {
@@ -1099,7 +1169,11 @@ pub(super) fn highlighted_sidebar_text(
         return text.clone().into_any_element();
     }
 
-    let ranges = sidebar_highlight_ranges(text.as_ref(), full_search_text, is_folder, query);
+    let ranges = if options.is_default() {
+        sidebar_highlight_ranges(text.as_ref(), full_search_text, is_folder, query)
+    } else {
+        githunk_git_core::search_match_ranges(text.as_ref(), query, options).unwrap_or_default()
+    };
     if ranges.is_empty() {
         return text.clone().into_any_element();
     }
@@ -1383,6 +1457,7 @@ pub(super) fn render_entry<V: Render>(
     selected: bool,
     compact: bool,
     search_query: &str,
+    search_options: githunk_git_core::SearchOptions,
     visibility: &HistoryVisibility,
     tab: Entity<RepoTab>,
     host: SidebarHost,
@@ -1609,6 +1684,7 @@ pub(super) fn render_entry<V: Render>(
                 full_search_text,
                 folder.is_some(),
                 search_query,
+                search_options,
                 selected_or_active,
                 colors,
             );
@@ -1658,6 +1734,7 @@ pub(super) fn render_entry<V: Render>(
                         None,
                         false,
                         search_query,
+                        search_options,
                         selected_or_active,
                         colors,
                     );

@@ -8,12 +8,43 @@ impl RepoTab {
         &self.review().commit_search_query
     }
 
+    pub(crate) fn commit_search_options(&self) -> githunk_git_core::SearchOptions {
+        self.review().commit_search_options
+    }
+
+    pub(crate) fn commit_search_error(&self) -> Option<&str> {
+        self.review().commit_search_error.as_deref()
+    }
+
+    pub(crate) fn set_commit_search_options(
+        &mut self,
+        options: githunk_git_core::SearchOptions,
+    ) -> Option<[u8; 20]> {
+        let preferred_oid = self.commit_search_match_oid();
+        let review = self.review_mut();
+        review.commit_search_options = options;
+        review.refresh_commit_search(preferred_oid);
+        let oid = review.active_commit_search_oid();
+        if let Some(oid) = oid {
+            self.select_commit(oid);
+        }
+        oid
+    }
+
     pub(crate) fn sidebar_search_query(&self, group: SidebarGroup) -> &str {
         &self.review().sidebar_search_queries[group.index()]
     }
 
     pub(crate) fn set_sidebar_search_query(&mut self, group: SidebarGroup, query: String) {
         self.review_mut().sidebar_search_queries[group.index()] = query;
+    }
+
+    pub(crate) fn sidebar_search_options(&self) -> githunk_git_core::SearchOptions {
+        self.review().sidebar_search_options
+    }
+
+    pub(crate) fn set_sidebar_search_options(&mut self, options: githunk_git_core::SearchOptions) {
+        self.review_mut().sidebar_search_options = options;
     }
 
     pub(crate) fn commit_search_match_count(&self) -> usize {
@@ -64,12 +95,21 @@ impl RepoTab {
     pub(crate) fn apply_commit_search_matches(
         &mut self,
         query: String,
-        matches: Vec<usize>,
+        matches: Result<Vec<usize>, String>,
     ) -> Option<[u8; 20]> {
         let preferred_oid = self.commit_search_match_oid();
         let review = self.review_mut();
         review.commit_search_query = query;
-        review.commit_search_matches = matches;
+        match matches {
+            Ok(rows) => {
+                review.commit_search_matches = rows;
+                review.commit_search_error = None;
+            }
+            Err(err) => {
+                review.commit_search_matches.clear();
+                review.commit_search_error = Some(err);
+            }
+        }
         review.commit_search_match_index = preferred_oid
             .and_then(|oid| {
                 review.commit_search_matches.iter().position(|&row| {

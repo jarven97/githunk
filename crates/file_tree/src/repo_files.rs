@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_core::{ChangeKind, FileChange};
+use githunk_git_core::{ChangeKind, FileChange, SearchOptions};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
@@ -21,10 +21,14 @@ pub type RepoFilesActionCallback = Rc<dyn Fn(&mut App)>;
 pub type RepoFilesViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub type RepoFilesBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type RepoFilesPathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
+pub type RepoFilesSearchOptionsCallback = Rc<dyn Fn(SearchOptions, &mut App)>;
 
 pub struct RepoFilesLabels {
     pub title: String,
     pub search_placeholder: String,
+    pub search_match_case: String,
+    pub search_whole_word: String,
+    pub search_regex: String,
     pub empty_message: String,
     pub refresh: String,
     pub list_view: String,
@@ -42,6 +46,8 @@ pub struct RepoFilesProps<'a> {
     pub all_expanded: bool,
     pub tree: Entity<TreeState>,
     pub search_input: Entity<InputState>,
+    pub search_options: SearchOptions,
+    pub search_error: Option<&'a str>,
     pub view: FileTreeView,
     pub busy: bool,
     pub refreshing: bool,
@@ -52,6 +58,7 @@ pub struct RepoFilesCallbacks {
     pub on_refresh: RepoFilesActionCallback,
     pub on_set_view: RepoFilesViewCallback,
     pub on_set_all_expanded: RepoFilesBoolCallback,
+    pub on_set_search_options: RepoFilesSearchOptionsCallback,
     pub on_select_file: RepoFilesPathCallback,
     pub on_open_default: RepoFilesPathCallback,
     pub on_show_in_finder: RepoFilesPathCallback,
@@ -225,21 +232,80 @@ pub fn render_repo_files(
                         .on_click(move |_, _, cx| on_refresh(cx)),
                 ),
         )
-        .child(
+        .child({
+            let options = props.search_options;
+            let has_error = props.search_error.is_some();
+            let on_toggle_case = callbacks.on_set_search_options.clone();
+            let on_toggle_word = callbacks.on_set_search_options.clone();
+            let on_toggle_regex = callbacks.on_set_search_options.clone();
             div()
                 .flex_shrink_0()
                 .px_2()
                 .py_1p5()
+                .flex()
+                .items_center()
+                .gap_1()
                 .border_b_1()
-                .border_color(colors.sidebar_border)
+                .border_color(if has_error {
+                    colors.danger
+                } else {
+                    colors.sidebar_border
+                })
                 .child(
-                    Input::new(&props.search_input)
-                        .cleanable(true)
-                        .prefix(Icon::new(IconName::Search).text_color(colors.muted_foreground))
-                        .aria_label(labels.search_placeholder.clone())
-                        .w_full(),
-                ),
-        )
+                    div().flex_1().min_w_0().child(
+                        Input::new(&props.search_input)
+                            .cleanable(true)
+                            .prefix(Icon::new(IconName::Search).text_color(colors.muted_foreground))
+                            .aria_label(labels.search_placeholder.clone())
+                            .w_full(),
+                    ),
+                )
+                .child(
+                    Button::new("repo-files-search-case")
+                        .label("Aa")
+                        .xsmall()
+                        .when(options.case_sensitive, |b| b.secondary())
+                        .when(!options.case_sensitive, |b| b.ghost())
+                        .toggled(options.case_sensitive)
+                        .tooltip(labels.search_match_case.clone())
+                        .on_click(move |_, _, cx| {
+                            let mut next = options;
+                            next.case_sensitive = !next.case_sensitive;
+                            on_toggle_case(next, cx);
+                        }),
+                )
+                .child(
+                    Button::new("repo-files-search-word")
+                        .label("ab")
+                        .xsmall()
+                        .when(options.whole_word, |b| b.secondary())
+                        .when(!options.whole_word, |b| b.ghost())
+                        .toggled(options.whole_word)
+                        .tooltip(labels.search_whole_word.clone())
+                        .on_click(move |_, _, cx| {
+                            let mut next = options;
+                            next.whole_word = !next.whole_word;
+                            on_toggle_word(next, cx);
+                        }),
+                )
+                .child(
+                    Button::new("repo-files-search-regex")
+                        .label(".*")
+                        .xsmall()
+                        .when(options.regex, |b| b.secondary())
+                        .when(!options.regex, |b| b.ghost())
+                        .toggled(options.regex)
+                        .tooltip(props.search_error.map_or_else(
+                            || labels.search_regex.clone(),
+                            ToOwned::to_owned,
+                        ))
+                        .on_click(move |_, _, cx| {
+                            let mut next = options;
+                            next.regex = !next.regex;
+                            on_toggle_regex(next, cx);
+                        }),
+                )
+        })
         .child(if total == 0 {
             div()
                 .flex_1()
