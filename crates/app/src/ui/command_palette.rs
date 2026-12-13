@@ -7,22 +7,26 @@ use std::sync::Arc;
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
+#[cfg(test)]
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_kit::component::diff::DiffMode;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, Focusable, FontWeight, HighlightStyle, SharedString, StyledText,
-    Subscription, Window, div, px, rems,
+    App, Context, Entity, Focusable, FontWeight, HighlightStyle, ScrollStrategy, SharedString,
+    StyledText, Subscription, UniformListScrollHandle, Window, div, px, rems,
 };
 
 use crate::settings::{PullAction, ThemePreference};
 use crate::state::repo_tab::{CenterView, RepoTab};
-use crate::{AppTabId, BottomPanelTab, SettingsSection};
+use crate::{BottomPanelTab, SettingsSection};
 
 pub(crate) const COMMAND_PALETTE_MRU_LIMIT: usize = 12;
 const RECENTLY_USED_DISPLAY_LIMIT: usize = 5;
+const PALETTE_ROW_HEIGHT_PX: f32 = 30.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CommandPaletteAction {
@@ -38,7 +42,6 @@ pub(crate) enum CommandPaletteAction {
     PopStash,
     SwitchBranch(String),
     SwitchWorktree { tab_id: u64, path: PathBuf },
-    SwitchTab(AppTabId),
     CloseCurrentTab,
     CloseOtherTabs,
     CloseTabsToRight,
@@ -95,7 +98,6 @@ impl CommandPaletteAction {
             Self::PopStash => "git.pop_stash".into(),
             Self::SwitchBranch(branch) => format!("branch:{branch}"),
             Self::SwitchWorktree { path, .. } => format!("worktree:{}", path.display()),
-            Self::SwitchTab(tab_id) => format!("tab:{}", tab_id.key()),
             Self::CloseCurrentTab => "tab.close_current".into(),
             Self::CloseOtherTabs => "tab.close_others".into(),
             Self::CloseTabsToRight => "tab.close_right".into(),
@@ -150,14 +152,6 @@ pub(crate) struct CommandPaletteWorktree {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct CommandPaletteOpenTab {
-    pub(crate) id: AppTabId,
-    pub(crate) label: String,
-    pub(crate) detail: Option<String>,
-    pub(crate) is_active: bool,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct CommandPaletteExternalApp {
     pub(crate) id: String,
     pub(crate) label: String,
@@ -194,7 +188,7 @@ pub(crate) struct CommandPalettePetSnapshot {
 #[derive(Clone, Debug)]
 pub(crate) struct CommandPaletteSnapshot {
     pub(crate) repo: Option<CommandPaletteRepoSnapshot>,
-    pub(crate) open_tabs: Vec<CommandPaletteOpenTab>,
+    pub(crate) tab_count: usize,
     pub(crate) active_tab_index: Option<usize>,
     pub(crate) default_pull: PullAction,
     pub(crate) external_apps: Vec<CommandPaletteExternalApp>,
@@ -212,18 +206,14 @@ pub(crate) struct CommandPaletteSnapshot {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PaletteQueryMode {
-    Unified,
     CommandsOnly,
     FilesOnly,
-    BranchesOnly,
-    WorktreesOnly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaletteEntryKind {
     Command,
     WorkspaceFile,
-    Tab,
     Branch,
     Worktree,
     RecentRepository,
@@ -290,16 +280,112 @@ struct FilteredGroup {
 }
 
 #[derive(Clone, Debug)]
+enum PaletteRow {
+    Heading {
+        label: SharedString,
+        separator_above: bool,
+    },
+    Item(FilteredEntry),
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct FilteredCommandPalette {
     mode: PaletteQueryMode,
+    #[cfg(test)]
     groups: Vec<FilteredGroup>,
+    rows: Vec<PaletteRow>,
+    matched_count: usize,
 }
 
 impl FilteredCommandPalette {
+    fn from_groups(mode: PaletteQueryMode, groups: Vec<FilteredGroup>) -> Self {
+        let mut rows = Vec::new();
+        let mut matched_count = 0usize;
+        for (ix, group) in groups.iter().enumerate() {
+            if let Some(label) = &group.label {
+                rows.push(PaletteRow::Heading {
+                    label: label.clone(),
+                    separator_above: ix > 0,
+                });
+            }
+            matched_count += group.items.len();
+            for item in &group.items {
+                rows.push(PaletteRow::Item(item.clone()));
+            }
+        }
+        Self {
+            mode,
+            #[cfg(test)]
+            groups,
+            rows,
+            matched_count,
+        }
+    }
+
     pub(crate) fn mode(&self) -> PaletteQueryMode {
         self.mode
     }
 
+    pub(crate) fn matched_count(&self) -> usize {
+        self.matched_count
+    }
+
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub(crate) fn first_enabled_row(&self) -> Option<usize> {
+        self.rows.iter().position(|row| match row {
+            PaletteRow::Item(item) => !item.entry.disabled,
+            PaletteRow::Heading { .. } => false,
+        })
+    }
+
+    pub(crate) fn next_enabled_row(&self, current: Option<usize>, delta: isize) -> Option<usize> {
+        let len = self.rows.len();
+        if len == 0 {
+            return None;
+        }
+        let step_forward = delta >= 0;
+        let start = match current {
+            Some(ix) if ix < len => {
+                if step_forward {
+                    (ix + 1) % len
+                } else {
+                    (ix + len - 1) % len
+                }
+            }
+            _ => {
+                if step_forward {
+                    0
+                } else {
+                    len - 1
+                }
+            }
+        };
+        for offset in 0..len {
+            let ix = if step_forward {
+                (start + offset) % len
+            } else {
+                (start + len - (offset % len)) % len
+            };
+            if let PaletteRow::Item(item) = &self.rows[ix]
+                && !item.entry.disabled
+            {
+                return Some(ix);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn action_at_row(&self, row: usize) -> Option<CommandPaletteAction> {
+        match self.rows.get(row) {
+            Some(PaletteRow::Item(item)) if !item.entry.disabled => Some(item.entry.action.clone()),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn action_at(&self, index: IndexPath) -> Option<CommandPaletteAction> {
         self.groups
             .get(index.section)
@@ -328,35 +414,7 @@ impl FilteredCommandPalette {
             .map(|group| group.label.as_ref().map(|label| label.to_string()))
             .collect()
     }
-
-    fn apply_to_command(&self, mut command: Command) -> Command {
-        for (ix, group) in self.groups.iter().enumerate() {
-            if ix > 0 {
-                command = command.separator();
-            }
-            if let Some(heading) = &group.label {
-                let mut command_group = CommandGroup::new().label(heading.clone());
-                for item in &group.items {
-                    command_group = command_group.item(build_command_item(item));
-                }
-                command = command.group(command_group);
-            } else {
-                for item in &group.items {
-                    command = command.item(build_command_item(item));
-                }
-            }
-        }
-        command
-    }
 }
-
-const MAX_UNFILTERED_BRANCHES_UNIFIED: usize = 50;
-const MAX_UNFILTERED_BRANCHES_ONLY: usize = 200;
-const MAX_FILTERED_BRANCHES: usize = 100;
-
-const MAX_UNFILTERED_FILES_UNIFIED: usize = 20;
-const MAX_UNFILTERED_FILES_ONLY: usize = 100;
-const MAX_FILTERED_FILES: usize = 60;
 
 const BRANCH_STATIC_KEYWORDS: &[&str] = &["branch", "checkout", "switch", "open", "分支", "切换"];
 const FILE_STATIC_KEYWORDS: &[&str] = &["file", "open", "workspace", "文件", "打开"];
@@ -456,34 +514,58 @@ impl LazyBranchCatalog {
     }
 }
 
+struct IndexedWorkspaceFile {
+    path: PathBuf,
+    rel: String,
+    file_name_start: usize,
+    is_ascii: bool,
+}
+
+impl IndexedWorkspaceFile {
+    fn from_path(path: PathBuf) -> Self {
+        let raw = path.to_string_lossy();
+        let rel = if raw.contains('\\') {
+            raw.replace('\\', "/")
+        } else {
+            raw.into_owned()
+        };
+        let file_name_start = rel.rfind('/').map_or(0, |pos| pos + 1);
+        let is_ascii = rel.is_ascii();
+        Self {
+            path,
+            rel,
+            file_name_start,
+            is_ascii,
+        }
+    }
+
+    #[inline]
+    fn file_name(&self) -> &str {
+        &self.rel[self.file_name_start..]
+    }
+}
+
 struct LazyFileCatalog {
     group_label: SharedString,
     category: SharedString,
     category_lower: String,
     files: Arc<[PathBuf]>,
+    indexed: Vec<IndexedWorkspaceFile>,
 }
 
 impl LazyFileCatalog {
-    fn normalize_rel_path(path: &std::path::Path) -> std::borrow::Cow<'_, str> {
-        let raw = path.to_string_lossy();
-        if raw.contains('\\') {
-            std::borrow::Cow::Owned(raw.replace('\\', "/"))
-        } else {
-            raw
-        }
+    fn index_files(files: &Arc<[PathBuf]>) -> Vec<IndexedWorkspaceFile> {
+        files
+            .iter()
+            .map(|p| IndexedWorkspaceFile::from_path(p.clone()))
+            .collect()
     }
 
-    fn make_entry(&self, path: &std::path::Path) -> PaletteEntry {
-        let rel = Self::normalize_rel_path(path);
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| rel.to_string());
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| Self::normalize_rel_path(p).into_owned());
-        let action = CommandPaletteAction::OpenWorkspaceFile(path.to_path_buf());
+    fn make_entry(&self, file: &IndexedWorkspaceFile) -> PaletteEntry {
+        let file_name = file.file_name().to_owned();
+        let parent =
+            (file.file_name_start > 1).then(|| file.rel[..file.file_name_start - 1].to_owned());
+        let action = CommandPaletteAction::OpenWorkspaceFile(file.path.clone());
         PaletteEntry {
             mru_key: action.mru_key(),
             kind: PaletteEntryKind::WorkspaceFile,
@@ -500,18 +582,27 @@ impl LazyFileCatalog {
         }
     }
 
-    fn score_file(&self, path: &std::path::Path, tokens: &[String]) -> Option<i32> {
-        let rel = Self::normalize_rel_path(path);
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or(std::borrow::Cow::Borrowed(rel.as_ref()));
+    fn score_file(&self, file: &IndexedWorkspaceFile, tokens: &[String]) -> Option<i32> {
+        let rel = file.rel.as_str();
+        let file_name = file.file_name();
         let mut total_score = 0i32;
         for token in tokens {
             let mut best = 0i32;
+            if file.is_ascii && !token.is_ascii() {
+                if self.category_lower == *token {
+                    best = 70;
+                } else if FILE_STATIC_KEYWORDS.iter().any(|kw| *kw == token) {
+                    best = 60;
+                }
+                if best == 0 {
+                    return None;
+                }
+                total_score += best;
+                continue;
+            }
             if file_name.eq_ignore_ascii_case(token) {
                 best = 240;
-            } else if let Some(range) = find_case_insensitive_substring(file_name.as_ref(), token) {
+            } else if let Some(range) = find_case_insensitive_substring(file_name, token) {
                 let is_prefix = range.start == 0;
                 let is_word_boundary = is_prefix
                     || file_name[..range.start]
@@ -525,27 +616,31 @@ impl LazyFileCatalog {
                 } else {
                     120
                 };
-            } else if let Some(fuzzy_score) = fuzzy_match_score(file_name.as_ref(), token) {
+            } else if let Some(fuzzy_score) = fuzzy_match_score(file_name, token) {
                 best = fuzzy_score + 20;
             }
 
-            if rel.eq_ignore_ascii_case(token) {
-                best = best.max(220);
-            } else if let Some(range) = find_case_insensitive_substring(rel.as_ref(), token) {
-                let is_boundary = range.start == 0
-                    || rel[..range.start]
-                        .chars()
-                        .next_back()
-                        .is_some_and(is_word_separator);
-                best = best.max(if is_boundary { 115 } else { 95 });
-            } else if let Some(fuzzy_score) = fuzzy_match_score(rel.as_ref(), token) {
-                best = best.max(fuzzy_score);
+            if best < 120 {
+                if rel.len() == token.len() && rel.eq_ignore_ascii_case(token) {
+                    best = best.max(220);
+                } else if let Some(range) = find_case_insensitive_substring(rel, token) {
+                    let is_boundary = range.start == 0
+                        || rel[..range.start]
+                            .chars()
+                            .next_back()
+                            .is_some_and(is_word_separator);
+                    best = best.max(if is_boundary { 115 } else { 95 });
+                } else if let Some(fuzzy_score) = fuzzy_match_score(rel, token) {
+                    best = best.max(fuzzy_score);
+                }
             }
 
-            if self.category_lower == *token {
-                best = best.max(70);
-            } else if FILE_STATIC_KEYWORDS.iter().any(|kw| *kw == token) {
-                best = best.max(60);
+            if best == 0 {
+                if self.category_lower == *token {
+                    best = 70;
+                } else if FILE_STATIC_KEYWORDS.iter().any(|kw| *kw == token) {
+                    best = 60;
+                }
             }
 
             if best == 0 {
@@ -562,6 +657,8 @@ pub(crate) struct CommandPaletteCatalog {
     branches: Option<LazyBranchCatalog>,
     files: Option<LazyFileCatalog>,
     mru_ranks: HashMap<String, usize>,
+    branch_mru_ranks: HashMap<String, usize>,
+    file_mru_ranks: HashMap<String, usize>,
 }
 
 impl CommandPaletteCatalog {
@@ -570,8 +667,10 @@ impl CommandPaletteCatalog {
             self.files = None;
             return;
         }
+        let indexed = LazyFileCatalog::index_files(&files);
         if let Some(catalog) = &mut self.files {
             catalog.files = files;
+            catalog.indexed = indexed;
         } else {
             let cat_file: SharedString = crate::t!("command_palette.category.file")
                 .to_string()
@@ -581,6 +680,7 @@ impl CommandPaletteCatalog {
                 category_lower: cat_file.to_lowercase(),
                 category: cat_file,
                 files,
+                indexed,
             });
         }
     }
@@ -589,12 +689,22 @@ impl CommandPaletteCatalog {
         let mut groups = Vec::new();
         let mut lazy_branches: Option<LazyBranchCatalog> = None;
         let mut lazy_files: Option<LazyFileCatalog> = None;
-        let mru_ranks = snapshot
-            .mru_keys
-            .iter()
-            .enumerate()
-            .map(|(ix, key)| (key.clone(), ix))
-            .collect();
+        let mut mru_ranks = HashMap::with_capacity(snapshot.mru_keys.len());
+        let mut branch_mru_ranks = HashMap::new();
+        let mut file_mru_ranks = HashMap::new();
+        for (ix, key) in snapshot.mru_keys.iter().enumerate() {
+            mru_ranks.insert(key.clone(), ix);
+            if let Some(branch) = key.strip_prefix("branch:") {
+                branch_mru_ranks.entry(branch.to_owned()).or_insert(ix);
+            } else if let Some(file) = key.strip_prefix("file:") {
+                let normalized = if file.contains('\\') {
+                    file.replace('\\', "/")
+                } else {
+                    file.to_owned()
+                };
+                file_mru_ranks.entry(normalized).or_insert(ix);
+            }
+        }
 
         let cat_git: SharedString = crate::t!("command_palette.category.git").to_string().into();
         let cat_branch: SharedString = crate::t!("command_palette.category.branch")
@@ -863,14 +973,14 @@ impl CommandPaletteCatalog {
             items: nav_items,
         });
 
-        // 2. Tabs (Switch / Close Current / Close Others / Close Right / Close All)
-        let tab_count = snapshot.open_tabs.len();
+        // 2. Tabs (Close Current / Close Others / Close Right / Close All)
+        let tab_count = snapshot.tab_count;
         let active_idx = snapshot.active_tab_index;
         let has_other_tabs = tab_count > 1;
         let has_right_tabs = active_idx.is_some_and(|idx| idx + 1 < tab_count);
         let can_close_current = active_idx.is_some();
 
-        let mut tab_items = vec![
+        let tab_items = vec![
             entry(
                 PaletteEntryKind::Command,
                 cat_tab.clone(),
@@ -921,49 +1031,6 @@ impl CommandPaletteCatalog {
             ),
         ];
 
-        for tab in &snapshot.open_tabs {
-            let mut kws: Vec<&str> = vec![
-                "open",
-                "switch",
-                "tab",
-                "切换",
-                "标签页",
-                tab.label.as_str(),
-            ];
-            if let Some(detail) = &tab.detail {
-                kws.push(detail.as_str());
-            }
-            let action = CommandPaletteAction::SwitchTab(tab.id);
-            let label: SharedString =
-                crate::t!("command_palette.action.switch_tab", name = &tab.label)
-                    .to_string()
-                    .into();
-            let search = Arc::new(PaletteEntrySearchIndex::new(
-                cat_tab.as_ref(),
-                label.as_ref(),
-                tab.detail.as_deref(),
-                &kws,
-            ));
-            tab_items.push(PaletteEntry {
-                mru_key: action.mru_key(),
-                kind: PaletteEntryKind::Tab,
-                category: cat_tab.clone(),
-                label,
-                detail: tab.detail.clone().map(Into::into),
-                shortcut: None,
-                icon: match tab.id {
-                    AppTabId::Repository(_) => AssetIconName::FolderGit2,
-                    AppTabId::Activity => AssetIconName::Activity,
-                    AppTabId::Settings => AssetIconName::Settings,
-                    AppTabId::Hub => AssetIconName::House,
-                },
-                search: Some(search),
-                checked: tab.is_active,
-                disabled: tab.is_active,
-                priority_bonus: 0,
-                action,
-            });
-        }
         groups.push(PaletteGroup {
             label: crate::t!("command_palette.group.tabs").to_string().into(),
             items: tab_items,
@@ -1409,13 +1476,13 @@ impl CommandPaletteCatalog {
                 let cat_file: SharedString = crate::t!("command_palette.category.file")
                     .to_string()
                     .into();
+                let indexed = LazyFileCatalog::index_files(&repo.workspace_files);
                 lazy_files = Some(LazyFileCatalog {
-                    group_label: crate::t!("command_palette.group.files")
-                        .to_string()
-                        .into(),
+                    group_label: crate::t!("command_palette.group.files").to_string().into(),
                     category_lower: cat_file.to_lowercase(),
                     category: cat_file,
                     files: Arc::clone(&repo.workspace_files),
+                    indexed,
                 });
             }
 
@@ -1609,7 +1676,16 @@ impl CommandPaletteCatalog {
                     None,
                     None,
                     AssetIconName::Activity,
-                    &["pet", "outfit", "accessory", "dress", "random", "宠物", "换装", "装扮"],
+                    &[
+                        "pet",
+                        "outfit",
+                        "accessory",
+                        "dress",
+                        "random",
+                        "宠物",
+                        "换装",
+                        "装扮",
+                    ],
                     false,
                     false,
                     CommandPaletteAction::PetRandomOutfit,
@@ -1621,7 +1697,16 @@ impl CommandPaletteCatalog {
                     None,
                     None,
                     AssetIconName::Activity,
-                    &["pet", "lap", "run", "zoomies", "around", "宠物", "跑一圈", "绕圈"],
+                    &[
+                        "pet",
+                        "lap",
+                        "run",
+                        "zoomies",
+                        "around",
+                        "宠物",
+                        "跑一圈",
+                        "绕圈",
+                    ],
                     false,
                     false,
                     CommandPaletteAction::PetPerimeterLap,
@@ -1689,7 +1774,15 @@ impl CommandPaletteCatalog {
                     None,
                     None,
                     AssetIconName::Activity,
-                    &["pet", "focus", "pomodoro", "timer", "宠物", "专注", "番茄钟"],
+                    &[
+                        "pet",
+                        "focus",
+                        "pomodoro",
+                        "timer",
+                        "宠物",
+                        "专注",
+                        "番茄钟",
+                    ],
                     snapshot.pet.focus_running,
                     false,
                     CommandPaletteAction::PetToggleFocus25,
@@ -1765,6 +1858,8 @@ impl CommandPaletteCatalog {
             branches: lazy_branches,
             files: lazy_files,
             mru_ranks,
+            branch_mru_ranks,
+            file_mru_ranks,
         }
     }
 
@@ -1816,11 +1911,8 @@ impl CommandPaletteCatalog {
             for branch in &branch_catalog.branches {
                 order += 1;
                 if let Some(mut score) = branch_catalog.score_branch(branch, &tokens) {
-                    if !self.mru_ranks.is_empty() {
-                        let mru_key = format!("branch:{branch}");
-                        if let Some(&rank) = self.mru_ranks.get(&mru_key) {
-                            score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
-                        }
+                    if let Some(&rank) = self.branch_mru_ranks.get(branch.as_str()) {
+                        score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
                     }
                     let is_disabled =
                         branch_catalog.repo_busy || branch == &branch_catalog.current_branch;
@@ -1832,7 +1924,6 @@ impl CommandPaletteCatalog {
                 }
             }
             branch_enabled.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            branch_enabled.truncate(MAX_FILTERED_BRANCHES);
             for (score, ord, branch) in branch_enabled {
                 let entry = branch_catalog.make_entry(branch);
                 let highlights =
@@ -1847,7 +1938,6 @@ impl CommandPaletteCatalog {
                 ));
             }
             branch_disabled.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            branch_disabled.truncate(MAX_FILTERED_BRANCHES);
             for (score, ord, branch) in branch_disabled {
                 let entry = branch_catalog.make_entry(branch);
                 let highlights =
@@ -1866,23 +1956,21 @@ impl CommandPaletteCatalog {
         if mode_allows(mode, PaletteEntryKind::WorkspaceFile)
             && let Some(file_catalog) = &self.files
         {
-            let mut file_matches: Vec<(i32, usize, &PathBuf)> = Vec::new();
-            for path in file_catalog.files.iter() {
+            let mut file_matches: Vec<(i32, usize, &IndexedWorkspaceFile)> = Vec::new();
+            for file in &file_catalog.indexed {
                 order += 1;
-                if let Some(mut score) = file_catalog.score_file(path, &tokens) {
-                    if !self.mru_ranks.is_empty() {
-                        let mru_key = format!("file:{}", path.display());
-                        if let Some(&rank) = self.mru_ranks.get(&mru_key) {
-                            score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
-                        }
+                if let Some(mut score) = file_catalog.score_file(file, &tokens) {
+                    if !self.file_mru_ranks.is_empty()
+                        && let Some(&rank) = self.file_mru_ranks.get(file.rel.as_str())
+                    {
+                        score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
                     }
-                    file_matches.push((score, order, path));
+                    file_matches.push((score, order, file));
                 }
             }
             file_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-            file_matches.truncate(MAX_FILTERED_FILES);
-            for (score, ord, path) in file_matches {
-                let entry = file_catalog.make_entry(path);
+            for (score, ord, file) in file_matches {
+                let entry = file_catalog.make_entry(file);
                 let highlights =
                     LazyBranchCatalog::highlights_for_label(entry.label.as_ref(), &tokens);
                 enabled_matches.push((
@@ -1923,18 +2011,14 @@ impl CommandPaletteCatalog {
             });
         }
 
-        FilteredCommandPalette { mode, groups }
+        FilteredCommandPalette::from_groups(mode, groups)
     }
 
     fn build_unfiltered(&self, mode: PaletteQueryMode) -> FilteredCommandPalette {
         let mut groups = Vec::new();
         let mut recent_keys_used = HashSet::new();
 
-        if matches!(
-            mode,
-            PaletteQueryMode::Unified | PaletteQueryMode::CommandsOnly
-        ) && !self.mru_ranks.is_empty()
-        {
+        if !self.mru_ranks.is_empty() {
             let mut recent_candidates: Vec<(usize, PaletteEntry)> = Vec::new();
             for group in &self.groups {
                 for entry in &group.items {
@@ -1962,14 +2046,9 @@ impl CommandPaletteCatalog {
             if mode_allows(mode, PaletteEntryKind::WorkspaceFile)
                 && let Some(file_catalog) = &self.files
             {
-                for (key, &rank) in &self.mru_ranks {
-                    if let Some(rel_path) = key.strip_prefix("file:")
-                        && let Some(path) = file_catalog
-                            .files
-                            .iter()
-                            .find(|p| p.display().to_string() == rel_path)
-                    {
-                        recent_candidates.push((rank, file_catalog.make_entry(path)));
+                for (rel_path, &rank) in &self.file_mru_ranks {
+                    if let Some(file) = file_catalog.indexed.iter().find(|f| f.rel == *rel_path) {
+                        recent_candidates.push((rank, file_catalog.make_entry(file)));
                     }
                 }
             }
@@ -2021,22 +2100,16 @@ impl CommandPaletteCatalog {
         if mode_allows(mode, PaletteEntryKind::Branch)
             && let Some(branch_catalog) = &self.branches
         {
-            let cap = match mode {
-                PaletteQueryMode::BranchesOnly => MAX_UNFILTERED_BRANCHES_ONLY,
-                _ => MAX_UNFILTERED_BRANCHES_UNIFIED,
-            };
             let mut enabled_items = Vec::new();
             for branch in &branch_catalog.branches {
                 let is_current = branch == &branch_catalog.current_branch;
                 let is_disabled = branch_catalog.repo_busy || is_current;
                 if is_disabled {
-                    if is_current || disabled_items.len() < cap {
-                        disabled_items.push(FilteredEntry {
-                            entry: branch_catalog.make_entry(branch),
-                            label_highlights: Vec::new(),
-                        });
-                    }
-                } else if enabled_items.len() < cap {
+                    disabled_items.push(FilteredEntry {
+                        entry: branch_catalog.make_entry(branch),
+                        label_highlights: Vec::new(),
+                    });
+                } else {
                     let mru_key = format!("branch:{branch}");
                     if !recent_keys_used.contains(&mru_key) {
                         enabled_items.push(FilteredEntry {
@@ -2057,19 +2130,13 @@ impl CommandPaletteCatalog {
         if mode_allows(mode, PaletteEntryKind::WorkspaceFile)
             && let Some(file_catalog) = &self.files
         {
-            let cap = match mode {
-                PaletteQueryMode::FilesOnly => MAX_UNFILTERED_FILES_ONLY,
-                _ => MAX_UNFILTERED_FILES_UNIFIED,
-            };
             let mut file_items = Vec::new();
-            for path in file_catalog.files.iter() {
-                if file_items.len() >= cap {
-                    break;
-                }
-                let mru_key = format!("file:{}", path.display());
-                if !recent_keys_used.contains(&mru_key) {
+            for file in &file_catalog.indexed {
+                if !self.file_mru_ranks.contains_key(file.rel.as_str())
+                    || !recent_keys_used.contains(&format!("file:{}", file.rel))
+                {
                     file_items.push(FilteredEntry {
-                        entry: file_catalog.make_entry(path),
+                        entry: file_catalog.make_entry(file),
                         label_highlights: Vec::new(),
                     });
                 }
@@ -2093,7 +2160,7 @@ impl CommandPaletteCatalog {
             });
         }
 
-        FilteredCommandPalette { mode, groups }
+        FilteredCommandPalette::from_groups(mode, groups)
     }
 }
 
@@ -2158,30 +2225,15 @@ fn parse_query(raw: &str) -> (PaletteQueryMode, &str) {
     let trimmed = raw.trim_start();
     if let Some(rest) = trimmed.strip_prefix('>') {
         (PaletteQueryMode::CommandsOnly, rest.trim())
-    } else if let Some(rest) = trimmed
-        .strip_prefix("f:")
-        .or_else(|| trimmed.strip_prefix("F:"))
-    {
-        (PaletteQueryMode::FilesOnly, rest.trim())
-    } else if let Some(rest) = trimmed.strip_prefix('@') {
-        (PaletteQueryMode::BranchesOnly, rest.trim())
-    } else if let Some(rest) = trimmed
-        .strip_prefix("w:")
-        .or_else(|| trimmed.strip_prefix("W:"))
-    {
-        (PaletteQueryMode::WorktreesOnly, rest.trim())
     } else {
-        (PaletteQueryMode::Unified, trimmed.trim())
+        (PaletteQueryMode::FilesOnly, trimmed.trim())
     }
 }
 
 fn mode_allows(mode: PaletteQueryMode, kind: PaletteEntryKind) -> bool {
     match mode {
-        PaletteQueryMode::Unified => true,
-        PaletteQueryMode::CommandsOnly => kind == PaletteEntryKind::Command,
+        PaletteQueryMode::CommandsOnly => kind != PaletteEntryKind::WorkspaceFile,
         PaletteQueryMode::FilesOnly => kind == PaletteEntryKind::WorkspaceFile,
-        PaletteQueryMode::BranchesOnly => kind == PaletteEntryKind::Branch,
-        PaletteQueryMode::WorktreesOnly => kind == PaletteEntryKind::Worktree,
     }
 }
 
@@ -2280,7 +2332,10 @@ fn find_case_insensitive_substring(haystack: &str, needle_lower: &str) -> Option
     if needle_lower.is_empty() {
         return None;
     }
-    if haystack.is_ascii() && needle_lower.is_ascii() {
+    if haystack.is_ascii() {
+        if !needle_lower.is_ascii() {
+            return None;
+        }
         let hay = haystack.as_bytes();
         let needle = needle_lower.as_bytes();
         if needle.len() > hay.len() {
@@ -2350,315 +2405,479 @@ fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     merged
 }
 
-fn build_command_item(filtered: &FilteredEntry) -> CommandItem {
-    let entry = filtered.entry.clone();
-    let highlights = filtered.label_highlights.clone();
-    let a11y_label: SharedString = format!("{}: {}", entry.category, entry.label).into();
-
-    CommandItem::new()
-        .label(a11y_label)
-        .disabled(entry.disabled)
-        .checked(entry.checked)
-        .child(move |_, cx| {
-            let colors = cx.theme().colors;
-            let muted = colors.muted_foreground;
-            let label_text: SharedString = entry.label.clone();
-            let styled_label = if highlights.is_empty() {
-                StyledText::new(label_text)
-            } else {
-                let style = HighlightStyle {
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    color: Some(colors.foreground),
-                    ..HighlightStyle::default()
-                };
-                StyledText::new(label_text).with_highlights(
-                    highlights
-                        .iter()
-                        .cloned()
-                        .map(|range| (range, style))
-                        .collect::<Vec<_>>(),
-                )
-            };
-
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .min_w_0()
-                .gap_2()
-                .child(
-                    Icon::new(entry.icon)
-                        .size_4()
-                        .flex_shrink_0()
-                        .text_color(muted),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1p5()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format!("{}:", entry.category)),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .when(entry.disabled, |this| this.text_color(muted))
-                                .child(styled_label),
-                        )
-                        .when_some(entry.detail.clone(), |this, detail| {
-                            this.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(detail),
-                            )
-                        }),
-                )
-                .when_some(entry.shortcut.clone(), |this, shortcut| {
-                    this.child(
-                        div()
-                            .flex_shrink_0()
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded_xs()
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.secondary)
-                            .text_xs()
-                            .text_color(muted)
-                            .child(shortcut),
-                    )
-                })
-                .when(entry.checked && entry.shortcut.is_none(), |this| {
-                    this.child(
-                        Icon::new(AssetIconName::Check)
-                            .xsmall()
-                            .flex_shrink_0()
-                            .text_color(muted),
-                    )
-                })
-        })
-}
-
 pub(crate) type CommandPaletteExecuteCallback =
     Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;
+pub(crate) type CommandPaletteSwitchModeCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) type CommandPaletteCloseCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-struct CommandPaletteView {
-    state: Entity<CommandState>,
+pub(crate) struct CommandPaletteView {
+    input: Entity<InputState>,
+    scroll_handle: UniformListScrollHandle,
     catalog: CommandPaletteCatalog,
     last_query: SharedString,
-    filtered: FilteredCommandPalette,
+    filtered: Arc<FilteredCommandPalette>,
+    selected_row: Option<usize>,
     on_execute: CommandPaletteExecuteCallback,
+    on_switch_mode: CommandPaletteSwitchModeCallback,
+    on_close: CommandPaletteCloseCallback,
     dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
-    _state_observer: Subscription,
+    _input_subscription: Subscription,
     _tab_observer: Option<Subscription>,
 }
 
 impl CommandPaletteView {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         snapshot: CommandPaletteSnapshot,
         active_tab: Option<Entity<RepoTab>>,
+        initial_query: &str,
         on_execute: CommandPaletteExecuteCallback,
+        on_switch_mode: CommandPaletteSwitchModeCallback,
+        on_close: CommandPaletteCloseCallback,
         dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = cx.new(|cx| CommandState::new(window, cx));
-        let catalog = CommandPaletteCatalog::build(&snapshot);
-        let filtered = catalog.filter("");
-        let _state_observer = cx.observe(&state, |this, state, cx| {
-            let query = state.read(cx).query(cx);
-            if query != this.last_query {
-                this.last_query = query.clone();
-                this.filtered = this.catalog.filter(query.as_ref());
-                cx.notify();
-            }
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::t!("command_palette.placeholder").to_string())
         });
+        if !initial_query.is_empty() {
+            let initial = initial_query.to_owned();
+            input.update(cx, |input, cx| {
+                input.set_value(initial, window, cx);
+            });
+        }
+        let catalog = CommandPaletteCatalog::build(&snapshot);
+        let filtered = Arc::new(catalog.filter(initial_query));
+        let selected_row = filtered.first_enabled_row();
+        let _input_subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, event, window, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value().to_string();
+                    this.sync_query(&query, cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.execute_selected(window, cx);
+                }
+                _ => {}
+            },
+        );
         let _tab_observer = active_tab.map(|tab| {
             cx.observe(&tab, |this, tab, cx| {
                 let files = tab.read(cx).repo_files_arc();
                 let current_len = this.catalog.files.as_ref().map_or(0, |f| f.files.len());
                 if files.len() != current_len {
                     this.catalog.set_workspace_files(files);
-                    this.filtered = this.catalog.filter(this.last_query.as_ref());
+                    this.filtered = Arc::new(this.catalog.filter(this.last_query.as_ref()));
+                    this.selected_row = this.filtered.first_enabled_row();
                     cx.notify();
                 }
             })
         });
         Self {
-            state,
+            input,
+            scroll_handle: UniformListScrollHandle::new(),
             catalog,
-            last_query: SharedString::default(),
+            last_query: initial_query.to_owned().into(),
             filtered,
+            selected_row,
             on_execute,
+            on_switch_mode,
+            on_close,
             dialog_id,
-            _state_observer,
+            _input_subscription,
             _tab_observer,
         }
+    }
+
+    pub(crate) fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(query.to_owned(), window, cx);
+        });
+        self.input.focus_handle(cx).focus(window, cx);
+        self.sync_query(query, cx);
     }
 
     fn sync_query(&mut self, query: &str, cx: &mut Context<Self>) {
         if self.last_query.as_ref() != query {
             self.last_query = query.to_string().into();
-            self.filtered = self.catalog.filter(query);
+            self.filtered = Arc::new(self.catalog.filter(query));
+            self.selected_row = self.filtered.first_enabled_row();
+            if let Some(row) = self.selected_row {
+                self.scroll_handle
+                    .scroll_to_item(row, ScrollStrategy::Nearest);
+            }
             cx.notify();
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(next) = self.filtered.next_enabled_row(self.selected_row, delta) {
+            self.selected_row = Some(next);
+            self.scroll_handle
+                .scroll_to_item(next, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    fn execute_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self
+            .selected_row
+            .or_else(|| self.filtered.first_enabled_row());
+        if let Some(row) = row {
+            self.execute_row(row, window, cx);
+        }
+    }
+
+    fn close_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dialog_id) = self.dialog_id.get() {
+            window.close_dialog_by_id(dialog_id, cx);
+        } else {
+            window.close_dialog(cx);
+        }
+        (self.on_close)(window, cx);
+    }
+
+    fn execute_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(action) = self.filtered.action_at_row(row) {
+            self.close_dialog(window, cx);
+            (self.on_execute)(action, window, cx);
+        }
+    }
+
+    fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let trimmed = self.last_query.trim();
+        if !trimmed.is_empty() && trimmed != ">" {
+            self.set_query("", window, cx);
+        } else {
+            self.close_dialog(window, cx);
         }
     }
 }
 
 impl Render for CommandPaletteView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
         let view_weak = cx.weak_entity();
-        let view_for_confirm = view_weak.clone();
-        let on_execute = self.on_execute.clone();
         let mode = self.filtered.mode();
-        let mode_badge: Option<SharedString> = match mode {
-            PaletteQueryMode::Unified => None,
-            PaletteQueryMode::CommandsOnly => Some(
-                crate::t!("command_palette.mode.commands")
-                    .to_string()
-                    .into(),
-            ),
-            PaletteQueryMode::FilesOnly => Some(
-                crate::t!("command_palette.mode.files")
-                    .to_string()
-                    .into(),
-            ),
-            PaletteQueryMode::BranchesOnly => Some(
-                crate::t!("command_palette.mode.branches")
-                    .to_string()
-                    .into(),
-            ),
-            PaletteQueryMode::WorktreesOnly => Some(
-                crate::t!("command_palette.mode.worktrees")
-                    .to_string()
-                    .into(),
-            ),
+        let mode_badge: SharedString = match mode {
+            PaletteQueryMode::CommandsOnly => crate::t!("command_palette.mode.commands")
+                .to_string()
+                .into(),
+            PaletteQueryMode::FilesOnly => {
+                crate::t!("command_palette.mode.files").to_string().into()
+            }
+        };
+        let count = self.filtered.matched_count();
+        let row_count = self.filtered.row_count();
+        let filtered_for_list = Arc::clone(&self.filtered);
+        let selected_row = self.selected_row;
+        let view_for_click = view_weak.clone();
+
+        let body = if row_count == 0 {
+            div()
+                .py_6()
+                .w_full()
+                .text_center()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(crate::t!("command_palette.empty").to_string())
+                .into_any_element()
+        } else {
+            div()
+                .h(rems(24.0))
+                .w_full()
+                .relative()
+                .overflow_hidden()
+                .child(
+                    gpui_kit::uniform_list(
+                        "command-palette-list",
+                        row_count,
+                        move |range, _, cx| {
+                            let colors = cx.theme().colors;
+                            let muted = colors.muted_foreground;
+                            range
+                                .map(|ix| match &filtered_for_list.rows[ix] {
+                                    PaletteRow::Heading {
+                                        label,
+                                        separator_above,
+                                    } => div()
+                                        .id(("palette-heading", ix))
+                                        .h(px(PALETTE_ROW_HEIGHT_PX))
+                                        .w_full()
+                                        .px_3()
+                                        .flex()
+                                        .items_center()
+                                        .when(*separator_above, |this| {
+                                            this.border_t_1().border_color(colors.border)
+                                        })
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(muted)
+                                        .child(label.clone())
+                                        .into_any_element(),
+                                    PaletteRow::Item(filtered) => {
+                                        let entry = &filtered.entry;
+                                        let is_selected = selected_row == Some(ix);
+                                        let highlights = &filtered.label_highlights;
+                                        let styled_label = if highlights.is_empty() {
+                                            StyledText::new(entry.label.clone())
+                                        } else {
+                                            let style = HighlightStyle {
+                                                font_weight: Some(FontWeight::SEMIBOLD),
+                                                color: Some(colors.foreground),
+                                                ..HighlightStyle::default()
+                                            };
+                                            StyledText::new(entry.label.clone()).with_highlights(
+                                                highlights
+                                                    .iter()
+                                                    .cloned()
+                                                    .map(|r| (r, style))
+                                                    .collect::<Vec<_>>(),
+                                            )
+                                        };
+                                        let click_view = view_for_click.clone();
+                                        div()
+                                            .id(("palette-item", ix))
+                                            .h(px(PALETTE_ROW_HEIGHT_PX))
+                                            .w_full()
+                                            .px_3()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .text_sm()
+                                            .when(is_selected && !entry.disabled, |this| {
+                                                this.bg(colors.accent)
+                                                    .text_color(colors.accent_foreground)
+                                            })
+                                            .when(!entry.disabled, |this| {
+                                                this.cursor_pointer()
+                                                    .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
+                                            })
+                                            .when(entry.disabled, |this| this.opacity(0.55))
+                                            .on_click(move |_, window, cx| {
+                                                click_view
+                                                    .update(cx, |view, cx| {
+                                                        view.execute_row(ix, window, cx);
+                                                    })
+                                                    .ok();
+                                            })
+                                            .child(
+                                                Icon::new(entry.icon)
+                                                    .size_4()
+                                                    .flex_shrink_0()
+                                                    .text_color(muted),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .text_xs()
+                                                            .text_color(muted)
+                                                            .child(format!("{}:", entry.category)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .when(entry.disabled, |this| {
+                                                                this.text_color(muted)
+                                                            })
+                                                            .child(styled_label),
+                                                    )
+                                                    .when_some(
+                                                        entry.detail.clone(),
+                                                        |this, detail| {
+                                                            this.child(
+                                                                div()
+                                                                    .min_w_0()
+                                                                    .truncate()
+                                                                    .text_xs()
+                                                                    .text_color(muted)
+                                                                    .child(detail),
+                                                            )
+                                                        },
+                                                    ),
+                                            )
+                                            .when_some(entry.shortcut.clone(), |this, shortcut| {
+                                                this.child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px_1p5()
+                                                        .py(px(1.0))
+                                                        .rounded_xs()
+                                                        .border_1()
+                                                        .border_color(colors.border)
+                                                        .bg(colors.secondary)
+                                                        .text_xs()
+                                                        .text_color(muted)
+                                                        .child(shortcut),
+                                                )
+                                            })
+                                            .when(
+                                                entry.checked && entry.shortcut.is_none(),
+                                                |this| {
+                                                    this.child(
+                                                        Icon::new(AssetIconName::Check)
+                                                            .xsmall()
+                                                            .flex_shrink_0()
+                                                            .text_color(muted),
+                                                    )
+                                                },
+                                            )
+                                            .into_any_element()
+                                    }
+                                })
+                                .collect()
+                        },
+                    )
+                    .size_full()
+                    .track_scroll(&self.scroll_handle),
+                )
+                .vertical_scrollbar(&self.scroll_handle)
+                .into_any_element()
         };
 
-        let command = self.filtered.apply_to_command(
-            Command::new(&self.state)
-                .large()
-                .bordered(false)
-                .filterable(false)
-                .max_h(rems(26.0))
-                .placeholder(crate::t!("command_palette.placeholder").to_string())
-                .empty(|_, _, cx| {
-                    div()
-                        .py_6()
-                        .w_full()
-                        .text_center()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(crate::t!("command_palette.empty").to_string())
-                })
-                .footer(move |state, _, cx| {
-                    let count = state.matched_count();
-                    let colors = cx.theme().colors;
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .px_3()
-                        .py_1p5()
-                        .border_t_1()
-                        .border_color(colors.border)
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .when_some(mode_badge.clone(), |this, badge| {
-                                    this.child(
-                                        div()
-                                            .px_1p5()
-                                            .py(px(1.0))
-                                            .rounded_xs()
-                                            .bg(colors.secondary)
-                                            .text_color(colors.foreground)
-                                            .child(badge),
-                                    )
-                                })
-                                .child(
-                                    crate::t!("command_palette.count", count = count).to_string(),
-                                ),
-                        )
-                        .child(crate::t!("command_palette.hints").to_string())
-                })
-                .on_query(move |query, _, cx| {
-                    let query = query.to_string();
-                    view_weak
-                        .update(cx, |view, cx| view.sync_query(&query, cx))
-                        .ok();
-                })
-                .on_confirm(move |index, window, cx| {
-                    let confirmed = view_for_confirm
-                        .read_with(cx, |view, _| {
-                            view.filtered
-                                .action_at(index)
-                                .map(|action| (action, view.dialog_id.get()))
-                        })
-                        .ok()
-                        .flatten();
-                    if let Some((action, dialog_id)) = confirmed {
-                        if let Some(dialog_id) = dialog_id {
-                            window.close_dialog_by_id(dialog_id, cx);
-                        } else {
-                            window.close_dialog(cx);
-                        }
-                        on_execute(action, window, cx);
-                    }
-                }),
-        );
+        let on_switch_mode_cmd = self.on_switch_mode.clone();
+        let on_switch_mode_file = self.on_switch_mode.clone();
 
         div()
             .id("command-palette-dialog")
             .debug_selector(|| "command-palette-dialog".into())
             .test_support()
             .w_full()
-            .child(command)
+            .flex()
+            .flex_col()
+            .on_action(move |_: &crate::actions::OpenCommandPalette, window, cx| {
+                on_switch_mode_cmd(true, window, cx);
+            })
+            .on_action(move |_: &crate::actions::OpenFilePalette, window, cx| {
+                on_switch_mode_file(false, window, cx);
+            })
+            .capture_key_down(
+                cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "up" => {
+                            this.move_selection(-1, cx);
+                            cx.stop_propagation();
+                        }
+                        "down" => {
+                            this.move_selection(1, cx);
+                            cx.stop_propagation();
+                        }
+                        "enter" => {
+                            this.execute_selected(window, cx);
+                            cx.stop_propagation();
+                        }
+                        "escape" => {
+                            this.handle_escape(window, cx);
+                            cx.stop_propagation();
+                        }
+                        _ => {}
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        Icon::new(AssetIconName::Search)
+                            .size_4()
+                            .flex_shrink_0()
+                            .text_color(colors.muted_foreground),
+                    )
+                    .child(
+                        Input::new(&self.input)
+                            .id("command-palette-input")
+                            .appearance(false)
+                            .w_full(),
+                    ),
+            )
+            .child(body)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .py(px(1.0))
+                                    .rounded_xs()
+                                    .bg(colors.secondary)
+                                    .text_color(colors.foreground)
+                                    .child(mode_badge),
+                            )
+                            .child(crate::t!("command_palette.count", count = count).to_string()),
+                    )
+                    .child(crate::t!("command_palette.hints").to_string()),
+            )
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_command_palette(
     snapshot: CommandPaletteSnapshot,
     active_tab: Option<Entity<RepoTab>>,
+    initial_query: &str,
     on_execute: CommandPaletteExecuteCallback,
+    on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
     window: &mut Window,
     cx: &mut App,
-) -> gpui_kit::component::dialog::DialogId {
+) -> (
+    gpui_kit::component::dialog::DialogId,
+    Entity<CommandPaletteView>,
+) {
     let dialog_id = Rc::new(Cell::new(None));
+    let on_close_for_view = on_close.clone();
     let view = cx.new(|cx| {
         CommandPaletteView::new(
             snapshot,
             active_tab,
+            initial_query,
             on_execute,
+            on_switch_mode,
+            on_close_for_view,
             dialog_id.clone(),
             window,
             cx,
         )
     });
-    let state_for_focus = view.read(cx).state.clone();
+    let input_for_focus = view.read(cx).input.clone();
     let initial_focus = Rc::new(Cell::new(true));
+    let view_for_dialog = view.clone();
 
     let opened_id = window.open_dialog(cx, move |dialog, window, cx| {
         if initial_focus.replace(false) {
-            state_for_focus.focus_handle(cx).focus(window, cx);
+            input_for_focus.focus_handle(cx).focus(window, cx);
         }
         let on_close = on_close.clone();
 
@@ -2667,11 +2886,11 @@ pub(crate) fn open_command_palette(
             .close_button(false)
             .w(rems(40.0).to_pixels(window.rem_size()))
             .overlay_closable(true)
-            .keyboard(true)
+            .keyboard(false)
             .on_close(move |_, window, cx| on_close(window, cx))
-            .child(view.clone())
+            .child(view_for_dialog.clone())
     });
     dialog_id.set(Some(opened_id));
 
-    opened_id
+    (opened_id, view)
 }

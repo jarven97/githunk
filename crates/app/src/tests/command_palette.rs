@@ -2,7 +2,7 @@ use super::*;
 use crate::BottomPanelTab;
 use crate::settings::{PullAction, ThemePreference};
 use crate::ui::{
-    CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp, CommandPaletteOpenTab,
+    CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp,
     CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
     CommandPaletteWorktree, PaletteQueryMode,
 };
@@ -47,20 +47,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
                 PathBuf::from("crates/pet/src/runtime.rs"),
             ]),
         }),
-        open_tabs: vec![
-            CommandPaletteOpenTab {
-                id: AppTabId::Repository(1),
-                label: "githunk".into(),
-                detail: Some("main".into()),
-                is_active: true,
-            },
-            CommandPaletteOpenTab {
-                id: AppTabId::Settings,
-                label: "Settings".into(),
-                detail: None,
-                is_active: false,
-            },
-        ],
+        tab_count: 2,
         active_tab_index: Some(0),
         default_pull: PullAction::FastForwardIfPossible,
         external_apps: vec![
@@ -99,9 +86,9 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
     rust_i18n::set_locale("en");
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
-    // Empty query places Recently Used first and Unavailable last.
-    let empty = catalog.filter("");
-    assert_eq!(empty.mode(), PaletteQueryMode::Unified);
+    // Empty `>` query places Recently Used first and Unavailable last.
+    let empty = catalog.filter("> ");
+    assert_eq!(empty.mode(), PaletteQueryMode::CommandsOnly);
     assert_eq!(
         empty.action_at(IndexPath::new(0).section(0)),
         Some(CommandPaletteAction::Push)
@@ -122,7 +109,7 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
     assert_eq!(empty.action_at(IndexPath::new(99).section(99)), None);
 
     // Multi-token search matches "close tab" and puts enabled results before disabled ones.
-    let close_tab = catalog.filter("close tab");
+    let close_tab = catalog.filter("> close tab");
     let actions = close_tab.all_actions();
     assert!(
         actions.iter().any(
@@ -136,7 +123,7 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
     );
 
     // "close" includes disabled commands (like Close Diff / Close Terminal) strictly at the bottom.
-    let close_all = catalog.filter("close");
+    let close_all = catalog.filter("> close");
     let close_actions = close_all.all_actions();
     let first_disabled = close_actions.iter().position(|(_, disabled)| *disabled);
     let last_enabled = close_actions.iter().rposition(|(_, disabled)| !disabled);
@@ -144,54 +131,44 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
     assert!(last_enabled.is_some());
     assert!(last_enabled.unwrap() < first_disabled.unwrap());
 
-    // Quick prefixes filter by mode: @ branches, w: worktrees, > commands only.
-    let branches = catalog.filter("@palette");
-    assert_eq!(branches.mode(), PaletteQueryMode::BranchesOnly);
-    assert_eq!(
-        branches.action_at(IndexPath::new(0).section(0)),
-        Some(CommandPaletteAction::SwitchBranch("feat/palette".into()))
+    // `>` merges commands, branches, and worktrees into one command mode.
+    let merged = catalog.filter("> palette");
+    assert_eq!(merged.mode(), PaletteQueryMode::CommandsOnly);
+    let merged_actions = merged.all_actions();
+    assert!(
+        merged_actions
+            .iter()
+            .any(|(a, _)| *a == CommandPaletteAction::SwitchBranch("feat/palette".into()))
     );
-
-    let worktrees = catalog.filter("w:palette");
-    assert_eq!(worktrees.mode(), PaletteQueryMode::WorktreesOnly);
-    assert_eq!(
-        worktrees.action_at(IndexPath::new(0).section(0)),
-        Some(CommandPaletteAction::SwitchWorktree {
+    assert!(merged_actions.iter().any(|(a, _)| {
+        *a == CommandPaletteAction::SwitchWorktree {
             tab_id: 1,
             path: PathBuf::from("/tmp/repo/.worktrees/palette"),
-        })
-    );
+        }
+    }));
 
-    let commands_only = catalog.filter(">palette");
-    assert_eq!(commands_only.mode(), PaletteQueryMode::CommandsOnly);
-    assert!(
-        !commands_only
-            .all_actions()
-            .iter()
-            .any(|(a, _)| matches!(a, CommandPaletteAction::SwitchBranch(_)))
-    );
-
-    // External app search works by app name ("open vscode").
-    let open_vscode = catalog.filter("open vscode");
+    // External app search works by app name ("> open vscode").
+    let open_vscode = catalog.filter("> open vscode");
     assert_eq!(
         open_vscode.action_at(IndexPath::new(0).section(0)),
         Some(CommandPaletteAction::OpenInExternalApp("vscode".into()))
     );
 
     // VS Code word-boundary abbreviations match, while scattered mid-word hex hashes do not.
-    let cct = catalog.filter("cct");
+    let cct = catalog.filter("> cct");
     assert!(
         cct.all_actions()
             .iter()
             .any(|(a, _)| *a == CommandPaletteAction::CloseCurrentTab)
     );
-    let fp = catalog.filter("@fp");
-    assert_eq!(
-        fp.action_at(IndexPath::new(0).section(0)),
-        Some(CommandPaletteAction::SwitchBranch("feat/palette".into()))
+    let fp = catalog.filter("> fp");
+    assert!(
+        fp.all_actions()
+            .iter()
+            .any(|(a, _)| *a == CommandPaletteAction::SwitchBranch("feat/palette".into()))
     );
-    assert!(catalog.filter("deadbee").all_actions().is_empty());
-    assert!(catalog.filter("a3f9b2c").all_actions().is_empty());
+    assert!(catalog.filter("> deadbee").all_actions().is_empty());
+    assert!(catalog.filter("> a3f9b2c").all_actions().is_empty());
 }
 
 #[test]
@@ -199,7 +176,7 @@ fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
     rust_i18n::set_locale("zh-CN");
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
-    let open_terminal = catalog.filter("open terminal");
+    let open_terminal = catalog.filter("> open terminal");
     assert!(
         open_terminal
             .all_actions()
@@ -207,7 +184,7 @@ fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
             .any(|(a, disabled)| *a == CommandPaletteAction::OpenTerminal && !disabled)
     );
 
-    let close_sidebar = catalog.filter("close sidebar");
+    let close_sidebar = catalog.filter("> close sidebar");
     assert!(
         close_sidebar.all_actions().iter().any(|(a, disabled)| *a
             == CommandPaletteAction::SetSidebarCollapsed(true)
@@ -306,6 +283,7 @@ fn command_palette_escape_clears_query_then_closes_dialog() {
             window.draw(cx).clear(cx);
             window.draw(cx).clear(cx);
         });
+        cx.run_until_parked();
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
         assert!(!with_app(cx, |cx| app.read(cx).command_palette_open));
     });
@@ -360,7 +338,7 @@ fn command_palette_exposes_pet_commands_for_visible_and_hidden_pet() {
     let mut visible_snapshot = sample_snapshot();
     visible_snapshot.pet.species = githunk_pet::PetSpecies::Cat;
     let visible_catalog = CommandPaletteCatalog::build(&visible_snapshot);
-    let visible_pet_results = visible_catalog.filter("pet");
+    let visible_pet_results = visible_catalog.filter("> pet");
     let visible_actions: Vec<CommandPaletteAction> = visible_pet_results
         .all_actions()
         .into_iter()
@@ -376,7 +354,7 @@ fn command_palette_exposes_pet_commands_for_visible_and_hidden_pet() {
     hidden_snapshot.pet.species = githunk_pet::PetSpecies::None;
     let hidden_catalog = CommandPaletteCatalog::build(&hidden_snapshot);
     let hidden_actions: Vec<CommandPaletteAction> = hidden_catalog
-        .filter("pet")
+        .filter("> pet")
         .all_actions()
         .into_iter()
         .map(|(action, _)| action)
@@ -555,24 +533,28 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
 }
 
 #[test]
-fn command_palette_quick_opens_workspace_files_in_unified_and_files_modes() {
+fn command_palette_searches_workspace_files_without_prefix_and_commands_with_gt() {
     let catalog = CommandPaletteCatalog::build(&sample_snapshot());
 
-    // Unified mode finds workspace files via multi-token fuzzy path matching.
-    let unified = catalog.filter("app main");
-    assert_eq!(unified.mode(), PaletteQueryMode::Unified);
-    let actions = unified.all_actions();
+    // Queries without `>` search workspace files only.
+    let files = catalog.filter("app main");
+    assert_eq!(files.mode(), PaletteQueryMode::FilesOnly);
+    let actions = files.all_actions();
+    assert!(
+        actions.iter().any(|(a, _)| *a
+            == CommandPaletteAction::OpenWorkspaceFile(PathBuf::from("crates/app/src/main.rs"))),
+        "file search should match crates/app/src/main.rs"
+    );
     assert!(
         actions
             .iter()
-            .any(|(a, _)| *a == CommandPaletteAction::OpenWorkspaceFile(PathBuf::from("crates/app/src/main.rs"))),
-        "unified search should match crates/app/src/main.rs"
+            .all(|(a, _)| matches!(a, CommandPaletteAction::OpenWorkspaceFile(_))),
+        "file mode must only return workspace files"
     );
 
-    // `f:` prefix restricts results to workspace files only.
-    let files_only = catalog.filter("f: runtime");
-    assert_eq!(files_only.mode(), PaletteQueryMode::FilesOnly);
-    let file_actions = files_only.all_actions();
+    let runtime_files = catalog.filter("runtime");
+    assert_eq!(runtime_files.mode(), PaletteQueryMode::FilesOnly);
+    let file_actions = runtime_files.all_actions();
     assert_eq!(file_actions.len(), 1);
     assert_eq!(
         file_actions[0].0,
@@ -623,5 +605,111 @@ fn command_palette_execute_open_workspace_file_opens_file_preview(
         let tab = tab.read(cx);
         assert_eq!(tab.center_view(), CenterView::FilePreview);
         assert_eq!(tab.file_preview_path(), Some(Path::new("README.md")));
+    });
+}
+
+#[test]
+fn command_palette_keeps_recent_repositories_without_switch_tab_entries() {
+    rust_i18n::set_locale("en");
+    let catalog = CommandPaletteCatalog::build(&sample_snapshot());
+
+    let repo_results = catalog.filter("> repo");
+    assert!(repo_results.all_actions().iter().any(|(action, disabled)| {
+        *action == CommandPaletteAction::OpenRecentRepository(PathBuf::from("/tmp/repo"))
+            && !disabled
+    }));
+
+    let switch_tab_results = catalog.filter("> switch to tab");
+    assert!(switch_tab_results.all_actions().is_empty());
+}
+
+#[test]
+fn command_palette_filters_large_workspace_files_accurately() {
+    rust_i18n::set_locale("en");
+    let mut snapshot = sample_snapshot();
+    let mut files = Vec::with_capacity(20_001);
+    for i in 0..20_000 {
+        files.push(PathBuf::from(format!(
+            "packages/module_{}/src/components/WidgetItem{i}.tsx",
+            i % 50
+        )));
+    }
+    files.push(PathBuf::from("crates/app/src/ui/command_palette.rs"));
+    snapshot.repo.as_mut().unwrap().workspace_files = Arc::from(files);
+
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+    let branch_filtered = catalog.filter("> 分支");
+    assert!(
+        branch_filtered
+            .all_actions()
+            .iter()
+            .any(|(action, _)| matches!(action, CommandPaletteAction::SwitchBranch(_)))
+    );
+    let filtered = catalog.filter("command_palette");
+    let actions = filtered.all_actions();
+    assert!(actions.iter().any(|(action, _)| {
+        *action
+            == CommandPaletteAction::OpenWorkspaceFile(PathBuf::from(
+                "crates/app/src/ui/command_palette.rs",
+            ))
+    }));
+}
+
+#[test]
+fn command_palette_removes_branch_and_file_display_caps() {
+    rust_i18n::set_locale("en");
+    let mut snapshot = sample_snapshot();
+    let repo = snapshot.repo.as_mut().unwrap();
+    repo.branches = (0..250).map(|i| format!("feat/branch-{i:03}")).collect();
+    repo.workspace_files = Arc::from(
+        (0..150)
+            .map(|i| PathBuf::from(format!("src/file_{i:03}.rs")))
+            .collect::<Vec<_>>(),
+    );
+
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+    let all_commands = catalog.filter("> ");
+    let branch_count = all_commands
+        .all_actions()
+        .iter()
+        .filter(|(a, _)| matches!(a, CommandPaletteAction::SwitchBranch(_)))
+        .count();
+    assert_eq!(branch_count, 250);
+
+    let all_files = catalog.filter("");
+    assert_eq!(all_files.all_actions().len(), 150);
+}
+
+#[test]
+fn command_palette_ctrl_p_opens_file_search_and_switches_modes() {
+    with_test_context("command_palette_file_mode_switch", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+
+        #[cfg(target_os = "macos")]
+        cx.simulate_keystrokes("cmd-p");
+        #[cfg(not(target_os = "macos"))]
+        cx.simulate_keystrokes("ctrl-p");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(!with_app(cx, |cx| app.read(cx).command_palette_is_commands));
+
+        // Pressing the command palette shortcut while open switches to command mode.
+        #[cfg(target_os = "macos")]
+        cx.simulate_keystrokes("cmd-shift-p");
+        #[cfg(not(target_os = "macos"))]
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(with_app(cx, |cx| app.read(cx).command_palette_is_commands));
     });
 }

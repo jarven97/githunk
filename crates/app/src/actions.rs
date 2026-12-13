@@ -7,6 +7,7 @@ gpui_kit::actions!(
         QuitApp,
         OpenActivity,
         OpenCommandPalette,
+        OpenFilePalette,
         Refresh,
         CommitActive,
         FocusCommitSearch,

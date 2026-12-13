@@ -33,8 +33,8 @@ pub(crate) type RedrawCallback = std::rc::Rc<dyn Fn(&mut gpui_kit::App)>;
 
 pub(crate) use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPaletteOpenTab, CommandPalettePetSnapshot, CommandPaletteRepoSnapshot,
-    CommandPaletteSnapshot, CommandPaletteWorktree, open_command_palette,
+    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteView, CommandPaletteWorktree, open_command_palette,
 };
 #[cfg(test)]
 pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
@@ -91,7 +91,8 @@ pub(crate) use editor_intelligence::{
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeProps,
-    FileTreeView, build_change_status_maps, build_commit_items, build_section_change_items, change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
+    FileTreeView, build_change_status_maps, build_commit_items, build_section_change_items,
+    change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
     file_selection_from_item_id, render_change_section_body, render_change_section_header,
     render_changed_files_toolbar, selected_file_id_for_section, selected_item_id_for_section,
     selected_tree_item_id,

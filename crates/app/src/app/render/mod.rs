@@ -343,6 +343,11 @@ impl Render for GitHunk {
             .on_action(cx.listener(|app, _: &OpenCommandPalette, window, cx| {
                 app.open_command_palette(window, cx)
             }))
+            .on_action(
+                cx.listener(|app, _: &OpenFilePalette, window, cx| {
+                    app.open_file_palette(window, cx)
+                }),
+            )
             .on_action(cx.listener(|app, _: &Refresh, _, cx| {
                 if let Some(tab) = app.active_tab() {
                     app.refresh_tab_with_fetch(tab, cx);

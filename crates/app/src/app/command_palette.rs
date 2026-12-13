@@ -2,20 +2,43 @@ use super::*;
 
 impl GitHunk {
     pub(crate) fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with_mode(true, window, cx);
+    }
+
+    pub(crate) fn open_file_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with_mode(false, window, cx);
+    }
+
+    fn open_palette_with_mode(
+        &mut self,
+        is_commands: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_query = if is_commands { ">" } else { "" };
         if self.command_palette_open && window.has_active_dialog(cx) {
-            let dialog_id = self.command_palette_dialog_id.take();
-            self.command_palette_open = false;
-            if let Some(dialog_id) = dialog_id {
-                window.close_dialog_by_id(dialog_id, cx);
+            if self.command_palette_is_commands == is_commands {
+                let dialog_id = self.command_palette_dialog_id.take();
+                self.command_palette_open = false;
+                self.command_palette_view = None;
+                if let Some(dialog_id) = dialog_id {
+                    window.close_dialog_by_id(dialog_id, cx);
+                } else {
+                    window.close_dialog(cx);
+                }
             } else {
-                window.close_dialog(cx);
+                self.command_palette_is_commands = is_commands;
+                if let Some(view) = self.command_palette_view.clone() {
+                    view.update(cx, |view, cx| view.set_query(initial_query, window, cx));
+                }
             }
             return;
         }
         let active_tab = self.active_tab();
         if let Some(tab) = active_tab.as_ref() {
             let state = tab.read(cx);
-            if state.snapshot.is_some() && !state.repo_files_loaded() && !state.repo_files_loading() {
+            if state.snapshot.is_some() && !state.repo_files_loaded() && !state.repo_files_loading()
+            {
                 self.load_repo_files(tab.clone(), cx);
             }
         }
@@ -26,6 +49,15 @@ impl GitHunk {
             move |action: ui::CommandPaletteAction, window: &mut Window, cx: &mut App| {
                 app.update(cx, |app, cx| {
                     app.execute_command_palette_action(action, window, cx);
+                })
+                .ok();
+            }
+        });
+        let on_switch_mode = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |next_is_commands: bool, window: &mut Window, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    app.open_palette_with_mode(next_is_commands, window, cx);
                 })
                 .ok();
             }
@@ -45,6 +77,7 @@ impl GitHunk {
                             if target_id.is_none() || app.command_palette_dialog_id == target_id {
                                 app.command_palette_open = false;
                                 app.command_palette_dialog_id = None;
+                                app.command_palette_view = None;
                                 cx.notify();
                             }
                         })
@@ -53,10 +86,20 @@ impl GitHunk {
             }
         });
         self.command_palette_open = true;
-        let dialog_id =
-            ui::open_command_palette(snapshot, active_tab, on_execute, on_close, window, cx);
+        self.command_palette_is_commands = is_commands;
+        let (dialog_id, view) = ui::open_command_palette(
+            snapshot,
+            active_tab,
+            initial_query,
+            on_execute,
+            on_switch_mode,
+            on_close,
+            window,
+            cx,
+        );
         closed_dialog_id.set(Some(dialog_id));
         self.command_palette_dialog_id = Some(dialog_id);
+        self.command_palette_view = Some(view);
     }
 
     pub(crate) fn record_command_palette_mru(&mut self, key: String) {
@@ -122,49 +165,8 @@ impl GitHunk {
             }
         });
 
-        let mut name_counts: HashMap<String, usize> = HashMap::new();
-        for tab in self.repository_tabs() {
-            *name_counts.entry(tab.read(cx).repo_name()).or_insert(0) += 1;
-        }
-        let duplicate_names: HashSet<String> = name_counts
-            .into_iter()
-            .filter_map(|(name, count)| (count > 1).then_some(name))
-            .collect();
-
         let active_tab_index = self.tab_state.active_tab;
-        let open_tabs = self
-            .tab_state
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| {
-                let (label, detail) = match tab.id {
-                    AppTabId::Repository(_) => {
-                        if let Some(repo_tab) = &tab.repository {
-                            let repo_tab = repo_tab.read(cx);
-                            let label = repository_tab_label(repo_tab, &duplicate_names);
-                            let detail = repo_tab
-                                .snapshot
-                                .as_ref()
-                                .map(|snap| snap.branch.clone())
-                                .filter(|b| !b.is_empty());
-                            (label, detail)
-                        } else {
-                            (t!("hub.tab").to_string(), None)
-                        }
-                    }
-                    AppTabId::Hub => (t!("hub.tab").to_string(), None),
-                    AppTabId::Settings => (t!("settings.title").to_string(), None),
-                    AppTabId::Activity => (t!("activity.tab").to_string(), None),
-                };
-                ui::CommandPaletteOpenTab {
-                    id: tab.id,
-                    label,
-                    detail,
-                    is_active: active_tab_index == Some(index),
-                }
-            })
-            .collect();
+        let tab_count = self.tab_state.tabs.len();
 
         let selected_app =
             open_in::resolve_selected_app(self.settings_form.settings.open_in_app.as_deref());
@@ -210,7 +212,7 @@ impl GitHunk {
 
         ui::CommandPaletteSnapshot {
             repo,
-            open_tabs,
+            tab_count,
             active_tab_index,
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
@@ -306,11 +308,6 @@ impl GitHunk {
             CommandPaletteAction::SwitchBranch(branch) => self.switch_branch(branch, cx),
             CommandPaletteAction::SwitchWorktree { tab_id, path } => {
                 self.switch_worktree(tab_id, path, cx);
-            }
-            CommandPaletteAction::SwitchTab(tab_id) => {
-                if let Some(index) = self.app_tab_index(tab_id) {
-                    self.activate_app_tab(index, cx);
-                }
             }
             CommandPaletteAction::CloseCurrentTab => {
                 if let Some(index) = self.tab_state.active_tab {

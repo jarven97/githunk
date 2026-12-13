@@ -208,6 +208,33 @@ pub fn fuzzy_match_score_and_ranges(text: &str, token: &str) -> Option<(i32, Vec
     if token.is_empty() {
         return None;
     }
+    if text.is_ascii() {
+        if !token.is_ascii() {
+            return None;
+        }
+        let bytes = text.as_bytes();
+        let token_bytes = token.as_bytes();
+        if !ascii_subsequence_matches(bytes, token_bytes) {
+            return None;
+        }
+        if ascii_contains_ignore_case(bytes, token_bytes) {
+            let contiguous = ascii_contiguous_match_ranges(bytes, token_bytes);
+            if !contiguous.is_empty() {
+                let first = &contiguous[0];
+                let mut score = 48i32;
+                if first.start == 0 {
+                    score += 40;
+                } else if is_separator(bytes[first.start - 1] as char) {
+                    score += 24;
+                }
+                return Some((score, contiguous));
+            }
+        }
+        if !ascii_subsequence_from_boundary(bytes, token_bytes) {
+            return None;
+        }
+        return fuzzy_token_score_and_ranges(text, token);
+    }
     let contiguous = contiguous_match_ranges(text, token);
     if !contiguous.is_empty() {
         let first = &contiguous[0];
@@ -292,6 +319,36 @@ fn unicode_contains_ignore_case_indexed(haystack: &[IndexedChar], needle: &[char
             .zip(needle)
             .all(|(item, ch)| item.lower == *ch)
     })
+}
+
+fn ascii_subsequence_from_boundary(bytes: &[u8], token: &[u8]) -> bool {
+    if token.is_empty() {
+        return true;
+    }
+    let Some(first_boundary) = (0..bytes.len())
+        .find(|&i| is_ascii_word_boundary(bytes, i) && bytes[i].eq_ignore_ascii_case(&token[0]))
+    else {
+        return false;
+    };
+    ascii_subsequence_matches(&bytes[first_boundary + 1..], &token[1..])
+}
+
+fn ascii_contiguous_match_ranges(bytes: &[u8], needle: &[u8]) -> Vec<Range<usize>> {
+    if needle.is_empty() || needle.len() > bytes.len() {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    let limit = bytes.len() - needle.len();
+    while i <= limit {
+        if bytes[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+            ranges.push(i..i + needle.len());
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    ranges
 }
 
 fn ascii_subsequence_matches(text: &[u8], token: &[u8]) -> bool {
@@ -888,7 +945,10 @@ mod tests {
 
         // Scattered mid-word hex strings must never trigger false-positive matches.
         assert!(!fuzzy_matches("update head before render", "deadbee"));
-        assert!(!fuzzy_matches("Merge branch 'release-v1-preview'", "a3f9b2c"));
+        assert!(!fuzzy_matches(
+            "Merge branch 'release-v1-preview'",
+            "a3f9b2c"
+        ));
         assert!(!fuzzy_matches(
             "Merge branch 'release-v2-fix-graph-cache-dev'",
             "a1b2c3d"
@@ -946,7 +1006,8 @@ mod tests {
             text.is_char_boundary(r.start) && text.is_char_boundary(r.end) && r.start < r.end
         }));
 
-        let spaced = fuzzy_match_ranges(text, "dev settings").expect("matches space-separated tokens");
+        let spaced =
+            fuzzy_match_ranges(text, "dev settings").expect("matches space-separated tokens");
         let slices: Vec<&str> = spaced.iter().map(|r| &text[r.clone()]).collect();
         assert_eq!(slices, vec!["dev", "Settings"]);
     }
