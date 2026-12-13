@@ -249,6 +249,7 @@ commit_detail.loading_files: 正在加载文件…
 commit_detail.no_changed_files: 没有改动文件
 commit_detail.select_commit: 选择提交以查看详情
 commit_detail.close: 关闭提交详情
+commit_detail.copy_message: 复制提交信息
 sidebar.tags: 标签
 sidebar.stashes: 储藏
 sidebar.branches: 分支

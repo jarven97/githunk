@@ -27,9 +27,20 @@ pub(super) fn worktree_comparison_pane_height(rem: f32, base_badges: bool) -> f3
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 
+use gpui_kit::component::clipboard::Clipboard;
 use lru::LruCache;
 
 use super::*;
+
+fn format_commit_full_message(subject: &str, body: Option<&str>) -> String {
+    let subject = subject.trim();
+    let body = body.map(str::trim).unwrap_or("");
+    if body.is_empty() {
+        subject.to_owned()
+    } else {
+        format!("{subject}\n\n{body}")
+    }
+}
 
 fn cached_commit_body(context: &githunk_git_core::RepoContext, oid: [u8; 20]) -> Option<String> {
     type CommitBodyCache = Mutex<LruCache<(PathBuf, [u8; 20]), Option<String>>>;
@@ -286,12 +297,11 @@ pub(super) fn commit_card(
     } else {
         None
     };
-    let trimmed_body = on_demand_body.as_deref().unwrap_or(commit.body.trim());
-    let full_message = if trimmed_body.is_empty() {
-        commit.subject.to_string()
-    } else {
-        format!("{}\n\n{trimmed_body}", commit.subject)
-    };
+    let raw_body = on_demand_body.as_deref().unwrap_or(commit.body.as_ref());
+    let full_message = format_commit_full_message(&commit.subject, Some(raw_body));
+    let click_copy_message = full_message.clone();
+    let button_copy_message = full_message.clone();
+    let copy_message_label = crate::t!("commit_detail.copy_message").to_string();
     let direct_badges = build_ref_slot_badges(&commit.refs, ref_metadata);
     let (badges, is_ghost) = if !direct_badges.is_empty() {
         (direct_badges, false)
@@ -523,31 +533,65 @@ pub(super) fn commit_card(
         )
         .child(
             div()
-                .id(("commit-card-message", oid_key))
-                .debug_selector(|| "commit-card-message".into())
                 .w_full()
                 .min_w_0()
-                .truncate()
-                .whitespace_nowrap()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(colors.foreground)
-                .tooltip(move |window, cx| {
-                    let message = full_message.clone();
-                    Tooltip::element(move |_, _| {
-                        let container = div().max_w(gpui_kit::rems(30.0)).whitespace_normal();
-                        if message.contains('\n') {
-                            container.flex().flex_col().gap_0p5().children(
-                                message.split('\n').map(|line| div().child(line.to_owned())),
-                            )
-                        } else {
-                            container.child(message.clone())
-                        }
-                    })
-                    .max_w(gpui_kit::rems(30.0))
-                    .whitespace_normal()
-                    .build(window, cx)
-                })
-                .child(commit.subject.to_string()),
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .id(gpui_kit::ElementId::Name(
+                            format!("{selector}-message-{oid_key}").into(),
+                        ))
+                        .debug_selector(|| "commit-card-message".into())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .whitespace_nowrap()
+                        .rounded_xs()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.muted.opacity(0.45)))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .tooltip(move |window, cx| {
+                            let message = full_message.clone();
+                            Tooltip::element(move |_, _| {
+                                let container =
+                                    div().max_w(gpui_kit::rems(30.0)).whitespace_normal();
+                                if message.contains('\n') {
+                                    container.flex().flex_col().gap_0p5().children(
+                                        message
+                                            .split('\n')
+                                            .map(|line| div().child(line.to_owned())),
+                                    )
+                                } else {
+                                    container.child(message.clone())
+                                }
+                            })
+                            .max_w(gpui_kit::rems(30.0))
+                            .whitespace_normal()
+                            .build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                click_copy_message.clone(),
+                            ));
+                        })
+                        .child(commit.subject.to_string()),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "commit-card-copy-message".into())
+                        .flex_shrink_0()
+                        .child(
+                            Clipboard::new(gpui_kit::ElementId::Name(
+                                format!("{selector}-copy-message-{oid_key}").into(),
+                            ))
+                            .value(button_copy_message)
+                            .tooltip(copy_message_label.clone())
+                            .accessibility_label(copy_message_label),
+                        ),
+                ),
         )
         .child(
             div()
@@ -567,6 +611,22 @@ pub(super) fn commit_card(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_commit_full_message_includes_body_when_present() {
+        assert_eq!(
+            format_commit_full_message("feat: subject", None),
+            "feat: subject"
+        );
+        assert_eq!(
+            format_commit_full_message("feat: subject", Some("   \n\t ")),
+            "feat: subject"
+        );
+        assert_eq!(
+            format_commit_full_message("  feat: subject  ", Some("  details line 1\nline 2  ")),
+            "feat: subject\n\ndetails line 1\nline 2"
+        );
+    }
 
     #[test]
     fn commit_detail_pane_heights_scale_tightly_at_default_14px_font() {

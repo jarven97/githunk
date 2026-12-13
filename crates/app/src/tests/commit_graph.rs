@@ -3187,3 +3187,82 @@ fn branch_and_commit_right_click_menus_match() {
     });
 }
 
+#[test]
+fn commit_card_message_copy_includes_subject_and_body() {
+    with_test_context("commit_card_message_copy_includes_subject_and_body", |cx| {
+        let mut repo = test_repo_with_three_commits();
+        let cli = GitCli::default();
+        fs::write(repo.path.join("body-commit.txt"), "hello\n").expect("write body commit file");
+        cli.run(&repo.path, &["add", "body-commit.txt"])
+            .expect("stage body commit file");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "feat: add commit body copy",
+                "-m",
+                "Detailed line 1\nDetailed line 2",
+            ],
+            None,
+        )
+        .expect("create commit with multi-line body");
+        reload_test_repo(&mut repo);
+
+        let body_oid = repo.history.commits[0].oid;
+        let subject_only_oid = repo.history.commits[1].oid;
+        let subject_only_expected = repo.history.commits[1].subject.to_string();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+
+        app.update(cx, |app, cx| app.select_commit(body_oid, cx));
+        draw_frames(cx);
+
+        let copy_btn = cx
+            .debug_bounds("commit-card-copy-message")
+            .expect("commit-card-copy-message button should be visible");
+        cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("feat: add commit body copy\n\nDetailed line 1\nDetailed line 2".to_owned())
+        );
+
+        cx.update(|_, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("stale".to_owned()));
+        });
+        let msg_bounds = cx
+            .debug_bounds("commit-card-message")
+            .expect("commit-card-message should be visible");
+        cx.simulate_click(msg_bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("feat: add commit body copy\n\nDetailed line 1\nDetailed line 2".to_owned())
+        );
+
+        app.update(cx, |app, cx| app.select_commit(subject_only_oid, cx));
+        draw_frames(cx);
+        let copy_btn = cx
+            .debug_bounds("commit-card-copy-message")
+            .expect("commit-card-copy-message button should be visible");
+        cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(subject_only_expected)
+        );
+    });
+}
