@@ -831,7 +831,7 @@ pub(crate) enum TabBarDisplayMode {
 }
 
 pub(crate) use githunk_pet::{
-    PetAccessory, PetActivityScope, PetHabitatMode, PetSettings, PetSpecies, PetWanderZone,
+    PetActivityScope, PetHabitatMode, PetSettings, PetSpecies, PetWanderZone,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

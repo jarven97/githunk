@@ -1,4 +1,5 @@
 use super::*;
+use githunk_pet::PetAccessory;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
