@@ -23,6 +23,8 @@ pub enum Rewrite {
     Drop,
     /// Swaps the commit with its parent, so it moves one step away from HEAD.
     MoveDown,
+    /// Swaps the commit with its child, so it moves one step closer to HEAD.
+    MoveUp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,7 +216,7 @@ pub fn rewrite(
             let parent = parent.ok_or(RewriteError::RootCommit)?;
             first_parent(cli, context, &parent)?
         }
-        Rewrite::Message | Rewrite::Drop => parent,
+        Rewrite::Message | Rewrite::Drop | Rewrite::MoveUp => parent,
     };
     let range = match &base {
         Some(base) => Some((resolve(cli, context, base)?, format!("{base}..HEAD"))),
@@ -236,6 +238,15 @@ pub fn rewrite(
         range.as_ref().map(|(_, range)| range.as_str()),
     )? {
         return Err(RewriteError::MergeCommit);
+    }
+    if operation == Rewrite::MoveUp {
+        let index = commits
+            .iter()
+            .position(|commit| commit.as_str() == oid)
+            .ok_or(RewriteError::Unreachable)?;
+        if index + 1 >= commits.len() {
+            return Err(RewriteError::HeadCommit);
+        }
     }
     let todo = todo_for(&commits, oid, operation);
     let directory = scratch_dir()?;
@@ -279,11 +290,12 @@ fn todo_for(commits: &[String], oid: &str, operation: Rewrite) -> Vec<String> {
             format!("{verb} {commit}")
         })
         .collect::<Vec<_>>();
-    if operation == Rewrite::MoveDown
-        && let Some(index) = commits.iter().position(|commit| commit.as_str() == oid)
-        && index > 0
-    {
-        lines.swap(index, index - 1);
+    if let Some(index) = commits.iter().position(|commit| commit.as_str() == oid) {
+        match operation {
+            Rewrite::MoveDown if index > 0 => lines.swap(index, index - 1),
+            Rewrite::MoveUp if index + 1 < commits.len() => lines.swap(index, index + 1),
+            _ => {}
+        }
     }
     lines
 }
@@ -596,6 +608,33 @@ mod tests {
     }
 
     #[test]
+    fn moves_a_commit_one_step_closer_to_head() {
+        let repo = TestRepo::new();
+        repo.commit("a.txt", "first");
+        let target = repo.commit("b.txt", "second");
+        repo.commit("c.txt", "third");
+        let context = repo.context();
+        let cli = GitCli::default();
+
+        rewrite(&cli, &context, &target, Rewrite::MoveUp, None).unwrap();
+
+        assert_eq!(repo.subject("HEAD~2"), "first");
+        assert_eq!(repo.subject("HEAD~1"), "third");
+        assert_eq!(repo.subject("HEAD"), "second");
+    }
+
+    #[test]
+    fn refuses_to_move_head_commit_up() {
+        let repo = TestRepo::new();
+        repo.commit("a.txt", "first");
+        let target = repo.commit("b.txt", "second");
+        let context = repo.context();
+        let error =
+            rewrite(&GitCli::default(), &context, &target, Rewrite::MoveUp, None).unwrap_err();
+        assert!(matches!(error, RewriteError::HeadCommit));
+    }
+
+    #[test]
     fn refuses_to_move_the_root_commit() {
         let repo = TestRepo::new();
         let target = repo.commit("a.txt", "first");
@@ -617,6 +656,10 @@ mod tests {
         assert_eq!(
             todo_for(&commits, "c", Rewrite::MoveDown),
             ["pick a", "pick c", "pick b"]
+        );
+        assert_eq!(
+            todo_for(&commits, "a", Rewrite::MoveUp),
+            ["pick b", "pick a", "pick c"]
         );
         assert_eq!(
             todo_for(&commits, "b", Rewrite::Drop),

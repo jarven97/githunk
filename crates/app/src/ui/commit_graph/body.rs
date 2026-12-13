@@ -1309,9 +1309,9 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     )
                 });
                 if let Some((oid, ref_target)) = dropdown_hit {
-                    return crate::ui::sidebar::build_unified_ref_context_menu(
+                    return crate::ui::commit_menu::build_ref_menu(
                         menu,
-                        context_host.sidebar_host.clone(),
+                        context_host.sidebar_host.commit_menu_host.clone(),
                         context_tab.clone(),
                         context_scope.clone(),
                         Some(oid),
@@ -1377,9 +1377,9 @@ impl gpui_kit::Render for CommitGraphBodyView {
                             .next()
                             .and_then(|badge| badge.menu_target)
                 {
-                    return crate::ui::sidebar::build_unified_ref_context_menu(
+                    return crate::ui::commit_menu::build_ref_menu(
                         menu,
-                        context_host.sidebar_host.clone(),
+                        context_host.sidebar_host.commit_menu_host.clone(),
                         context_tab.clone(),
                         context_scope.clone(),
                         Some(commit.oid),

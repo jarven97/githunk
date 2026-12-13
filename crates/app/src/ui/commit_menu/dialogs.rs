@@ -484,6 +484,7 @@ pub(super) fn open_text_dialog(
     initial: String,
     confirm: String,
     icon: IconName,
+    branch_scoped: bool,
     action: impl Fn(String) -> CommitHistoryAction + Clone + 'static,
     window: &mut Window,
     cx: &mut gpui_kit::App,
@@ -512,7 +513,11 @@ pub(super) fn open_text_dialog(
             });
             return false;
         }
-        run_action(&target, action(value), cx)
+        if branch_scoped {
+            run_branch_action(&target, action(value), cx)
+        } else {
+            run_action(&target, action(value), cx)
+        }
     };
     let colors = cx.theme().colors;
     window.open_dialog(cx, move |dialog, window, _cx| {
@@ -569,6 +574,7 @@ pub(super) fn open_rename_dialog(
         branch,
         crate::t!("commit_menu.rename_branch").to_string(),
         IconName::GitBranch,
+        true,
         move |to| CommitHistoryAction::RenameBranch {
             from: from.clone(),
             to,
@@ -672,6 +678,7 @@ pub(super) fn open_message_dialog(
         String::new(),
         crate::t!("commit_menu.edit_message").to_string(),
         IconName::MessageSquare,
+        false,
         CommitHistoryAction::EditMessage,
         window,
         cx,

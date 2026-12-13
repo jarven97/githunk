@@ -617,6 +617,7 @@ commit_menu.commit_message_label: 提交信息
 commit_menu.commit_message_placeholder: 说明这次改动的原因
 commit_menu.text_required: 请输入内容。
 commit_menu.drop_commit: 删除此提交（Drop）
+commit_menu.move_up: 上移一层
 commit_menu.move_down: 下移一层
 commit_menu.apply_patch: 应用补丁（从剪贴板）
 commit_menu.rename_branch: 重命名分支
@@ -653,6 +654,7 @@ commit_menu.creating_worktree: 正在创建 worktree…
 commit_menu.applying_patch: 正在应用补丁…
 commit_menu.editing_message: 正在改写提交信息…
 commit_menu.dropping_commit: 正在删除提交…
+commit_menu.moving_commit_up: 正在上移提交…
 commit_menu.moving_commit: 正在下移提交…
 commit_menu.branch_checked_out: "已切换到分支 %{name}"
 commit_menu.branch_renamed: "已将 %{from} 重命名为 %{to}"
@@ -663,6 +665,7 @@ commit_menu.worktree_created: "已创建 worktree %{path}"
 commit_menu.patch_applied: 已应用补丁
 commit_menu.message_edited: 已改写提交信息
 commit_menu.commit_dropped: 已删除该提交
+commit_menu.commit_moved_up: 已上移该提交
 commit_menu.commit_moved: 已下移该提交
 commit_menu.reset_soft: Soft — 保留全部改动
 commit_menu.reset_mixed: Mixed — 保留工作区改动，重置暂存区
@@ -693,6 +696,7 @@ commit_menu.annotate_tag_description: 将此标签更新为同一提交上的附
 commit_menu.annotating_tag: 正在更新标签附注…
 commit_menu.tag_annotated: "已更新标签 %{name} 附注"
 commit_menu.rebase_onto: "将 %{current} 变基到 %{target}"
+commit_menu.interactive_rebase_onto: "将 %{current} 交互式变基到 %{target}…"
 commit_menu.rebase_onto_commit: "将 %{current} 变基到此提交"
 commit_menu.rebasing: 正在变基…
 commit_menu.rebased: "已变基到 %{target}"

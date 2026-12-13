@@ -204,6 +204,7 @@ pub(crate) enum CommitHistoryAction {
     ApplyPatch(Vec<u8>),
     EditMessage(String),
     DropCommit,
+    MoveUp,
     MoveDown,
 }
 
@@ -221,6 +222,7 @@ impl CommitHistoryAction {
                 | Self::Revert
                 | Self::EditMessage(_)
                 | Self::DropCommit
+                | Self::MoveUp
                 | Self::MoveDown
         )
     }
@@ -251,6 +253,7 @@ impl CommitHistoryAction {
             Self::ApplyPatch(_) => t!("commit_menu.applying_patch").to_string(),
             Self::EditMessage(_) => t!("commit_menu.editing_message").to_string(),
             Self::DropCommit => t!("commit_menu.dropping_commit").to_string(),
+            Self::MoveUp => t!("commit_menu.moving_commit_up").to_string(),
             Self::MoveDown => t!("commit_menu.moving_commit").to_string(),
         }
     }
@@ -305,6 +308,7 @@ impl CommitHistoryAction {
             Self::ApplyPatch(_) => t!("commit_menu.patch_applied").to_string(),
             Self::EditMessage(_) => t!("commit_menu.message_edited").to_string(),
             Self::DropCommit => t!("commit_menu.commit_dropped").to_string(),
+            Self::MoveUp => t!("commit_menu.commit_moved_up").to_string(),
             Self::MoveDown => t!("commit_menu.commit_moved").to_string(),
         }
     }

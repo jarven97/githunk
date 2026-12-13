@@ -228,7 +228,7 @@ pub(super) fn tag_tip_oid(tab: &RepoTab, tag: &str) -> Option<[u8; 20]> {
         .map(|(_, oid)| *oid)
 }
 
-/// Builds the shared GitKraken-aligned branch context menu (Local or Remote).
+/// Builds the unified branch + commit context menu (Local or Remote).
 pub(super) fn build_branch_commit_menu(
     menu: PopupMenu,
     target: &SidebarMenuTarget,
@@ -239,22 +239,14 @@ pub(super) fn build_branch_commit_menu(
 ) -> PopupMenu {
     let tab_read = target.tab.read(cx);
     let scope = crate::ui::commit_menu::CommitMenuScope::new(tab_read);
-    let is_remote = tab_read
-        .snapshot
-        .as_ref()
-        .is_some_and(|s| s.remote_branches.iter().any(|b| b.as_ref() == branch_name));
-    let ref_target = if is_remote {
-        crate::ui::commit_menu::RefMenuTarget::RemoteBranch(branch_name)
-    } else {
-        crate::ui::commit_menu::RefMenuTarget::LocalBranch(branch_name)
-    };
-    crate::ui::commit_menu::build_ref_menu(
+    crate::ui::commit_menu::build(
         menu,
         target.host.commit_menu_host.clone(),
         target.tab.clone(),
         scope,
         Some(tip),
-        ref_target,
+        Some(branch_name),
+        None,
         window,
         cx,
     )
@@ -318,88 +310,6 @@ pub(crate) fn build_stash_context_menu(
     ))
 }
 
-fn append_branch_review_menu(
-    mut menu: PopupMenu,
-    target: &SidebarMenuTarget,
-    branch: String,
-    cx: &mut gpui_kit::Context<PopupMenu>,
-) -> PopupMenu {
-    let busy_or_stale = !target.is_active(cx) || target.tab.read(cx).busy.is_some();
-    let on_incremental = target.host.on_start_branch_review.clone();
-    let incremental_branch = branch.clone();
-    let on_base = target.host.on_start_branch_review.clone();
-    let base_branch = branch.clone();
-    let on_clear = target.host.on_clear_branch_bookmark.clone();
-    let clear_branch = branch;
-    menu = menu
-        .separator()
-        .item(
-            PopupMenuItem::new(crate::t!("review.menu.incremental").to_string())
-                .icon(Icon::new(AssetIconName::MessageSquare))
-                .disabled(busy_or_stale)
-                .on_click(move |_, _, cx| {
-                    on_incremental(incremental_branch.clone(), false, cx);
-                }),
-        )
-        .item(
-            PopupMenuItem::new(crate::t!("review.menu.compare_base").to_string())
-                .icon(Icon::new(AssetIconName::GitBranch))
-                .disabled(busy_or_stale)
-                .on_click(move |_, _, cx| {
-                    on_base(base_branch.clone(), true, cx);
-                }),
-        )
-        .item(
-            PopupMenuItem::new(crate::t!("review.menu.clear_bookmark").to_string())
-                .icon(Icon::new(AssetIconName::X))
-                .disabled(busy_or_stale)
-                .on_click(move |_, _, cx| {
-                    on_clear(clear_branch.clone(), cx);
-                }),
-        );
-    menu
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_unified_ref_context_menu(
-    menu: PopupMenu,
-    host: SidebarHost,
-    tab: Entity<RepoTab>,
-    scope: crate::ui::commit_menu::CommitMenuScope,
-    oid: Option<[u8; 20]>,
-    ref_target: crate::ui::commit_menu::RefMenuTarget,
-    window: &mut Window,
-    cx: &mut gpui_kit::Context<PopupMenu>,
-) -> PopupMenu {
-    let branch_name = match &ref_target {
-        crate::ui::commit_menu::RefMenuTarget::LocalBranch(name)
-        | crate::ui::commit_menu::RefMenuTarget::RemoteBranch(name) => Some(name.clone()),
-        crate::ui::commit_menu::RefMenuTarget::Tag(_) => None,
-    };
-    let menu = crate::ui::commit_menu::build_ref_menu(
-        menu,
-        host.commit_menu_host.clone(),
-        tab.clone(),
-        scope.clone(),
-        oid,
-        ref_target,
-        window,
-        cx,
-    );
-    if let Some(name) = branch_name {
-        let worktree = tab.read(cx).active_worktree.clone();
-        let target = SidebarMenuTarget {
-            host,
-            tab,
-            worktree,
-            target: SidebarTarget::Branch(name.clone()),
-        };
-        append_branch_review_menu(menu, &target, name, cx)
-    } else {
-        menu
-    }
-}
-
 pub(super) fn build_sidebar_context_menu(
     menu: PopupMenu,
     target: &SidebarMenuTarget,
@@ -409,8 +319,7 @@ pub(super) fn build_sidebar_context_menu(
     if let SidebarTarget::Branch(name) = &target.target
         && let Some(tip) = branch_tip_oid(target.tab.read(cx), name)
     {
-        let menu = build_branch_commit_menu(menu, target, tip, name.clone(), window, cx);
-        return append_branch_review_menu(menu, target, name.clone(), cx);
+        return build_branch_commit_menu(menu, target, tip, name.clone(), window, cx);
     }
     if let SidebarTarget::Tag(name) = &target.target {
         let tab_read = target.tab.read(cx);

@@ -617,6 +617,7 @@ commit_menu.commit_message_label: Commit message
 commit_menu.commit_message_placeholder: Why this change was made
 commit_menu.text_required: Enter a value.
 commit_menu.drop_commit: Drop commit
+commit_menu.move_up: Move commit up
 commit_menu.move_down: Move commit down
 commit_menu.apply_patch: Apply patch from clipboard
 commit_menu.rename_branch: Rename branch
@@ -653,6 +654,7 @@ commit_menu.creating_worktree: Creating worktree…
 commit_menu.applying_patch: Applying patch…
 commit_menu.editing_message: Rewriting commit message…
 commit_menu.dropping_commit: Dropping commit…
+commit_menu.moving_commit_up: Moving commit up…
 commit_menu.moving_commit: Moving commit down…
 commit_menu.branch_checked_out: "Switched to branch %{name}"
 commit_menu.branch_renamed: "Renamed %{from} to %{to}"
@@ -663,6 +665,7 @@ commit_menu.worktree_created: "Created worktree %{path}"
 commit_menu.patch_applied: Patch applied
 commit_menu.message_edited: Commit message rewritten
 commit_menu.commit_dropped: Commit dropped
+commit_menu.commit_moved_up: Commit moved up
 commit_menu.commit_moved: Commit moved down
 commit_menu.reset_soft: Soft - keep all changes
 commit_menu.reset_mixed: Mixed - keep working copy but reset index
@@ -693,6 +696,7 @@ commit_menu.annotate_tag_description: Updates this tag into an annotated tag on 
 commit_menu.annotating_tag: Annotating tag…
 commit_menu.tag_annotated: "Annotated tag %{name}"
 commit_menu.rebase_onto: "Rebase %{current} onto %{target}"
+commit_menu.interactive_rebase_onto: "Interactive Rebase %{current} onto %{target}…"
 commit_menu.rebase_onto_commit: "Rebase %{current} onto this commit"
 commit_menu.rebasing: Rebasing…
 commit_menu.rebased: "Rebased onto %{target}"

@@ -84,11 +84,8 @@ pub(crate) fn build_ref_menu(
 ) -> PopupMenu {
     match ref_target {
         RefMenuTarget::Tag(tag) => build_tag_menu(menu, host, tab, scope, oid, tag, window, cx),
-        RefMenuTarget::LocalBranch(branch) => {
-            build_local_branch_menu(menu, host, tab, scope, oid, branch, window, cx)
-        }
-        RefMenuTarget::RemoteBranch(remote_branch) => {
-            build_remote_branch_menu(menu, host, tab, scope, oid, remote_branch, window, cx)
+        RefMenuTarget::LocalBranch(branch) | RefMenuTarget::RemoteBranch(branch) => {
+            super::build(menu, host, tab, scope, oid, Some(branch), None, window, cx)
         }
     }
 }
@@ -116,6 +113,18 @@ fn build_tag_menu(
         oid: resolved_oid,
     };
     let facts = facts(&target, None, None, cx);
+    let parent_count = oid
+        .and_then(|id| {
+            tab.read(cx).history().and_then(|history| {
+                history
+                    .commits
+                    .iter()
+                    .find(|commit| commit.oid == id)
+                    .map(|commit| commit.parents.len())
+            })
+        })
+        .unwrap_or(1);
+    let is_merge = parent_count > 1;
     let remotes = remote_info_list(tab.read(cx));
     let scope_active = scope.is_active(&host, cx);
     let tab_busy = tab.read(cx).busy.is_some();
@@ -174,20 +183,56 @@ fn build_tag_menu(
         }
     }
 
-    // 2. Rebase <current_branch> onto <tag>
+    // 2. Merge <tag> into <current>, Rebase <current> onto <tag>, Interactive Rebase <current> onto <tag>
     if let Some(checked_out) = facts.checked_out.as_deref() {
-        menu = menu.item(menu_branch_action(
-            crate::t!(
-                "commit_menu.rebase_onto",
-                current = checked_out,
-                target = &tag
-            )
-            .to_string(),
-            IconName::GitBranch,
-            &target,
-            CommitHistoryAction::RebaseOnto(tag.clone()),
-            op_disabled || facts.mid_rebase,
-        ));
+        menu = menu
+            .item(menu_branch_action(
+                crate::t!(
+                    "commit_menu.merge_into",
+                    source = &tag,
+                    target = checked_out
+                )
+                .to_string(),
+                IconName::GitMerge,
+                &target,
+                CommitHistoryAction::MergeBranch(tag.clone()),
+                op_disabled || facts.mid_rebase,
+            ))
+            .item(menu_branch_action(
+                crate::t!(
+                    "commit_menu.rebase_onto",
+                    current = checked_out,
+                    target = &tag
+                )
+                .to_string(),
+                IconName::GitBranch,
+                &target,
+                CommitHistoryAction::RebaseOnto(tag.clone()),
+                op_disabled || facts.mid_rebase,
+            ))
+            .item({
+                let rebase_target = target.clone();
+                PopupMenuItem::new(
+                    crate::t!(
+                        "commit_menu.interactive_rebase_onto",
+                        current = checked_out,
+                        target = &tag
+                    )
+                    .to_string(),
+                )
+                .icon(Icon::new(IconName::GitBranch))
+                .disabled(commit_disabled || facts.mid_rebase)
+                .on_click(move |_, window, cx| {
+                    if can_use_action(&rebase_target, cx) {
+                        (rebase_target.host.open_interactive_rebase)(
+                            rebase_target.tab.clone(),
+                            rebase_target.oid,
+                            window,
+                            cx,
+                        );
+                    }
+                })
+            });
     }
 
     // 3. Checkout this commit & Create worktree from this commit
@@ -213,7 +258,7 @@ fn build_tag_menu(
                 }),
         );
 
-    // 4. Create branch here, Reset <current> to this commit >, Revert commit
+    // 4. Create branch here, Cherry pick commit, Reset <current> to this commit >, Revert commit
     menu = menu.separator().item(name_dialog_action(
         crate::t!("commit_menu.create_branch").to_string(),
         IconName::GitBranch,
@@ -221,6 +266,15 @@ fn build_tag_menu(
         NameDialogKind::Branch,
         commit_disabled,
     ));
+    if !is_merge {
+        menu = menu.item(menu_action(
+            crate::t!("commit_menu.cherry_pick").to_string(),
+            IconName::GitFork,
+            &target,
+            CommitHistoryAction::CherryPick,
+            commit_disabled,
+        ));
+    }
     menu = reset_submenu(
         menu,
         &target,
@@ -229,13 +283,15 @@ fn build_tag_menu(
         window,
         cx,
     );
-    menu = menu.item(menu_action(
-        crate::t!("commit_menu.revert").to_string(),
-        IconName::Undo2,
-        &target,
-        CommitHistoryAction::Revert,
-        commit_disabled,
-    ));
+    if !is_merge {
+        menu = menu.item(menu_action(
+            crate::t!("commit_menu.revert").to_string(),
+            IconName::Undo2,
+            &target,
+            CommitHistoryAction::Revert,
+            commit_disabled,
+        ));
+    }
 
     // 5. Delete <tag> locally / from <remote> / everywhere
     let del_local_tab = tab.clone();
@@ -453,447 +509,6 @@ fn build_tag_menu(
                 open_annotate_tag_dialog(&annotate_target, annotate_tag_name.clone(), window, cx);
             }),
     );
-
-    menu
-}
-
-/// GitKraken-aligned Local Branch context menu (used by both Graph branch pills and Sidebar Local).
-#[allow(clippy::too_many_arguments)]
-fn build_local_branch_menu(
-    menu: PopupMenu,
-    host: CommitMenuHost,
-    tab: Entity<RepoTab>,
-    scope: CommitMenuScope,
-    oid: Option<[u8; 20]>,
-    branch: String,
-    window: &mut Window,
-    cx: &mut gpui_kit::Context<PopupMenu>,
-) -> PopupMenu {
-    let max_height = (window.viewport_size().height - px(120.0)).max(px(240.0));
-    let mut menu = menu.min_w(px(290.0)).max_h(max_height).scrollable(true);
-
-    let resolved_oid = oid.unwrap_or([0u8; 20]);
-    let target = CommitMenuTarget {
-        host: host.clone(),
-        tab: tab.clone(),
-        scope: scope.clone(),
-        oid: resolved_oid,
-    };
-    let facts = facts(&target, Some(branch.clone()), None, cx);
-    let remotes = remote_info_list(tab.read(cx));
-    let scope_active = scope.is_active(&host, cx);
-    let tab_busy = tab.read(cx).busy.is_some();
-    let op_disabled = tab_busy || !scope_active;
-    let commit_current = oid.is_some_and(|id| {
-        (host.commit_action_is_current)(scope.tab_id, scope.worktree.as_path(), id, cx)
-    });
-    let commit_disabled = op_disabled || !commit_current;
-    let is_current = facts.checked_out.as_deref() == Some(branch.as_str());
-
-    let remote_pair: Option<(String, String)> = facts
-        .branch_upstreams
-        .iter()
-        .find(|(local, _)| local == &branch)
-        .map(|(_, tracking)| split_remote(tracking))
-        .or_else(|| {
-            facts
-                .associated_remotes_for(&branch)
-                .first()
-                .map(|r| split_remote(r))
-        })
-        .or_else(|| {
-            facts
-                .remote
-                .as_ref()
-                .map(|remote| (remote.clone(), branch.clone()))
-        });
-
-    // 1. Primary branch sync / switch / merge / rebase section
-    if is_current {
-        menu = menu
-            .item(menu_branch_action(
-                crate::t!("commit_menu.pull").to_string(),
-                IconName::CloudDownload,
-                &target,
-                CommitHistoryAction::Pull,
-                op_disabled,
-            ))
-            .item(menu_branch_action(
-                crate::t!("commit_menu.push").to_string(),
-                IconName::CloudUpload,
-                &target,
-                CommitHistoryAction::Push,
-                op_disabled,
-            ));
-        if let Some(remote) = facts.remote.clone() {
-            menu = menu.item(menu_branch_action(
-                crate::t!("commit_menu.set_upstream").to_string(),
-                IconName::Link,
-                &target,
-                CommitHistoryAction::SetUpstream {
-                    tracking: format!("{remote}/{branch}"),
-                    branch: branch.clone(),
-                },
-                op_disabled,
-            ));
-        }
-    } else {
-        menu = menu.item(menu_branch_action(
-            crate::t!("commit_menu.checkout_named", name = &branch).to_string(),
-            IconName::GitBranch,
-            &target,
-            CommitHistoryAction::CheckoutBranch(branch.clone()),
-            op_disabled,
-        ));
-        if let Some((remote, remote_branch)) = remote_pair.clone() {
-            menu = menu
-                .item(menu_branch_action(
-                    crate::t!("commit_menu.pull_named", name = &branch).to_string(),
-                    IconName::CloudDownload,
-                    &target,
-                    CommitHistoryAction::PullBranch {
-                        remote: remote.clone(),
-                        remote_branch: remote_branch.clone(),
-                        local_branch: branch.clone(),
-                    },
-                    op_disabled,
-                ))
-                .item(menu_branch_action(
-                    crate::t!("commit_menu.push_named", name = &branch).to_string(),
-                    IconName::CloudUpload,
-                    &target,
-                    CommitHistoryAction::PushBranch {
-                        remote,
-                        local_branch: branch.clone(),
-                        remote_branch,
-                    },
-                    op_disabled,
-                ));
-        }
-        if let Some(checked_out) = facts.checked_out.as_deref() {
-            menu = menu
-                .separator()
-                .item(menu_branch_action(
-                    crate::t!(
-                        "commit_menu.merge_into",
-                        source = &branch,
-                        target = checked_out
-                    )
-                    .to_string(),
-                    IconName::GitMerge,
-                    &target,
-                    CommitHistoryAction::MergeBranch(branch.clone()),
-                    op_disabled || facts.mid_rebase,
-                ))
-                .item(menu_branch_action(
-                    crate::t!(
-                        "commit_menu.rebase_onto",
-                        current = checked_out,
-                        target = &branch
-                    )
-                    .to_string(),
-                    IconName::GitBranch,
-                    &target,
-                    CommitHistoryAction::RebaseOnto(branch.clone()),
-                    op_disabled || facts.mid_rebase,
-                ));
-        }
-    }
-
-    // 2. Worktree & Create branch & Reset
-    let worktree_target = target.clone();
-    let worktree_branch = branch.clone();
-    menu = menu
-        .separator()
-        .item(
-            PopupMenuItem::new(
-                crate::t!("commit_menu.worktree_from_branch", name = &branch).to_string(),
-            )
-            .icon(Icon::new(IconName::FolderPlus))
-            .disabled(op_disabled)
-            .on_click(move |_, window, cx| {
-                open_worktree_dialog(&worktree_target, worktree_branch.clone(), window, cx);
-            }),
-        )
-        .item(name_dialog_action(
-            crate::t!("commit_menu.create_branch").to_string(),
-            IconName::GitBranch,
-            &target,
-            NameDialogKind::Branch,
-            commit_disabled,
-        ));
-    if !is_current {
-        menu = reset_submenu(
-            menu,
-            &target,
-            facts.checked_out.as_deref(),
-            commit_disabled,
-            window,
-            cx,
-        );
-    }
-
-    // 3. Rename & Delete (local / remote / both)
-    let rename_target = target.clone();
-    let rename_branch = branch.clone();
-    menu = menu.separator().item(
-        PopupMenuItem::new(crate::t!("commit_menu.rename_named", name = &branch).to_string())
-            .icon(Icon::new(IconName::Pencil))
-            .disabled(op_disabled)
-            .on_click(move |_, window, cx| {
-                open_rename_dialog(&rename_target, rename_branch.clone(), window, cx);
-            }),
-    );
-
-    if is_current {
-        menu = menu.item(
-            PopupMenuItem::new(crate::t!("commit_menu.delete_branch_is_current").to_string())
-                .icon(Icon::new(IconName::GitBranchMinus))
-                .disabled(true),
-        );
-    } else {
-        let del_target = target.clone();
-        let del_branch = branch.clone();
-        menu = menu.item(
-            PopupMenuItem::new(
-                crate::t!("commit_menu.delete_branch_named", name = &branch).to_string(),
-            )
-            .icon(Icon::new(IconName::GitBranchMinus))
-            .disabled(op_disabled)
-            .on_click(move |_, window, cx| {
-                confirm_delete_branch(&del_target, del_branch.clone(), window, cx);
-            }),
-        );
-    }
-
-    if let Some(tracking) = facts.associated_remotes_for(&branch).into_iter().next() {
-        let (remote, remote_branch_name) = split_remote(&tracking);
-        let del_remote_target = target.clone();
-        let remote_for_del = remote.clone();
-        let branch_for_del = remote_branch_name.clone();
-        menu = menu.item(
-            PopupMenuItem::new(
-                crate::t!("commit_menu.delete_branch_named", name = &tracking).to_string(),
-            )
-            .icon(Icon::new(IconName::CloudOff))
-            .disabled(op_disabled)
-            .on_click(move |_, window, cx| {
-                confirm_delete_remote_branch(
-                    &del_remote_target,
-                    remote_for_del.clone(),
-                    branch_for_del.clone(),
-                    window,
-                    cx,
-                );
-            }),
-        );
-        if !is_current {
-            let del_both_target = target.clone();
-            let branch_for_both = branch.clone();
-            menu = menu.item(
-                PopupMenuItem::new(
-                    crate::t!(
-                        "commit_menu.delete_both_named",
-                        name = &branch,
-                        remote = &tracking
-                    )
-                    .to_string(),
-                )
-                .icon(Icon::new(IconName::Trash))
-                .disabled(op_disabled)
-                .on_click(move |_, window, cx| {
-                    confirm_delete_both(
-                        &del_both_target,
-                        remote.clone(),
-                        branch_for_both.clone(),
-                        window,
-                        cx,
-                    );
-                }),
-            );
-        }
-    }
-
-    // 4. Copy branch name & remote link
-    menu = menu.separator().item(copy_text_item(
-        crate::t!("commit_menu.copy_branch").to_string(),
-        IconName::Copy,
-        branch.clone(),
-        !scope_active,
-    ));
-    if let Some((remote_name, remote_branch_name)) = remote_pair
-        && let Some(info) = remotes.iter().find(|r| r.name == remote_name)
-        && let Some(url) =
-            githunk_git_core::branch_url_from_remote(&info.fetch_url, &remote_branch_name)
-    {
-        menu = menu.item(copy_text_item(
-            crate::t!("commit_menu.copy_branch_link", remote = &info.name).to_string(),
-            IconName::Link,
-            url,
-            !scope_active,
-        ));
-    }
-
-    // 5. Solo & Hide
-    menu = menu.separator();
-    menu = solo_submenu(menu, &target, &facts, op_disabled, window, cx);
-    menu = hide_menu_entry(menu, &target, &facts, op_disabled, window, cx);
-
-    menu
-}
-
-/// GitKraken-aligned Remote Branch context menu (used by both Graph remote pills and Sidebar Remote).
-#[allow(clippy::too_many_arguments)]
-fn build_remote_branch_menu(
-    menu: PopupMenu,
-    host: CommitMenuHost,
-    tab: Entity<RepoTab>,
-    scope: CommitMenuScope,
-    oid: Option<[u8; 20]>,
-    remote_branch: String,
-    window: &mut Window,
-    cx: &mut gpui_kit::Context<PopupMenu>,
-) -> PopupMenu {
-    let max_height = (window.viewport_size().height - px(120.0)).max(px(240.0));
-    let mut menu = menu.min_w(px(290.0)).max_h(max_height).scrollable(true);
-
-    let resolved_oid = oid.unwrap_or([0u8; 20]);
-    let target = CommitMenuTarget {
-        host: host.clone(),
-        tab: tab.clone(),
-        scope: scope.clone(),
-        oid: resolved_oid,
-    };
-    let facts = facts(&target, Some(remote_branch.clone()), None, cx);
-    let remotes = remote_info_list(tab.read(cx));
-    let scope_active = scope.is_active(&host, cx);
-    let tab_busy = tab.read(cx).busy.is_some();
-    let op_disabled = tab_busy || !scope_active;
-    let commit_current = oid.is_some_and(|id| {
-        (host.commit_action_is_current)(scope.tab_id, scope.worktree.as_path(), id, cx)
-    });
-    let commit_disabled = op_disabled || !commit_current;
-
-    let (remote_name, short_branch) = split_remote(&remote_branch);
-    let exists_locally = facts.all_branches.iter().any(|b| b == &short_branch);
-
-    // 1. Checkout remote branch
-    menu = menu.item(menu_branch_action(
-        crate::t!("commit_menu.checkout_named", name = &remote_branch).to_string(),
-        IconName::Globe,
-        &target,
-        CommitHistoryAction::CheckoutRemoteBranch {
-            remote_branch: remote_branch.clone(),
-            local_branch: short_branch.clone(),
-            create_tracking: !exists_locally,
-        },
-        op_disabled,
-    ));
-
-    // 2. Merge & Rebase into current HEAD
-    if let Some(checked_out) = facts.checked_out.as_deref() {
-        menu = menu
-            .separator()
-            .item(menu_branch_action(
-                crate::t!(
-                    "commit_menu.merge_into",
-                    source = &remote_branch,
-                    target = checked_out
-                )
-                .to_string(),
-                IconName::GitMerge,
-                &target,
-                CommitHistoryAction::MergeBranch(remote_branch.clone()),
-                op_disabled || facts.mid_rebase,
-            ))
-            .item(menu_branch_action(
-                crate::t!(
-                    "commit_menu.rebase_onto",
-                    current = checked_out,
-                    target = &remote_branch
-                )
-                .to_string(),
-                IconName::GitBranch,
-                &target,
-                CommitHistoryAction::RebaseOnto(remote_branch.clone()),
-                op_disabled || facts.mid_rebase,
-            ));
-    }
-
-    // 3. Worktree, Create branch, Reset
-    let worktree_target = target.clone();
-    let worktree_start = oid
-        .map(|id| githunk_git_core::oid_hex(&id))
-        .unwrap_or_else(|| remote_branch.clone());
-    menu = menu
-        .separator()
-        .item(
-            PopupMenuItem::new(crate::t!("commit_menu.worktree_from_commit").to_string())
-                .icon(Icon::new(IconName::FolderPlus))
-                .disabled(commit_disabled)
-                .on_click(move |_, window, cx| {
-                    open_worktree_dialog(&worktree_target, worktree_start.clone(), window, cx);
-                }),
-        )
-        .item(name_dialog_action(
-            crate::t!("commit_menu.create_branch").to_string(),
-            IconName::GitBranch,
-            &target,
-            NameDialogKind::Branch,
-            commit_disabled,
-        ));
-    menu = reset_submenu(
-        menu,
-        &target,
-        facts.checked_out.as_deref(),
-        commit_disabled,
-        window,
-        cx,
-    );
-
-    // 4. Delete remote branch
-    let del_target = target.clone();
-    let del_remote = remote_name.clone();
-    let del_branch = short_branch.clone();
-    menu = menu.separator().item(
-        PopupMenuItem::new(
-            crate::t!("commit_menu.delete_branch_named", name = &remote_branch).to_string(),
-        )
-        .icon(Icon::new(IconName::CloudOff))
-        .disabled(op_disabled)
-        .on_click(move |_, window, cx| {
-            confirm_delete_remote_branch(
-                &del_target,
-                del_remote.clone(),
-                del_branch.clone(),
-                window,
-                cx,
-            );
-        }),
-    );
-
-    // 5. Copy branch name & remote link
-    menu = menu.separator().item(copy_text_item(
-        crate::t!("commit_menu.copy_branch").to_string(),
-        IconName::Copy,
-        remote_branch.clone(),
-        !scope_active,
-    ));
-    if let Some(info) = remotes.iter().find(|r| r.name == remote_name)
-        && let Some(url) = githunk_git_core::branch_url_from_remote(&info.fetch_url, &short_branch)
-    {
-        menu = menu.item(copy_text_item(
-            crate::t!("commit_menu.copy_branch_link", remote = &info.name).to_string(),
-            IconName::Link,
-            url,
-            !scope_active,
-        ));
-    }
-
-    // 6. Solo & Hide
-    menu = menu.separator();
-    menu = solo_submenu(menu, &target, &facts, op_disabled, window, cx);
-    menu = hide_menu_entry(menu, &target, &facts, op_disabled, window, cx);
 
     menu
 }

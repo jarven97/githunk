@@ -11,13 +11,22 @@ pub(crate) type CommitInteractiveRebaseFn =
 pub(crate) type CommitBisectStartFn = Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut App)>;
 pub(crate) type CommitDeleteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type CommitDeleteRemoteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, String, &mut App)>;
-pub(crate) type CommitContextMenuFn =
-    Rc<dyn Fn(&Entity<RepoTab>, githunk_git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
+pub(crate) type CommitContextMenuFn = Rc<
+    dyn Fn(
+        &Entity<RepoTab>,
+        githunk_git_core::CommitInfo,
+        Option<String>,
+        PopupMenu,
+        &mut App,
+    ) -> PopupMenu,
+>;
 pub(crate) type CommitRunCustomCmdFn =
     Rc<dyn Fn(Entity<RepoTab>, CustomCommand, [u8; 20], &mut App)>;
 pub(crate) type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
 pub(crate) type CommitClearVisFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
 pub(crate) type CommitToggleVisFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
+pub(crate) type CommitBranchReviewFn = Rc<dyn Fn(String, bool, &mut App)>;
+pub(crate) type CommitClearBookmarkFn = Rc<dyn Fn(String, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct CommitMenuHost {
@@ -39,6 +48,8 @@ pub(crate) struct CommitMenuHost {
     pub(crate) clear_history_visibility: CommitClearVisFn,
     pub(crate) toggle_solo: CommitToggleVisFn,
     pub(crate) toggle_hide: CommitToggleVisFn,
+    pub(crate) start_branch_review: CommitBranchReviewFn,
+    pub(crate) clear_branch_bookmark: CommitClearBookmarkFn,
 }
 
 #[derive(Clone)]
@@ -204,6 +215,105 @@ impl CommitMenuFacts {
         } else {
             VisibilityTarget::LocalBranch(name.to_owned())
         }
+    }
+
+    pub(super) fn local_branches_on_commit(&self) -> Vec<String> {
+        let mut locals = Vec::new();
+        if let Some(current) = &self.current_branch {
+            locals.push(current.clone());
+        }
+        for branch in &self.branches {
+            if !locals.contains(branch) {
+                locals.push(branch.clone());
+            }
+        }
+        locals
+    }
+
+    pub(super) fn focused_local_branch(&self) -> Option<String> {
+        let focused = self.focused_branch.as_deref()?;
+        if self.current_branch.as_deref() == Some(focused)
+            || self.branches.iter().any(|branch| branch == focused)
+        {
+            Some(focused.to_owned())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn focused_remote_branch(&self) -> Option<String> {
+        let focused = self.focused_branch.as_deref()?;
+        self.remote_branches
+            .iter()
+            .any(|branch| branch == focused)
+            .then(|| focused.to_owned())
+    }
+
+    pub(super) fn focusing_current_branch(&self) -> bool {
+        self.current_branch.is_some()
+            && self
+                .focused_branch
+                .as_deref()
+                .is_none_or(|focused| self.current_branch.as_deref() == Some(focused))
+    }
+
+    pub(super) fn targeted_local_branches(&self) -> Vec<String> {
+        if let Some(local) = self.focused_local_branch() {
+            vec![local]
+        } else if self.focused_remote_branch().is_some() {
+            Vec::new()
+        } else {
+            self.local_branches_on_commit()
+        }
+    }
+
+    pub(super) fn deletable_local_branches(&self) -> Vec<String> {
+        if let Some(local) = self.focused_local_branch() {
+            if self.current_branch.as_deref() == Some(local.as_str()) {
+                Vec::new()
+            } else {
+                vec![local]
+            }
+        } else if self.focused_remote_branch().is_some() {
+            Vec::new()
+        } else {
+            self.branches.clone()
+        }
+    }
+
+    pub(super) fn targeted_remote_branches(&self) -> Vec<String> {
+        if let Some(remote) = self.focused_remote_branch() {
+            vec![remote]
+        } else {
+            self.remote_branches.clone()
+        }
+    }
+
+    pub(super) fn primary_branch_on_commit(&self) -> Option<String> {
+        self.focused_branch
+            .clone()
+            .or_else(|| self.current_branch.clone())
+            .or_else(|| self.branches.first().cloned())
+            .or_else(|| self.remote_branches.first().cloned())
+    }
+
+    /// Remote branches at this commit that can be checked out (skips remotes
+    /// whose local branch already exists and is currently checked out).
+    pub(super) fn checkoutable_remote_branches(&self) -> Vec<(String, String, bool)> {
+        self.remote_branches
+            .iter()
+            .filter_map(|remote_branch| {
+                let (_, local_branch) = split_remote(remote_branch);
+                let exists_locally = self.all_branches.iter().any(|b| b == &local_branch);
+                let already_checked_out =
+                    self.checked_out.as_deref() == Some(local_branch.as_str());
+                if already_checked_out && exists_locally {
+                    None
+                } else {
+                    Some((remote_branch.clone(), local_branch, !exists_locally))
+                }
+            })
+            .collect()
     }
 }
 

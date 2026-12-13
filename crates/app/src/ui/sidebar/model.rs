@@ -506,8 +506,6 @@ pub(crate) type SidebarEditRemoteFn =
 pub(crate) type SidebarRemoveRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type SidebarFetchRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type SidebarVisibilityFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
-pub(crate) type SidebarBranchReviewFn = Rc<dyn Fn(String, bool, &mut App)>;
-pub(crate) type SidebarClearBookmarkFn = Rc<dyn Fn(String, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct SidebarHost {
@@ -527,8 +525,6 @@ pub(crate) struct SidebarHost {
     pub(crate) on_fetch_remote: SidebarFetchRemoteFn,
     pub(crate) on_toggle_hide: SidebarVisibilityFn,
     pub(crate) on_toggle_solo: SidebarVisibilityFn,
-    pub(crate) on_start_branch_review: SidebarBranchReviewFn,
-    pub(crate) on_clear_branch_bookmark: SidebarClearBookmarkFn,
     pub(crate) commit_menu_host: crate::ui::CommitMenuHost,
 }
 

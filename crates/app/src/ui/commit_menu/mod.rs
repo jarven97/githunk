@@ -147,6 +147,7 @@ struct CommitRowMenuCapabilities {
     show_cherry_pick: bool,
     show_edit_message: bool,
     show_revert: bool,
+    show_move_up: bool,
     show_drop_and_move: bool,
     show_rename_branch: bool,
     show_delete_local_branch: bool,
@@ -155,26 +156,30 @@ struct CommitRowMenuCapabilities {
 }
 
 impl CommitRowMenuCapabilities {
-    fn from_context(facts: &CommitMenuFacts, parent_count: usize) -> Self {
+    fn from_context(facts: &CommitMenuFacts, parent_count: usize, is_head: bool) -> Self {
         let is_root = parent_count == 0;
         let is_merge = parent_count > 1;
-        let has_local_branches = !facts.branches.is_empty();
-        let has_remote_branches = !facts.remote_branches.is_empty();
-        let has_both = facts
-            .branches
+        let focusing_current = facts.focusing_current_branch();
+        let targeted_local = facts.targeted_local_branches();
+        let deletable_local = facts.deletable_local_branches();
+        let targeted_remote = facts.targeted_remote_branches();
+        let has_checkout_branches =
+            !facts.branches.is_empty() || !facts.checkoutable_remote_branches().is_empty();
+        let has_both = deletable_local
             .iter()
             .any(|branch| facts.tracking_of(branch).is_some());
         Self {
-            show_remote_sync: facts.tip_of_current(),
-            show_checkout_submenu: true,
-            show_worktree_submenu: has_local_branches,
+            show_remote_sync: focusing_current,
+            show_checkout_submenu: has_checkout_branches,
+            show_worktree_submenu: !targeted_local.is_empty(),
             show_cherry_pick: !is_merge,
             show_edit_message: !is_merge,
             show_revert: !is_merge,
+            show_move_up: !is_root && !is_merge && !is_head,
             show_drop_and_move: !is_root && !is_merge,
-            show_rename_branch: has_local_branches,
-            show_delete_local_branch: has_local_branches || facts.tip_of_current(),
-            show_delete_remote_branch: has_remote_branches,
+            show_rename_branch: !targeted_local.is_empty(),
+            show_delete_local_branch: !deletable_local.is_empty() || focusing_current,
+            show_delete_remote_branch: !targeted_remote.is_empty(),
             show_delete_both_branches: has_both,
         }
     }
@@ -214,7 +219,13 @@ pub(super) fn build(
             .cloned()
     });
     let parent_count = commit.as_ref().map_or(1, |c| c.parents.len());
-    let caps = CommitRowMenuCapabilities::from_context(&facts, parent_count);
+    let is_head = target
+        .tab
+        .read(cx)
+        .history()
+        .and_then(|history| history.head)
+        == Some(oid);
+    let caps = CommitRowMenuCapabilities::from_context(&facts, parent_count, is_head);
     let current = (target.host.commit_action_is_current)(
         target.scope.tab_id,
         target.scope.worktree.as_path(),
@@ -309,17 +320,12 @@ pub(super) fn build(
             .separator();
     } else if !facts.branches.is_empty() || !facts.remote_branches.is_empty() {
         let focused_local = facts
-            .focused_branch
-            .as_ref()
-            .filter(|name| facts.branches.iter().any(|b| b == *name))
-            .cloned();
-        let focused_remote = facts
-            .focused_branch
-            .as_ref()
-            .filter(|name| facts.remote_branches.iter().any(|b| b == *name))
-            .cloned();
+            .focused_local_branch()
+            .filter(|branch| facts.current_branch.as_deref() != Some(branch.as_str()));
+        let focused_remote = facts.focused_remote_branch();
         let local_targets: Vec<String> = match focused_local {
             Some(branch) => vec![branch],
+            None if focused_remote.is_some() => Vec::new(),
             None => facts.branches.clone(),
         };
         let remote_targets: Vec<String> = match focused_remote {
@@ -502,9 +508,7 @@ pub(super) fn build(
 
     // Checkout: submenu when branches label this commit, flat item on plain commits.
     let checkout_branches = facts.branches.clone();
-    let checkout_remote_branches = facts.remote_branches.clone();
-    let all_local_branches = facts.all_branches.clone();
-    let checked_out_branch = facts.checked_out.clone();
+    let checkout_remote_entries = facts.checkoutable_remote_branches();
     let checkout_target = target.clone();
     if caps.show_checkout_submenu {
         menu = menu.submenu_with_icon(
@@ -525,20 +529,13 @@ pub(super) fn build(
                         custom_disabled,
                     ));
                 }
-                for remote_branch in &checkout_remote_branches {
-                    let (_, local_branch) = split_remote(remote_branch);
-                    let exists_locally = all_local_branches.iter().any(|b| b == &local_branch);
-                    let already_checked_out =
-                        checked_out_branch.as_deref() == Some(local_branch.as_str());
-                    if already_checked_out && exists_locally {
-                        continue;
-                    }
+                for (remote_branch, local_branch, create_tracking) in &checkout_remote_entries {
                     let label =
                         crate::t!("commit_menu.checkout_named", name = remote_branch).to_string();
                     let action = CommitHistoryAction::CheckoutRemoteBranch {
                         remote_branch: remote_branch.clone(),
-                        local_branch,
-                        create_tracking: !exists_locally,
+                        local_branch: local_branch.clone(),
+                        create_tracking: *create_tracking,
                     };
                     submenu = submenu.item(menu_branch_action(
                         label,
@@ -569,7 +566,7 @@ pub(super) fn build(
 
     // A worktree starts at a commit or at one of its branches.
     let worktree_target = target.clone();
-    let worktree_branches = facts.branches.clone();
+    let worktree_branches = facts.targeted_local_branches();
     let worktree_start = githunk_git_core::oid_hex(&oid);
     if caps.show_worktree_submenu {
         menu = menu.submenu_with_icon(
@@ -608,7 +605,7 @@ pub(super) fn build(
         let target = worktree_target;
         let start = worktree_start;
         menu = menu.item(
-            PopupMenuItem::new(crate::t!("commit_menu.worktree_commit").to_string())
+            PopupMenuItem::new(crate::t!("commit_menu.worktree_from_commit").to_string())
                 .icon(Icon::new(IconName::FolderPlus))
                 .disabled(disabled)
                 .on_click(move |_, window, cx| {
@@ -715,7 +712,17 @@ pub(super) fn build(
                 &target,
                 CommitHistoryAction::DropCommit,
                 disabled,
-            ))
+            ));
+        if caps.show_move_up {
+            menu = menu.item(menu_action(
+                crate::t!("commit_menu.move_up").to_string(),
+                IconName::ArrowUp,
+                &target,
+                CommitHistoryAction::MoveUp,
+                disabled,
+            ));
+        }
+        menu = menu
             .item(menu_action(
                 crate::t!("commit_menu.move_down").to_string(),
                 IconName::ArrowDown,
@@ -744,21 +751,26 @@ pub(super) fn build(
     // Branch-scoped actions only appear for branches actually on this commit.
     menu = branch_section(menu, &target, &facts, &caps, custom_disabled, window, cx);
 
-    let commit_tags: Vec<String> = commit
-        .as_ref()
-        .map(|c| {
-            c.refs
-                .iter()
-                .filter_map(|reference| reference.strip_prefix("tag: ").map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-
     // Copying and patch extraction follow the branch actions, again flat, the
     // way GitKraken lists them.
     if let Some(commit) = commit {
         menu = menu.separator();
-        menu = (target.host.append_commit_context_menu)(&target.tab, commit, menu, cx);
+        menu = (target.host.append_commit_context_menu)(
+            &target.tab,
+            commit,
+            facts.primary_branch_on_commit(),
+            menu,
+            cx,
+        );
+    } else if let Some(branch) = facts.primary_branch_on_commit() {
+        menu = menu.separator().item(
+            PopupMenuItem::new(crate::t!("commit_menu.copy_branch").to_string())
+                .icon(Icon::new(IconName::GitBranch))
+                .disabled(!scope_active)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(branch.clone()));
+                }),
+        );
     }
     menu = menu.separator();
 
@@ -784,174 +796,39 @@ pub(super) fn build(
             disabled,
         ));
 
-    if !commit_tags.is_empty() {
-        let remotes = facts.remotes.clone();
-        menu = branch_picker(
-            menu,
-            IconName::Trash,
-            crate::t!("commit_menu.delete_tag").to_string(),
-            |tag| crate::t!("commit_menu.delete_tag_named", name = tag).to_string(),
-            commit_tags.clone(),
-            String::new(),
-            custom_disabled,
-            window,
-            cx,
-            {
-                let target = target.clone();
-                move |tag, window, cx| {
-                    confirm_delete_local_tag(
-                        target.tab.clone(),
-                        target.host.clone(),
-                        target.scope.clone(),
-                        tag,
-                        window,
-                        cx,
-                    );
-                }
-            },
-        );
-        if !remotes.is_empty() {
-            let remote_pairs: Vec<(String, String)> = commit_tags
-                .iter()
-                .flat_map(|tag| {
-                    remotes
-                        .iter()
-                        .map(move |remote| (remote.clone(), tag.clone()))
-                })
-                .collect();
-            if remote_pairs.len() == 1 {
-                let (remote, tag) = remote_pairs[0].clone();
-                let target_remote = target.clone();
-                let target_both = target.clone();
-                let remote_for_both = remote.clone();
-                let tag_for_both = tag.clone();
-                menu = menu
-                    .item(
-                        PopupMenuItem::new(
-                            crate::t!(
-                                "commit_menu.delete_remote_tag_named",
-                                name = &tag,
-                                remote = &remote
-                            )
-                            .to_string(),
-                        )
-                        .icon(Icon::new(IconName::CloudOff))
-                        .disabled(custom_disabled)
-                        .on_click(move |_, window, cx| {
-                            confirm_delete_remote_tag(
-                                target_remote.tab.clone(),
-                                target_remote.host.clone(),
-                                target_remote.scope.clone(),
-                                remote.clone(),
-                                tag.clone(),
-                                window,
-                                cx,
-                            );
-                        }),
-                    )
-                    .item(
-                        PopupMenuItem::new(
-                            crate::t!(
-                                "commit_menu.delete_tag_everywhere_named",
-                                name = &tag_for_both,
-                                remote = &remote_for_both
-                            )
-                            .to_string(),
-                        )
-                        .icon(Icon::new(IconName::TriangleAlert))
-                        .disabled(custom_disabled)
-                        .on_click(move |_, window, cx| {
-                            confirm_delete_tag_everywhere(
-                                target_both.tab.clone(),
-                                target_both.host.clone(),
-                                target_both.scope.clone(),
-                                remote_for_both.clone(),
-                                tag_for_both.clone(),
-                                window,
-                                cx,
-                            );
-                        }),
-                    );
-            } else {
-                let pairs_remote = remote_pairs.clone();
-                let target_remote = target.clone();
-                menu = menu.submenu_with_icon(
-                    Some(Icon::new(IconName::CloudOff)),
-                    crate::t!("commit_menu.delete_remote_tag").to_string(),
-                    window,
-                    cx,
-                    move |submenu, _, _| {
-                        let mut submenu = submenu.min_w(px(260.0));
-                        for (remote, tag) in &pairs_remote {
-                            let target = target_remote.clone();
-                            let remote = remote.clone();
-                            let tag = tag.clone();
-                            submenu = submenu.item(
-                                PopupMenuItem::new(
-                                    crate::t!(
-                                        "commit_menu.delete_remote_tag_named",
-                                        name = &tag,
-                                        remote = &remote
-                                    )
-                                    .to_string(),
-                                )
-                                .disabled(custom_disabled)
-                                .on_click(move |_, window, cx| {
-                                    confirm_delete_remote_tag(
-                                        target.tab.clone(),
-                                        target.host.clone(),
-                                        target.scope.clone(),
-                                        remote.clone(),
-                                        tag.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            );
-                        }
-                        submenu
-                    },
-                );
-                let target_both = target.clone();
-                menu = menu.submenu_with_icon(
-                    Some(Icon::new(IconName::TriangleAlert)),
-                    crate::t!("commit_menu.delete_tag_everywhere").to_string(),
-                    window,
-                    cx,
-                    move |submenu, _, _| {
-                        let mut submenu = submenu.min_w(px(260.0));
-                        for (remote, tag) in &remote_pairs {
-                            let target = target_both.clone();
-                            let remote = remote.clone();
-                            let tag = tag.clone();
-                            submenu = submenu.item(
-                                PopupMenuItem::new(
-                                    crate::t!(
-                                        "commit_menu.delete_tag_everywhere_named",
-                                        name = &tag,
-                                        remote = &remote
-                                    )
-                                    .to_string(),
-                                )
-                                .disabled(custom_disabled)
-                                .on_click(move |_, window, cx| {
-                                    confirm_delete_tag_everywhere(
-                                        target.tab.clone(),
-                                        target.host.clone(),
-                                        target.scope.clone(),
-                                        remote.clone(),
-                                        tag.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            );
-                        }
-                        submenu
-                    },
-                );
-            }
-        }
+    if let Some(review_branch) = facts.primary_branch_on_commit() {
+        let on_incremental = target.host.start_branch_review.clone();
+        let incremental_branch = review_branch.clone();
+        let on_base = target.host.start_branch_review.clone();
+        let base_branch = review_branch.clone();
+        let on_clear = target.host.clear_branch_bookmark.clone();
+        let clear_branch = review_branch;
+        menu = menu
+            .separator()
+            .item(
+                PopupMenuItem::new(crate::t!("review.menu.incremental").to_string())
+                    .icon(Icon::new(IconName::MessageSquare))
+                    .disabled(custom_disabled)
+                    .on_click(move |_, _, cx| {
+                        on_incremental(incremental_branch.clone(), false, cx);
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(crate::t!("review.menu.compare_base").to_string())
+                    .icon(Icon::new(IconName::GitBranch))
+                    .disabled(custom_disabled)
+                    .on_click(move |_, _, cx| {
+                        on_base(base_branch.clone(), true, cx);
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(crate::t!("review.menu.clear_bookmark").to_string())
+                    .icon(Icon::new(IconName::X))
+                    .disabled(custom_disabled)
+                    .on_click(move |_, _, cx| {
+                        on_clear(clear_branch.clone(), cx);
+                    }),
+            );
     }
 
     if !custom_commands.is_empty() {
@@ -1017,7 +894,7 @@ fn branch_section(
             IconName::GitBranch,
             crate::t!("commit_menu.rename_branch").to_string(),
             |branch| crate::t!("commit_menu.rename_named", name = branch).to_string(),
-            facts.branches.clone(),
+            facts.targeted_local_branches(),
             crate::t!("commit_menu.rename_branch_unavailable").to_string(),
             custom_disabled,
             window,
@@ -1035,7 +912,7 @@ fn branch_section(
             IconName::GitBranchMinus,
             crate::t!("commit_menu.delete_branch").to_string(),
             |branch| crate::t!("commit_menu.delete_branch_named", name = branch).to_string(),
-            facts.branches.clone(),
+            facts.deletable_local_branches(),
             delete_branch_reason(facts),
             custom_disabled,
             window,
@@ -1053,7 +930,7 @@ fn branch_section(
             IconName::CloudOff,
             crate::t!("commit_menu.delete_remote_branch").to_string(),
             |name| crate::t!("commit_menu.delete_branch_named", name = name).to_string(),
-            facts.remote_branches.clone(),
+            facts.targeted_remote_branches(),
             crate::t!("commit_menu.delete_remote_branch_unavailable").to_string(),
             custom_disabled,
             window,
@@ -1071,10 +948,9 @@ fn branch_section(
     if caps.show_delete_both_branches {
         let both_facts = facts.clone();
         let both = facts
-            .branches
-            .iter()
+            .deletable_local_branches()
+            .into_iter()
             .filter(|branch| both_facts.tracking_of(branch).is_some())
-            .cloned()
             .collect::<Vec<_>>();
         let label_facts = both_facts.clone();
         menu = branch_picker(
@@ -1113,7 +989,7 @@ fn branch_section(
 }
 
 fn delete_branch_reason(facts: &CommitMenuFacts) -> String {
-    if facts.branches.is_empty() && facts.tip_of_current() {
+    if facts.deletable_local_branches().is_empty() && facts.focusing_current_branch() {
         return crate::t!("commit_menu.delete_branch_is_current").to_string();
     }
     crate::t!("commit_menu.delete_branch_no_local").to_string()
@@ -1137,55 +1013,79 @@ mod tests {
 
     #[test]
     fn commit_menu_capabilities_adapt_to_row_types() {
-        // Plain intermediate commit (no branches, 1 parent)
-        let plain = CommitRowMenuCapabilities::from_context(&CommitMenuFacts::default(), 1);
+        // Plain intermediate commit (no branches, 1 parent, not HEAD)
+        let plain = CommitRowMenuCapabilities::from_context(&CommitMenuFacts::default(), 1, false);
         assert!(!plain.show_remote_sync);
-        assert!(plain.show_checkout_submenu);
+        assert!(!plain.show_checkout_submenu);
         assert!(!plain.show_worktree_submenu);
         assert!(plain.show_cherry_pick);
         assert!(plain.show_edit_message);
         assert!(plain.show_revert);
+        assert!(plain.show_move_up);
         assert!(plain.show_drop_and_move);
         assert!(!plain.show_rename_branch);
         assert!(!plain.show_delete_local_branch);
         assert!(!plain.show_delete_remote_branch);
         assert!(!plain.show_delete_both_branches);
 
-        // Current HEAD tip commit
+        // Current HEAD tip commit (both unfocused and focused on the branch match)
         let head_facts = CommitMenuFacts {
             current_branch: Some("main".to_owned()),
             ..Default::default()
         };
-        let head = CommitRowMenuCapabilities::from_context(&head_facts, 1);
+        let head = CommitRowMenuCapabilities::from_context(&head_facts, 1, true);
         assert!(head.show_remote_sync);
+        assert!(!head.show_checkout_submenu);
+        assert!(head.show_worktree_submenu);
+        assert!(head.show_rename_branch);
+        assert!(!head.show_move_up);
         assert!(head.show_drop_and_move);
         assert!(head.show_delete_local_branch);
+        let head_focused = CommitMenuFacts {
+            focused_branch: Some("main".to_owned()),
+            ..head_facts
+        };
+        assert_eq!(
+            CommitRowMenuCapabilities::from_context(&head_focused, 1, true),
+            head
+        );
 
-        // Local branch tip with matching remote tracking branch
+        // Local branch tip with matching remote tracking branch (not HEAD)
         let branch_facts = CommitMenuFacts {
             branches: vec!["feat/x".to_owned()],
             remote_branches: vec!["origin/feat/x".to_owned()],
             remote: Some("origin".to_owned()),
             ..Default::default()
         };
-        let branch = CommitRowMenuCapabilities::from_context(&branch_facts, 1);
+        let branch = CommitRowMenuCapabilities::from_context(&branch_facts, 1, false);
         assert!(!branch.show_remote_sync);
         assert!(branch.show_checkout_submenu);
         assert!(branch.show_worktree_submenu);
         assert!(branch.show_rename_branch);
+        assert!(branch.show_move_up);
         assert!(branch.show_delete_local_branch);
         assert!(branch.show_delete_remote_branch);
         assert!(branch.show_delete_both_branches);
+        let branch_focused = CommitMenuFacts {
+            focused_branch: Some("feat/x".to_owned()),
+            ..branch_facts
+        };
+        assert_eq!(
+            CommitRowMenuCapabilities::from_context(&branch_focused, 1, false),
+            branch
+        );
 
         // Merge commit (2 parents)
-        let merge = CommitRowMenuCapabilities::from_context(&CommitMenuFacts::default(), 2);
+        let merge = CommitRowMenuCapabilities::from_context(&CommitMenuFacts::default(), 2, false);
         assert!(!merge.show_cherry_pick);
         assert!(!merge.show_edit_message);
         assert!(!merge.show_revert);
+        assert!(!merge.show_move_up);
         assert!(!merge.show_drop_and_move);
 
         // Root commit (0 parents)
-        let root = CommitRowMenuCapabilities::from_context(&CommitMenuFacts::default(), 0);
+        let root = CommitRowMenuCapabilities::from_context(&CommitMenuFacts::default(), 0, false);
+        assert!(!root.show_move_up);
         assert!(!root.show_drop_and_move);
         assert!(root.show_cherry_pick);
     }

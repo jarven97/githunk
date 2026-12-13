@@ -100,10 +100,16 @@ impl GitHunk {
             }),
             append_commit_context_menu: std::rc::Rc::new({
                 let app = app.clone();
-                move |tab, commit, menu, cx| {
+                move |tab, commit, preferred_branch, menu, cx| {
                     let mut menu_slot = Some(menu);
                     if let Ok(updated) = app.update(cx, |app, cx| {
-                        app.commit_context_menu(tab, commit, menu_slot.take().unwrap(), cx)
+                        app.commit_context_menu(
+                            tab,
+                            commit,
+                            preferred_branch,
+                            menu_slot.take().unwrap(),
+                            cx,
+                        )
                     }) {
                         updated
                     } else {
@@ -139,8 +145,27 @@ impl GitHunk {
                         .ok();
                 }
             }),
-            toggle_hide: std::rc::Rc::new(move |tab, target, cx| {
-                app.update(cx, |app, cx| app.toggle_hide(tab, target, cx))
+            toggle_hide: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, target, cx| {
+                    app.update(cx, |app, cx| app.toggle_hide(tab, target, cx))
+                        .ok();
+                }
+            }),
+            start_branch_review: std::rc::Rc::new({
+                let app = app.clone();
+                move |branch, compare_base, cx| {
+                    let mode = if compare_base {
+                        crate::app::review::BranchReviewMode::Base
+                    } else {
+                        crate::app::review::BranchReviewMode::Incremental
+                    };
+                    app.update(cx, |app, cx| app.start_branch_review(branch, mode, cx))
+                        .ok();
+                }
+            }),
+            clear_branch_bookmark: std::rc::Rc::new(move |branch, cx| {
+                app.update(cx, |app, cx| app.clear_branch_bookmark(branch, cx))
                     .ok();
             }),
         }
@@ -277,25 +302,6 @@ impl GitHunk {
                 let app = app.clone();
                 move |tab, target, cx| {
                     app.update(cx, |app, cx| app.toggle_solo(tab, target, cx))
-                        .ok();
-                }
-            }),
-            on_start_branch_review: std::rc::Rc::new({
-                let app = app.clone();
-                move |branch, compare_base, cx| {
-                    let mode = if compare_base {
-                        crate::app::review::BranchReviewMode::Base
-                    } else {
-                        crate::app::review::BranchReviewMode::Incremental
-                    };
-                    app.update(cx, |app, cx| app.start_branch_review(branch, mode, cx))
-                        .ok();
-                }
-            }),
-            on_clear_branch_bookmark: std::rc::Rc::new({
-                let app = app.clone();
-                move |branch, cx| {
-                    app.update(cx, |app, cx| app.clear_branch_bookmark(branch, cx))
                         .ok();
                 }
             }),

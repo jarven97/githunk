@@ -188,6 +188,7 @@ impl GitHunk {
         &mut self,
         tab: &Entity<RepoTab>,
         commit: githunk_git_core::CommitInfo,
+        preferred_branch: Option<String>,
         menu: PopupMenu,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
@@ -202,7 +203,41 @@ impl GitHunk {
             .and_then(|snapshot| snapshot.remote_url.clone());
         let scope = (id, worktree.clone(), generation);
         let full_oid = githunk_git_core::oid_hex(&commit.oid);
-        let branch = commit_branch_name(&commit).map(str::to_owned);
+        let branch = preferred_branch.or_else(|| commit_branch_name(&commit).map(str::to_owned));
+        let branch_link = branch.as_deref().and_then(|branch_name| {
+            let snapshot = tab_state.snapshot.as_ref()?;
+            let (remote_name, remote_branch_name) = if snapshot
+                .remote_branches
+                .iter()
+                .any(|remote_branch| remote_branch.as_ref() == branch_name)
+            {
+                let (remote, branch) = branch_name.split_once('/')?;
+                (remote.to_owned(), branch.to_owned())
+            } else if let Some((_, upstream)) = snapshot
+                .branch_upstreams
+                .iter()
+                .find(|(local, _)| local.as_ref() == branch_name)
+            {
+                let (remote, branch) = upstream.split_once('/')?;
+                (remote.to_owned(), branch.to_owned())
+            } else if let Some(remote) = snapshot.remotes.iter().find(|remote| {
+                snapshot.remote_branches.iter().any(|remote_branch| {
+                    remote_branch.as_ref() == format!("{}/{branch_name}", remote.name)
+                })
+            }) {
+                (remote.name.clone(), branch_name.to_owned())
+            } else {
+                let remote_name = default_pull_remote_name(&snapshot.remotes)?;
+                (remote_name, branch_name.to_owned())
+            };
+            let info = snapshot
+                .remotes
+                .iter()
+                .find(|remote| remote.name == remote_name)?;
+            let url =
+                githunk_git_core::branch_url_from_remote(&info.fetch_url, &remote_branch_name)?;
+            Some((info.name.clone(), url))
+        });
         let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
         let app = cx.weak_entity();
         // The items below are appended to the commit menu itself, so they must
@@ -210,12 +245,12 @@ impl GitHunk {
         // group instead of several.
         let mut menu = menu;
 
-        let branch_item = match branch {
-            Some(branch) => {
-                let app = app.clone();
-                let tab = tab.clone();
-                let value = branch.clone();
-                let scope = scope.clone();
+        if let Some(branch) = branch {
+            let app = app.clone();
+            let tab = tab.clone();
+            let value = branch;
+            let scope = scope.clone();
+            menu = menu.item(
                 PopupMenuItem::new(t!("commit_menu.copy_branch").to_string())
                     .icon(AssetIconName::GitBranch)
                     .on_click(move |_, _, cx| {
@@ -230,13 +265,9 @@ impl GitHunk {
                             )
                         })
                         .ok();
-                    })
-            }
-            None => PopupMenuItem::new(t!("commit_menu.copy_branch_unavailable").to_string())
-                .icon(AssetIconName::GitBranch)
-                .disabled(true),
-        };
-        menu = menu.item(branch_item);
+                    }),
+            );
+        }
 
         for (label, value, icon, notice) in [
             (
@@ -294,6 +325,31 @@ impl GitHunk {
                 .disabled(true),
         };
         menu = menu.item(link_item);
+
+        if let Some((remote_name, branch_url)) = branch_link {
+            let app = app.clone();
+            let tab = tab.clone();
+            let scope = scope.clone();
+            menu = menu.item(
+                PopupMenuItem::new(
+                    t!("commit_menu.copy_branch_link", remote = &remote_name).to_string(),
+                )
+                .icon(AssetIconName::Link)
+                .on_click(move |_, _, cx| {
+                    let scope = scope.clone();
+                    app.update(cx, |app, cx| {
+                        app.copy_commit_text(
+                            &tab,
+                            scope,
+                            branch_url.clone(),
+                            t!("commit_menu.link_copied").to_string(),
+                            cx,
+                        )
+                    })
+                    .ok();
+                }),
+            );
+        }
 
         for (kind, label, icon, notice) in [
             (
@@ -2230,6 +2286,17 @@ impl GitHunk {
                                     },
                                 )
                             }
+                            CommitHistoryAction::MoveUp => {
+                                rewrite(&cli, &context, &oid, Rewrite::MoveUp, None).map_err(
+                                    |error| match error {
+                                        githunk_git_core::RewriteError::Cli(error) => error,
+                                        _ => CliError::Spawn {
+                                            program: "git rebase".into(),
+                                            source: std::io::Error::other(error.to_string()),
+                                        },
+                                    },
+                                )
+                            }
                             CommitHistoryAction::MoveDown => {
                                 rewrite(&cli, &context, &oid, Rewrite::MoveDown, None).map_err(
                                     |error| match error {
@@ -2305,6 +2372,7 @@ impl GitHunk {
                                 | CommitHistoryAction::RebaseOnto(_)
                                 | CommitHistoryAction::EditMessage(_)
                                 | CommitHistoryAction::DropCommit
+                                | CommitHistoryAction::MoveUp
                                 | CommitHistoryAction::MoveDown => match (prev_head, next_head) {
                                     (Some(prev_head), Some(next_head))
                                         if prev_head != next_head =>
@@ -2327,6 +2395,9 @@ impl GitHunk {
                                             }
                                             CommitHistoryAction::DropCommit => {
                                                 t!("commit_menu.drop_commit").to_string()
+                                            }
+                                            CommitHistoryAction::MoveUp => {
+                                                t!("commit_menu.move_up").to_string()
                                             }
                                             CommitHistoryAction::MoveDown => {
                                                 t!("commit_menu.move_down").to_string()

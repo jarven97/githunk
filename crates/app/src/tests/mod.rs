@@ -13,9 +13,9 @@ use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
 
 use super::{
-    ActiveDiff, AppTab, AppTabId, CommitGraphColumn, GitHunk, RepoTab,
-    combine_change_diffs, custom_command_result_is_stale, layout_history_graph, rems,
-    repository_tab_label, stage_all_changes, unstage_all_changes,
+    ActiveDiff, AppTab, AppTabId, CommitGraphColumn, GitHunk, RepoTab, combine_change_diffs,
+    custom_command_result_is_stale, layout_history_graph, rems, repository_tab_label,
+    stage_all_changes, unstage_all_changes,
 };
 use crate::custom_commands::CustomCommand;
 use crate::state::repo_tab::CenterView;
@@ -787,10 +787,18 @@ fn click_label(cx: &mut gpui_kit::VisualTestContext, label: &str) {
     cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
 }
 
-/// Checkout now lives in a submenu: the commit item detaches HEAD.
+/// Clicks `Checkout this commit`, opening the `Checkout` submenu first when branches share the row.
 fn click_checkout_detached(cx: &mut gpui_kit::VisualTestContext) {
-    hover_label(cx, crate::t!("commit_menu.checkout").as_ref());
-    click_label(cx, crate::t!("commit_menu.checkout_detached").as_ref());
+    let detached = crate::t!("commit_menu.checkout_detached").to_string();
+    if cx.update(|window, _| {
+        window
+            .within("popup-menu")
+            .try_find_by_label(&detached)
+            .is_none()
+    }) {
+        hover_label(cx, crate::t!("commit_menu.checkout").as_ref());
+    }
+    click_label(cx, &detached);
 }
 
 fn hover_label(cx: &mut gpui_kit::VisualTestContext, label: &str) {

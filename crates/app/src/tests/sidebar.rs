@@ -951,7 +951,7 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
     let repo = sidebar_repo();
     let tip = repo.history.head.expect("test repository has HEAD");
     let (app, cx) = mount_repo(cx, &repo);
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -973,18 +973,17 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
     for label in [
         crate::t!("commit_menu.pull").to_string(),
         crate::t!("commit_menu.create_branch").to_string(),
+        crate::t!("commit_menu.cherry_pick").to_string(),
         crate::t!("commit_menu.copy_branch").to_string(),
         crate::t!("commit_menu.rename_named", name = "main").to_string(),
+        crate::t!("commit_menu.create_tag").to_string(),
+        crate::t!("review.menu.incremental").to_string(),
     ] {
         assert!(
             menu_has_label(cx, &label),
-            "a local branch row shows the branch menu: {label}"
+            "a local branch row shows the unified branch + commit menu: {label}"
         );
     }
-    assert!(
-        !menu_has_label(cx, &crate::t!("commit_menu.create_tag")),
-        "a local branch row omits commit-only items like create tag"
-    );
 }
 
 #[test]

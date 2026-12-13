@@ -106,6 +106,8 @@ pub enum RewriteError {
     MergeCommit,
     #[error("this commit has no parent to move past")]
     RootCommit,
+    #[error("this commit has no child to move past")]
+    HeadCommit,
     #[error("this commit is not part of the checked out history")]
     Unreachable,
     #[error("history rewriting failed: {0}")]
