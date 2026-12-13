@@ -12,7 +12,6 @@ use gpui_kit::{
 use crate::controller::PetController;
 use crate::model::{PetFocusStatus, PetHabitatMode, PetSpecies};
 use crate::overlay::format_pet_tooltip;
-use crate::runtime::PetFacing;
 use crate::sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
 
 /// Builds the StatusBar pet context menu lazily when the user right-clicks.
@@ -36,6 +35,7 @@ pub fn build_status_bar_pet_context_menu(
     let label_feed_treat = crate::tr("pet.action.feed_treat");
     let label_do_trick = crate::tr("pet.action.do_trick");
     let label_random_outfit = crate::tr("pet.action.random_outfit");
+    let label_perimeter_lap = crate::tr("pet.action.perimeter_lap");
     let label_throw_toy = crate::tr("pet.action.throw_toy");
     let label_menu_focus = crate::tr("pet.menu.focus");
     let label_focus_25 = crate::tr("pet.action.focus_25");
@@ -55,6 +55,7 @@ pub fn build_status_bar_pet_context_menu(
     let c_feed = controller.clone();
     let c_trick = controller.clone();
     let c_outfit = controller.clone();
+    let c_lap = controller.clone();
     let c_toy = controller.clone();
     let c_focus = controller.clone();
     let c_undock = controller.clone();
@@ -78,6 +79,11 @@ pub fn build_status_bar_pet_context_menu(
             c_outfit.update(cx, |this, cx| {
                 this.randomize_outfit(cx);
             }).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_perimeter_lap).on_click(move |_, _, cx| {
+            c_lap.update(cx, |this, cx| this.trigger_perimeter_lap(cx)).ok();
         }),
     )
     .item(
@@ -317,9 +323,22 @@ fn render_status_bar_pet_slot_for_controller(
     let now = Instant::now();
     let bubble_text = runtime.active_speech_bubble(now).map(str::to_owned);
 
-    let slot_w = px((28.0 * rem_scale).round());
+    let wide_track = settings.allow_wander || runtime.is_busy || runtime.dock_target_norm.is_some();
+    let slot_w_px = if wide_track {
+        (92.0 * rem_scale).round()
+    } else {
+        (28.0 * rem_scale).round()
+    };
+    let sprite_w_px = (24.0 * rem_scale).round();
+    let travel_px = (slot_w_px - sprite_w_px - 4.0 * rem_scale).max(0.0);
+    let offset_px = if wide_track {
+        (2.0 * rem_scale + travel_px * runtime.dock_offset_norm.clamp(0.0, 1.0)).round()
+    } else {
+        0.0
+    };
+    let slot_w = px(slot_w_px);
     let slot_h = px((22.0 * rem_scale).round());
-    let sprite_w = px((24.0 * rem_scale).round());
+    let sprite_w = px(sprite_w_px);
     let sprite_h = px((22.0 * rem_scale).round());
 
     let c_down = controller_weak.clone();
@@ -333,7 +352,7 @@ fn render_status_bar_pet_slot_for_controller(
         mood: growth.mood,
         motion: runtime.motion,
         micro_action: runtime.micro_action,
-        facing: PetFacing::Right,
+        facing: runtime.facing,
         accessory: settings.accessory,
         is_dark_theme: is_dark,
         physics: runtime.physics.clone(),
@@ -358,7 +377,8 @@ fn render_status_bar_pet_slot_for_controller(
             .hover(|s| s.bg(colors.secondary.opacity(0.5)))
             .flex()
             .items_center()
-            .justify_center()
+            .when(!wide_track, |el| el.justify_center())
+            .when(wide_track, |el| el.justify_start())
             .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let pos = (f32::from(event.position.x), f32::from(event.position.y));
@@ -385,7 +405,7 @@ fn render_status_bar_pet_slot_for_controller(
                 build_status_bar_pet_context_menu(menu, c_menu.clone(), window, cx)
             })
             .occlude(true)
-            .child(div().w(sprite_w).h(sprite_h).child(sprite))
+            .child(div().ml(px(offset_px)).w(sprite_w).h(sprite_h).child(sprite))
             .when(runtime.focus.is_active(), |el| {
                 let bar_col = if runtime.focus.status == PetFocusStatus::Paused {
                     colors.muted_foreground

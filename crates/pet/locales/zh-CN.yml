@@ -180,5 +180,10 @@ pet.greeting.afternoon: 下午好呀，起来活动一下肩颈吧！
 pet.greeting.late_night: 夜深啦，注意护眼早点休息哦～
 pet.toy_rally: 漂亮接力！
 pet.action.random_outfit: 随机换装
+pet.action.perimeter_lap: 绕应用跑一圈
 pet.outfit.changed: "换上新装扮：%{name}！"
 pet.outfit.cleared: 轻装上阵～
+pet.click.perimeter_lap: 撒欢啦！绕着应用跑一圈～
+pet.click.status_dash: 在状态栏里撒欢乱跑中～
+pet.click.dance_spin: 开心转圈圈跳舞～
+pet.click.lap_done: 跑完一圈真舒服！

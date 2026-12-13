@@ -738,6 +738,18 @@ impl PetController {
         next
     }
 
+    /// Sends the pet running a full lap around the app window perimeter.
+    pub fn trigger_perimeter_lap(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime.trigger_perimeter_lap(self.growth.mood, now);
+        self.award_bond(2, true, cx);
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
     pub fn feed_treat(&mut self, cx: &mut Context<Self>) {
         if !self.settings.species.is_visible() {
             return;

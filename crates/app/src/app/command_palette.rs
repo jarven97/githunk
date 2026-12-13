@@ -391,6 +391,10 @@ impl GitHunk {
                     ctrl.randomize_outfit(cx);
                 });
             }
+            CommandPaletteAction::PetPerimeterLap => {
+                self.pet_controller
+                    .update(cx, |ctrl, cx| ctrl.trigger_perimeter_lap(cx));
+            }
             CommandPaletteAction::PetThrowToy => {
                 self.pet_controller
                     .update(cx, |ctrl, cx| ctrl.throw_toy(cx));

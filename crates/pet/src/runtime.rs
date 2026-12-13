@@ -200,6 +200,16 @@ pub enum PetClickOutcome {
     ToyToss,
     QuickStroll,
     OutfitChange,
+    StatusBarDash,
+    PerimeterLap,
+    DanceSpin,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PetPerimeterLapState {
+    pub waypoints: Vec<(f32, f32)>,
+    pub current_idx: usize,
+    pub return_to_docked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -269,6 +279,11 @@ pub struct PetRuntimeState {
     pub bond_tier: PetBondTier,
     pub reduced_motion: bool,
     pub quiet_mode: bool,
+    pub dock_offset_norm: f32,
+    pub dock_target_norm: Option<f32>,
+    dock_next_wander_at: Option<Instant>,
+    pub perimeter_lap: Option<PetPerimeterLapState>,
+    busy_patrol_dir: f32,
     pub physics: PetPhysicsState,
     pub anim_tick: u32,
     pub elapsed_secs: f32,
@@ -349,6 +364,11 @@ impl PetRuntimeState {
             bond_tier: PetBondTier::Acquaintance,
             reduced_motion: false,
             quiet_mode: false,
+            dock_offset_norm: 0.5,
+            dock_target_norm: None,
+            dock_next_wander_at: None,
+            perimeter_lap: None,
+            busy_patrol_dir: 1.0,
             physics: PetPhysicsState::new(),
             anim_tick: 0,
             elapsed_secs: 0.0,
@@ -487,6 +507,12 @@ impl PetRuntimeState {
                 PetScene::Mischief => PetMotion::Mischief,
                 PetScene::None => PetMotion::Idle,
             };
+        }
+        if self.perimeter_lap.is_some() {
+            return PetMotion::Walk;
+        }
+        if self.habitat == PetHabitatMode::Docked && self.dock_target_norm.is_some() {
+            return PetMotion::Walk;
         }
         if self.habitat == PetHabitatMode::FreeRoam
             && (self.target_norm.is_some() || (self.cursor_chase && self.cursor_chase_moving))
@@ -1032,10 +1058,14 @@ impl PetRuntimeState {
                             PetClickOutcome::PlayfulMicroAction,
                             PetClickOutcome::MischiefPose,
                             PetClickOutcome::OutfitChange,
+                            PetClickOutcome::DanceSpin,
                         ];
                         if is_roam {
                             p.push(PetClickOutcome::ToyToss);
                             p.push(PetClickOutcome::QuickStroll);
+                            p.push(PetClickOutcome::PerimeterLap);
+                        } else {
+                            p.push(PetClickOutcome::StatusBarDash);
                         }
                         p
                     }
@@ -1047,9 +1077,12 @@ impl PetRuntimeState {
                             PetClickOutcome::PlayfulMicroAction,
                             PetClickOutcome::RainbowSurprise,
                             PetClickOutcome::OutfitChange,
+                            PetClickOutcome::DanceSpin,
                         ];
                         if is_roam {
                             p.push(PetClickOutcome::ToyToss);
+                        } else {
+                            p.push(PetClickOutcome::StatusBarDash);
                         }
                         p
                     }
@@ -1060,9 +1093,13 @@ impl PetRuntimeState {
                             PetClickOutcome::SpontaneousTrick,
                             PetClickOutcome::PlayfulMicroAction,
                             PetClickOutcome::OutfitChange,
+                            PetClickOutcome::DanceSpin,
                         ];
                         if is_roam {
                             p.push(PetClickOutcome::QuickStroll);
+                            p.push(PetClickOutcome::PerimeterLap);
+                        } else {
+                            p.push(PetClickOutcome::StatusBarDash);
                         }
                         p
                     }
@@ -1212,9 +1249,87 @@ impl PetRuntimeState {
             PetClickOutcome::OutfitChange => {
                 self.trigger_outfit_change(None, mood, now);
             }
+            PetClickOutcome::StatusBarDash => {
+                self.trigger_status_bar_dash(mood, now);
+            }
+            PetClickOutcome::PerimeterLap => {
+                self.trigger_perimeter_lap(mood, now);
+            }
+            PetClickOutcome::DanceSpin => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.physics.trigger_jump(1.1);
+                self.physics.trigger_belly_wiggle();
+                self.rainbow_until = Some(now + Duration::from_secs(3));
+                self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
+                self.set_speech_bubble(
+                    rust_i18n::t!("pet.click.dance_spin").into_owned(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
+                self.motion = self.resolve_motion(mood, now);
+            }
         }
         self.last_click_outcome = Some(outcome);
         outcome
+    }
+
+    /// Launches a brisk dash across the status bar track when docked.
+    pub fn trigger_status_bar_dash(&mut self, mood: PetMood, now: Instant) {
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.physics.trigger_pet_squish();
+        let target = if self.dock_offset_norm > 0.5 { 0.08 } else { 0.92 };
+        self.dock_target_norm = Some(target);
+        self.facing = if target < self.dock_offset_norm {
+            PetFacing::Left
+        } else {
+            PetFacing::Right
+        };
+        self.set_speech_bubble(
+            rust_i18n::t!("pet.click.status_dash").into_owned(),
+            SPEECH_BUBBLE_DURATION,
+            None,
+            now,
+        );
+        self.motion = self.resolve_motion(mood, now);
+    }
+
+    /// Launches a full lap around the app window perimeter, returning to Docked if started there.
+    pub fn trigger_perimeter_lap(&mut self, mood: PetMood, now: Instant) {
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.active_toy = None;
+        self.cursor_chase = false;
+        self.cursor_chase_moving = false;
+        self.target_norm = None;
+        self.dock_target_norm = None;
+        self.edge_perch = None;
+        let return_to_docked = self.habitat == PetHabitatMode::Docked;
+        if return_to_docked {
+            self.habitat = PetHabitatMode::FreeRoam;
+            self.pos_norm = (0.94, 0.98);
+        }
+        let clockwise = (self.next_u64() & 1) == 0;
+        let waypoints = if clockwise {
+            vec![(0.04, 0.98), (0.04, 0.04), (0.96, 0.04), (0.96, 0.98)]
+        } else {
+            vec![(0.96, 0.04), (0.04, 0.04), (0.04, 0.98), (0.94, 0.98)]
+        };
+        self.perimeter_lap = Some(PetPerimeterLapState {
+            waypoints,
+            current_idx: 0,
+            return_to_docked,
+        });
+        self.physics.trigger_jump(0.85);
+        self.set_speech_bubble(
+            rust_i18n::t!("pet.click.perimeter_lap").into_owned(),
+            SPEECH_BUBBLE_DURATION,
+            None,
+            now,
+        );
+        self.motion = self.resolve_motion(mood, now);
     }
 
     pub fn trigger_outfit_change(
@@ -1824,6 +1939,8 @@ impl PetRuntimeState {
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
             || self.target_norm.is_some()
+            || self.dock_target_norm.is_some()
+            || self.perimeter_lap.is_some()
     }
 
     pub fn is_visually_animating(&self) -> bool {
@@ -2360,9 +2477,201 @@ impl PetRuntimeState {
             }
         }
 
+        // Active movement while busy (Git ops) so the pet patrols instead of running in place.
+        if self.is_busy && !self.dragging && !settings.reduced_motion {
+            if self.habitat == PetHabitatMode::Docked {
+                let speed_norm = 0.72 * dt;
+                let next = self.dock_offset_norm + self.busy_patrol_dir * speed_norm;
+                if next >= 0.92 {
+                    self.dock_offset_norm = 0.92;
+                    self.busy_patrol_dir = -1.0;
+                } else if next <= 0.08 {
+                    self.dock_offset_norm = 0.08;
+                    self.busy_patrol_dir = 1.0;
+                } else {
+                    self.dock_offset_norm = next;
+                }
+                self.facing = if self.busy_patrol_dir < 0.0 {
+                    PetFacing::Left
+                } else {
+                    PetFacing::Right
+                };
+            } else {
+                let pet_size = (
+                    ROAM_PET_BASE_W_PX * rem_scale,
+                    ROAM_PET_BASE_H_PX * rem_scale,
+                );
+                let (min_x, max_x, min_y, max_y) = Self::safe_area_px(window_size_px, pet_size);
+                let span_x = (max_x - min_x).max(1.0);
+                let span_y = (max_y - min_y).max(1.0);
+                let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
+                let target = self.target_norm.unwrap_or_else(|| {
+                    let next_x = if self.pos_norm.0 > 0.5 {
+                        0.12 + self.next_f32() * 0.25
+                    } else {
+                        0.63 + self.next_f32() * 0.25
+                    };
+                    let next_y = (self.pos_norm.1 + (self.next_f32() - 0.5) * 0.22).clamp(0.1, 0.95);
+                    let t = (next_x, next_y);
+                    self.target_norm = Some(t);
+                    t
+                });
+                let tgt_px = (min_x + target.0 * span_x, min_y + target.1 * span_y);
+                let dx = tgt_px.0 - cur_px.0;
+                let dy = tgt_px.1 - cur_px.1;
+                let dist = dx.hypot(dy);
+                let step_px = 96.0 * rem_scale * dt;
+                if dx.abs() > 1.0 {
+                    self.facing = if dx < 0.0 {
+                        PetFacing::Left
+                    } else {
+                        PetFacing::Right
+                    };
+                }
+                if dist <= step_px.max(4.0) {
+                    self.pos_norm = target;
+                    self.target_norm = None;
+                    pos_changed = true;
+                } else {
+                    let ratio = step_px / dist;
+                    let next_x = (cur_px.0 + dx * ratio).clamp(min_x, max_x);
+                    let next_y = (cur_px.1 + dy * ratio).clamp(min_y, max_y);
+                    self.pos_norm = (
+                        ((next_x - min_x) / span_x).clamp(0.0, 1.0),
+                        ((next_y - min_y) / span_y).clamp(0.0, 1.0),
+                    );
+                    pos_changed = true;
+                }
+            }
+        }
+
+        // Perimeter lap around the app window edges (can start from Docked and return to Docked).
+        if !self.dragging && !self.is_busy && self.perimeter_lap.is_some() {
+            if let Some(mut lap) = self.perimeter_lap.take() {
+                let pet_size = (
+                    ROAM_PET_BASE_W_PX * rem_scale,
+                    ROAM_PET_BASE_H_PX * rem_scale,
+                );
+                let (min_x, max_x, min_y, max_y) = Self::safe_area_px(window_size_px, pet_size);
+                let span_x = (max_x - min_x).max(1.0);
+                let span_y = (max_y - min_y).max(1.0);
+                let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
+                let step_px = 150.0 * rem_scale * dt;
+                if let Some(&target) = lap.waypoints.get(lap.current_idx) {
+                    let tgt_px = (min_x + target.0 * span_x, min_y + target.1 * span_y);
+                    let dx = tgt_px.0 - cur_px.0;
+                    let dy = tgt_px.1 - cur_px.1;
+                    let dist = dx.hypot(dy);
+                    if dx.abs() > 1.0 {
+                        self.facing = if dx < 0.0 {
+                            PetFacing::Left
+                        } else {
+                            PetFacing::Right
+                        };
+                    }
+                    if dist <= step_px.max(4.0) {
+                        self.pos_norm = target;
+                        lap.current_idx += 1;
+                        pos_changed = true;
+                    } else {
+                        let ratio = step_px / dist;
+                        let next_x = (cur_px.0 + dx * ratio).clamp(min_x, max_x);
+                        let next_y = (cur_px.1 + dy * ratio).clamp(min_y, max_y);
+                        self.pos_norm = (
+                            ((next_x - min_x) / span_x).clamp(0.0, 1.0),
+                            ((next_y - min_y) / span_y).clamp(0.0, 1.0),
+                        );
+                        pos_changed = true;
+                    }
+                }
+                if lap.current_idx >= lap.waypoints.len() {
+                    self.physics.trigger_drop_bounce();
+                    self.set_speech_bubble(
+                        rust_i18n::t!("pet.click.lap_done").into_owned(),
+                        SPEECH_BUBBLE_DURATION,
+                        None,
+                        now,
+                    );
+                    if lap.return_to_docked {
+                        self.habitat = PetHabitatMode::Docked;
+                        let delay = 6.0 + self.next_f32() * 7.0;
+                        self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
+                    } else {
+                        self.schedule_next_wander(mood, now);
+                    }
+                } else {
+                    self.perimeter_lap = Some(lap);
+                }
+            }
+        }
+
+        // Docked status bar wandering & occasional perimeter lap.
+        if self.habitat == PetHabitatMode::Docked
+            && !self.dragging
+            && !self.is_busy
+            && self.transient_motion.is_none()
+            && self.active_scene == PetScene::None
+            && self.perimeter_lap.is_none()
+            && !self.physics.is_rubbing_active()
+        {
+            if !settings.allow_wander
+                || self.quiet_mode
+                || self.focus.status == PetFocusStatus::Running
+                || mood.is_sleep_state()
+            {
+                self.dock_target_norm = None;
+                self.dock_next_wander_at = None;
+            } else if let Some(target) = self.dock_target_norm {
+                let delta = target - self.dock_offset_norm;
+                let step_norm = 0.55 * dt;
+                if delta.abs() > 0.005 {
+                    self.facing = if delta < 0.0 {
+                        PetFacing::Left
+                    } else {
+                        PetFacing::Right
+                    };
+                }
+                if delta.abs() <= step_norm.max(0.01) {
+                    self.dock_offset_norm = target.clamp(0.05, 0.95);
+                    self.dock_target_norm = None;
+                    let delay = 5.0 + self.next_f32() * 7.0;
+                    self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
+                } else {
+                    self.dock_offset_norm =
+                        (self.dock_offset_norm + delta.signum() * step_norm).clamp(0.05, 0.95);
+                }
+            } else if !modal_open {
+                match self.dock_next_wander_at {
+                    None => {
+                        let delay = 5.0 + self.next_f32() * 6.0;
+                        self.dock_next_wander_at = Some(now + Duration::from_secs_f32(delay));
+                    }
+                    Some(due) if now >= due => {
+                        let roll = self.next_f32();
+                        if !settings.reduced_motion && roll < 0.18 {
+                            self.trigger_perimeter_lap(mood, now);
+                        } else {
+                            let mut candidate = 0.08 + self.next_f32() * 0.84;
+                            if (candidate - self.dock_offset_norm).abs() < 0.25 {
+                                candidate = if self.dock_offset_norm > 0.5 { 0.1 } else { 0.9 };
+                            }
+                            self.dock_target_norm = Some(candidate);
+                            self.facing = if candidate < self.dock_offset_norm {
+                                PetFacing::Left
+                            } else {
+                                PetFacing::Right
+                            };
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         if self.habitat == PetHabitatMode::FreeRoam
             && !self.dragging
             && !self.is_busy
+            && self.perimeter_lap.is_none()
             && self.transient_motion.is_none()
             && self.active_scene == PetScene::None
             && self.active_toy.is_none()

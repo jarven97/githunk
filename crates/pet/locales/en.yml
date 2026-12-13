@@ -180,5 +180,10 @@ pet.greeting.afternoon: Afternoon check-in — stretch a little!
 pet.greeting.late_night: Late night coding — rest your eyes soon!
 pet.toy_rally: Nice volley!
 pet.action.random_outfit: Random outfit
+pet.action.perimeter_lap: Run a lap around app
 pet.outfit.changed: "New look: %{name}!"
 pet.outfit.cleared: Going au naturel~
+pet.click.perimeter_lap: Zoomies! Doing a lap around the app!
+pet.click.status_dash: Scurrying across the status bar~
+pet.click.dance_spin: Happy little victory dance!
+pet.click.lap_done: What a great run!

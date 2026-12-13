@@ -2491,3 +2491,88 @@ fn pet_controller_randomize_outfit_updates_settings_and_emits_event(
     cx.run_until_parked();
     assert!(emitted.borrow().len() >= 2);
 }
+
+#[test]
+fn docked_pet_wanders_in_status_bar_and_patrols_while_busy() {
+    let mut now = Instant::now();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::Docked,
+        allow_wander: true,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::from_settings(&settings);
+    let initial_offset = rt.dock_offset_norm;
+
+    // 1. Status bar dash moves dock_offset_norm and sets Walk motion.
+    rt.trigger_status_bar_dash(PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Walk);
+    for _ in 0..25 {
+        now += Duration::from_millis(32);
+        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+    }
+    assert!((rt.dock_offset_norm - initial_offset).abs() > 0.15);
+
+    // 2. Busy state patrols back and forth along the status bar instead of running in place.
+    rt.sync_busy(true, Some("Fetching...".into()), PetMood::Chill, now);
+    let busy_start = rt.dock_offset_norm;
+    let mut moved = false;
+    for _ in 0..40 {
+        now += Duration::from_millis(32);
+        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+        if (rt.dock_offset_norm - busy_start).abs() > 0.2 {
+            moved = true;
+            break;
+        }
+    }
+    assert!(moved, "busy docked pet should patrol across the status bar");
+}
+
+#[test]
+fn free_roam_busy_pet_moves_instead_of_running_in_place() {
+    let mut now = Instant::now();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        allow_wander: true,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::from_settings(&settings);
+    let start_pos = rt.pos_norm;
+    rt.sync_busy(true, Some("Pushing...".into()), PetMood::Chill, now);
+
+    for _ in 0..40 {
+        now += Duration::from_millis(32);
+        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+    }
+    let dist = (rt.pos_norm.0 - start_pos.0).hypot(rt.pos_norm.1 - start_pos.1);
+    assert!(dist > 0.05, "busy free-roam pet should move around, dist={dist}");
+}
+
+#[test]
+fn perimeter_lap_runs_around_app_and_returns_to_docked() {
+    let mut now = Instant::now();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::Docked,
+        allow_wander: true,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::from_settings(&settings);
+    rt.trigger_perimeter_lap(PetMood::Chill, now);
+    assert_eq!(rt.habitat, PetHabitatMode::FreeRoam);
+    assert!(rt.perimeter_lap.is_some());
+    assert_eq!(rt.motion, PetMotion::Walk);
+
+    let mut min_x = rt.pos_norm.0;
+    let mut min_y = rt.pos_norm.1;
+    for _ in 0..1200 {
+        now += Duration::from_millis(32);
+        rt.step(0.032, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+        min_x = min_x.min(rt.pos_norm.0);
+        min_y = min_y.min(rt.pos_norm.1);
+        if rt.perimeter_lap.is_none() {
+            break;
+        }
+    }
+    assert!(rt.perimeter_lap.is_none(), "perimeter lap should complete");
+    assert_eq!(rt.habitat, PetHabitatMode::Docked, "docked pet should return to Docked after lap");
+    assert!(min_x < 0.1 && min_y < 0.1, "lap should visit top-left edge: min=({min_x}, {min_y})");
+}
