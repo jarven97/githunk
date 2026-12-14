@@ -1195,7 +1195,9 @@ impl GitHunk {
                 .files()
                 .iter()
                 .any(|file| extra_language_for_path(file.path().as_str()) == Some("vue"));
-            if has_vue {
+            if should_bypass_syntax_highlighting(state.files()) {
+                state.set_syntax_highlighter(|_, _| Vec::new(), cx);
+            } else if has_vue {
                 let theme = highlight_theme.clone();
                 state.set_syntax_highlighter(
                     move |language, text| {

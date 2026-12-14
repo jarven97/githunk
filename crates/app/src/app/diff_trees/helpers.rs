@@ -147,7 +147,7 @@ pub(crate) fn combine_change_diffs(
         let files = if parse_source.trim().is_empty() {
             Vec::new()
         } else {
-            let display_patch = strip_no_newline_markers_for_display(parse_source);
+            let display_patch = prepare_display_patch(parse_source);
             DiffFile::parse(display_patch.as_ref())
                 .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
                 .into_iter()
@@ -214,7 +214,7 @@ pub(crate) fn combine_change_diffs(
     let files = if parse_source.trim().is_empty() {
         Vec::new()
     } else {
-        let display_patch = strip_no_newline_markers_for_display(parse_source);
+        let display_patch = prepare_display_patch(parse_source);
         DiffFile::parse(display_patch.as_ref())
             .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
             .into_iter()
@@ -254,6 +254,38 @@ pub(crate) fn ensure_display_trailing_newline(text: &str) -> std::borrow::Cow<'_
     }
 }
 
+/// Maximum total source bytes before disabling Tree-sitter syntax highlighting
+/// in the diff viewer to keep rendering responsive on large/generated files.
+pub(crate) const MAX_SYNTAX_HIGHLIGHT_BYTES: usize = 512 * 1024;
+
+/// Maximum single-line byte length before disabling Tree-sitter syntax highlighting
+/// (e.g., minified JS/CSS/JSON bundles).
+pub(crate) const MAX_SYNTAX_HIGHLIGHT_LINE_BYTES: usize = 2048;
+
+pub(crate) fn exceeds_syntax_highlight_limits(text: &str) -> bool {
+    text.len() > MAX_SYNTAX_HIGHLIGHT_BYTES
+        || text
+            .lines()
+            .any(|line| line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES)
+}
+
+pub(crate) fn should_bypass_syntax_highlighting(files: &[DiffFile]) -> bool {
+    let mut total_bytes = 0usize;
+    for file in files {
+        for (_, text) in file.source_lines() {
+            let line = text.as_ref();
+            if line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES || line.contains("… [truncated ") {
+                return true;
+            }
+            total_bytes = total_bytes.saturating_add(line.len());
+            if total_bytes > MAX_SYNTAX_HIGHLIGHT_BYTES {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Strips `\ No newline at end of file` metadata lines from the unified patch
 /// string passed to `DiffFile::parse` for display, so `gpui-component` does not
 /// render the "No newline at end of file" row. The raw `FileDiff.patch` and
@@ -271,6 +303,58 @@ pub(crate) fn strip_no_newline_markers_for_display(patch: &str) -> std::borrow::
         filtered.push_str(line);
     }
     std::borrow::Cow::Owned(filtered)
+}
+
+/// Prepares a unified patch string for display-only `DiffFile::parse`:
+/// - strips `\ No newline at end of file` metadata lines;
+/// - truncates oversized hunk body lines (> `MAX_DISPLAY_LINE_BYTES`) at safe UTF-8
+///   boundaries while preserving hunk headers and line counts.
+///
+/// Raw `FileDiff.patch` and `FileDiff.full_patch` remain untouched for `git apply`.
+pub(crate) fn prepare_display_patch(patch: &str) -> std::borrow::Cow<'_, str> {
+    const MARKER: &str = "\\ No newline at end of file";
+    let max_line = githunk_review_model::MAX_DISPLAY_LINE_BYTES;
+    let needs_work = patch.contains(MARKER)
+        || patch
+            .split_inclusive('\n')
+            .any(|line| line.len() > max_line + 2);
+    if !needs_work {
+        return std::borrow::Cow::Borrowed(patch);
+    }
+    let mut out = String::with_capacity(patch.len().min(512 * 1024));
+    let mut in_hunk = false;
+    for raw_line in patch.split_inclusive('\n') {
+        let trimmed = raw_line.trim_end_matches(['\r', '\n']);
+        if trimmed == MARKER {
+            continue;
+        }
+        if trimmed.starts_with("diff --git ") {
+            in_hunk = false;
+            out.push_str(raw_line);
+            continue;
+        }
+        if trimmed.starts_with("@@ ") {
+            in_hunk = true;
+            out.push_str(raw_line);
+            continue;
+        }
+        if in_hunk
+            && let Some(prefix) = trimmed.as_bytes().first().copied()
+            && matches!(prefix, b' ' | b'+' | b'-')
+        {
+            let body = &trimmed[1..];
+            if body.len() > max_line {
+                out.push(prefix as char);
+                out.push_str(githunk_review_model::truncate_display_line(body).as_ref());
+                if raw_line.ends_with('\n') {
+                    out.push('\n');
+                }
+                continue;
+            }
+        }
+        out.push_str(raw_line);
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 pub(crate) fn extra_language_for_path(path: &str) -> Option<&'static str> {
@@ -859,7 +943,7 @@ pub(crate) fn highlight_source_with_injections(
     text: &str,
     theme: &gpui_kit::component::highlighter::HighlightTheme,
 ) -> Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)> {
-    if text.is_empty() {
+    if text.is_empty() || exceeds_syntax_highlight_limits(text) {
         return Vec::new();
     }
     if language == "vue" || language == "scss" {
@@ -994,5 +1078,47 @@ mod extra_language_tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].additions(), 1);
         assert_eq!(files[0].deletions(), 1);
+    }
+
+    #[test]
+    fn prepare_display_patch_truncates_minified_lines_and_trips_syntax_circuit_breaker() {
+        use super::{
+            MAX_SYNTAX_HIGHLIGHT_LINE_BYTES, exceeds_syntax_highlight_limits,
+            prepare_display_patch, should_bypass_syntax_highlighting,
+        };
+        use gpui_kit::component::diff::DiffFile;
+
+        let mut minified = "a".repeat(githunk_review_model::MAX_DISPLAY_LINE_BYTES - 1);
+        minified.push('中');
+        minified.push_str(&"b".repeat(2048));
+        let patch = format!(
+            "diff --git a/dist/app.min.js b/dist/app.min.js\n--- a/dist/app.min.js\n+++ b/dist/app.min.js\n@@ -1,1 +1,1 @@\n-old\n+{minified}\n"
+        );
+
+        let prepared = prepare_display_patch(&patch);
+        assert!(prepared.contains("… [truncated "));
+        assert!(prepared.len() < patch.len());
+
+        let files = DiffFile::parse(prepared.as_ref()).expect("parse truncated patch");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].additions(), 1);
+        assert_eq!(files[0].deletions(), 1);
+        assert!(should_bypass_syntax_highlighting(&files));
+
+        let normal_patch = concat!(
+            "diff --git a/src/lib.rs b/src/lib.rs\n",
+            "--- a/src/lib.rs\n",
+            "+++ b/src/lib.rs\n",
+            "@@ -1,1 +1,1 @@\n",
+            "-let a = 1;\n",
+            "+let a = 2;\n",
+        );
+        let normal_files = DiffFile::parse(normal_patch).expect("parse normal patch");
+        assert!(!should_bypass_syntax_highlighting(&normal_files));
+
+        let long_line = "x".repeat(MAX_SYNTAX_HIGHLIGHT_LINE_BYTES + 1);
+        assert!(exceeds_syntax_highlight_limits(&long_line));
+        let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+        assert!(highlight_source_with_injections("vue", &long_line, &theme).is_empty());
     }
 }

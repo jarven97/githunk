@@ -3,7 +3,9 @@ pub mod diff_row;
 pub mod graph_layout;
 pub mod session;
 
-pub use diff_engine::{BlobDiff, diff_blobs, diff_blobs_with_presence};
+pub use diff_engine::{
+    BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
+};
 pub use diff_row::{DiffRow, LineKind};
 pub use graph_layout::{
     GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,

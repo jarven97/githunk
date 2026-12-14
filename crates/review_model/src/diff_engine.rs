@@ -10,6 +10,21 @@ use smallvec::SmallVec;
 use crate::diff_row::{DiffRow, LineKind};
 
 pub const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_DISPLAY_LINE_BYTES: usize = 4096;
+
+/// Truncates an oversized single line for display rows at a valid UTF-8 boundary,
+/// keeping raw patch strings untouched for `git apply`.
+pub fn truncate_display_line(line: &str) -> std::borrow::Cow<'_, str> {
+    if line.len() <= MAX_DISPLAY_LINE_BYTES {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut cut = MAX_DISPLAY_LINE_BYTES;
+    while cut > 0 && !line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let omitted = line.len() - cut;
+    std::borrow::Cow::Owned(format!("{} … [truncated {} bytes]", &line[..cut], omitted))
+}
 
 #[derive(Clone, Debug)]
 pub struct BlobDiff {
@@ -83,11 +98,12 @@ impl ConsumeHunk for HunkCollector {
             } else if kind == LineKind::Removed {
                 self.removed += 1;
             }
+            let display_line = truncate_display_line(text.trim_end_matches(['\r', '\n']));
             self.rows.push(DiffRow::CodeLine {
                 old_line: old,
                 new_line: new,
                 kind,
-                content: Arc::from(text.trim_end_matches(['\r', '\n'])),
+                content: Arc::from(display_line.as_ref()),
                 word_highlights: SmallVec::new(),
             });
         }
@@ -607,5 +623,32 @@ mod tests {
         assert!(diff.full_patch.contains(" line 1\n"));
         assert!(diff.full_patch.contains("-line 10\n+line 10 changed\n"));
         assert!(diff.full_patch.contains(" line 20\n"));
+    }
+
+    #[test]
+    fn truncates_huge_single_line_rows_without_altering_patches() {
+        let mut huge_utf8 = "a".repeat(MAX_DISPLAY_LINE_BYTES - 1);
+        huge_utf8.push('界'); // 3-byte char straddling MAX_DISPLAY_LINE_BYTES
+        huge_utf8.push_str(&"b".repeat(512));
+        let after = format!("{huge_utf8}\n");
+
+        let diff = diff_blobs(Path::new("bundle.min.js"), b"old\n", after.as_bytes()).unwrap();
+        let added_row = diff
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                DiffRow::CodeLine {
+                    kind: LineKind::Added,
+                    content,
+                    ..
+                } => Some(content.as_ref()),
+                _ => None,
+            })
+            .expect("added row");
+
+        assert!(added_row.contains("… [truncated "));
+        assert!(added_row.len() < huge_utf8.len());
+        assert!(diff.patch.contains(&huge_utf8));
+        assert!(diff.full_patch.contains(&huge_utf8));
     }
 }
