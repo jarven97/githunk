@@ -72,12 +72,76 @@ pub fn list_changes_smart(
     cli: &crate::cli_runner::GitCli,
     work_dir: &Path,
 ) -> Result<Vec<FileChange>, StatusError> {
-    if should_use_git_status_fast_path(repo)
+    if (should_use_git_status_fast_path(repo) || repo_uses_clean_smudge_filters(repo))
         && let Some(changes) = list_changes_porcelain_v2(cli, work_dir)
     {
         return Ok(changes);
     }
-    list_changes(repo)
+    match list_changes(repo) {
+        Ok(changes) => Ok(changes),
+        Err(err) => {
+            if let Some(changes) = list_changes_porcelain_v2(cli, work_dir) {
+                return Ok(changes);
+            }
+            Err(err)
+        }
+    }
+}
+
+/// Returns `true` when the repository configures custom `clean`/`smudge`/`process`
+/// filters (such as Git LFS or `git-crypt`) via local `.git/config` or root/info
+/// `.gitattributes`. In-process `gix` status does not execute external filter
+/// drivers, so we route status through `git status --porcelain=v2 -z` to avoid
+/// false-positive modifications or filter errors.
+pub(crate) fn repo_uses_clean_smudge_filters(repo: &gix::Repository) -> bool {
+    let config = repo.config_snapshot();
+    if let Some(sections) = config.sections_by_name("filter") {
+        for section in sections {
+            if section.meta().source != gix::config::Source::Local {
+                continue;
+            }
+            let has_driver = ["clean", "smudge", "process"].iter().any(|key| {
+                section
+                    .value(*key)
+                    .is_some_and(|val| !AsRef::<[u8]>::as_ref(&val).trim_ascii().is_empty())
+            });
+            if has_driver {
+                return true;
+            }
+        }
+    }
+
+    let info_attrs = repo.common_dir().join("info").join("attributes");
+    if attributes_file_declares_filter(&info_attrs) {
+        return true;
+    }
+    if let Some(workdir) = repo.workdir()
+        && attributes_file_declares_filter(&workdir.join(".gitattributes"))
+    {
+        return true;
+    }
+    false
+}
+
+fn attributes_file_declares_filter(path: &Path) -> bool {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Skip the pattern token; inspect attribute tokens.
+        for token in trimmed.split_whitespace().skip(1) {
+            if let Some(val) = token.strip_prefix("filter=")
+                && !val.is_empty()
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn should_use_git_status_fast_path(repo: &gix::Repository) -> bool {
@@ -618,5 +682,45 @@ mod tests {
             .find(|c| c.path == Path::new("untracked dir/file.txt"))
             .unwrap();
         assert_eq!(untracked.unstaged, Some(ChangeKind::Untracked));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_changes_smart_falls_back_to_git_cli_for_clean_smudge_filters() {
+        let repo = TestRepo::new();
+        assert!(
+            !repo_uses_clean_smudge_filters(&repo.0),
+            "plain repo without filter config or .gitattributes must stay on gix fast path"
+        );
+
+        git(&repo.1, &["config", "filter.upper.clean", "tr a-z A-Z"]);
+        git(&repo.1, &["config", "filter.upper.smudge", "tr A-Z a-z"]);
+        std::fs::write(repo.1.join(".gitattributes"), "*.filtered filter=upper\n").unwrap();
+        std::fs::write(repo.1.join("sample.filtered"), "hello\n").unwrap();
+        git(&repo.1, &["add", ".gitattributes", "sample.filtered"]);
+        git(&repo.1, &["commit", "-qm", "add filtered file"]);
+
+        // Re-open so gix config snapshot sees the newly written local filter config.
+        let reopened = gix::open(&repo.1).unwrap();
+        assert!(
+            repo_uses_clean_smudge_filters(&reopened),
+            "repo with clean/smudge filter must trigger git status fallback"
+        );
+
+        let cli = crate::cli_runner::GitCli::default();
+        // Worktree has lowercase "hello\n" while index has cleaned "HELLO\n";
+        // git status via clean filter must report clean (no false-positive Modified).
+        let clean = list_changes_smart(&reopened, &cli, &repo.1).unwrap();
+        assert!(
+            clean.is_empty(),
+            "clean/smudge filtered file should not appear dirty: {clean:?}"
+        );
+
+        // Actual content modification in worktree must be reported as unstaged Modified.
+        std::fs::write(repo.1.join("sample.filtered"), "world\n").unwrap();
+        let dirty = list_changes_smart(&reopened, &cli, &repo.1).unwrap();
+        assert_eq!(dirty.len(), 1);
+        assert_eq!(dirty[0].path, Path::new("sample.filtered"));
+        assert_eq!(dirty[0].unstaged, Some(ChangeKind::Modified));
     }
 }
