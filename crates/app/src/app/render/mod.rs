@@ -545,13 +545,16 @@ impl GitHunk {
             let app_edit_ws = app_handle.clone();
             let app_delete_ws = app_handle.clone();
             let app_assign_repo = app_handle.clone();
+            let app_rename_repo = app_handle.clone();
             let app_remove_repo = app_handle.clone();
             let app_open_in_app = app_handle.clone();
             let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
+            let display_names = self.tab_state.workspaces.display_names_map();
             ui::render_hub(
                 ui::HubProps {
                     navigation_rail,
                     recent,
+                    display_names,
                     workspaces: workspaces_list,
                     should_group,
                     grouped,
@@ -625,6 +628,13 @@ impl GitHunk {
                         app_assign_repo
                             .update(cx, |app, cx| {
                                 app.assign_repo_to_workspace(&path, ws_id.as_deref(), cx)
+                            })
+                            .ok();
+                    }),
+                    on_rename_repo: std::rc::Rc::new(move |path, window, cx| {
+                        app_rename_repo
+                            .update(cx, |app, cx| {
+                                app.open_rename_repository_dialog(path, window, cx)
                             })
                             .ok();
                     }),

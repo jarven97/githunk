@@ -232,6 +232,8 @@ impl WorkspaceColor {
 pub(crate) struct RepositoryEntry {
     pub(crate) id: String,
     pub(crate) path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) display_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -336,6 +338,10 @@ impl WorkspaceStore {
                     unique_repos.push(RepositoryEntry {
                         id: entry.id,
                         path: canonical,
+                        display_name: entry
+                            .display_name
+                            .map(|value| value.trim().to_owned())
+                            .filter(|value| !value.is_empty()),
                     });
                 }
                 store.repositories = unique_repos;
@@ -422,6 +428,7 @@ impl WorkspaceStore {
         self.repositories.push(RepositoryEntry {
             id: id.clone(),
             path: canonical,
+            display_name: None,
         });
         id
     }
@@ -447,8 +454,53 @@ impl WorkspaceStore {
         self.repositories.push(RepositoryEntry {
             id: id.clone(),
             path: canonical,
+            display_name: None,
         });
         id
+    }
+
+    pub(crate) fn display_name_for_path(&self, path: &Path) -> Option<&str> {
+        let canonical = canonicalize_cached(path);
+        self.repositories
+            .iter()
+            .find(|entry| entry.path == path || entry.path == canonical)
+            .and_then(|entry| entry.display_name.as_deref())
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
+
+    pub(crate) fn set_display_name(&mut self, path: &Path, display_name: Option<String>) -> bool {
+        let canonical = canonicalize_cached(path);
+        let normalized = display_name
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let Some(entry) = self
+            .repositories
+            .iter_mut()
+            .find(|entry| entry.path == path || entry.path == canonical)
+        else {
+            return false;
+        };
+        if entry.display_name == normalized {
+            return false;
+        }
+        entry.display_name = normalized;
+        true
+    }
+
+    pub(crate) fn display_names_map(&self) -> std::collections::HashMap<PathBuf, String> {
+        let mut map = std::collections::HashMap::new();
+        for entry in &self.repositories {
+            if let Some(alias) = entry
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                map.insert(entry.path.clone(), alias.to_owned());
+            }
+        }
+        map
     }
 
     pub(crate) fn set_session_tabs(&mut self, tabs: Vec<String>, active_tab_id: Option<String>) {
@@ -864,6 +916,40 @@ mod tests {
         assert_eq!(loaded.get(&ws_id).unwrap().repositories, vec![id_a]);
         assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "repo-a"]);
         assert_eq!(loaded.active_tab_id(), None);
+        let _ = fs::remove_file(file);
+    }
+
+    #[test]
+    fn custom_repository_display_name_round_trips_and_resets_to_default() {
+        let dir = std::env::temp_dir().join(format!("githunk-ws-alias-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("workspaces.json");
+        let repo = PathBuf::from("/tmp/githunk-alias-repo");
+
+        let mut store = WorkspaceStore::default();
+        store.record_repository(&repo, None);
+        assert_eq!(store.display_name_for_path(&repo), None);
+
+        assert!(store.set_display_name(&repo, Some("  Payments API  ".to_owned())));
+        assert_eq!(store.display_name_for_path(&repo), Some("Payments API"));
+        assert_eq!(
+            store.display_names_map().get(&repo).map(String::as_str),
+            Some("Payments API")
+        );
+
+        // Re-recording the repository preserves its custom alias.
+        store.record_repository(&repo, None);
+        assert_eq!(store.display_name_for_path(&repo), Some("Payments API"));
+
+        save(&file, &store).expect("save alias");
+        let mut loaded = WorkspaceStore::load(&file);
+        assert_eq!(loaded.display_name_for_path(&repo), Some("Payments API"));
+
+        // Whitespace-only input resets alias to None.
+        assert!(loaded.set_display_name(&repo, Some("   ".to_owned())));
+        assert_eq!(loaded.display_name_for_path(&repo), None);
+        assert!(loaded.display_names_map().is_empty());
+
         let _ = fs::remove_file(file);
     }
 }

@@ -392,7 +392,7 @@ fn main() {
         events::set_tray_menu_handler(cx, tray::dispatch_menu);
         events::listen(receiver, cx);
 
-        dock::refresh_with_recent(&startup_recent_paths, cx);
+        dock::refresh_with_store(&startup_config.workspaces, cx);
         tray::init_with_recent(startup_recent_paths, cx);
         githunk_updater::init(cx, githunk_updater::default_check_path());
         githunk_updater::set_open_window_handler(cx, update_view::open_first);

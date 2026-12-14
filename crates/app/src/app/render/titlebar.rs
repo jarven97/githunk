@@ -115,6 +115,10 @@ impl GitHunk {
             .iter()
             .enumerate()
             .map(|(index, tab)| {
+                let path = tab
+                    .repository
+                    .as_ref()
+                    .map(|repository| Self::persisted_tab_path_fast(repository.read(cx)));
                 let name = tab.repository.as_ref().map_or_else(
                     || match tab.id {
                         AppTabId::Hub => t!("hub.tab").to_string(),
@@ -123,13 +127,16 @@ impl GitHunk {
                         AppTabId::Repository(_) => unreachable!(),
                     },
                     |repository| {
-                        repository_tab_label(repository.read(cx), &duplicate_repository_names)
+                        if let Some(repo_path) = path.as_deref()
+                            && let Some(alias) =
+                                self.tab_state.workspaces.display_name_for_path(repo_path)
+                        {
+                            alias.to_owned()
+                        } else {
+                            repository_tab_label(repository.read(cx), &duplicate_repository_names)
+                        }
                     },
                 );
-                let path = tab
-                    .repository
-                    .as_ref()
-                    .map(|repository| Self::persisted_tab_path_fast(repository.read(cx)));
                 (index, tab.id, name, path)
             })
             .collect();
@@ -705,13 +712,30 @@ impl GitHunk {
                             );
                         }
                         if let Some(repo_path) = menu_path.clone() {
+                            let rename_path = repo_path.clone();
                             let copy_path = repo_path.clone();
                             let reveal_path = repo_path.clone();
                             let open_path = repo_path;
+                            let app_rename = menu_app.clone();
                             let app_reveal = menu_app.clone();
                             let app_open = menu_app.clone();
                             menu = menu
                                 .separator()
+                                .item(
+                                    PopupMenuItem::new(t!("hub.rename_repo").to_string())
+                                        .icon(AssetIconName::Pencil)
+                                        .on_click(move |_, window, cx| {
+                                            app_rename
+                                                .update(cx, |app, cx| {
+                                                    app.open_rename_repository_dialog(
+                                                        rename_path.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })
+                                                .ok();
+                                        }),
+                                )
                                 .item(
                                     PopupMenuItem::new(t!("files.copy_path").to_string())
                                         .icon(AssetIconName::Copy)

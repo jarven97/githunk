@@ -70,6 +70,13 @@ pub(crate) fn apply_runtime_app_icon() {}
 /// capped at [`MAX_RECENT_MENU_ITEMS`], disambiguating duplicate folder names with
 /// their parent directory name.
 pub(crate) fn recent_menu_entries(paths: &[PathBuf]) -> Vec<RecentMenuEntry> {
+    recent_menu_entries_with_aliases(paths, &HashMap::new())
+}
+
+pub(crate) fn recent_menu_entries_with_aliases(
+    paths: &[PathBuf],
+    aliases: &HashMap<PathBuf, String>,
+) -> Vec<RecentMenuEntry> {
     let mut ordered = Vec::new();
     for path in paths.iter().rev() {
         if ordered.contains(path) {
@@ -90,20 +97,28 @@ pub(crate) fn recent_menu_entries(paths: &[PathBuf]) -> Vec<RecentMenuEntry> {
     ordered
         .into_iter()
         .map(|path| {
-            let base = base_folder_name(&path);
-            let label = if name_counts.get(&base).copied().unwrap_or(0) > 1 {
-                if let Some(parent) = path
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .and_then(|n| n.to_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    format!("{base} ({parent})")
-                } else {
-                    path.display().to_string()
-                }
+            let label = if let Some(alias) = aliases
+                .get(&path)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                alias.to_owned()
             } else {
-                base
+                let base = base_folder_name(&path);
+                if name_counts.get(&base).copied().unwrap_or(0) > 1 {
+                    if let Some(parent) = path
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        format!("{base} ({parent})")
+                    } else {
+                        path.display().to_string()
+                    }
+                } else {
+                    base
+                }
             };
             RecentMenuEntry { label, path }
         })
@@ -121,14 +136,24 @@ fn base_folder_name(path: &Path) -> String {
 /// Refreshes the native application menu bar and macOS Dock right-click menu
 /// using the persisted recent repositories list.
 pub(crate) fn refresh(cx: &mut App) {
-    let paths = WorkspaceStore::load(&workspaces::default_path()).repository_paths();
-    refresh_with_recent(&paths, cx);
+    let store = WorkspaceStore::load(&workspaces::default_path());
+    refresh_with_store(&store, cx);
+}
+
+pub(crate) fn refresh_with_store(store: &WorkspaceStore, cx: &mut App) {
+    let paths = store.repository_paths();
+    let aliases = store.display_names_map();
+    refresh_with_aliases(&paths, &aliases, cx);
 }
 
 /// Refreshes the native application menu bar and macOS Dock right-click menu
-/// from an explicit list of recent repository paths.
-pub(crate) fn refresh_with_recent(paths: &[PathBuf], cx: &mut App) {
-    let entries = recent_menu_entries(paths);
+/// from an explicit list of recent repository paths and optional custom aliases.
+pub(crate) fn refresh_with_aliases(
+    paths: &[PathBuf],
+    aliases: &HashMap<PathBuf, String>,
+    cx: &mut App,
+) {
+    let entries = recent_menu_entries_with_aliases(paths, aliases);
     cx.set_menus(build_app_menus(&entries));
     cx.set_dock_menu(build_dock_menu(&entries));
 }

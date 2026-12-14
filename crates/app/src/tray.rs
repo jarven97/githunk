@@ -119,7 +119,15 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
 }
 
 pub(crate) fn refresh_with_recent(paths: &[PathBuf], cx: &mut App) {
-    let entries = dock::recent_menu_entries(paths);
+    refresh_with_aliases(paths, &std::collections::HashMap::new(), cx);
+}
+
+pub(crate) fn refresh_with_aliases(
+    paths: &[PathBuf],
+    aliases: &std::collections::HashMap<PathBuf, String>,
+    cx: &mut App,
+) {
+    let entries = dock::recent_menu_entries_with_aliases(paths, aliases);
     if cx.has_global::<TrayService>() {
         let service = cx.global_mut::<TrayService>();
         service.recent_paths = entries.iter().map(|entry| entry.path.clone()).collect();

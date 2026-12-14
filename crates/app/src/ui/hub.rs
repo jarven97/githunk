@@ -56,6 +56,7 @@ use crate::workspaces::{GroupedRepositories, Workspace};
 pub(crate) struct HubProps<'a> {
     pub(crate) navigation_rail: AnyElement,
     pub(crate) recent: Vec<PathBuf>,
+    pub(crate) display_names: std::collections::HashMap<PathBuf, String>,
     pub(crate) workspaces: Vec<Workspace>,
     pub(crate) should_group: bool,
     pub(crate) grouped: GroupedRepositories,
@@ -84,6 +85,7 @@ pub(crate) struct HubCallbacks {
     pub(crate) on_edit_workspace: HubStringWindowFn,
     pub(crate) on_delete_workspace: HubStringWindowFn,
     pub(crate) on_assign_repo: HubAssignRepoFn,
+    pub(crate) on_rename_repo: HubPathWindowFn,
     pub(crate) on_remove_repo: HubPathAppFn,
 }
 
@@ -91,21 +93,28 @@ pub(crate) struct HubCallbacks {
 fn render_repo_row(
     id_prefix: &str,
     path: PathBuf,
+    custom_alias: Option<&str>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
     on_open_repo: HubPathWindowFn,
     on_open_in_app: HubOpenInAppFn,
+    on_rename_repo: HubPathWindowFn,
     on_remove_repo: HubPathAppFn,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let colors = theme.colors;
     let full_path = path.display().to_string();
-    let name = path
-        .file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned();
+    let name = custom_alias
+        .map(str::trim)
+        .filter(|alias| !alias.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        });
     let id = SharedString::from(format!("{id_prefix}:{full_path}"));
     let hover_group = SharedString::from(format!("hub-repo-hover:{id_prefix}:{full_path}"));
     let tooltip = SharedString::from(full_path.clone());
@@ -129,6 +138,8 @@ fn render_repo_row(
     let menu_open_cb = on_open_repo;
     let menu_app_path = path.clone();
     let menu_app_cb = on_open_in_app;
+    let menu_rename_path = path.clone();
+    let menu_rename_cb = on_rename_repo;
     let menu_remove_path = path.clone();
     let menu_remove_cb = on_remove_repo;
     let menu_copy_path = full_path.clone();
@@ -193,10 +204,19 @@ fn render_repo_row(
                     .on_click(move |_, _, cx| app_cb(app_path.clone(), candidate_id, cx)),
                 );
             }
+            let rename_path = menu_rename_path.clone();
+            let rename_cb = menu_rename_cb.clone();
             let copy_text = menu_copy_path.clone();
             let remove_path = menu_remove_path.clone();
             let remove_cb = menu_remove_cb.clone();
             menu.separator()
+                .item(
+                    PopupMenuItem::new(crate::t!("hub.rename_repo").to_string())
+                        .icon(IconName::Pencil)
+                        .on_click(move |_, window, cx| {
+                            rename_cb(rename_path.clone(), window, cx);
+                        }),
+                )
                 .item(
                     PopupMenuItem::new(crate::t!("files.copy_path").to_string())
                         .icon(IconName::Copy)
@@ -300,10 +320,12 @@ fn render_repo_row(
 fn render_repo_grid(
     id_prefix: &str,
     repos: Vec<PathBuf>,
+    display_names: &std::collections::HashMap<PathBuf, String>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
     on_open_repo: HubPathWindowFn,
     on_open_in_app: HubOpenInAppFn,
+    on_rename_repo: HubPathWindowFn,
     on_remove_repo: HubPathAppFn,
     cx: &App,
 ) -> AnyElement {
@@ -314,13 +336,16 @@ fn render_repo_grid(
         .grid_cols(cols)
         .gap_2()
         .children(repos.into_iter().map(|path| {
+            let alias = display_names.get(&path).map(String::as_str);
             render_repo_row(
                 id_prefix,
                 path,
+                alias,
                 accent,
                 preferred_app,
                 on_open_repo.clone(),
                 on_open_in_app.clone(),
+                on_rename_repo.clone(),
                 on_remove_repo.clone(),
                 cx,
             )
@@ -484,10 +509,12 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                         card.child(div().p_2().child(render_repo_grid(
                             &prefix,
                             group.repositories,
+                            &props.display_names,
                             Some(accent),
                             &preferred_app,
                             callbacks.on_open_repo.clone(),
                             callbacks.on_open_in_app.clone(),
+                            callbacks.on_rename_repo.clone(),
                             callbacks.on_remove_repo.clone(),
                             cx,
                         )))
@@ -542,10 +569,12 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                 .child(div().p_2().child(render_repo_grid(
                     "hub-ungrouped",
                     ungrouped,
+                    &props.display_names,
                     None,
                     &preferred_app,
                     callbacks.on_open_repo.clone(),
                     callbacks.on_open_in_app.clone(),
+                    callbacks.on_rename_repo.clone(),
                     callbacks.on_remove_repo.clone(),
                     cx,
                 )));
@@ -574,10 +603,12 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                 .child(render_repo_grid(
                     "hub-recent",
                     recent,
+                    &props.display_names,
                     None,
                     &preferred_app,
                     callbacks.on_open_repo.clone(),
                     callbacks.on_open_in_app.clone(),
+                    callbacks.on_rename_repo.clone(),
                     callbacks.on_remove_repo.clone(),
                     cx,
                 ))

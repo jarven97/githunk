@@ -549,11 +549,12 @@ impl GitHunk {
         let changed = self.save_workspaces(cx);
         if changed && self.tab_state.workspaces_path.is_some() {
             let recent_paths = self.tab_state.workspaces.repository_paths();
+            let aliases = self.tab_state.workspaces.display_names_map();
             #[cfg(target_os = "macos")]
             let active_repo = self.tab_state.last_active_repository.clone();
             cx.defer(move |cx| {
-                crate::tray::refresh_with_recent(&recent_paths, cx);
-                crate::dock::refresh_with_recent(&recent_paths, cx);
+                crate::tray::refresh_with_aliases(&recent_paths, &aliases, cx);
+                crate::dock::refresh_with_aliases(&recent_paths, &aliases, cx);
                 #[cfg(target_os = "macos")]
                 if let Some(path) = active_repo {
                     cx.add_recent_document(&path);
@@ -2121,12 +2122,146 @@ impl GitHunk {
 
         if self.tab_state.workspaces_path.is_some() {
             let recent_paths = self.tab_state.workspaces.repository_paths();
+            let aliases = self.tab_state.workspaces.display_names_map();
             cx.defer(move |cx| {
-                crate::tray::refresh_with_recent(&recent_paths, cx);
-                crate::dock::refresh_with_recent(&recent_paths, cx);
+                crate::tray::refresh_with_aliases(&recent_paths, &aliases, cx);
+                crate::dock::refresh_with_aliases(&recent_paths, &aliases, cx);
             });
         }
         cx.notify();
+    }
+
+    pub(crate) fn set_repository_display_name(
+        &mut self,
+        path: &Path,
+        display_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_state.workspaces.ensure_repository(path);
+        if !self
+            .tab_state
+            .workspaces
+            .set_display_name(path, display_name)
+        {
+            return;
+        }
+        self.save_workspaces(cx);
+        if self.tab_state.workspaces_path.is_some() {
+            let recent_paths = self.tab_state.workspaces.repository_paths();
+            let aliases = self.tab_state.workspaces.display_names_map();
+            cx.defer(move |cx| {
+                crate::tray::refresh_with_aliases(&recent_paths, &aliases, cx);
+                crate::dock::refresh_with_aliases(&recent_paths, &aliases, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_rename_repository_dialog(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current_alias = self
+            .tab_state
+            .workspaces
+            .display_name_for_path(&path)
+            .map(ToOwned::to_owned);
+        let default_name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
+        let full_path = path.display().to_string();
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx)
+                .placeholder(t!("hub.rename_repo_placeholder").to_string());
+            if let Some(alias) = current_alias.as_deref() {
+                state.set_value(alias.to_owned(), window, cx);
+            }
+            state
+        });
+        input.update(cx, |state, cx| state.focus(window, cx));
+        let app_save = cx.weak_entity();
+        let app_reset = cx.weak_entity();
+        let save_path = path.clone();
+        let reset_path = path;
+        let has_alias = current_alias.is_some();
+        let input_for_ok = input.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+            use gpui_kit::component::input::Input;
+            use gpui_kit::component::v_flex;
+            let colors = cx.theme().colors;
+            let app_save = app_save.clone();
+            let app_reset = app_reset.clone();
+            let save_path = save_path.clone();
+            let reset_path = reset_path.clone();
+            let input_for_ok = input_for_ok.clone();
+            let input_for_body = input.clone();
+            let full_path_body = full_path.clone();
+            let default_name_body = default_name.clone();
+            let mut footer = DialogFooter::new();
+            if has_alias {
+                footer = footer.child(
+                    Button::new("rename-repo-reset")
+                        .ghost()
+                        .label(t!("hub.rename_repo_reset").to_string())
+                        .on_click(move |_, window, cx| {
+                            app_reset
+                                .update(cx, |app, cx| {
+                                    app.set_repository_display_name(&reset_path, None, cx);
+                                })
+                                .ok();
+                            window.close_dialog(cx);
+                        }),
+                );
+            }
+            footer = footer
+                .child(
+                    DialogClose::new()
+                        .trigger(|button| button.label(t!("common.cancel").to_string())),
+                )
+                .child(
+                    DialogAction::new().child(
+                        Button::new("rename-repo-save")
+                            .primary()
+                            .label(t!("common.save").to_string())
+                            .on_click(move |_, window, cx| {
+                                let next = input_for_ok.read(cx).value().to_string();
+                                app_save
+                                    .update(cx, |app, cx| {
+                                        app.set_repository_display_name(&save_path, Some(next), cx);
+                                    })
+                                    .ok();
+                                window.close_dialog(cx);
+                            }),
+                    ),
+                );
+            dialog
+                .title(t!("hub.rename_repo_title").to_string())
+                .w(px(440.0))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .truncate()
+                                .child(format!("{default_name_body} — {full_path_body}")),
+                        )
+                        .child(Input::new(&input_for_body))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("hub.rename_repo_hint").to_string()),
+                        ),
+                )
+                .footer(footer)
+        });
     }
 
     pub(crate) fn toggle_workspace_home_collapsed(
