@@ -290,6 +290,7 @@ pub(crate) fn should_bypass_syntax_highlighting(files: &[DiffFile]) -> bool {
 /// string passed to `DiffFile::parse` for display, so `gpui-component` does not
 /// render the "No newline at end of file" row. The raw `FileDiff.patch` and
 /// `FileDiff.full_patch` remain intact for `git apply` / partial staging.
+#[cfg(test)]
 pub(crate) fn strip_no_newline_markers_for_display(patch: &str) -> std::borrow::Cow<'_, str> {
     const MARKER: &str = "\\ No newline at end of file";
     if !patch.contains(MARKER) {
