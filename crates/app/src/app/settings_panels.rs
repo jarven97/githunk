@@ -156,7 +156,8 @@ impl GitHunk {
     ) {
         self.settings_form.settings.language = language;
         i18n::apply(language);
-        tray::refresh(cx);
+        let recent_paths = self.tab_state.workspaces.repository_paths();
+        tray::refresh_with_recent(&recent_paths, cx);
         crate::dock::refresh(cx);
         self.search_inputs.commit_input.update(cx, |input, cx| {
             input.set_placeholder(t!("commit.message_label").to_string(), window, cx);
@@ -466,11 +467,33 @@ impl GitHunk {
     }
 
     pub(crate) fn save_settings(&self) {
-        if let Some(path) = &self.settings_form.settings_path
-            && let Err(error) = settings::save(path, &self.settings_form.settings)
-        {
-            log::warn!("Could not save {}: {error}", path.display());
+        let Some(path) = &self.settings_form.settings_path else {
+            return;
+        };
+        if cfg!(test) {
+            if let Err(error) = settings::save(path, &self.settings_form.settings) {
+                log::warn!("Could not save {}: {error}", path.display());
+            }
+            return;
         }
+        static SETTINGS_WRITER: std::sync::OnceLock<
+            std::sync::mpsc::Sender<(std::path::PathBuf, settings::AppSettings)>,
+        > = std::sync::OnceLock::new();
+        let tx = SETTINGS_WRITER.get_or_init(|| {
+            let (tx, rx) =
+                std::sync::mpsc::channel::<(std::path::PathBuf, settings::AppSettings)>();
+            let _ = std::thread::Builder::new()
+                .name("githunk-settings-save".into())
+                .spawn(move || {
+                    while let Ok((path, app_settings)) = rx.recv() {
+                        if let Err(error) = settings::save(&path, &app_settings) {
+                            log::warn!("Could not save {}: {error}", path.display());
+                        }
+                    }
+                });
+            tx
+        });
+        let _ = tx.send((path.clone(), self.settings_form.settings.clone()));
     }
 
     pub(crate) fn new_branch_grouping_rule_input(
@@ -950,18 +973,18 @@ impl GitHunk {
         }
         let has_conflict_ui = {
             let tab = tab.read(cx);
-            let git_dir_in_conflict = tab.snapshot.as_ref().is_some_and(|s| {
-                let git_dir = &s.context.git_dir;
-                git_dir.join("MERGE_HEAD").exists()
-                    || git_dir.join("CHERRY_PICK_HEAD").exists()
-                    || git_dir.join("REVERT_HEAD").exists()
-                    || git_dir.join("rebase-merge").exists()
-                    || git_dir.join("rebase-apply").exists()
-            });
-            tab.merge_head().is_some()
+            let in_memory_conflict = tab.merge_head().is_some()
                 || tab.changes().iter().any(|c| c.is_conflict())
-                || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress)
-                || git_dir_in_conflict
+                || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress);
+            in_memory_conflict
+                || tab.snapshot.as_ref().is_some_and(|s| {
+                    let git_dir = &s.context.git_dir;
+                    git_dir.join("MERGE_HEAD").exists()
+                        || git_dir.join("CHERRY_PICK_HEAD").exists()
+                        || git_dir.join("REVERT_HEAD").exists()
+                        || git_dir.join("rebase-merge").exists()
+                        || git_dir.join("rebase-apply").exists()
+                })
         };
         let has_active_dialog = window
             .root::<gpui_kit::component::Root>()
@@ -1013,14 +1036,64 @@ impl GitHunk {
     }
 
     pub(crate) fn request_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let running = self.running_terminal_commands(cx);
-        if running.is_empty() {
+        if cfg!(test) {
+            let running = self.running_terminal_commands(cx);
+            if running.is_empty() {
+                self.force_close_log_panel(window, cx);
+            } else {
+                Self::open_close_running_terminal_dialog(cx.weak_entity(), running, window, cx);
+            }
+            return;
+        }
+        let mut shell_pids = Vec::new();
+        let mut collect = |group: &TerminalSessionGroup| {
+            for instance in &group.instances {
+                let view = instance.view.read(cx);
+                if let Some(pid) = view.shell_pid()
+                    && !shell_pids.contains(&pid)
+                {
+                    shell_pids.push(pid);
+                }
+            }
+        };
+        for group in self.bottom_panel.terminal_sessions.values() {
+            collect(group);
+        }
+        collect(&self.bottom_panel.fallback_terminal_sessions);
+
+        if shell_pids.is_empty() {
             self.force_close_log_panel(window, cx);
             return;
         }
+
+        let window_handle = window.window_handle();
+        let app_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let running = cx
+                .background_executor()
+                .spawn(async move {
+                    githunk_terminal::TerminalView::running_child_commands_for_pids(&shell_pids)
+                })
+                .await;
+            let _ = window_handle.update(cx, |_, window, cx| {
+                if running.is_empty() {
+                    let _ = app_weak.update(cx, |app, cx| app.force_close_log_panel(window, cx));
+                } else {
+                    Self::open_close_running_terminal_dialog(app_weak.clone(), running, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_close_running_terminal_dialog(
+        app_weak: WeakEntity<Self>,
+        running: Vec<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let count = running.len();
         let commands = running.join(", ");
-        let app_weak = cx.weak_entity();
         let danger = cx.theme().colors.danger;
         window.open_alert_dialog(cx, move |alert, _, _| {
             let app = app_weak.clone();

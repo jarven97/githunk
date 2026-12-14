@@ -1,5 +1,7 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -122,8 +124,8 @@ pub(crate) struct ThreeWayConflictModel {
     pub(crate) has_base_stage: bool,
     pub(crate) active_hunk: Option<usize>,
     pub(crate) manual_override: Option<String>,
-    undo_stack: Vec<ConflictUndoSnapshot>,
-    redo_stack: Vec<ConflictUndoSnapshot>,
+    undo_stack: VecDeque<ConflictUndoSnapshot>,
+    redo_stack: VecDeque<ConflictUndoSnapshot>,
 }
 
 impl ThreeWayConflictModel {
@@ -283,8 +285,8 @@ impl ThreeWayConflictModel {
             has_base_stage,
             active_hunk,
             manual_override: None,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
+            undo_stack: VecDeque::new(),
+            redo_stack: VecDeque::new(),
         }
     }
 
@@ -319,13 +321,13 @@ impl ThreeWayConflictModel {
 
     fn push_undo_snapshot(&mut self) {
         let snap = self.snapshot_state();
-        if self.undo_stack.last() == Some(&snap) {
+        if self.undo_stack.back() == Some(&snap) {
             return;
         }
         if self.undo_stack.len() >= MAX_CONFLICT_UNDO_HISTORY {
-            self.undo_stack.remove(0);
+            self.undo_stack.pop_front();
         }
-        self.undo_stack.push(snap);
+        self.undo_stack.push_back(snap);
         self.redo_stack.clear();
     }
 
@@ -338,21 +340,21 @@ impl ThreeWayConflictModel {
     }
 
     pub(crate) fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo_stack.pop() else {
+        let Some(prev) = self.undo_stack.pop_back() else {
             return false;
         };
         let current = self.snapshot_state();
-        self.redo_stack.push(current);
+        self.redo_stack.push_back(current);
         self.restore_snapshot(prev);
         true
     }
 
     pub(crate) fn redo(&mut self) -> bool {
-        let Some(next) = self.redo_stack.pop() else {
+        let Some(next) = self.redo_stack.pop_back() else {
             return false;
         };
         let current = self.snapshot_state();
-        self.undo_stack.push(current);
+        self.undo_stack.push_back(current);
         self.restore_snapshot(next);
         true
     }
@@ -782,17 +784,35 @@ struct CachedSideRows {
     hunk_to_row: Arc<HashMap<usize, usize>>,
 }
 
+#[derive(Clone)]
+struct CachedInlineRows {
+    rows: Arc<Vec<InlineDisplayRow>>,
+    max_line_chars: usize,
+    hunk_to_row: Arc<HashMap<usize, usize>>,
+    overview_markers: Arc<Vec<ConflictOverviewMarker>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct InlineRowsCacheKey {
+    model_id: u64,
+    show_base: bool,
+    choices_hash: u64,
+    current_ranges_len: usize,
+    incoming_ranges_len: usize,
+}
+
 thread_local! {
     static CONFLICT_HL_CACHE: RefCell<Vec<CachedSideHighlighter>> = const { RefCell::new(Vec::new()) };
     static CONFLICT_ROWS_CACHE: RefCell<Vec<CachedSideRows>> = const { RefCell::new(Vec::new()) };
+    static CONFLICT_INLINE_ROWS_CACHE: RefCell<lru::LruCache<InlineRowsCacheKey, CachedInlineRows>> =
+        RefCell::new(lru::LruCache::new(NonZeroUsize::new(4).expect("non-zero capacity")));
 }
 
 pub(crate) fn clear_conflict_editor_caches() {
     CONFLICT_HL_CACHE.with(|cache| cache.borrow_mut().clear());
     CONFLICT_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
+    CONFLICT_INLINE_ROWS_CACHE.with(|cache| cache.borrow_mut().clear());
 }
-
-
 
 type SideHighlighterResult = (
     Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
@@ -1129,12 +1149,52 @@ enum InlineDisplayRow {
     },
 }
 
+fn inline_choices_hash(model: &ThreeWayConflictModel) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for seg in &model.segments {
+        if let ConflictSegment::Conflict(hunk) = seg {
+            (hunk.choice as u8).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+type InlineDisplayRowsResult = (
+    Arc<Vec<InlineDisplayRow>>,
+    usize,
+    Arc<HashMap<usize, usize>>,
+    Arc<Vec<ConflictOverviewMarker>>,
+);
+
 fn inline_display_rows_for(
     show_base: bool,
     model: &ThreeWayConflictModel,
     current_ranges: &HashMap<usize, Range<usize>>,
     incoming_ranges: &HashMap<usize, Range<usize>>,
-) -> (Vec<InlineDisplayRow>, usize, HashMap<usize, usize>) {
+) -> InlineDisplayRowsResult {
+    let cache_key = (model.id != 0).then(|| InlineRowsCacheKey {
+        model_id: model.id,
+        show_base,
+        choices_hash: inline_choices_hash(model),
+        current_ranges_len: current_ranges.len(),
+        incoming_ranges_len: incoming_ranges.len(),
+    });
+    if let Some(key) = cache_key {
+        let hit = CONFLICT_INLINE_ROWS_CACHE.with(|cache| {
+            cache.borrow_mut().get(&key).map(|entry| {
+                (
+                    Arc::clone(&entry.rows),
+                    entry.max_line_chars,
+                    Arc::clone(&entry.hunk_to_row),
+                    Arc::clone(&entry.overview_markers),
+                )
+            })
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+
     let mut rows = Vec::new();
     let mut max_line_chars = 0usize;
     let mut hunk_to_row = HashMap::new();
@@ -1343,7 +1403,23 @@ fn inline_display_rows_for(
         }
     }
 
-    (rows, max_line_chars, hunk_to_row)
+    let overview_markers = Arc::new(extract_inline_overview_markers(&rows));
+    let rows = Arc::new(rows);
+    let hunk_to_row = Arc::new(hunk_to_row);
+    if let Some(key) = cache_key {
+        CONFLICT_INLINE_ROWS_CACHE.with(|cache| {
+            cache.borrow_mut().put(
+                key,
+                CachedInlineRows {
+                    rows: Arc::clone(&rows),
+                    max_line_chars,
+                    hunk_to_row: Arc::clone(&hunk_to_row),
+                    overview_markers: Arc::clone(&overview_markers),
+                },
+            );
+        });
+    }
+    (rows, max_line_chars, hunk_to_row, overview_markers)
 }
 
 pub(crate) fn conflict_inline_row_index_for_hunk(
@@ -1353,7 +1429,7 @@ pub(crate) fn conflict_inline_row_index_for_hunk(
 ) -> Option<usize> {
     let (_, current_ranges, _) = side_highlighter_for(None, ConflictSide::Current, model);
     let (_, incoming_ranges, _) = side_highlighter_for(None, ConflictSide::Incoming, model);
-    let (_, _, hunk_to_row) =
+    let (_, _, hunk_to_row, _) =
         inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
     hunk_to_row.get(&hunk_index).copied()
 }
@@ -2106,7 +2182,7 @@ fn render_side_pane(
                         "conflict-overview-ruler-incoming"
                     },
                     total_rows,
-                    side_overview_markers,
+                    &side_overview_markers,
                     vertical_scroll.clone(),
                     colors,
                 ))
@@ -2138,10 +2214,8 @@ fn render_inline_pane(
         side_highlighter_for(path, ConflictSide::Current, model);
     let (incoming_hl, incoming_ranges, max_inc_line) =
         side_highlighter_for(path, ConflictSide::Incoming, model);
-    let (display_rows, max_line_chars, _) =
+    let (display_rows, max_line_chars, _, inline_overview_markers) =
         inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
-    let inline_overview_markers = extract_inline_overview_markers(&display_rows);
-    let display_rows = Arc::new(display_rows);
     let total_rows = display_rows.len();
     let max_line_no = max_curr_line.max(max_inc_line);
     let digits = max_line_no.max(1).to_string().len().max(2);
@@ -2576,7 +2650,7 @@ fn render_inline_pane(
         .children(render_conflict_overview_strip(
             "conflict-overview-ruler-inline",
             total_rows,
-            inline_overview_markers,
+            &inline_overview_markers,
             vertical_scroll.clone(),
             colors,
         ))
@@ -2852,7 +2926,7 @@ fn extract_inline_overview_markers(rows: &[InlineDisplayRow]) -> Vec<ConflictOve
 fn render_conflict_overview_strip(
     selector: &'static str,
     total_rows: usize,
-    markers: Vec<ConflictOverviewMarker>,
+    markers: &[ConflictOverviewMarker],
     scroll_handle: UniformListScrollHandle,
     colors: ThemeColor,
 ) -> Option<AnyElement> {
@@ -2868,7 +2942,7 @@ fn render_conflict_overview_strip(
             .bottom_0()
             .right(px(4.0))
             .w(px(6.0))
-            .children(markers.into_iter().map(|marker| {
+            .children(markers.iter().map(|marker| {
                 let top_frac = (marker.start_row as f32 / denom).clamp(0.0, 1.0);
                 let height_frac = (marker.end_row.saturating_sub(marker.start_row).max(1) as f32
                     / denom)
@@ -3554,7 +3628,7 @@ mod tests {
         let mut model = ThreeWayConflictModel::parse(working, None);
         let empty_ranges = HashMap::new();
 
-        let (rows_no_base, _, _) =
+        let (rows_no_base, _, _, _) =
             inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
         assert_eq!(
             conflict_inline_row_index_for_hunk(&model, false, 0),
@@ -3571,7 +3645,7 @@ mod tests {
                 .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. }))
         );
 
-        let (rows_with_base, _, _) =
+        let (rows_with_base, _, _, _) =
             inline_display_rows_for(true, &model, &empty_ranges, &empty_ranges);
         assert!(
             rows_with_base
@@ -3580,7 +3654,7 @@ mod tests {
         );
 
         model.set_choice(0, ConflictHunkChoice::Incoming);
-        let (resolved_rows, _, _) =
+        let (resolved_rows, _, _, _) =
             inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
         assert_eq!(
             conflict_inline_row_index_for_hunk(&model, false, 0),

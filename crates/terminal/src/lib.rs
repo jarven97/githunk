@@ -165,6 +165,14 @@ impl TerminalView {
             .unwrap_or(&self.shell_name)
     }
 
+    /// Returns the shell process ID if the session is active.
+    pub fn shell_pid(&self) -> Option<u32> {
+        if self.exited.is_some() {
+            return None;
+        }
+        self.session.as_ref().and_then(|s| s.shell_pid)
+    }
+
     /// Returns command names of active child processes currently running inside
     /// this terminal's shell, or empty if the shell is idle or has exited.
     pub fn running_child_commands(&self) -> Vec<String> {
@@ -183,6 +191,11 @@ impl TerminalView {
 
     pub fn has_running_tasks(&self) -> bool {
         !self.running_child_commands().is_empty()
+    }
+
+    /// Queries child process names across multiple shell PIDs using a single `ps` pass.
+    pub fn running_child_commands_for_pids(parent_pids: &[u32]) -> Vec<String> {
+        session::running_child_commands_for_pids(parent_pids)
     }
 
     #[cfg(any(test, feature = "test-support"))]

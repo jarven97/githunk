@@ -11,7 +11,6 @@ use tray_icon::{
 
 use crate::dock::{self, RecentMenuEntry};
 use crate::events::{self, AppAction};
-use crate::workspaces::{self, WorkspaceStore};
 
 const ICON_SIZE: u32 = 32;
 const RECENT_REPO_ID_PREFIX: &str = "recent-repo:";
@@ -117,11 +116,6 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
         TrayCommand::CheckUpdates => githunk_updater::check(true, cx),
         TrayCommand::Quit => cx.quit(),
     }
-}
-
-pub(crate) fn refresh(cx: &mut App) {
-    let paths = WorkspaceStore::load(&workspaces::default_path()).repository_paths();
-    refresh_with_recent(&paths, cx);
 }
 
 pub(crate) fn refresh_with_recent(paths: &[PathBuf], cx: &mut App) {
@@ -273,13 +267,17 @@ mod tests {
                 .any(|p| p[3] == 255 && p[0] < 40 && p[1] < 40 && p[2] < 60)
         );
         // Left branch purple/magenta accent.
-        assert!(pixels.iter().any(|p| {
-            p[3] > 200 && p[0] > 100 && p[0] > p[1].saturating_add(40) && p[2] > 180
-        }));
+        assert!(
+            pixels.iter().any(|p| {
+                p[3] > 200 && p[0] > 100 && p[0] > p[1].saturating_add(40) && p[2] > 180
+            })
+        );
         // Right branch cyan/teal accent.
-        assert!(pixels.iter().any(|p| {
-            p[3] > 200 && p[1] > 140 && p[2] > 180 && p[2] > p[0].saturating_add(40)
-        }));
+        assert!(
+            pixels.iter().any(|p| {
+                p[3] > 200 && p[1] > 140 && p[2] > 180 && p[2] > p[0].saturating_add(40)
+            })
+        );
     }
 
     #[test]

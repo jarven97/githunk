@@ -139,15 +139,7 @@ impl TerminalSession {
         let Some(shell_pid) = self.shell_pid else {
             return Vec::new();
         };
-        #[cfg(unix)]
-        {
-            child_commands_for_ppid(shell_pid)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = shell_pid;
-            Vec::new()
-        }
+        running_child_commands_for_pids(&[shell_pid])
     }
 
     pub(super) fn write_bytes(&self, bytes: Vec<u8>) {
@@ -272,8 +264,23 @@ pub(super) fn pty_options(working_dir: &Path) -> PtyOptions {
     }
 }
 
+pub(super) fn running_child_commands_for_pids(parent_pids: &[u32]) -> Vec<String> {
+    #[cfg(unix)]
+    {
+        child_commands_for_ppids(parent_pids)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = parent_pids;
+        Vec::new()
+    }
+}
+
 #[cfg(unix)]
-fn child_commands_for_ppid(parent_pid: u32) -> Vec<String> {
+fn child_commands_for_ppids(parent_pids: &[u32]) -> Vec<String> {
+    if parent_pids.is_empty() {
+        return Vec::new();
+    }
     let Ok(output) = std::process::Command::new("ps")
         .args(["-axo", "ppid=,stat=,comm="])
         .output()
@@ -293,7 +300,7 @@ fn child_commands_for_ppid(parent_pid: u32) -> Vec<String> {
         let Ok(ppid) = ppid_str.parse::<u32>() else {
             continue;
         };
-        if ppid != parent_pid {
+        if !parent_pids.contains(&ppid) {
             continue;
         }
         let Some(stat) = parts.next() else {

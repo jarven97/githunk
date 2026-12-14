@@ -125,6 +125,7 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) annotations_visible: bool,
     pub(crate) bookmark_advance: bool,
+    pub(crate) saving_review: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
 }
 
@@ -152,6 +153,7 @@ impl ReviewWorkspace {
             comment_filter: ReviewCommentFilter::All,
             annotations_visible: true,
             bookmark_advance: true,
+            saving_review: false,
             branch_context: None,
         }
     }
@@ -991,10 +993,21 @@ impl GitHunk {
                 draft.updated_at = now_ts();
             }
         }
-        if let Some(draft) = self.review.drafts.get(&key).cloned()
-            && let Err(error) = self.review.store.save_draft(&draft)
-        {
-            crate::app_log::warn("review", "save-draft", error.to_string());
+        if let Some(draft) = self.review.drafts.get(&key).cloned() {
+            if cfg!(test) {
+                if let Err(error) = self.review.store.save_draft(&draft) {
+                    crate::app_log::warn("review", "save-draft", error.to_string());
+                }
+            } else {
+                let store = self.review.store.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Err(error) = store.save_draft(&draft) {
+                            crate::app_log::warn("review", "save-draft", error.to_string());
+                        }
+                    })
+                    .detach();
+            }
         }
     }
 
@@ -1159,6 +1172,9 @@ impl GitHunk {
     }
 
     pub(crate) fn save_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.review.saving_review {
+            return;
+        }
         let Some(context) = self.review_context(cx) else {
             return;
         };
@@ -1169,40 +1185,106 @@ impl GitHunk {
             .cloned()
             .unwrap_or_else(|| new_draft(&context));
         let record = self.build_record(&context, &draft, cx);
-        if let Err(error) = self.review.store.save_record(&record) {
-            crate::app_log::warn("review", "save-record", error.to_string());
-            self.notify_review_toast(
-                crate::t!("review.save_failed", error = error.to_string()).to_string(),
-                cx,
-            );
+        let bookmark = if self.review.bookmark_advance
+            && let Some(branch) = self.review.branch_context.clone()
+            && branch.common_dir == context.common_dir
+            && context.pair.is_some_and(|pair| {
+                pair.target == branch.target_oid && pair.base == branch.base_oid
+            }) {
+            Some(BranchReviewBookmark {
+                repo_common_dir: branch.common_dir,
+                branch_ref: branch.branch_ref,
+                last_reviewed_oid: oid_hex(&branch.target_oid),
+                base_branch: branch.base_branch,
+                last_review_id: record.id.clone(),
+                updated_at: now_ts(),
+            })
+        } else {
+            None
+        };
+
+        if cfg!(test) {
+            if let Err(error) = self.review.store.save_record(&record) {
+                crate::app_log::warn("review", "save-record", error.to_string());
+                self.notify_review_toast(
+                    crate::t!("review.save_failed", error = error.to_string()).to_string(),
+                    cx,
+                );
+                return;
+            }
+            let _ = self.review.store.remove_draft(&context.key);
+            if let Some(bookmark) = bookmark
+                && let Err(error) = self.review.store.upsert_bookmark(bookmark)
+            {
+                crate::app_log::warn("review", "save-bookmark", error.to_string());
+            }
+            self.finish_save_review(&context.key, &record, window, cx);
             return;
         }
-        let _ = self.review.store.remove_draft(&context.key);
+
+        self.review.saving_review = true;
+        let store = self.review.store.clone();
+        let context_key = context.key;
+        let record_for_bg = record.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    store.save_record(&record_for_bg)?;
+                    let _ = store.remove_draft(&context_key);
+                    if let Some(bookmark) = bookmark
+                        && let Err(error) = store.upsert_bookmark(bookmark)
+                    {
+                        crate::app_log::warn("review", "save-bookmark", error.to_string());
+                    }
+                    Ok::<_, githunk_review_ledger::ReviewLedgerError>((context_key, record_for_bg))
+                })
+                .await;
+
+            let app_weak = this;
+            let updated = window_handle
+                .update(cx, |_, window, cx| {
+                    let _ = app_weak.update(cx, |app, cx| {
+                        app.review.saving_review = false;
+                        match result {
+                            Ok((key, saved)) => {
+                                app.finish_save_review(&key, &saved, window, cx);
+                            }
+                            Err(error) => {
+                                crate::app_log::warn("review", "save-record", error.to_string());
+                                app.notify_review_toast(
+                                    crate::t!("review.save_failed", error = error.to_string())
+                                        .to_string(),
+                                    cx,
+                                );
+                            }
+                        }
+                    });
+                })
+                .is_ok();
+            if !updated {
+                let _ = app_weak.update(cx, |app, _| {
+                    app.review.saving_review = false;
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn finish_save_review(
+        &mut self,
+        context_key: &str,
+        record: &ReviewRecord,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let pet_verdict = match record.verdict {
             ReviewVerdict::Approved => githunk_pet::PetReviewVerdict::Approved,
             ReviewVerdict::ChangesRequested => githunk_pet::PetReviewVerdict::ChangesRequested,
             ReviewVerdict::Commented => githunk_pet::PetReviewVerdict::Commented,
         };
         self.pet_git_event(githunk_pet::PetGitEvent::ReviewSubmitted(pet_verdict), cx);
-        if self.review.bookmark_advance
-            && let Some(branch) = self.review.branch_context.clone()
-            && branch.common_dir == context.common_dir
-            && context.pair.is_some_and(|pair| {
-                pair.target == branch.target_oid && pair.base == branch.base_oid
-            })
-        {
-            let bookmark = BranchReviewBookmark {
-                repo_common_dir: branch.common_dir.clone(),
-                branch_ref: branch.branch_ref.clone(),
-                last_reviewed_oid: oid_hex(&branch.target_oid),
-                base_branch: branch.base_branch.clone(),
-                last_review_id: record.id.clone(),
-                updated_at: now_ts(),
-            };
-            if let Err(error) = self.review.store.upsert_bookmark(bookmark) {
-                crate::app_log::warn("review", "save-bookmark", error.to_string());
-            }
-        }
         crate::app_log::info(
             "review",
             "save-record",
@@ -1213,11 +1295,11 @@ impl GitHunk {
                 record.comments.len()
             ),
         );
-        self.review.drafts.remove(&context.key);
+        self.review.drafts.remove(context_key);
         self.review.editing_record_id = None;
         self.review.editing_record_created_at = None;
         self.review.finish_popover_open = false;
-        if self.review.active_summary_key.as_deref() == Some(context.key.as_str())
+        if self.review.active_summary_key.as_deref() == Some(context_key)
             && let Some(input) = self.review.summary_input.clone()
         {
             input.update(cx, |input, cx| input.set_value("", window, cx));
