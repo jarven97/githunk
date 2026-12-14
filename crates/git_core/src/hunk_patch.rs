@@ -69,9 +69,16 @@ pub fn parse_single_file_patch(patch: &str) -> Option<ParsedPatch> {
     let mut old_line = 0usize;
     let mut new_line = 0usize;
 
-    for raw in patch.lines() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if let Some((o_start, o_count, n_start, n_count, heading)) = parse_hunk_header(line) {
+    // Split strictly on `\n` (not `str::lines()`) so CRLF (`\r\n`) content lines
+    // retain their trailing `\r` when reconstructed for `git apply`.
+    let mut lines_iter = patch.split('\n').peekable();
+    while let Some(raw) = lines_iter.next() {
+        if raw.is_empty() && lines_iter.peek().is_none() {
+            break;
+        }
+        let header_line = raw.strip_suffix('\r').unwrap_or(raw);
+        if let Some((o_start, o_count, n_start, n_count, heading)) = parse_hunk_header(header_line)
+        {
             if let Some(hunk) = current.take() {
                 hunks.push(hunk);
             }
@@ -94,11 +101,11 @@ pub fn parse_single_file_patch(patch: &str) -> Option<ParsedPatch> {
         }
 
         let Some(hunk) = current.as_mut() else {
-            headers.push(line.to_owned());
+            headers.push(header_line.to_owned());
             continue;
         };
 
-        if let Some(content) = line.strip_prefix(' ') {
+        if let Some(content) = raw.strip_prefix(' ') {
             hunk.lines.push(PatchLine {
                 kind: PatchLineKind::Context,
                 text: content.to_owned(),
@@ -107,7 +114,7 @@ pub fn parse_single_file_patch(patch: &str) -> Option<ParsedPatch> {
             });
             old_line += 1;
             new_line += 1;
-        } else if let Some(content) = line.strip_prefix('+') {
+        } else if let Some(content) = raw.strip_prefix('+') {
             if hunk.first_new_change.is_none() {
                 hunk.first_new_change = Some(new_line);
             }
@@ -119,7 +126,7 @@ pub fn parse_single_file_patch(patch: &str) -> Option<ParsedPatch> {
                 new_line: Some(new_line),
             });
             new_line += 1;
-        } else if let Some(content) = line.strip_prefix('-') {
+        } else if let Some(content) = raw.strip_prefix('-') {
             if hunk.first_old_change.is_none() {
                 hunk.first_old_change = Some(old_line);
             }
@@ -131,10 +138,10 @@ pub fn parse_single_file_patch(patch: &str) -> Option<ParsedPatch> {
                 new_line: None,
             });
             old_line += 1;
-        } else if line.starts_with('\\') {
+        } else if header_line.starts_with('\\') {
             hunk.lines.push(PatchLine {
                 kind: PatchLineKind::NoNewline,
-                text: line.to_owned(),
+                text: header_line.to_owned(),
                 old_line: None,
                 new_line: None,
             });
@@ -562,5 +569,56 @@ mod tests {
 
         let content = std::fs::read_to_string(dir.path().join("demo.txt")).unwrap();
         assert_eq!(content, "a\nb\nadd_1\nadd_3\nc\nd\n");
+    }
+
+    #[test]
+    fn stage_unstage_and_discard_crlf_hunks_and_selected_lines() {
+        let initial = "a\r\nb\r\nc\r\nd\r\n";
+        let (dir, ctx) = init_repo_with_file(initial);
+        let cli = GitCli::default();
+
+        let modified = "a\r\nb\r\nadd_1\r\nadd_2\r\nadd_3\r\nc\r\nd\r\n";
+        std::fs::write(dir.path().join("demo.txt"), modified).unwrap();
+
+        let patch = git_diff_text(dir.path(), false);
+        let parsed = parse_single_file_patch(&patch).expect("parse CRLF patch");
+
+        // Stage ONLY line 4 ("add_2\r") onto the CRLF index.
+        let line_patch = build_line_selection_patch(
+            &parsed,
+            PatchSelectionSide::Modified,
+            4,
+            4,
+            PartialPatchMode::Forward,
+        )
+        .expect("build CRLF line patch");
+        stage_patch(&cli, &ctx, line_patch.as_bytes()).expect("git apply CRLF line patch");
+
+        let staged = git_diff_text(dir.path(), true);
+        assert!(staged.contains("+add_2\r\n"));
+        assert!(!staged.contains("+add_1"));
+        assert!(!staged.contains("+add_3"));
+
+        // Unstage the CRLF hunk cleanly.
+        let parsed_staged = parse_single_file_patch(&staged).unwrap();
+        let hunk_patch = build_hunk_patch(&parsed_staged, 0).unwrap();
+        unstage_patch(&cli, &ctx, hunk_patch.as_bytes()).expect("git apply reverse CRLF hunk");
+        assert!(git_diff_text(dir.path(), true).is_empty());
+
+        // Discard ONLY line 4 ("add_2\r") from the CRLF worktree.
+        let full_patch = git_diff_text(dir.path(), false);
+        let parsed_full = parse_single_file_patch(&full_patch).unwrap();
+        let discard_line = build_line_selection_patch(
+            &parsed_full,
+            PatchSelectionSide::Modified,
+            4,
+            4,
+            PartialPatchMode::Reverse,
+        )
+        .unwrap();
+        discard_patch(&cli, &ctx, discard_line.as_bytes()).expect("git apply reverse CRLF line");
+
+        let content = std::fs::read_to_string(dir.path().join("demo.txt")).unwrap();
+        assert_eq!(content, "a\r\nb\r\nadd_1\r\nadd_3\r\nc\r\nd\r\n");
     }
 }

@@ -307,6 +307,8 @@ pub(crate) fn strip_no_newline_markers_for_display(patch: &str) -> std::borrow::
 
 /// Prepares a unified patch string for display-only `DiffFile::parse`:
 /// - strips `\ No newline at end of file` metadata lines;
+/// - normalizes Windows CRLF (`\r\n`) endings to LF so `DiffFile::source_lines()`
+///   never leaks stray `\r` bytes into selection offsets;
 /// - truncates oversized hunk body lines (> `MAX_DISPLAY_LINE_BYTES`) at safe UTF-8
 ///   boundaries while preserving hunk headers and line counts.
 ///
@@ -315,6 +317,7 @@ pub(crate) fn prepare_display_patch(patch: &str) -> std::borrow::Cow<'_, str> {
     const MARKER: &str = "\\ No newline at end of file";
     let max_line = githunk_review_model::MAX_DISPLAY_LINE_BYTES;
     let needs_work = patch.contains(MARKER)
+        || patch.contains('\r')
         || patch
             .split_inclusive('\n')
             .any(|line| line.len() > max_line + 2);
@@ -324,18 +327,25 @@ pub(crate) fn prepare_display_patch(patch: &str) -> std::borrow::Cow<'_, str> {
     let mut out = String::with_capacity(patch.len().min(512 * 1024));
     let mut in_hunk = false;
     for raw_line in patch.split_inclusive('\n') {
+        let has_nl = raw_line.ends_with('\n');
         let trimmed = raw_line.trim_end_matches(['\r', '\n']);
         if trimmed == MARKER {
             continue;
         }
         if trimmed.starts_with("diff --git ") {
             in_hunk = false;
-            out.push_str(raw_line);
+            out.push_str(trimmed);
+            if has_nl {
+                out.push('\n');
+            }
             continue;
         }
         if trimmed.starts_with("@@ ") {
             in_hunk = true;
-            out.push_str(raw_line);
+            out.push_str(trimmed);
+            if has_nl {
+                out.push('\n');
+            }
             continue;
         }
         if in_hunk
@@ -346,13 +356,16 @@ pub(crate) fn prepare_display_patch(patch: &str) -> std::borrow::Cow<'_, str> {
             if body.len() > max_line {
                 out.push(prefix as char);
                 out.push_str(githunk_review_model::truncate_display_line(body).as_ref());
-                if raw_line.ends_with('\n') {
+                if has_nl {
                     out.push('\n');
                 }
                 continue;
             }
         }
-        out.push_str(raw_line);
+        out.push_str(trimmed);
+        if has_nl {
+            out.push('\n');
+        }
     }
     std::borrow::Cow::Owned(out)
 }
@@ -1120,5 +1133,47 @@ mod extra_language_tests {
         assert!(exceeds_syntax_highlight_limits(&long_line));
         let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
         assert!(highlight_source_with_injections("vue", &long_line, &theme).is_empty());
+    }
+
+    #[test]
+    fn crlf_display_patch_and_selection_normalize_line_endings_without_offset_drift() {
+        use super::{
+            collect_side_lines_for_path, prepare_display_patch, resolve_code_selection_range,
+        };
+        use gpui_kit::component::diff::{DiffFile, DiffSide};
+
+        let crlf_patch = concat!(
+            "diff --git a/win.txt b/win.txt\n",
+            "--- a/win.txt\n",
+            "+++ b/win.txt\n",
+            "@@ -1,3 +1,4 @@\n",
+            " alpha\r\n",
+            "-beta\r\n",
+            "+beta_new\r\n",
+            "+gamma_new\r\n",
+            " delta\r\n",
+        );
+        let display_patch = prepare_display_patch(crlf_patch);
+        assert!(!display_patch.contains('\r'));
+        let files = DiffFile::parse(display_patch.as_ref()).expect("parse normalized CRLF patch");
+        for (_, text) in files[0].source_lines() {
+            assert!(!text.as_ref().contains('\r'));
+        }
+        let side_lines = collect_side_lines_for_path("win.txt", Some(crlf_patch), &files);
+        let resolved = resolve_code_selection_range(
+            "win.txt",
+            None,
+            "beta_new\r\ngamma_new\r\n",
+            None,
+            &side_lines.original,
+            &side_lines.modified,
+            DiffSide::Modified,
+            None,
+            &files,
+        )
+        .expect("resolve CRLF multiline selection");
+        assert_eq!(resolved.side(), DiffSide::Modified);
+        assert_eq!(resolved.start(), 2);
+        assert_eq!(resolved.end(), 3);
     }
 }
