@@ -1,9 +1,11 @@
 use super::*;
 
-mod chrome;
 mod hosts;
 mod inspector;
 mod settings_tab;
+mod status_bar;
+mod titlebar;
+mod toolbar;
 mod workspace;
 
 fn sync_cached_observer<T: 'static, V: 'static>(

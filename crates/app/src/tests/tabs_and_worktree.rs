@@ -1991,6 +1991,161 @@ fn collapsed_workspace_pill_stays_vertically_centered_in_titlebar(
 }
 
 #[gpui_kit::test]
+fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let paths: Vec<PathBuf> = (1..=9)
+        .map(|i| PathBuf::from(format!("/repos/sticky-ws/repo-long-name-{i}")))
+        .collect();
+    let (ws1_id, ws2_id, ws3_id) = app.update(cx, |app, cx| {
+        app.settings_form.settings.tab_bar_display_mode =
+            crate::settings::TabBarDisplayMode::WorkspaceGroups;
+        for (offset, path) in paths.iter().enumerate() {
+            let id = offset as u64 + 2;
+            let repository = cx.new(|_| RepoTab::new(id, path.clone()));
+            app.tab_state.tabs.push(AppTab::repository(id, repository));
+            app.tab_state.restored_tabs.insert(id);
+        }
+        app.tab_state.next_tab_id = paths.len() as u64 + 2;
+        let ws1_id = app.tab_state.workspaces.create_workspace(
+            "Alpha".to_owned(),
+            crate::workspaces::WorkspaceColor::Blue,
+            None,
+            vec![
+                repo.path.clone(),
+                paths[0].clone(),
+                paths[1].clone(),
+                paths[2].clone(),
+            ],
+        );
+        let ws2_id = app.tab_state.workspaces.create_workspace(
+            "Beta".to_owned(),
+            crate::workspaces::WorkspaceColor::Green,
+            None,
+            vec![paths[3].clone(), paths[4].clone(), paths[5].clone()],
+        );
+        let ws3_id = app.tab_state.workspaces.create_workspace(
+            "Gamma".to_owned(),
+            crate::workspaces::WorkspaceColor::Orange,
+            None,
+            vec![paths[6].clone(), paths[7].clone(), paths[8].clone()],
+        );
+        cx.notify();
+        (ws1_id, ws2_id, ws3_id)
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(640.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let ws1_selector: &'static str =
+        Box::leak(format!("tabbar-ws-group-pill:{ws1_id}").into_boxed_str());
+    let ws2_selector: &'static str =
+        Box::leak(format!("tabbar-ws-group-pill:{ws2_id}").into_boxed_str());
+    let ws3_selector: &'static str =
+        Box::leak(format!("tabbar-ws-group-pill:{ws3_id}").into_boxed_str());
+
+    let viewport = with_app(cx, |cx| {
+        gpui_kit::base::ScrollbarHandle::viewport_bounds(&app.read(cx).tab_state.tab_bar_scroll)
+    });
+    let content = with_app(cx, |cx| {
+        gpui_kit::base::ScrollbarHandle::content_size(&app.read(cx).tab_state.tab_bar_scroll)
+    });
+    assert!(
+        content.width > viewport.size.width + gpui_kit::px(200.0),
+        "grouped tabs should overflow horizontally: content={content:?}, viewport={viewport:?}"
+    );
+
+    // At scroll=0, Alpha is on the left, while Beta & Gamma (naturally off-screen right)
+    // must stick inside the right edge in order without overlapping.
+    let p1_initial = cx
+        .debug_bounds(ws1_selector)
+        .expect("Alpha pill bounds at initial scroll");
+    let p2_initial = cx
+        .debug_bounds(ws2_selector)
+        .expect("Beta pill bounds at initial scroll");
+    let p3_initial = cx
+        .debug_bounds(ws3_selector)
+        .expect("Gamma pill bounds at initial scroll");
+    assert!(
+        p1_initial.left() >= viewport.left() - gpui_kit::px(0.5),
+        "Alpha stays within left viewport edge: pill={p1_initial:?}, viewport={viewport:?}"
+    );
+    assert!(
+        p3_initial.right() <= viewport.right() + gpui_kit::px(0.5)
+            && p3_initial.right() >= viewport.right() - gpui_kit::px(1.5),
+        "Gamma sticks flush to right viewport edge: pill={p3_initial:?}, viewport={viewport:?}"
+    );
+    assert!(
+        p2_initial.right() < p3_initial.left(),
+        "Beta stacks cleanly to the left of Gamma on the right edge: p2={p2_initial:?}, p3={p3_initial:?}"
+    );
+    assert!(
+        p2_initial.left() >= viewport.left(),
+        "Beta remains visible inside viewport: p2={p2_initial:?}, viewport={viewport:?}"
+    );
+
+    // Scroll right past Alpha and Beta: both Alpha and Beta stick on the left edge in order.
+    let max_offset = (content.width - viewport.size.width).max(gpui_kit::px(0.0));
+    app.update(cx, |app, cx| {
+        app.tab_state
+            .tab_bar_scroll
+            .set_offset(gpui_kit::point(-max_offset, gpui_kit::px(0.0)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let p1_scrolled = cx
+        .debug_bounds(ws1_selector)
+        .expect("Alpha pill bounds after scroll");
+    let p2_scrolled = cx
+        .debug_bounds(ws2_selector)
+        .expect("Beta pill bounds after scroll");
+    let p3_scrolled = cx
+        .debug_bounds(ws3_selector)
+        .expect("Gamma pill bounds after scroll");
+    assert!(
+        (f32::from(p1_scrolled.left()) - f32::from(viewport.left())).abs() <= 1.0,
+        "Alpha sticks flush to left viewport edge: p1={p1_scrolled:?}, viewport={viewport:?}"
+    );
+    assert!(
+        p2_scrolled.left() > p1_scrolled.right(),
+        "Beta stacks cleanly to the right of Alpha on the left edge: p1={p1_scrolled:?}, p2={p2_scrolled:?}"
+    );
+    assert!(
+        p3_scrolled.left() > p2_scrolled.right()
+            && p3_scrolled.right() <= viewport.right() + gpui_kit::px(0.5),
+        "Gamma stays visible inside viewport without overlapping Beta: p2={p2_scrolled:?}, p3={p3_scrolled:?}, viewport={viewport:?}"
+    );
+
+    // Clicking a left-stuck workspace tag still toggles its collapsed state.
+    cx.simulate_click(p1_scrolled.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let ws1 = app
+            .read(cx)
+            .tab_state
+            .workspaces
+            .workspaces()
+            .iter()
+            .find(|w| w.id == ws1_id)
+            .expect("Alpha workspace");
+        assert!(
+            ws1.collapsed_in_tabbar,
+            "clicking left-stuck Alpha pill should collapse its group"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     cx.update(|cx| {
