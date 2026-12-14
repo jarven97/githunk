@@ -589,6 +589,7 @@ commit.cannot_parse_diff: "Cannot parse diff: %{error}"
 commit.file_watcher: "File watcher: %{error}"
 common.cancel: Cancel
 common.create: Create
+common.save: Save
 commit_menu.checkout: Checkout
 commit_menu.create_branch: Create branch here
 commit_menu.delete_branch: Delete branch

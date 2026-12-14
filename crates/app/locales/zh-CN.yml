@@ -589,6 +589,7 @@ commit.cannot_parse_diff: "无法解析差异：%{error}"
 commit.file_watcher: "文件监听：%{error}"
 common.cancel: 取消
 common.create: 创建
+common.save: 保存
 commit_menu.checkout: 检出
 commit_menu.create_branch: 在此创建分支
 commit_menu.delete_branch: 删除分支
