@@ -312,6 +312,16 @@ pub fn list_tracked_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, S
 /// `git status --porcelain=v1 -uno | wc -l`) without spawning a git subprocess
 /// or walking untracked directories.
 pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusError> {
+    if repo_uses_clean_smudge_filters(repo)
+        && let Some(work_dir) = repo.workdir()
+        && let Some(changes) =
+            list_changes_porcelain_v2(&crate::cli_runner::GitCli::default(), work_dir)
+    {
+        return Ok(changes
+            .into_iter()
+            .filter(|change| !change.is_untracked())
+            .count());
+    }
     let mut seen = std::collections::HashSet::<BString>::new();
     let items = repo
         .status(gix::progress::Discard)?
@@ -338,6 +348,13 @@ pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusErro
 /// O(1) short-circuiting dirty check for tracked files (used for submodule
 /// dirty badges without spawning `git status --porcelain`).
 pub fn is_dirty_tracked(repo: &gix::Repository) -> bool {
+    if repo_uses_clean_smudge_filters(repo)
+        && let Some(work_dir) = repo.workdir()
+        && let Some(changes) =
+            list_changes_porcelain_v2(&crate::cli_runner::GitCli::default(), work_dir)
+    {
+        return changes.iter().any(|change| !change.is_untracked());
+    }
     let Ok(platform) = repo.status(gix::progress::Discard) else {
         return false;
     };
@@ -715,6 +732,11 @@ mod tests {
             clean.is_empty(),
             "clean/smudge filtered file should not appear dirty: {clean:?}"
         );
+        assert_eq!(count_tracked_changes(&reopened).unwrap(), 0);
+        assert!(!is_dirty_tracked(&reopened));
+        let clean_badge = crate::inspect_repo_badge_status(&repo.1);
+        assert_eq!(clean_badge.unstaged, 0);
+        assert_eq!(clean_badge.staged, 0);
 
         // Actual content modification in worktree must be reported as unstaged Modified.
         std::fs::write(repo.1.join("sample.filtered"), "world\n").unwrap();
@@ -722,6 +744,10 @@ mod tests {
         assert_eq!(dirty.len(), 1);
         assert_eq!(dirty[0].path, Path::new("sample.filtered"));
         assert_eq!(dirty[0].unstaged, Some(ChangeKind::Modified));
+        assert_eq!(count_tracked_changes(&reopened).unwrap(), 1);
+        assert!(is_dirty_tracked(&reopened));
+        let dirty_badge = crate::inspect_repo_badge_status(&repo.1);
+        assert_eq!(dirty_badge.unstaged, 1);
     }
 
     #[test]

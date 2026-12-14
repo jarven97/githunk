@@ -2,8 +2,9 @@ use std::path::Path;
 
 use gix::bstr::ByteSlice as _;
 
+use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
-use crate::status::list_changes;
+use crate::status::list_changes_smart;
 
 /// Active multi-step Git operation state detected from `.git/` sentinel files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -121,7 +122,8 @@ pub fn inspect_repo_badge_status(path: impl AsRef<Path>) -> RepoBadgeStatus {
         status.behind = behind;
     }
 
-    if let Ok(changes) = list_changes(&repo) {
+    let cli = GitCli::default();
+    if let Ok(changes) = list_changes_smart(&repo, &cli, &context.work_dir) {
         for change in changes {
             if change.is_conflict() {
                 status.conflicted += 1;
