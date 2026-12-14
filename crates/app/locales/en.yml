@@ -810,6 +810,8 @@ log_panel.app_empty_warnings: No warnings recorded.
 log_panel.app_empty_errors: No errors recorded.
 log_panel.app_filter_alerts: Warnings & Errors
 log_panel.copy_all: Copy All
+log_panel.copy_entry: Copy Log Entry
+log_panel.copy_detail: Copy Detail
 log_panel.copied: Log copied to clipboard
 log_panel.entry_copied: Log entry copied to clipboard
 log_panel.clear: Clear

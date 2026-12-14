@@ -810,6 +810,8 @@ log_panel.app_empty_warnings: 暂无警告日志。
 log_panel.app_empty_errors: 暂无错误日志。
 log_panel.app_filter_alerts: 警告/错误
 log_panel.copy_all: 复制全部
+log_panel.copy_entry: 复制此条日志
+log_panel.copy_detail: 复制详情
 log_panel.copied: 日志已复制到剪贴板
 log_panel.entry_copied: 日志条目已复制到剪贴板
 log_panel.clear: 清空

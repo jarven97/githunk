@@ -1,7 +1,16 @@
 use std::sync::Arc;
 
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
+
+fn format_app_log_entries_for_copy(entries: &[AppLogEntry]) -> String {
+    entries
+        .iter()
+        .map(app_log::format_entry)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 use super::log_viewer::{
     LogViewerCallbacks, LogViewerFilterTab, LogViewerProps, log_panel_skeleton, render_log_viewer,
@@ -91,9 +100,15 @@ pub(super) fn render_app_log_view(
                                 };
                                 (format!("{ms}ms"), color)
                             });
-                            let entry_for_copy = entry.clone();
+                            let entry_id = entry.id;
+                            let formatted_for_row = app_log::format_entry(entry);
+                            let formatted_for_btn = formatted_for_row.clone();
+                            let formatted_for_menu = formatted_for_row.clone();
+                            let detail_for_menu =
+                                (!entry.detail.is_empty()).then(|| entry.detail.clone());
+                            let tooltip_summary = summary.clone();
                             div()
-                                .id(("app-log-entry", entry.id))
+                                .id(("app-log-entry", entry_id))
                                 .h(gpui_kit::rems(1.5))
                                 .w_full()
                                 .px_3()
@@ -105,7 +120,32 @@ pub(super) fn render_app_log_view(
                                 .gap_2()
                                 .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
                                 .on_click(move |_, _, cx| {
-                                    copy_text(app_log::format_entry(&entry_for_copy), cx);
+                                    copy_text(formatted_for_row.clone(), cx);
+                                })
+                                .context_menu(move |menu, _, _| {
+                                    let entry_text = formatted_for_menu.clone();
+                                    let mut menu = menu.item(
+                                        PopupMenuItem::new(
+                                            crate::t!("log_panel.copy_entry").to_string(),
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                copy_text(entry_text.clone(), cx);
+                                            },
+                                        ),
+                                    );
+                                    if let Some(detail) = detail_for_menu.clone() {
+                                        menu =
+                                            menu.item(
+                                                PopupMenuItem::new(
+                                                    crate::t!("log_panel.copy_detail").to_string(),
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    copy_text(detail.clone(), cx);
+                                                }),
+                                            );
+                                    }
+                                    menu
                                 })
                                 .child(
                                     div()
@@ -130,10 +170,17 @@ pub(super) fn render_app_log_view(
                                 )
                                 .child(
                                     div()
+                                        .id(("app-log-summary", entry_id))
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
                                         .text_color(colors.foreground)
+                                        .tooltip(move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                tooltip_summary.clone(),
+                                            )
+                                            .build(window, cx)
+                                        })
                                         .child(summary),
                                 )
                                 .when_some(duration_chip, |row, (label, color)| {
@@ -147,6 +194,20 @@ pub(super) fn render_app_log_view(
                                             .child(label),
                                     )
                                 })
+                                .child(
+                                    Button::new(("app-log-copy-entry", entry_id))
+                                        .debug_selector(move || {
+                                            format!("app-log-copy-entry-{entry_id}")
+                                        })
+                                        .icon(Icon::new(AssetIconName::Copy).size_3())
+                                        .xsmall()
+                                        .ghost()
+                                        .tooltip(crate::t!("log_panel.copy_entry").to_string())
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            copy_text(formatted_for_btn.clone(), cx);
+                                        }),
+                                )
                                 .into_any_element()
                         })
                         .collect()
@@ -208,12 +269,7 @@ pub(super) fn render_app_log_view(
                 on_set_filter(next, cx);
             }),
             on_copy_all: Rc::new(move |cx| {
-                let text = entries_for_copy
-                    .iter()
-                    .map(app_log::format_entry)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                copy_text(text, cx);
+                copy_text(format_app_log_entries_for_copy(&entries_for_copy), cx);
             }),
             on_clear: Rc::new(move |cx| on_clear(cx)),
             on_open_dir: Rc::new(|dir| open_log_directory(dir)),
@@ -223,7 +279,8 @@ pub(super) fn render_app_log_view(
 
 #[cfg(test)]
 mod tests {
-    use super::flatten_single_line;
+    use super::{flatten_single_line, format_app_log_entries_for_copy};
+    use crate::app_log::{AppLogEntry, AppLogLevel};
 
     #[test]
     fn flatten_single_line_keeps_single_line_intact() {
@@ -242,5 +299,34 @@ mod tests {
             flatten_single_line(raw),
             "git-op · push: git push exited with 128: fatal: The upstream branch the name of your current branch. git push origin HEAD:feat"
         );
+    }
+
+    #[test]
+    fn format_app_log_entries_for_copy_joins_entries_with_newlines() {
+        let entries = vec![
+            AppLogEntry {
+                id: 1,
+                timestamp: "2026-12-15T12:00:00Z".to_owned(),
+                level: AppLogLevel::Info,
+                category: "git",
+                action: "fetch".to_owned(),
+                detail: "origin".to_owned(),
+                duration_ms: Some(42),
+            },
+            AppLogEntry {
+                id: 2,
+                timestamp: "2026-12-15T12:00:01Z".to_owned(),
+                level: AppLogLevel::Error,
+                category: "git",
+                action: "merge".to_owned(),
+                detail: "conflict in earth-web".to_owned(),
+                duration_ms: Some(375),
+            },
+        ];
+        let formatted = format_app_log_entries_for_copy(&entries);
+        let lines: Vec<&str> = formatted.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("fetch"));
+        assert!(lines[1].contains("conflict in earth-web"));
     }
 }
