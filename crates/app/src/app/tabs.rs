@@ -268,7 +268,10 @@ impl GitHunk {
         self.tab_state.open_error = None;
         let nested = self.repository_tabs().find(|tab| {
             let tab = tab.read(cx);
-            tab.snapshot.is_some() && path != tab.path && path.starts_with(&tab.path)
+            tab.snapshot.is_some()
+                && path != tab.active_worktree
+                && path.starts_with(&tab.active_worktree)
+                && path.join(".git").exists()
         });
         if let Some(tab) = nested {
             let id = tab.read(cx).id;
@@ -280,10 +283,22 @@ impl GitHunk {
             .find(|tab| tab.read(cx).owns_worktree(&path));
         if let Some(tab) = existing {
             let id = tab.read(cx).id;
-            let still_loading = {
+            let (is_parked, still_loading) = {
                 let state = tab.read(cx);
-                state.loading && state.snapshot.is_none()
+                (
+                    state.snapshot.is_none() && self.tab_state.restored_tabs.contains(&id),
+                    state.loading && state.snapshot.is_none(),
+                )
             };
+            if is_parked {
+                tab.update(cx, |tab, _| {
+                    tab.prepare_for_unpark_target(path.clone(), Vec::new());
+                });
+                if activate && let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
+                    self.activate_app_tab(index, cx);
+                }
+                return;
+            }
             if activate && let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
                 self.activate_app_tab(index, cx);
             }
@@ -1575,12 +1590,11 @@ impl GitHunk {
             } else if !tab_ref.parent_stack.is_empty() {
                 // If switching worktrees while inside a submodule, preserve the
                 // parent stack unless the target is one of the parent repositories.
-                let target_is_ancestor = tab_ref.parent_stack.iter().any(|p| {
+                if let Some(pos) = tab_ref.parent_stack.iter().position(|p| {
                     let cp = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
                     cp == canonical_target
-                });
-                if target_is_ancestor {
-                    (false, Vec::new())
+                }) {
+                    (false, tab_ref.parent_stack[..pos].to_vec())
                 } else {
                     (false, tab_ref.parent_stack.clone())
                 }
@@ -2794,19 +2808,20 @@ pub(crate) fn discover_workspace_repositories(root: &Path) -> Vec<PathBuf> {
 
 fn try_collect_git_repo(
     dir: &Path,
-    seen_common_dirs: &mut HashSet<PathBuf>,
+    seen_roots: &mut HashSet<PathBuf>,
     found: &mut Vec<PathBuf>,
 ) -> bool {
     if !dir.join(".git").exists() {
         return false;
     }
-    let Ok(ctx) = githunk_git_core::RepoContext::open(dir) else {
+    let Ok(resolved) = githunk_git_core::resolve_repository_target(dir) else {
         return false;
     };
-    let common = std::fs::canonicalize(&ctx.common_dir).unwrap_or(ctx.common_dir);
-    if seen_common_dirs.insert(common) {
-        let work = std::fs::canonicalize(&ctx.work_dir).unwrap_or(ctx.work_dir);
-        found.push(work);
+    if matches!(resolved.kind, githunk_git_core::RepoTargetKind::Submodule) {
+        return true;
+    }
+    if seen_roots.insert(resolved.root_work_dir.clone()) {
+        found.push(resolved.root_work_dir);
     }
     true
 }

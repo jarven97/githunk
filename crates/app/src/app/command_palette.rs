@@ -120,9 +120,9 @@ impl GitHunk {
             let changes = tab.changes();
             let staged_count = changes.iter().filter(|change| change.is_staged()).count();
             let unstaged_count = changes.len().saturating_sub(staged_count);
-            let (current_branch, branches, worktrees, stash_count) =
+            let (current_branch, branches, worktrees, submodules, stash_count) =
                 tab.snapshot.as_ref().map_or_else(
-                    || (String::new(), Vec::new(), Vec::new(), 0),
+                    || (String::new(), Vec::new(), Vec::new(), Vec::new(), 0),
                     |snapshot| {
                         let worktrees = snapshot
                             .worktrees
@@ -139,20 +139,41 @@ impl GitHunk {
                                 is_main: wt.is_main,
                             })
                             .collect();
+                        let submodules = snapshot
+                            .submodules
+                            .iter()
+                            .filter_map(|sub_rel| {
+                                let abs_path = tab.active_worktree.join(sub_rel);
+                                abs_path.join(".git").exists().then(|| ui::CommandPaletteSubmodule {
+                                    name: sub_rel.clone(),
+                                    path: abs_path,
+                                })
+                            })
+                            .collect();
                         (
                             snapshot.branch.clone(),
                             snapshot.branches.iter().map(|b| b.to_string()).collect(),
                             worktrees,
+                            submodules,
                             snapshot.stashes.len(),
                         )
                     },
                 );
+            let parent_repo_path = tab.parent_stack.last().cloned();
+            let parent_repo_name = parent_repo_path.as_ref().map(|p| {
+                p.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string())
+            });
             ui::CommandPaletteRepoSnapshot {
                 tab_id: tab.id,
                 busy: tab.busy.is_some(),
                 current_branch,
                 branches,
                 worktrees,
+                submodules,
+                parent_repo_name,
+                parent_repo_path,
                 unstaged_count,
                 staged_count,
                 stash_count,
@@ -413,8 +434,10 @@ impl GitHunk {
                 }
             }
             CommandPaletteAction::SwitchBranch(branch) => self.switch_branch(branch, cx),
-            CommandPaletteAction::SwitchWorktree { tab_id, path } => {
-                self.switch_worktree(tab_id, path, cx);
+            CommandPaletteAction::SwitchWorktree { path, .. }
+            | CommandPaletteAction::EnterSubmodule { path, .. }
+            | CommandPaletteAction::ReturnToParentRepo { path, .. } => {
+                self.open_repository(path, cx);
             }
             CommandPaletteAction::CloseCurrentTab => {
                 if let Some(index) = self.tab_state.active_tab {

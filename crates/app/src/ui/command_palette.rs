@@ -48,6 +48,8 @@ pub(crate) enum CommandPaletteAction {
     ClearHistoryVisibility,
     SwitchBranch(String),
     SwitchWorktree { tab_id: u64, path: PathBuf },
+    EnterSubmodule { tab_id: u64, path: PathBuf },
+    ReturnToParentRepo { tab_id: u64, path: PathBuf },
     CloseCurrentTab,
     CloseOtherTabs,
     CloseTabsToRight,
@@ -117,6 +119,8 @@ impl CommandPaletteAction {
             Self::ClearHistoryVisibility => "git.clear_visibility".into(),
             Self::SwitchBranch(branch) => format!("branch:{branch}"),
             Self::SwitchWorktree { path, .. } => format!("worktree:{}", path.display()),
+            Self::EnterSubmodule { path, .. } => format!("submodule:{}", path.display()),
+            Self::ReturnToParentRepo { .. } => "repo.return_to_parent".into(),
             Self::CloseCurrentTab => "tab.close_current".into(),
             Self::CloseOtherTabs => "tab.close_others".into(),
             Self::CloseTabsToRight => "tab.close_right".into(),
@@ -178,6 +182,12 @@ pub(crate) struct CommandPaletteWorktree {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct CommandPaletteSubmodule {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct CommandPaletteExternalApp {
     pub(crate) id: String,
     pub(crate) label: String,
@@ -191,6 +201,9 @@ pub(crate) struct CommandPaletteRepoSnapshot {
     pub(crate) current_branch: String,
     pub(crate) branches: Vec<String>,
     pub(crate) worktrees: Vec<CommandPaletteWorktree>,
+    pub(crate) submodules: Vec<CommandPaletteSubmodule>,
+    pub(crate) parent_repo_name: Option<String>,
+    pub(crate) parent_repo_path: Option<PathBuf>,
     pub(crate) unstaged_count: usize,
     pub(crate) staged_count: usize,
     pub(crate) stash_count: usize,
@@ -247,6 +260,7 @@ enum PaletteEntryKind {
     WorkspaceFile,
     Branch,
     Worktree,
+    Submodule,
     RecentRepository,
 }
 
@@ -1901,6 +1915,106 @@ impl CommandPaletteCatalog {
                         .to_string()
                         .into(),
                     items: worktree_items,
+                });
+            }
+
+            if !repo.submodules.is_empty() || repo.parent_repo_path.is_some() {
+                let cat_submodule: SharedString =
+                    crate::t!("command_palette.category.submodule")
+                        .to_string()
+                        .into();
+                let mut submodule_items = Vec::new();
+                if let Some(parent_path) = &repo.parent_repo_path {
+                    let label: SharedString = match &repo.parent_repo_name {
+                        Some(name) => crate::t!(
+                            "command_palette.action.return_to_parent_named",
+                            name = name.as_str()
+                        )
+                        .to_string()
+                        .into(),
+                        None => crate::t!("command_palette.action.return_to_parent")
+                            .to_string()
+                            .into(),
+                    };
+                    let detail = Some(SharedString::from(parent_path.display().to_string()));
+                    let path_display = parent_path.display().to_string();
+                    let kws: Vec<&str> = vec![
+                        "parent",
+                        "submodule",
+                        "back",
+                        "return",
+                        "上级",
+                        "父仓库",
+                        "子模块",
+                        path_display.as_str(),
+                    ];
+                    let action = CommandPaletteAction::ReturnToParentRepo {
+                        tab_id: repo.tab_id,
+                        path: parent_path.clone(),
+                    };
+                    let search = Arc::new(PaletteEntrySearchIndex::new(
+                        cat_submodule.as_ref(),
+                        label.as_ref(),
+                        detail.as_deref(),
+                        &kws,
+                    ));
+                    submodule_items.push(PaletteEntry {
+                        mru_key: action.mru_key(),
+                        kind: PaletteEntryKind::Submodule,
+                        category: cat_submodule.clone(),
+                        label,
+                        detail,
+                        shortcut: None,
+                        icon: AssetIconName::CornerUpLeft,
+                        search: Some(search),
+                        checked: false,
+                        disabled: false,
+                        priority_bonus: 5,
+                        action,
+                    });
+                }
+                for sub in &repo.submodules {
+                    let path_display = sub.path.display().to_string();
+                    let detail = Some(SharedString::from(path_display.clone()));
+                    let kws: Vec<&str> = vec![
+                        "submodule",
+                        "enter",
+                        "open",
+                        "子模块",
+                        sub.name.as_str(),
+                        path_display.as_str(),
+                    ];
+                    let action = CommandPaletteAction::EnterSubmodule {
+                        tab_id: repo.tab_id,
+                        path: sub.path.clone(),
+                    };
+                    let label: SharedString = sub.name.clone().into();
+                    let search = Arc::new(PaletteEntrySearchIndex::new(
+                        cat_submodule.as_ref(),
+                        label.as_ref(),
+                        detail.as_deref(),
+                        &kws,
+                    ));
+                    submodule_items.push(PaletteEntry {
+                        mru_key: action.mru_key(),
+                        kind: PaletteEntryKind::Submodule,
+                        category: cat_submodule.clone(),
+                        label,
+                        detail,
+                        shortcut: None,
+                        icon: AssetIconName::FolderGit2,
+                        search: Some(search),
+                        checked: false,
+                        disabled: false,
+                        priority_bonus: 0,
+                        action,
+                    });
+                }
+                groups.push(PaletteGroup {
+                    label: crate::t!("command_palette.group.submodules")
+                        .to_string()
+                        .into(),
+                    items: submodule_items,
                 });
             }
         }

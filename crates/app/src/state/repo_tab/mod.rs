@@ -30,6 +30,9 @@ pub(crate) struct RepoTab {
     /// Top-level repository root path persisted across restarts (unaffected by
     /// submodule navigation or linked worktree switches).
     pub(crate) root_repo_path: PathBuf,
+    /// True when `root_repo_path` was explicitly resolved from `ResolvedRepoTarget`
+    /// (e.g. a submodule inside a linked worktree) and must not be overwritten.
+    root_repo_locked: bool,
     /// Monotonic flag: true once this tab was restored from a saved session or
     /// loaded a valid repository snapshot; never cleared by context switches or parking.
     pub(crate) session_confirmed: bool,
@@ -623,6 +626,7 @@ impl RepoTab {
             id,
             session_id: crate::workspaces::new_repo_id(),
             root_repo_path,
+            root_repo_locked: false,
             session_confirmed: false,
             path,
             active_worktree,
@@ -671,6 +675,22 @@ impl RepoTab {
 
     pub(crate) fn mark_session_confirmed(&mut self) {
         self.session_confirmed = true;
+    }
+
+    pub(crate) fn set_resolved_root(&mut self, root: PathBuf) {
+        self.root_repo_path = root.clone();
+        self.path = root;
+        self.root_repo_locked = true;
+    }
+
+    pub(crate) fn prepare_for_unpark_target(
+        &mut self,
+        target_work_dir: PathBuf,
+        parent_stack: Vec<PathBuf>,
+    ) {
+        self.active_worktree = target_work_dir;
+        self.parent_stack = parent_stack;
+        self.parked_wip_hint = None;
     }
 
     /// True when the tab has been parked (its snapshot and review caches were
@@ -1018,7 +1038,8 @@ impl RepoTab {
     }
 
     pub(crate) fn owns_worktree(&self, path: &Path) -> bool {
-        self.path == path
+        self.root_repo_path == path
+            || self.path == path
             || self.active_worktree == path
             || self.snapshot_cache.iter().any(|(cached, _)| cached == path)
             || self.snapshot.as_ref().is_some_and(|snapshot| {
@@ -1200,14 +1221,16 @@ impl RepoTab {
             s.stashes.iter().map(|stash| stash.oid).collect()
         });
         if !self.session_confirmed {
-            if snapshot.context.parent_stack.is_empty() {
-                if let Some(main_wt) = snapshot.worktrees.iter().find(|wt| wt.is_main) {
-                    self.root_repo_path = main_wt.path.clone();
-                } else {
-                    self.root_repo_path = snapshot.context.work_dir.clone();
+            if !self.root_repo_locked {
+                if snapshot.context.parent_stack.is_empty() {
+                    if let Some(main_wt) = snapshot.worktrees.iter().find(|wt| wt.is_main) {
+                        self.root_repo_path = main_wt.path.clone();
+                    } else {
+                        self.root_repo_path = snapshot.context.work_dir.clone();
+                    }
+                } else if let Some(root) = snapshot.context.parent_stack.first() {
+                    self.root_repo_path = root.clone();
                 }
-            } else if let Some(root) = snapshot.context.parent_stack.first() {
-                self.root_repo_path = root.clone();
             }
             self.session_confirmed = true;
         }

@@ -903,6 +903,7 @@ command_palette.group.files: 工作区文件
 command_palette.group.git: Git
 command_palette.group.branches: 分支
 command_palette.group.worktrees: 工作树
+command_palette.group.submodules: 子模块
 command_palette.group.navigation: 打开与导航
 command_palette.group.view: 视图与面板
 command_palette.group.settings: 偏好设置
@@ -914,6 +915,7 @@ command_palette.category.repo: 仓库
 command_palette.category.git: Git
 command_palette.category.branch: 分支
 command_palette.category.worktree: 工作树
+command_palette.category.submodule: 子模块
 command_palette.category.view: 视图
 command_palette.category.terminal: 终端
 command_palette.category.settings: 设置
@@ -935,6 +937,8 @@ command_palette.action.toggle_tab_bar_mode: 切换标签栏工作区分组模式
 command_palette.action.reset_graph_columns: 重置提交图谱列布局
 command_palette.action.switch_branch: "切换到 %{branch}"
 command_palette.action.switch_tab: "切换到 %{name}"
+command_palette.action.return_to_parent: 返回上级仓库
+command_palette.action.return_to_parent_named: "返回上级仓库（%{name}）"
 command_palette.action.close_current_tab: 关闭当前标签页
 command_palette.action.close_other_tabs: 关闭其他标签页
 command_palette.action.close_tabs_right: 关闭右侧标签页

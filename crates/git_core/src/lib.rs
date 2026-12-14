@@ -183,7 +183,7 @@ pub use commit_store::{
     load_history_page_for, load_history_page_with_visibility, load_history_with_visibility,
     matching_commit_indexes, matching_commit_indexes_with_options, next_history_window, oid_hex,
 };
-pub use context::{ContextError, RepoContext};
+pub use context::{ContextError, RepoContext, RepoTargetKind, ResolvedRepoTarget, resolve_repository_target};
 pub use error::ActivityError;
 pub use fuzzy::{
     CompiledSearchQuery, ParsedFuzzyQuery, ParsedSubstringQuery, SearchOptions, fuzzy_match_ranges,

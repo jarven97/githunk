@@ -4,7 +4,7 @@ use crate::settings::{PullAction, ThemePreference};
 use crate::ui::{
     CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp,
     CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
-    CommandPaletteWorktree, PaletteQueryMode,
+    CommandPaletteSubmodule, CommandPaletteWorktree, PaletteQueryMode,
 };
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::WindowExt as _;
@@ -32,6 +32,12 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
                     is_main: false,
                 },
             ],
+            submodules: vec![CommandPaletteSubmodule {
+                name: "libs/core".into(),
+                path: PathBuf::from("/tmp/repo/libs/core"),
+            }],
+            parent_repo_name: None,
+            parent_repo_path: None,
             unstaged_count: 2,
             staged_count: 0,
             stash_count: 1,
@@ -759,5 +765,34 @@ fn command_palette_exposes_solo_and_utility_commands() {
     }));
     assert!(catalog.filter("> reset columns").all_actions().iter().any(|(a, disabled)| {
         *a == CommandPaletteAction::ResetCommitGraphColumns && !disabled
+    }));
+}
+
+#[test]
+fn command_palette_exposes_submodules_and_return_to_parent() {
+    rust_i18n::set_locale("en");
+    let mut snapshot = sample_snapshot();
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+
+    let sub_results = catalog.filter("> libs/core");
+    let sub_actions = sub_results.all_actions();
+    assert!(sub_actions.iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::EnterSubmodule {
+            tab_id: 1,
+            path: PathBuf::from("/tmp/repo/libs/core"),
+        } && !disabled
+    }));
+
+    // When inside a submodule, ReturnToParentRepo is shown and searchable.
+    let repo = snapshot.repo.as_mut().unwrap();
+    repo.parent_repo_name = Some("repo".into());
+    repo.parent_repo_path = Some(PathBuf::from("/tmp/repo"));
+    let inside_catalog = CommandPaletteCatalog::build(&snapshot);
+    let parent_results = inside_catalog.filter("> parent");
+    assert!(parent_results.all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::ReturnToParentRepo {
+            tab_id: 1,
+            path: PathBuf::from("/tmp/repo"),
+        } && !disabled
     }));
 }

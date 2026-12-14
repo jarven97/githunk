@@ -903,6 +903,7 @@ command_palette.group.files: Workspace Files
 command_palette.group.git: Git
 command_palette.group.branches: Branches
 command_palette.group.worktrees: Worktrees
+command_palette.group.submodules: Submodules
 command_palette.group.navigation: Open & Navigate
 command_palette.group.view: View & Panels
 command_palette.group.settings: Preferences
@@ -914,6 +915,7 @@ command_palette.category.repo: Repo
 command_palette.category.git: Git
 command_palette.category.branch: Branch
 command_palette.category.worktree: Worktree
+command_palette.category.submodule: Submodule
 command_palette.category.view: View
 command_palette.category.terminal: Terminal
 command_palette.category.settings: Settings
@@ -935,6 +937,8 @@ command_palette.action.toggle_tab_bar_mode: Toggle Tab Bar Workspace Grouping
 command_palette.action.reset_graph_columns: Reset Commit Graph Columns
 command_palette.action.switch_branch: "Switch to %{branch}"
 command_palette.action.switch_tab: "Switch to %{name}"
+command_palette.action.return_to_parent: Return to Parent Repository
+command_palette.action.return_to_parent_named: "Return to Parent (%{name})"
 command_palette.action.close_current_tab: Close Current Tab
 command_palette.action.close_other_tabs: Close Other Tabs
 command_palette.action.close_tabs_right: Close Tabs to the Right

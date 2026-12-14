@@ -44,15 +44,26 @@ pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
     }
 }
 
-pub(crate) fn new_repo_id() -> String {
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+fn short_hex_id(prefix: &str, counter: &AtomicU64) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_nanos();
-    format!(
-        "repo-{nanos}-{}",
-        NEXT_REPO_ID.fetch_add(1, Ordering::Relaxed)
-    )
+        .as_nanos() as u64;
+    let seq = counter.fetch_add(1, Ordering::Relaxed);
+    let mixed = splitmix64(nanos ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let suffix = (mixed as u32) ^ ((mixed >> 32) as u32);
+    format!("{prefix}{suffix:08x}")
+}
+
+pub(crate) fn new_repo_id() -> String {
+    short_hex_id("r_", &NEXT_REPO_ID)
 }
 
 pub(crate) fn is_tool_tab_id(id: &str) -> bool {
@@ -255,14 +266,7 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     fn new_id() -> String {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        format!(
-            "ws-{nanos}-{}",
-            NEXT_WORKSPACE_ID.fetch_add(1, Ordering::Relaxed)
-        )
+        short_hex_id("ws_", &NEXT_WORKSPACE_ID)
     }
 }
 
@@ -417,6 +421,24 @@ impl WorkspaceStore {
         self.active_tab_id.as_deref()
     }
 
+    fn unique_repo_id(&self) -> String {
+        loop {
+            let candidate = new_repo_id();
+            if !is_tool_tab_id(&candidate) && !self.repositories.iter().any(|r| r.id == candidate) {
+                return candidate;
+            }
+        }
+    }
+
+    fn unique_workspace_id(&self) -> String {
+        loop {
+            let candidate = Workspace::new_id();
+            if !self.workspaces.iter().any(|ws| ws.id == candidate) {
+                return candidate;
+            }
+        }
+    }
+
     /// Ensures `path` exists in the repository table without changing MRU order,
     /// returning its stable repository ID.
     pub(crate) fn ensure_repository(&mut self, path: &Path) -> String {
@@ -424,7 +446,7 @@ impl WorkspaceStore {
         if let Some(entry) = self.repositories.iter().find(|r| r.path == canonical) {
             return entry.id.clone();
         }
-        let id = new_repo_id();
+        let id = self.unique_repo_id();
         self.repositories.push(RepositoryEntry {
             id: id.clone(),
             path: canonical,
@@ -450,7 +472,7 @@ impl WorkspaceStore {
                     && !self.repositories.iter().any(|r| r.id == *id)
             })
             .map(ToOwned::to_owned)
-            .unwrap_or_else(new_repo_id);
+            .unwrap_or_else(|| self.unique_repo_id());
         self.repositories.push(RepositoryEntry {
             id: id.clone(),
             path: canonical,
@@ -561,8 +583,9 @@ impl WorkspaceStore {
     }
 
     /// Checks whether a workspace for `root` already exists. If it does, reuses
-    /// it and merges any newly discovered repositories without creating a
-    /// duplicate; otherwise creates a new workspace with an auto-assigned color.
+    /// it and merges any newly discovered repositories without stealing repos
+    /// already assigned to another workspace; otherwise creates a new workspace
+    /// with an auto-assigned color, adding only unassigned discovered repos.
     /// Returns `(workspace_id, created_new)`.
     pub(crate) fn open_or_create_for_folder(
         &mut self,
@@ -570,10 +593,12 @@ impl WorkspaceStore {
         discovered_repos: &[PathBuf],
     ) -> (String, bool) {
         let canonical_root = canonicalize_cached(root);
-        let repo_ids: Vec<String> = discovered_repos
-            .iter()
-            .map(|p| self.ensure_repository(p))
-            .collect();
+        let repo_ids = deduplicated_strings(
+            discovered_repos
+                .iter()
+                .map(|p| self.ensure_repository(p))
+                .collect(),
+        );
 
         if let Some(idx) = self
             .workspaces
@@ -581,12 +606,29 @@ impl WorkspaceStore {
             .position(|ws| ws.root_path.as_deref() == Some(canonical_root.as_path()))
         {
             for repo_id in repo_ids {
-                if !self.workspaces[idx].repositories.contains(&repo_id) {
+                let assigned_elsewhere = self
+                    .workspaces
+                    .iter()
+                    .enumerate()
+                    .any(|(i, ws)| i != idx && ws.repositories.contains(&repo_id));
+                if !assigned_elsewhere && !self.workspaces[idx].repositories.contains(&repo_id) {
                     self.workspaces[idx].repositories.push(repo_id);
                 }
             }
             return (self.workspaces[idx].id.clone(), false);
         }
+
+        let unassigned_repos: Vec<PathBuf> = discovered_repos
+            .iter()
+            .zip(repo_ids.iter())
+            .filter(|(_, repo_id)| {
+                !self
+                    .workspaces
+                    .iter()
+                    .any(|ws| ws.repositories.contains(*repo_id))
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
 
         let name = canonical_root
             .file_name()
@@ -595,8 +637,7 @@ impl WorkspaceStore {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| canonical_root.display().to_string());
         let color = self.next_unused_color();
-        let id =
-            self.create_workspace(name, color, Some(canonical_root), discovered_repos.to_vec());
+        let id = self.create_workspace(name, color, Some(canonical_root), unassigned_repos);
         (id, true)
     }
 
@@ -607,7 +648,7 @@ impl WorkspaceStore {
         root_path: Option<PathBuf>,
         repositories: Vec<PathBuf>,
     ) -> String {
-        let id = Workspace::new_id();
+        let id = self.unique_workspace_id();
         let repo_ids = deduplicated_strings(
             repositories
                 .iter()
@@ -951,5 +992,41 @@ mod tests {
         assert!(loaded.display_names_map().is_empty());
 
         let _ = fs::remove_file(file);
+    }
+
+    #[test]
+    fn short_ids_have_compact_hex_format_and_are_unique() {
+        let mut store = WorkspaceStore::default();
+        let mut repo_ids = std::collections::HashSet::new();
+        for i in 0..32 {
+            let id = store.ensure_repository(&PathBuf::from(format!("/tmp/short-repo-{i}")));
+            assert!(id.starts_with("r_") && id.len() == 10, "unexpected repo id: {id}");
+            assert!(id[2..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+            assert!(repo_ids.insert(id));
+        }
+        let ws_id = store.create_workspace("Short".into(), WorkspaceColor::Blue, None, vec![]);
+        assert!(ws_id.starts_with("ws_") && ws_id.len() == 11, "unexpected ws id: {ws_id}");
+        assert!(ws_id[3..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn open_or_create_for_folder_preserves_existing_workspace_assignments() {
+        let mut store = WorkspaceStore::default();
+        let shared = PathBuf::from("/tmp/ws-shared/repo-shared");
+        let fresh = PathBuf::from("/tmp/ws-shared/repo-fresh");
+        let existing_ws = store.create_workspace(
+            "Existing".into(),
+            WorkspaceColor::Green,
+            None,
+            vec![shared.clone()],
+        );
+
+        let (new_ws, created) = store.open_or_create_for_folder(
+            Path::new("/tmp/ws-shared"),
+            &[shared.clone(), fresh.clone()],
+        );
+        assert!(created);
+        assert_eq!(store.workspace_repo_paths(store.get(&existing_ws).unwrap()), vec![shared]);
+        assert_eq!(store.workspace_repo_paths(store.get(&new_ws).unwrap()), vec![fresh]);
     }
 }

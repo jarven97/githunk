@@ -86,6 +86,124 @@ impl RepoContext {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoTargetKind {
+    MainWorktree,
+    LinkedWorktree { main_work_dir: PathBuf },
+    Submodule,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedRepoTarget {
+    pub root_work_dir: PathBuf,
+    pub active_worktree: PathBuf,
+    pub parent_stack: Vec<PathBuf>,
+    pub common_dir: PathBuf,
+    pub kind: RepoTargetKind,
+}
+
+impl ResolvedRepoTarget {
+    pub fn is_submodule(&self) -> bool {
+        matches!(self.kind, RepoTargetKind::Submodule)
+    }
+
+    pub fn is_linked_worktree(&self) -> bool {
+        matches!(self.kind, RepoTargetKind::LinkedWorktree { .. })
+    }
+}
+
+pub fn resolve_repository_target(
+    path: impl AsRef<Path>,
+) -> Result<ResolvedRepoTarget, ContextError> {
+    let ctx = RepoContext::open(path)?;
+    let mut ancestors_bottom_up = Vec::new();
+    let mut current = ctx.work_dir.clone();
+
+    while let Some(parent_dir) = current.parent() {
+        let Ok(parent_repo) = gix::discover(parent_dir) else {
+            break;
+        };
+        let Some(parent_raw_work_dir) = parent_repo.workdir() else {
+            break;
+        };
+        let Ok(parent_work_dir) = canonical(parent_raw_work_dir) else {
+            break;
+        };
+        let Ok(rel) = current.strip_prefix(&parent_work_dir) else {
+            break;
+        };
+        if rel.as_os_str().is_empty() || !is_gitlink_in_repo(&parent_repo, rel) {
+            break;
+        }
+        ancestors_bottom_up.push(parent_work_dir.clone());
+        current = parent_work_dir;
+    }
+
+    if !ancestors_bottom_up.is_empty() {
+        ancestors_bottom_up.reverse();
+        let outermost = &ancestors_bottom_up[0];
+        let root_work_dir = RepoContext::open(outermost)
+            .ok()
+            .and_then(|outer_ctx| {
+                if outer_ctx.git_dir != outer_ctx.common_dir {
+                    RepoContext::resolve_work_dir_from_common_dir(&outer_ctx.common_dir)
+                } else {
+                    Some(outer_ctx.work_dir)
+                }
+            })
+            .unwrap_or_else(|| outermost.clone());
+        return Ok(ResolvedRepoTarget {
+            root_work_dir,
+            active_worktree: ctx.work_dir,
+            parent_stack: ancestors_bottom_up,
+            common_dir: ctx.common_dir,
+            kind: RepoTargetKind::Submodule,
+        });
+    }
+
+    if ctx.git_dir != ctx.common_dir
+        && let Some(main_work_dir) =
+            RepoContext::resolve_work_dir_from_common_dir(&ctx.common_dir)
+                .filter(|main| main != &ctx.work_dir)
+    {
+        return Ok(ResolvedRepoTarget {
+            root_work_dir: main_work_dir.clone(),
+            active_worktree: ctx.work_dir,
+            parent_stack: Vec::new(),
+            common_dir: ctx.common_dir,
+            kind: RepoTargetKind::LinkedWorktree { main_work_dir },
+        });
+    }
+
+    Ok(ResolvedRepoTarget {
+        root_work_dir: ctx.work_dir.clone(),
+        active_worktree: ctx.work_dir,
+        parent_stack: Vec::new(),
+        common_dir: ctx.common_dir,
+        kind: RepoTargetKind::MainWorktree,
+    })
+}
+
+fn is_gitlink_in_repo(repo: &gix::Repository, rel_path: &Path) -> bool {
+    let normalized = rel_path.to_string_lossy().replace('\\', "/");
+    if let Ok(index) = repo.index_or_empty()
+        && let Some(entry) = index.entry_by_path(gix::bstr::BStr::new(normalized.as_bytes()))
+        && entry.mode.bits() == 0o160000
+    {
+        return true;
+    }
+    if let Ok(Some(submodules)) = repo.submodules() {
+        for sub in submodules {
+            if let Ok(sub_path) = sub.path()
+                && sub_path == normalized.as_bytes()
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn canonical(path: &std::path::Path) -> Result<std::path::PathBuf, ContextError> {
     std::fs::canonicalize(path).map_err(|source| ContextError::Canonicalize {
         path: path.to_path_buf(),
@@ -311,5 +429,205 @@ mod tests {
         assert_eq!(resolved, opened.work_dir);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_repository_target_handles_main_linked_worktree_and_nested_submodules() {
+        let root = TestRepo::new();
+        std::fs::write(root.0.join("README"), "root\n").unwrap();
+        for args in [
+            vec!["add", "README"],
+            vec![
+                "-c",
+                "user.name=GitHunk Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-qm",
+                "initial",
+            ],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(&args)
+                    .current_dir(&root.0)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        // Main worktree (including subdirectory inside it)
+        std::fs::create_dir_all(root.0.join("src")).unwrap();
+        let resolved_main = resolve_repository_target(root.0.join("src")).unwrap();
+        assert_eq!(resolved_main.kind, RepoTargetKind::MainWorktree);
+        assert_eq!(resolved_main.root_work_dir, root.0);
+        assert_eq!(resolved_main.active_worktree, root.0);
+        assert!(resolved_main.parent_stack.is_empty());
+
+        // Linked worktree placed inside `.worktrees/` of main repo
+        let linked = root.0.join(".worktrees").join("feature");
+        std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["worktree", "add", "-qb", "feature"])
+                .arg(git_path(&linked))
+                .current_dir(&root.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let resolved_linked = resolve_repository_target(&linked).unwrap();
+        assert_eq!(
+            resolved_linked.kind,
+            RepoTargetKind::LinkedWorktree {
+                main_work_dir: root.0.clone()
+            }
+        );
+        assert_eq!(resolved_linked.root_work_dir, root.0);
+        assert_eq!(resolved_linked.active_worktree, linked);
+        assert!(resolved_linked.parent_stack.is_empty());
+
+        // Nested submodule: leaf -> mid -> root
+        let leaf = TestRepo::new();
+        std::fs::write(leaf.0.join("leaf.txt"), "leaf\n").unwrap();
+        for args in [
+            vec!["add", "."],
+            vec![
+                "-c",
+                "user.name=GitHunk Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-qm",
+                "leaf init",
+            ],
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(&args)
+                    .current_dir(&leaf.0)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+
+        let mid = TestRepo::new();
+        assert!(
+            Command::new("git")
+                .args(["-c", "protocol.file.allow=always", "submodule", "add", "-q"])
+                .arg(git_path(&leaf.0))
+                .arg("vendor/leaf")
+                .current_dir(&mid.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=GitHunk Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-qm",
+                    "mid init",
+                ])
+                .current_dir(&mid.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        assert!(
+            Command::new("git")
+                .args(["-c", "protocol.file.allow=always", "submodule", "add", "-q"])
+                .arg(git_path(&mid.0))
+                .arg("modules/mid")
+                .current_dir(&root.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--recursive",
+                    "-q",
+                ])
+                .current_dir(&root.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let mid_in_root = root.0.join("modules/mid");
+        let leaf_in_root = mid_in_root.join("vendor/leaf");
+        let resolved_mid = resolve_repository_target(&mid_in_root).unwrap();
+        assert_eq!(resolved_mid.kind, RepoTargetKind::Submodule);
+        assert_eq!(resolved_mid.root_work_dir, root.0);
+        assert_eq!(resolved_mid.active_worktree, mid_in_root);
+        assert_eq!(resolved_mid.parent_stack, vec![root.0.clone()]);
+
+        let resolved_leaf = resolve_repository_target(&leaf_in_root).unwrap();
+        assert_eq!(resolved_leaf.kind, RepoTargetKind::Submodule);
+        assert_eq!(resolved_leaf.root_work_dir, root.0);
+        assert_eq!(resolved_leaf.active_worktree, leaf_in_root);
+        assert_eq!(resolved_leaf.parent_stack, vec![root.0.clone(), mid_in_root]);
+
+        // Submodule inside linked worktree resolves root_work_dir to main repo, parent_stack to linked worktree
+        assert!(
+            Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=GitHunk Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-qm",
+                    "add mid submodule",
+                ])
+                .current_dir(&root.0)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args(["merge", "-q", "main"])
+                .current_dir(&linked)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--recursive",
+                    "-q",
+                ])
+                .current_dir(&linked)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let sub_in_linked = linked.join("modules/mid");
+        let resolved_sub_in_linked = resolve_repository_target(&sub_in_linked).unwrap();
+        assert_eq!(resolved_sub_in_linked.kind, RepoTargetKind::Submodule);
+        assert_eq!(resolved_sub_in_linked.root_work_dir, root.0);
+        assert_eq!(resolved_sub_in_linked.active_worktree, sub_in_linked);
+        assert_eq!(resolved_sub_in_linked.parent_stack, vec![linked]);
     }
 }

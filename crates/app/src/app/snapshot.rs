@@ -50,14 +50,20 @@ impl GitHunk {
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    let result =
-                        githunk_git_core::load_snapshot_head_only(&fast_path).map_err(|error| {
-                            let missing = matches!(
-                                std::fs::metadata(&fast_path),
-                                Err(err) if err.kind() == std::io::ErrorKind::NotFound
-                            );
-                            (error, missing)
-                        });
+                    let missing_err = || {
+                        matches!(
+                            std::fs::metadata(&fast_path),
+                            Err(err) if err.kind() == std::io::ErrorKind::NotFound
+                        )
+                    };
+                    let result = match githunk_git_core::resolve_repository_target(&fast_path) {
+                        Ok(resolved) => {
+                            githunk_git_core::load_snapshot_head_only(&resolved.active_worktree)
+                                .map(|snapshot| (resolved, snapshot))
+                                .map_err(|error| (error.to_string(), missing_err()))
+                        }
+                        Err(error) => Err((error.to_string(), missing_err())),
+                    };
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
@@ -80,9 +86,86 @@ impl GitHunk {
                     return;
                 }
                 match fast {
-                    Ok(mut snapshot) => {
+                    Ok((resolved, mut snapshot)) => {
+                        let already_confirmed = app
+                            .repository_tab(id, cx)
+                            .is_some_and(|tab| tab.read(cx).session_confirmed);
+                        let existing = (!already_confirmed && parent_stack.is_empty())
+                            .then(|| {
+                                app.repository_tabs().find(|tab| {
+                                    let tab_ref = tab.read(cx);
+                                    tab_ref.id != id
+                                        && tab_ref.owns_worktree(&resolved.root_work_dir)
+                                })
+                            })
+                            .flatten();
+                        if let Some(existing) = existing {
+                            let existing_id = existing.read(cx).id;
+                            let (is_parked, still_loading) = {
+                                let state = existing.read(cx);
+                                (
+                                    state.snapshot.is_none()
+                                        && app.tab_state.restored_tabs.contains(&existing_id),
+                                    state.loading && state.snapshot.is_none(),
+                                )
+                            };
+                            if let Some(placeholder_index) =
+                                app.app_tab_index(AppTabId::Repository(id))
+                            {
+                                app.close_tab(placeholder_index, cx);
+                            }
+                            if is_parked {
+                                existing.update(cx, |tab, _| {
+                                    tab.prepare_for_unpark_target(
+                                        resolved.active_worktree.clone(),
+                                        resolved.parent_stack.clone(),
+                                    );
+                                });
+                                if report_error
+                                    && let Some(index) =
+                                        app.app_tab_index(AppTabId::Repository(existing_id))
+                                {
+                                    app.activate_app_tab(index, cx);
+                                }
+                            } else {
+                                if report_error
+                                    && let Some(index) =
+                                        app.app_tab_index(AppTabId::Repository(existing_id))
+                                {
+                                    app.activate_app_tab(index, cx);
+                                }
+                                if !still_loading {
+                                    if resolved.parent_stack.is_empty() {
+                                        app.switch_worktree(
+                                            existing_id,
+                                            resolved.active_worktree,
+                                            cx,
+                                        );
+                                    } else {
+                                        app.switch_view(
+                                            existing_id,
+                                            resolved.active_worktree,
+                                            resolved.parent_stack,
+                                            cx,
+                                        );
+                                    }
+                                }
+                            }
+                            app.tab_state.pending_repositories.remove(&path);
+                            return;
+                        }
+                        if !already_confirmed
+                            && parent_stack.is_empty()
+                            && let Some(tab) = app.repository_tab(id, cx)
+                        {
+                            tab.update(cx, |tab, _| {
+                                tab.set_resolved_root(resolved.root_work_dir.clone());
+                            });
+                        }
                         if !parent_stack.is_empty() {
                             snapshot.context.parent_stack = parent_stack;
+                        } else if !resolved.parent_stack.is_empty() {
+                            snapshot.context.parent_stack = resolved.parent_stack;
                         }
                         app_log::timed(
                             "repo",
