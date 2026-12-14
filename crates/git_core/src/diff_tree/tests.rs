@@ -1027,3 +1027,80 @@ fn load_submodule_conflict_diff_returns_submodule_diff_and_skips_text_conflicts(
 
     let _ = std::fs::remove_dir_all(&module_dir);
 }
+
+#[test]
+fn pairs_staged_rename_with_modification_in_status_and_diff() {
+    let repo = TestRepo::new("staged-rename-modify");
+    let original = (1..=10).map(|i| format!("line {i}\n")).collect::<String>();
+    std::fs::write(repo.path.join("original.txt"), &original).unwrap();
+    repo.git(&["add", "original.txt"]);
+    repo.git(&["commit", "-qm", "add original"]);
+
+    repo.git(&["mv", "original.txt", "moved.txt"]);
+    let modified = original.replace("line 5\n", "line 5 edited\n");
+    std::fs::write(repo.path.join("moved.txt"), &modified).unwrap();
+    repo.git(&["add", "moved.txt"]);
+
+    let git_repo = gix::open(&repo.path).unwrap();
+    let changes = crate::status::list_changes(&git_repo).unwrap();
+    let moved = changes
+        .iter()
+        .find(|c| c.path == Path::new("moved.txt"))
+        .expect("staged rename+modify must be paired under new path");
+    assert_eq!(moved.old_path.as_deref(), Some(Path::new("original.txt")));
+    assert_eq!(moved.staged, Some(ChangeKind::Modified));
+    assert!(
+        !changes.iter().any(|c| c.path == Path::new("original.txt")),
+        "old path must not remain as a separate deleted entry"
+    );
+
+    let diff = load_staged_file_diff(&repo.context(), moved).unwrap();
+    assert_eq!(diff.added, 1);
+    assert_eq!(diff.removed, 1);
+    assert!(diff.patch.contains("-line 5"));
+    assert!(diff.patch.contains("+line 5 edited"));
+}
+
+#[test]
+fn reads_staged_and_unstaged_diffs_on_detached_head() {
+    let repo = TestRepo::new("detached-head-diff");
+    let head_oid = String::from_utf8(
+        Command::new("git")
+            .current_dir(&repo.path)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    repo.git(&["checkout", "--quiet", "--detach", head_oid.trim()]);
+
+    // Stage one edit, then make another unstaged edit on detached HEAD.
+    std::fs::write(repo.path.join("tracked.txt"), "staged on detached\n").unwrap();
+    repo.git(&["add", "tracked.txt"]);
+    std::fs::write(repo.path.join("tracked.txt"), "unstaged on detached\n").unwrap();
+
+    let git_repo = gix::open(&repo.path).unwrap();
+    let changes = crate::status::list_changes(&git_repo).unwrap();
+    let tracked = changes
+        .iter()
+        .find(|c| c.path == Path::new("tracked.txt"))
+        .expect("tracked.txt change on detached HEAD");
+    assert_eq!(tracked.staged, Some(ChangeKind::Modified));
+    assert_eq!(tracked.unstaged, Some(ChangeKind::Modified));
+
+    let ctx = repo.context();
+    let staged_diff = load_staged_file_diff(&ctx, tracked).unwrap();
+    assert!(staged_diff.patch.contains("-one"));
+    assert!(staged_diff.patch.contains("+staged on detached"));
+
+    let unstaged_diff = load_file_diff(&ctx, tracked).unwrap();
+    assert!(unstaged_diff.patch.contains("-staged on detached"));
+    assert!(unstaged_diff.patch.contains("+unstaged on detached"));
+
+    let preview = load_repo_file_content(&ctx, Path::new("tracked.txt")).unwrap();
+    assert!(matches!(
+        preview.content,
+        RepoFilePreviewContent::Text { ref text, .. } if text.as_str() == "unstaged on detached\n"
+    ));
+}

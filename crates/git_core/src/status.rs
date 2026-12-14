@@ -723,4 +723,24 @@ mod tests {
         assert_eq!(dirty[0].path, Path::new("sample.filtered"));
         assert_eq!(dirty[0].unstaged, Some(ChangeKind::Modified));
     }
+
+    #[test]
+    fn detects_racy_git_same_size_modification_in_same_second() {
+        let repo = TestRepo::new();
+        let file_path = repo.1.join("racy.txt");
+        std::fs::write(&file_path, "aaaa\n").unwrap();
+        git(&repo.1, &["add", "racy.txt"]);
+        git(&repo.1, &["commit", "-qm", "add racy file"]);
+
+        // Immediately overwrite with exact same byte length (5 bytes) inside the same second
+        // so file size and coarse mtime can match `.git/index` (classic racy-git condition).
+        std::fs::write(&file_path, "bbbb\n").unwrap();
+
+        let changes = list_changes(&repo.0).unwrap();
+        let racy = changes
+            .iter()
+            .find(|c| c.path == Path::new("racy.txt"))
+            .expect("racy-git same-size modification must be detected");
+        assert_eq!(racy.unstaged, Some(ChangeKind::Modified));
+    }
 }
