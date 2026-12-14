@@ -104,6 +104,87 @@ pub fn spawn_watcher(
     Ok((watcher, event_rx))
 }
 
+struct RepoIgnoreMatcher {
+    work_roots: Vec<PathBuf>,
+    common_dir: PathBuf,
+    workdir: PathBuf,
+    search: gix::ignore::Search,
+}
+
+impl RepoIgnoreMatcher {
+    fn load(work_roots: Vec<PathBuf>, common_dir: PathBuf, workdir: PathBuf) -> Self {
+        let search = build_ignore_search(&common_dir, &workdir);
+        Self {
+            work_roots,
+            common_dir,
+            workdir,
+            search,
+        }
+    }
+
+    fn reload(&mut self) {
+        self.search = build_ignore_search(&self.common_dir, &self.workdir);
+    }
+
+    fn is_ignored(&self, path: &Path) -> bool {
+        let Some(relative) = self
+            .work_roots
+            .iter()
+            .find_map(|root| path.strip_prefix(root).ok())
+        else {
+            return false;
+        };
+        if relative.as_os_str().is_empty() {
+            return false;
+        }
+        if matches!(
+            relative.file_name().and_then(|n| n.to_str()),
+            Some(".gitignore" | ".gitmodules")
+        ) {
+            return false;
+        }
+        let normalized = relative.to_string_lossy().replace('\\', "/");
+        let case = if cfg!(any(target_os = "macos", target_os = "windows")) {
+            gix::glob::pattern::Case::Fold
+        } else {
+            gix::glob::pattern::Case::Sensitive
+        };
+
+        // Check ancestor directories first (matching Git's directory-pruning semantics).
+        let mut cursor = 0;
+        while let Some(slash_rel) = normalized[cursor..].find('/') {
+            let dir_end = cursor + slash_rel;
+            let dir_prefix = &normalized[..dir_end];
+            if !dir_prefix.is_empty()
+                && let Some(m) =
+                    self.search
+                        .pattern_matching_relative_path(dir_prefix.into(), Some(true), case)
+                && !m.pattern.is_negative()
+            {
+                return true;
+            }
+            cursor = dir_end + 1;
+        }
+
+        let is_dir = path.is_dir();
+        self.search
+            .pattern_matching_relative_path(normalized.as_str().into(), Some(is_dir), case)
+            .is_some_and(|m| !m.pattern.is_negative())
+    }
+}
+
+fn build_ignore_search(common_dir: &Path, workdir: &Path) -> gix::ignore::Search {
+    let parse = gix::ignore::search::Ignore::default();
+    let mut buf = Vec::new();
+    let mut search =
+        gix::ignore::Search::from_git_dir(common_dir, None, &mut buf, parse).unwrap_or_default();
+    let gitignore_path = workdir.join(".gitignore");
+    if let Ok(bytes) = std::fs::read(&gitignore_path) {
+        let _ = search.add_patterns_buffer(&bytes, gitignore_path, Some(workdir), parse);
+    }
+    search
+}
+
 /// Spawns a recursive repository watcher and invokes `emit` whenever a
 /// debounced [`WatchEvent`] is ready. Returning `false` from `emit` stops the
 /// debounce thread cleanly (for example when an async receiver is dropped).
@@ -115,6 +196,7 @@ pub fn spawn_watcher_with_callback(
     let mut work_roots = Vec::new();
     let mut watch_paths = Vec::new();
     let mut metadata_paths = Vec::new();
+    let mut ignore_matchers = Vec::new();
     let push_unique = |list: &mut Vec<PathBuf>, path: PathBuf| {
         if !list.contains(&path) {
             list.push(path);
@@ -126,6 +208,16 @@ pub fn spawn_watcher_with_callback(
         push_unique(&mut work_roots, path.clone());
         push_unique(&mut watch_paths, path.clone());
         if let Ok(repo) = crate::open_repo_cached(path) {
+            let repo_roots = if canonical == *path {
+                vec![canonical.clone()]
+            } else {
+                vec![canonical.clone(), path.clone()]
+            };
+            ignore_matchers.push(RepoIgnoreMatcher::load(
+                repo_roots,
+                repo.common_dir().to_path_buf(),
+                canonical,
+            ));
             for directory in [
                 repo.git_dir().to_path_buf(),
                 repo.common_dir().to_path_buf(),
@@ -141,6 +233,7 @@ pub fn spawn_watcher_with_callback(
     // Match the most specific metadata root first (e.g. `.git/worktrees/foo` before `.git`).
     metadata_paths.sort_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
     let relevant_metadata = metadata_paths;
+    let ignore_matchers = std::sync::Arc::new(parking_lot::Mutex::new(ignore_matchers));
     let handler_emit = std::sync::Arc::clone(&emit);
     let (debounce_tx, debounce_rx) = mpsc::channel::<WatchScope>();
     let handler = move |result: Result<notify::Event, notify::Error>| match result {
@@ -150,9 +243,23 @@ pub fn spawn_watcher_with_callback(
                 EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
             ) =>
         {
+            let mut matchers = ignore_matchers.lock();
             let mut scope = WatchScope::EMPTY;
             for path in &event.paths {
-                scope = scope.union(classify_change(path, &work_roots, &relevant_metadata));
+                if matches!(
+                    path.file_name().and_then(|n| n.to_str()),
+                    Some(".gitignore" | "exclude")
+                ) {
+                    for matcher in matchers.iter_mut() {
+                        matcher.reload();
+                    }
+                }
+                scope = scope.union(classify_change_with_ignores(
+                    path,
+                    &work_roots,
+                    &relevant_metadata,
+                    &matchers,
+                ));
             }
             if !scope.is_empty() {
                 let _ = debounce_tx.send(scope);
@@ -201,7 +308,17 @@ fn is_ignored_build_path(path: &Path, work_roots: &[PathBuf]) -> bool {
     })
 }
 
+#[cfg(test)]
 fn classify_change(path: &Path, work_roots: &[PathBuf], metadata_paths: &[PathBuf]) -> WatchScope {
+    classify_change_with_ignores(path, work_roots, metadata_paths, &[])
+}
+
+fn classify_change_with_ignores(
+    path: &Path,
+    work_roots: &[PathBuf],
+    metadata_paths: &[PathBuf],
+    ignore_matchers: &[RepoIgnoreMatcher],
+) -> WatchScope {
     if let Some(metadata_root) = metadata_paths
         .iter()
         .find(|metadata_root| path.starts_with(metadata_root))
@@ -273,6 +390,9 @@ fn classify_change(path: &Path, work_roots: &[PathBuf], metadata_paths: &[PathBu
     }
 
     if is_ignored_build_path(path, work_roots) {
+        return WatchScope::EMPTY;
+    }
+    if ignore_matchers.iter().any(|m| m.is_ignored(path)) {
         return WatchScope::EMPTY;
     }
     if path.file_name().and_then(|n| n.to_str()) == Some(".gitmodules") {
@@ -539,5 +659,87 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(5)),
             Ok(WatchEvent::Changed(scope)) if scope.intersects(WatchScope::WORKTREE_FILES)
         ));
+    }
+
+    #[test]
+    fn gitignore_matcher_prunes_ignored_dirs_and_respects_negations() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo = WatchRepo(std::env::temp_dir().join(format!(
+            "githunk-watch-ignore-{}-{nonce}",
+            std::process::id()
+        )));
+        std::fs::create_dir_all(repo.0.join("generated/sub")).unwrap();
+        std::fs::create_dir_all(repo.0.join("local_scratch")).unwrap();
+        git(&repo.0, &["init", "-q"]);
+        std::fs::write(
+            repo.0.join(".gitignore"),
+            "generated/\n*.log\n!important.log\n",
+        )
+        .unwrap();
+        std::fs::write(repo.0.join(".git/info/exclude"), "local_scratch/\n").unwrap();
+
+        let canonical = std::fs::canonicalize(&repo.0).unwrap();
+        let common_dir = canonical.join(".git");
+        let work_roots = vec![canonical.clone(), repo.0.clone()];
+        let metadata = vec![common_dir.clone()];
+        let matchers = vec![RepoIgnoreMatcher::load(
+            work_roots.clone(),
+            common_dir,
+            canonical.clone(),
+        )];
+
+        // Ignored directory subtree from .gitignore -> pruned (EMPTY).
+        assert_eq!(
+            classify_change_with_ignores(
+                &canonical.join("generated/sub/output.rs"),
+                &work_roots,
+                &metadata,
+                &matchers,
+            ),
+            WatchScope::EMPTY
+        );
+        // Ignored extension from .gitignore -> pruned (EMPTY).
+        assert_eq!(
+            classify_change_with_ignores(
+                &canonical.join("debug.log"),
+                &work_roots,
+                &metadata,
+                &matchers,
+            ),
+            WatchScope::EMPTY
+        );
+        // Negated pattern (!important.log) -> still triggers WORKTREE_FILES.
+        assert_eq!(
+            classify_change_with_ignores(
+                &canonical.join("important.log"),
+                &work_roots,
+                &metadata,
+                &matchers,
+            ),
+            WatchScope::WORKTREE_FILES
+        );
+        // Ignored directory from .git/info/exclude -> pruned (EMPTY).
+        assert_eq!(
+            classify_change_with_ignores(
+                &canonical.join("local_scratch/notes.txt"),
+                &work_roots,
+                &metadata,
+                &matchers,
+            ),
+            WatchScope::EMPTY
+        );
+        // Edits to .gitignore itself must always trigger WORKTREE_FILES.
+        assert_eq!(
+            classify_change_with_ignores(
+                &canonical.join(".gitignore"),
+                &work_roots,
+                &metadata,
+                &matchers,
+            ),
+            WatchScope::WORKTREE_FILES
+        );
     }
 }
