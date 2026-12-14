@@ -3792,3 +3792,86 @@ fn show_graph_and_tab_parking_release_heavy_graph_and_editor_caches(
         );
     });
 }
+
+#[gpui_kit::test]
+fn tree_expand_collapse_preserves_scroll_offset_without_re_revealing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut repo = test_repo();
+    std::fs::create_dir_all(repo.path.join("a/b")).expect("create nested dir a/b");
+    std::fs::write(repo.path.join("a/b/file1.txt"), "hello\n").expect("write a/b/file1.txt");
+    for idx in 0..50 {
+        let dir = repo.path.join(format!("dir_{idx:02}"));
+        std::fs::create_dir_all(&dir).expect("create top-level dir");
+        std::fs::write(dir.join("file.txt"), format!("content {idx}\n")).expect("write file");
+    }
+    repo.snapshot = load_snapshot(&repo.path, &GitCli::default()).expect("reload test snapshot");
+
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    app.update(cx, |app, cx| {
+        app.set_file_tree_view(crate::ui::FileTreeView::Tree, cx);
+        app.select_path(PathBuf::from("a/b/file1.txt"), false, cx);
+        app.sync_file_tree(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    let expected_offset = gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-120.));
+    app.update(cx, |app, cx| {
+        app.file_tree_diff
+            .unstaged_file_tree
+            .update(cx, |tree, _cx| {
+                tree.scroll_handle()
+                    .0
+                    .borrow()
+                    .base_handle
+                    .set_offset(expected_offset);
+            });
+    });
+    app.read_with(cx, |app, cx| {
+        let tree = app.file_tree_diff.unstaged_file_tree.read(cx);
+        assert_eq!(
+            tree.scroll_handle().0.borrow().base_handle.offset(),
+            expected_offset,
+            "precondition: scroll offset should be settable on overflowing tree"
+        );
+    });
+
+    // Collapsing all folders must preserve the vertical scroll offset and must not
+    // call reveal_item() to re-expand collapsed ancestor folders of the selected file.
+    app.update(cx, |app, cx| {
+        app.set_all_file_items_expanded(false, cx);
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    app.read_with(cx, |app, cx| {
+        let tree = app.file_tree_diff.unstaged_file_tree.read(cx);
+        let offset = tree.scroll_handle().0.borrow().base_handle.offset();
+        assert_eq!(
+            offset, expected_offset,
+            "collapsing all folders must preserve tree scroll offset"
+        );
+        assert!(
+            !app.file_tree_diff
+                .expanded_tree_items
+                .contains("dir:unstaged:a"),
+            "collapsing all folders must keep ancestor directory collapsed"
+        );
+    });
+
+    // Expanding all folders must also keep the preserved scroll offset intact.
+    app.update(cx, |app, cx| {
+        app.set_all_file_items_expanded(true, cx);
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    app.read_with(cx, |app, cx| {
+        let tree = app.file_tree_diff.unstaged_file_tree.read(cx);
+        let offset = tree.scroll_handle().0.borrow().base_handle.offset();
+        assert_eq!(
+            offset, expected_offset,
+            "expanding all folders must preserve tree scroll offset"
+        );
+    });
+}

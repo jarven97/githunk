@@ -322,6 +322,14 @@ pub(crate) enum FileHistoryCacheEntry {
 
 const FILE_HISTORY_CACHE_CAPACITY: usize = 4;
 
+pub(crate) type FileTreeRevealKey = (u64, PathBuf, Option<SharedString>, bool);
+pub(crate) type CommitFileTreeRevealKey = (
+    u64,
+    Option<[u8; 20]>,
+    Option<Comparison>,
+    Option<SharedString>,
+);
+
 pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,
     pub(crate) unstaged_file_tree: Entity<TreeState>,
@@ -380,8 +388,10 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) commit_file_tree_view: ui::FileTreeView,
     pub(crate) repo_file_tree_view: ui::FileTreeView,
     pub(crate) file_tree_revision: Option<FileTreeRevision>,
+    pub(crate) file_tree_last_revealed: Option<FileTreeRevealKey>,
     pub(crate) changed_files_index: Arc<ui::ChangedFilesIndex>,
     pub(crate) commit_file_tree_revision: Option<CommitFileTreeRevision>,
+    pub(crate) commit_file_tree_last_revealed: Option<CommitFileTreeRevealKey>,
     pub(crate) commit_files_statuses: Arc<HashMap<PathBuf, githunk_git_core::ChangeKind>>,
     pub(crate) commit_files_all_expanded: bool,
     pub(crate) repo_file_tree_revision: Option<(
@@ -721,8 +731,10 @@ impl FileTreeDiffState {
             commit_file_tree_view: ui::FileTreeView::default(),
             repo_file_tree_view: ui::FileTreeView::default(),
             file_tree_revision: None,
+            file_tree_last_revealed: None,
             changed_files_index: Arc::default(),
             commit_file_tree_revision: None,
+            commit_file_tree_last_revealed: None,
             commit_files_statuses: Arc::default(),
             commit_files_all_expanded: false,
             repo_file_tree_revision: None,

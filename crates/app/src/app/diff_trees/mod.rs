@@ -8,6 +8,23 @@ mod repo_ops;
 
 pub(crate) use helpers::*;
 
+/// Replaces a `TreeState`'s items while preserving its vertical/horizontal
+/// scroll offset so expanding, collapsing, or refreshing folders never yanks
+/// the viewport back to the top.
+pub(super) fn set_tree_items_preserving_scroll(
+    tree: &mut TreeState,
+    items: Vec<gpui_kit::component::tree::TreeItem>,
+    cx: &mut Context<TreeState>,
+) {
+    let saved_offset = tree.scroll_handle().0.borrow().base_handle.offset();
+    tree.set_items(items, cx);
+    tree.scroll_handle()
+        .0
+        .borrow()
+        .base_handle
+        .set_offset(saved_offset);
+}
+
 impl GitHunk {
     pub(crate) fn load_active_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
         match tab.read(cx).active_diff_target() {
@@ -724,6 +741,7 @@ impl GitHunk {
             })
         else {
             self.file_tree_diff.file_tree_revision = None;
+            self.file_tree_diff.file_tree_last_revealed = None;
             self.file_tree_diff.changed_files_index = Arc::default();
             self.file_tree_diff
                 .unstaged_file_tree
@@ -735,6 +753,9 @@ impl GitHunk {
             });
             return;
         };
+        let selection_key = (id, worktree.clone(), selected.clone(), selected_staged);
+        let selection_changed =
+            self.file_tree_diff.file_tree_last_revealed.as_ref() != Some(&selection_key);
         let revision = (
             id,
             generation,
@@ -772,10 +793,12 @@ impl GitHunk {
             .unstaged_file_tree
             .update(cx, |tree, cx| {
                 if let Some(items) = unstaged_items {
-                    tree.set_items(items, cx);
+                    set_tree_items_preserving_scroll(tree, items, cx);
                 }
                 if !selected_staged && let Some(id) = selected.as_ref() {
-                    tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                    if selection_changed {
+                        tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                    }
                     let index = tree.index_of(id);
                     tree.set_selected_index(index, cx);
                 } else {
@@ -784,10 +807,12 @@ impl GitHunk {
             });
         self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
             if let Some(items) = staged_items {
-                tree.set_items(items, cx);
+                set_tree_items_preserving_scroll(tree, items, cx);
             }
             if selected_staged && let Some(id) = selected.as_ref() {
-                tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                if selection_changed {
+                    tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                }
                 let index = tree.index_of(id);
                 tree.set_selected_index(index, cx);
             } else {
@@ -795,6 +820,7 @@ impl GitHunk {
             }
         });
         self.file_tree_diff.file_tree_revision = Some(revision);
+        self.file_tree_diff.file_tree_last_revealed = Some(selection_key);
     }
 
     pub(crate) fn set_file_tree_view(&mut self, view: ui::FileTreeView, cx: &mut Context<Self>) {
@@ -947,6 +973,7 @@ impl GitHunk {
             })
         else {
             self.file_tree_diff.commit_file_tree_revision = None;
+            self.file_tree_diff.commit_file_tree_last_revealed = None;
             self.file_tree_diff.commit_files_statuses = Arc::default();
             self.file_tree_diff.commit_files_all_expanded = false;
             self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
@@ -959,6 +986,9 @@ impl GitHunk {
                 });
             return;
         };
+        let selection_key = (id, oid, target, selected.clone());
+        let selection_changed =
+            self.file_tree_diff.commit_file_tree_last_revealed.as_ref() != Some(&selection_key);
         let revision = (
             id,
             generation,
@@ -1017,10 +1047,12 @@ impl GitHunk {
                 .comparison_file_tree
                 .update(cx, |tree, cx| {
                     if let Some(items) = items {
-                        tree.set_items(items, cx);
+                        set_tree_items_preserving_scroll(tree, items, cx);
                     }
                     if let Some(id) = selected {
-                        tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                        if selection_changed {
+                            tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                        }
                         let index = tree.index_of(&id);
                         tree.set_selected_index(index, cx);
                     } else {
@@ -1030,10 +1062,12 @@ impl GitHunk {
         } else {
             self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
                 if let Some(items) = items {
-                    tree.set_items(items, cx);
+                    set_tree_items_preserving_scroll(tree, items, cx);
                 }
                 if let Some(id) = selected {
-                    tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                    if selection_changed {
+                        tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                    }
                     let index = tree.index_of(&id);
                     tree.set_selected_index(index, cx);
                 } else {
@@ -1042,6 +1076,7 @@ impl GitHunk {
             });
         }
         self.file_tree_diff.commit_file_tree_revision = Some(revision);
+        self.file_tree_diff.commit_file_tree_last_revealed = Some(selection_key);
     }
 
     pub(crate) fn select_path(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {

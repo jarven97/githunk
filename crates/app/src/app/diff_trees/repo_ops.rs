@@ -163,7 +163,7 @@ impl GitHunk {
                             &self.file_tree_diff.repo_file_expanded_items,
                         );
                     self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
-                        tree.set_items(items, cx);
+                        set_tree_items_preserving_scroll(tree, items, cx);
                     });
                 }
                 Err(err) => {
@@ -204,7 +204,7 @@ impl GitHunk {
                         let items = prepared.into_tree_items();
                         app.file_tree_diff.repo_files_all_expanded = all_expanded;
                         app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
-                            tree.set_items(items, cx);
+                            set_tree_items_preserving_scroll(tree, items, cx);
                         });
                     }
                     Err(err) => {
