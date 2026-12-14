@@ -2605,7 +2605,7 @@ impl Render for CommandPaletteView {
                                         label,
                                         separator_above,
                                     } => div()
-                                        .id(("palette-heading", ix))
+                                        .id(SharedString::from(format!("palette-heading:{label}")))
                                         .h(px(PALETTE_ROW_HEIGHT_PX))
                                         .w_full()
                                         .px_3()
@@ -2640,8 +2640,12 @@ impl Render for CommandPaletteView {
                                             )
                                         };
                                         let click_view = view_for_click.clone();
+                                        let item_id = SharedString::from(format!(
+                                            "palette-item:{}:{}:{}",
+                                            entry.category, entry.mru_key, entry.label
+                                        ));
                                         div()
-                                            .id(("palette-item", ix))
+                                            .id(item_id)
                                             .h(px(PALETTE_ROW_HEIGHT_PX))
                                             .w_full()
                                             .px_3()

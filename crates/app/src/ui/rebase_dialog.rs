@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Window, div, rems};
+use gpui_kit::{App, Entity, SharedString, Window, div, rems};
 
 pub(crate) type RebaseSubmitCallback = Rc<dyn Fn(String, Vec<RebasePlanItem>, &mut App)>;
 
@@ -143,6 +143,8 @@ pub(crate) fn open_interactive_rebase_dialog(
                                 );
                                 let is_drop = item.action == RebaseAction::Drop;
                                 let msg_input = inputs.get(&item.oid).cloned();
+                                let row_id = SharedString::from(format!("rebase-row-{}", item.oid));
+                                let msg_id = SharedString::from(format!("rebase-msg-{}", item.oid));
                                 let actions: [(&str, RebaseAction); 5] = [
                                     ("pick", RebaseAction::Pick),
                                     ("reword", RebaseAction::Reword),
@@ -151,7 +153,7 @@ pub(crate) fn open_interactive_rebase_dialog(
                                     ("drop", RebaseAction::Drop),
                                 ];
                                 div()
-                                    .id(("rebase-row", ix))
+                                    .id(row_id)
                                     .px_2p5()
                                     .py_2()
                                     .border_b_1()
@@ -244,9 +246,11 @@ pub(crate) fn open_interactive_rebase_dialog(
                                     )
                                     .when(needs_msg, |row| {
                                         row.when_some(msg_input, |row, input| {
-                                            row.child(div().pl_8().child(
-                                                Input::new(&input).id(("rebase-msg", ix)).w_full(),
-                                            ))
+                                            row.child(
+                                                div()
+                                                    .pl_8()
+                                                    .child(Input::new(&input).id(msg_id).w_full()),
+                                            )
                                         })
                                     })
                             })),

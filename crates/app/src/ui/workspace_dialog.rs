@@ -13,7 +13,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Icon, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, Window, div, rems};
+use gpui_kit::{App, Entity, Focusable, SharedString, Window, div, rems};
 
 use crate::workspaces::{Workspace, WorkspaceColor};
 
@@ -171,7 +171,7 @@ pub(crate) fn open_workspace_dialog(
                     .rounded(theme.radius)
                     .border_1()
                     .border_color(colors.border)
-                    .children(all_repos.iter().enumerate().map(|(idx, repo)| {
+                    .children(all_repos.iter().map(|repo| {
                         let checked = chosen_repos.contains(repo);
                         let repo_for_click = repo.clone();
                         let repos_entity = selected_repos.clone();
@@ -181,7 +181,9 @@ pub(crate) fn open_workspace_dialog(
                             .filter(|n| !n.is_empty())
                             .unwrap_or_else(|| repo.display().to_string());
                         let label = format!("{name}  ({})", repo.display());
-                        Checkbox::new(("workspace-dialog-repo", idx))
+                        let repo_id =
+                            SharedString::from(format!("workspace-dialog-repo:{}", repo.display()));
+                        Checkbox::new(repo_id)
                             .checked(checked)
                             .label(label)
                             .on_click(move |is_checked, window, cx| {

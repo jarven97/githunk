@@ -4,15 +4,10 @@ pet.species.fox: Fox
 pet.species.shiba: Shiba
 pet.species.dino: Dino
 pet.species.none: Off
-pet.stage.baby: Baby
-pet.stage.junior: Junior
-pet.stage.adult: Adult
-pet.stage.legend: Legend
 pet.mood.on_fire: On fire
 pet.mood.chill: Chill
 pet.mood.sleepy: Sleepy
 pet.mood.hibernate: Hibernating
-pet.accessory.none: None
 pet.accessory.coffee_cup: Coffee Cup
 pet.accessory.star_hat: Star Hat
 pet.accessory.scarf: Red Scarf
@@ -30,28 +25,12 @@ pet.action.open_card: View growth card
 pet.action.open_settings: Pet settings…
 pet.action.hide: Hide pet
 pet.dock_hint: Drop to dock in status bar
-pet.click_to_pet_hint: Click to pet
 pet.busy_fallback_tooltip: Working…
 pet.streak_label: Streak
 pet.today_commits_label: Today
-pet.xp_to_next_label: XP to next stage
-pet.max_stage_label: Max stage reached
-pet.petted_today: "%{count} commits today!"
 pet.petted_idle: Ready to code!
-pet.celebrate_default: Nice work!
 pet.stumble_default: Oops, check the error!
-pet.weather.auto: "Weather: Auto"
-pet.weather.sunny: "Weather: Sunny"
-pet.weather.rainy: "Weather: Rainy"
-pet.weather.thunder: "Weather: Thunder"
-pet.weather.snowy: "Weather: Snowy"
 pet.scene.stroll: Go for a stroll
-pet.scene.beach: "Scene: Beach sunbathe"
-pet.scene.night_sleep: "Scene: Lights-off nap"
-pet.scene.mischief: "Scene: Be mischievous"
-pet.scene_bubble.beach: Soaking up the beach sun~
-pet.scene_bubble.night_sleep: Lights out, Zzz…
-pet.scene_bubble.mischief: Hehe, time for mischief!
 pet.action.throw_toy: Toss a toy
 pet.menu.scenes: Scenes
 pet.menu.weather: Weather
@@ -72,7 +51,6 @@ pet.event.pull: All caught up!
 pet.event.merge: Clean merge!
 pet.event.branch_switch: New branch, new vibes!
 pet.event.conflict: Whoa, merge conflict!
-pet.event.level_up: Leveled up!
 pet.event.unlock: New reward unlocked!
 pet.event.stash: Tucked away safely in stash!
 pet.event.tag: Shiny new tag stamped!
@@ -103,7 +81,7 @@ pet.click.rainbow: Lucky rainbow! First-try green build incoming~
 pet.click.mischief: Hehe, caught me scheming~
 pet.click.stroll: Let's patrol around the window!
 pet.click.micro_stretch: Biiig stretch~ loosen up those shoulders!
-pet.click.micro_yawn: "*Yawn*... still cheering you on!"
+pet.click.micro_yawn: "*Yawn*… still cheering you on!"
 pet.click.micro_look: Scanning the repo for sneaky bugs~
 pet.click.micro_paw: Grooming paws~ staying sharp!
 pet.chase.start: Ooh, chase the cursor!

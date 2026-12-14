@@ -577,17 +577,23 @@ fn render_reflog_view(
             .flex()
             .flex_col();
 
-        for (idx, entry) in entries.iter().enumerate() {
+        for entry in entries {
             let oid = entry.oid;
             let short = entry.short_oid.clone();
             let recover_branch = format!("recover-{short}");
             let cb_checkout = on_action.clone();
             let cb_branch = on_action.clone();
             let cb_reset = on_action.clone();
+            let row_key = format!("{}-{}", entry.selector, githunk_git_core::oid_hex(&oid));
+            let row_id = gpui_kit::SharedString::from(format!("reflog-panel-row-{row_key}"));
+            let checkout_id =
+                gpui_kit::SharedString::from(format!("reflog-panel-checkout-{row_key}"));
+            let branch_id = gpui_kit::SharedString::from(format!("reflog-panel-branch-{row_key}"));
+            let reset_id = gpui_kit::SharedString::from(format!("reflog-panel-reset-{row_key}"));
 
             list = list.child(
                 div()
-                    .id(("reflog-panel-row", idx))
+                    .id(row_id)
                     .flex()
                     .items_center()
                     .gap_2()
@@ -647,7 +653,7 @@ fn render_reflog_view(
                             .items_center()
                             .gap_1()
                             .child(
-                                Button::new(("reflog-panel-checkout", idx))
+                                Button::new(checkout_id)
                                     .label(crate::t!("reflog.checkout").to_string())
                                     .ghost()
                                     .compact()
@@ -656,7 +662,7 @@ fn render_reflog_view(
                                     }),
                             )
                             .child(
-                                Button::new(("reflog-panel-branch", idx))
+                                Button::new(branch_id)
                                     .label(crate::t!("reflog.create_branch").to_string())
                                     .ghost()
                                     .compact()
@@ -671,7 +677,7 @@ fn render_reflog_view(
                                     }),
                             )
                             .child(
-                                Button::new(("reflog-panel-reset", idx))
+                                Button::new(reset_id)
                                     .label(crate::t!("reflog.reset_mixed").to_string())
                                     .ghost()
                                     .compact()

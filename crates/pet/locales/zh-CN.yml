@@ -4,15 +4,10 @@ pet.species.fox: 小狐狸
 pet.species.shiba: 柴犬
 pet.species.dino: 小恐龙
 pet.species.none: 关闭
-pet.stage.baby: 幼年期
-pet.stage.junior: 成长期
-pet.stage.adult: 成熟期
-pet.stage.legend: 传说形态
 pet.mood.on_fire: 火力全开
 pet.mood.chill: 平稳巡航
 pet.mood.sleepy: 犯困打盹
 pet.mood.hibernate: 安静休眠
-pet.accessory.none: 无配饰
 pet.accessory.coffee_cup: 咖啡杯
 pet.accessory.star_hat: 星星帽
 pet.accessory.scarf: 红围巾
@@ -30,28 +25,12 @@ pet.action.open_card: 查看成长卡片
 pet.action.open_settings: 宠物设置…
 pet.action.hide: 隐藏宠物
 pet.dock_hint: 松手回到状态栏
-pet.click_to_pet_hint: 点击摸头互动
 pet.busy_fallback_tooltip: 正在处理…
 pet.streak_label: 连续活跃
 pet.today_commits_label: 今日提交
-pet.xp_to_next_label: XP 升级
-pet.max_stage_label: 已达最高阶段
-pet.petted_today: "今日已提交 %{count} 次！"
 pet.petted_idle: 准备开工啦！
-pet.celebrate_default: 干得漂亮！
 pet.stumble_default: 哎呀，出错啦！
-pet.weather.auto: 天气：随机联动
-pet.weather.sunny: 天气：晴天
-pet.weather.rainy: 天气：下雨
-pet.weather.thunder: 天气：雷雨
-pet.weather.snowy: 天气：下雪
 pet.scene.stroll: 出去散散步
-pet.scene.beach: 场景：海边晒太阳
-pet.scene.night_sleep: 场景：关灯睡觉打呼噜
-pet.scene.mischief: 场景：调皮捣蛋
-pet.scene_bubble.beach: 沙滩日光浴真舒服～
-pet.scene_bubble.night_sleep: 关灯啦，呼噜呼噜…
-pet.scene_bubble.mischief: 嘿嘿，偷偷捣蛋一下！
 pet.action.throw_toy: 扔个小玩具
 pet.menu.scenes: 小剧场
 pet.menu.weather: 天气
@@ -72,7 +51,6 @@ pet.event.pull: 已同步最新代码！
 pet.event.merge: 漂亮地完成合并！
 pet.event.branch_switch: 切换分支，开启新征程！
 pet.event.conflict: 哎呀，遇到合并冲突啦！
-pet.event.level_up: 升级进化啦！
 pet.event.unlock: 解锁新奖励啦！
 pet.event.stash: 变更已经妥妥收进贮藏啦！
 pet.event.tag: 亮闪闪的新标签打好啦！

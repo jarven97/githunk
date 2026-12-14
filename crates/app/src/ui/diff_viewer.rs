@@ -2429,8 +2429,9 @@ pub(crate) fn render_file_history_panel(
                 .overflow_y_scrollbar()
                 .flex()
                 .flex_col()
-                .children(entries.iter().enumerate().map(|(ix, entry)| {
+                .children(entries.iter().map(|entry| {
                     let oid = entry.oid;
+                    let oid_hex_str = githunk_git_core::oid_hex(&oid);
                     let entry_path = entry.path.clone();
                     let on_open = on_open_commit.clone();
                     let on_patch = on_toggle_patch.clone();
@@ -2445,8 +2446,16 @@ pub(crate) fn render_file_history_panel(
                     let has_patch = entry.patch.is_some();
                     let is_selected = selected_oid == Some(oid);
                     let is_expanded = expanded_oid == Some(oid);
+                    let row_id = SharedString::from(format!("file-history-row-{oid_hex_str}"));
+                    let oid_btn_id = SharedString::from(format!("file-history-oid-{oid_hex_str}"));
+                    let compare_btn_id =
+                        SharedString::from(format!("file-history-compare-wt-{oid_hex_str}"));
+                    let restore_btn_id =
+                        SharedString::from(format!("file-history-restore-{oid_hex_str}"));
+                    let patch_btn_id =
+                        SharedString::from(format!("file-history-patch-toggle-{oid_hex_str}"));
                     div()
-                        .id(("file-history-row", ix))
+                        .id(row_id)
                         .px_3()
                         .py_2()
                         .border_b_1()
@@ -2468,7 +2477,7 @@ pub(crate) fn render_file_history_panel(
                                 .items_center()
                                 .gap_1p5()
                                 .child(
-                                    Button::new(("file-history-oid", ix))
+                                    Button::new(oid_btn_id)
                                         .label(entry.short_oid.clone())
                                         .secondary()
                                         .compact()
@@ -2521,7 +2530,7 @@ pub(crate) fn render_file_history_panel(
                                 .items_center()
                                 .gap_1()
                                 .child(
-                                    Button::new(("file-history-compare-wt", ix))
+                                    Button::new(compare_btn_id)
                                         .label(crate::t!("history.compare_worktree").to_string())
                                         .ghost()
                                         .compact()
@@ -2531,7 +2540,7 @@ pub(crate) fn render_file_history_panel(
                                         }),
                                 )
                                 .child(
-                                    Button::new(("file-history-restore", ix))
+                                    Button::new(restore_btn_id)
                                         .label(crate::t!("history.restore_version").to_string())
                                         .ghost()
                                         .compact()
@@ -2544,7 +2553,7 @@ pub(crate) fn render_file_history_panel(
                         .when(has_patch, |row| {
                             row.child(
                                 div().flex().items_center().child(
-                                    Button::new(("file-history-patch-toggle", ix))
+                                    Button::new(patch_btn_id)
                                         .label(if is_expanded {
                                             crate::t!("history.hide_patch").to_string()
                                         } else {
