@@ -88,6 +88,7 @@ pub struct TerminalView {
     title: Option<String>,
     focus_handle: FocusHandle,
     marked_text: Option<String>,
+    marked_selected_range: Option<std::ops::Range<usize>>,
     last_cell_size: Option<Size<Pixels>>,
     last_bounds: Option<Bounds<Pixels>>,
     last_grid_size: (u16, u16),
@@ -113,6 +114,7 @@ impl TerminalView {
             title: None,
             focus_handle: cx.focus_handle().tab_stop(true),
             marked_text: None,
+            marked_selected_range: None,
             last_cell_size: None,
             last_bounds: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
@@ -208,6 +210,7 @@ impl TerminalView {
         self.spawn_error = None;
         self.exited = None;
         self.marked_text = None;
+        self.marked_selected_range = None;
         self.selecting = false;
         githunk_logger::app_log::info(
             "terminal",
@@ -466,6 +469,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if self.marked_text.is_some() {
+            cx.stop_propagation();
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -617,6 +621,62 @@ impl Focusable for TerminalView {
     }
 }
 
+/// Converts a UTF-16 code unit offset in `text` to a valid UTF-8 byte index.
+fn utf16_offset_to_byte_index(text: &str, utf16_offset: usize) -> usize {
+    let mut utf16_count = 0usize;
+    for (byte_idx, ch) in text.char_indices() {
+        if utf16_count >= utf16_offset {
+            return byte_idx;
+        }
+        utf16_count += ch.len_utf16();
+    }
+    text.len()
+}
+
+/// Replaces an optional UTF-16 subrange within `existing` with `replacement`.
+/// When `range` is `None`, replaces the entire buffer (standard IME full-buffer update).
+fn splice_marked_text(
+    existing: Option<&str>,
+    range_utf16: Option<std::ops::Range<usize>>,
+    replacement: &str,
+) -> String {
+    let Some(existing) = existing else {
+        return replacement.to_owned();
+    };
+    let Some(range) = range_utf16 else {
+        return replacement.to_owned();
+    };
+    let start = utf16_offset_to_byte_index(existing, range.start);
+    let end = utf16_offset_to_byte_index(existing, range.end.max(range.start));
+    let mut out = String::with_capacity(existing.len() - (end - start) + replacement.len());
+    out.push_str(&existing[..start]);
+    out.push_str(replacement);
+    out.push_str(&existing[end..]);
+    out
+}
+
+/// Estimates monospace terminal cell width for IME candidate positioning (2 cells for CJK/fullwidth).
+fn ime_display_columns(text: &str) -> usize {
+    text.chars()
+        .map(|ch| {
+            let cp = ch as u32;
+            let is_wide = matches!(
+                cp,
+                0x1100..=0x115F
+                    | 0x2E80..=0xA4CF
+                    | 0xAC00..=0xD7A3
+                    | 0xF900..=0xFAFF
+                    | 0xFE10..=0xFE19
+                    | 0xFE30..=0xFE6F
+                    | 0xFF00..=0xFF60
+                    | 0xFFE0..=0xFFE6
+                    | 0x20000..=0x3FFFD
+            );
+            if is_wide { 2 } else { 1 }
+        })
+        .sum()
+}
+
 impl EntityInputHandler for TerminalView {
     fn text_for_range(
         &mut self,
@@ -630,8 +690,9 @@ impl EntityInputHandler for TerminalView {
         let start = range_utf16.start.min(utf16_len);
         let end = range_utf16.end.min(utf16_len).max(start);
         *adjusted_range = Some(start..end);
-        let slice_utf16: Vec<u16> = text.encode_utf16().skip(start).take(end - start).collect();
-        Some(String::from_utf16_lossy(&slice_utf16))
+        let start_byte = utf16_offset_to_byte_index(text, start);
+        let end_byte = utf16_offset_to_byte_index(text, end);
+        Some(text[start_byte..end_byte].to_owned())
     }
 
     fn selected_text_range(
@@ -640,12 +701,21 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let end = self
+        let utf16_len = self
             .marked_text
             .as_deref()
             .map_or(0, |text| text.encode_utf16().count());
+        let range = self
+            .marked_selected_range
+            .clone()
+            .map(|r| {
+                let start = r.start.min(utf16_len);
+                let end = r.end.min(utf16_len).max(start);
+                start..end
+            })
+            .unwrap_or(utf16_len..utf16_len);
         Some(UTF16Selection {
-            range: end..end,
+            range,
             reversed: false,
         })
     }
@@ -662,6 +732,7 @@ impl EntityInputHandler for TerminalView {
     }
 
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.marked_selected_range = None;
         if self.marked_text.take().is_some() {
             cx.notify();
         }
@@ -669,14 +740,16 @@ impl EntityInputHandler for TerminalView {
 
     fn replace_text_in_range(
         &mut self,
-        _range: Option<std::ops::Range<usize>>,
+        range: Option<std::ops::Range<usize>>,
         text: &str,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let committed = splice_marked_text(self.marked_text.as_deref(), range, text);
         self.marked_text = None;
-        if !text.is_empty() {
-            self.write_bytes(text.as_bytes().to_vec());
+        self.marked_selected_range = None;
+        if !committed.is_empty() {
+            self.write_bytes(committed.into_bytes());
             self.scroll_to_bottom();
         }
         cx.notify();
@@ -684,44 +757,73 @@ impl EntityInputHandler for TerminalView {
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        _range: Option<std::ops::Range<usize>>,
+        range: Option<std::ops::Range<usize>>,
         new_text: &str,
-        _new_selected_range: Option<std::ops::Range<usize>>,
+        new_selected_range: Option<std::ops::Range<usize>>,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.marked_text = if new_text.is_empty() {
-            None
+        let updated = splice_marked_text(self.marked_text.as_deref(), range, new_text);
+        if updated.is_empty() {
+            self.marked_text = None;
+            self.marked_selected_range = None;
         } else {
-            Some(new_text.to_owned())
-        };
+            let utf16_len = updated.encode_utf16().count();
+            self.marked_selected_range = Some(
+                new_selected_range
+                    .map(|r| {
+                        let start = r.start.min(utf16_len);
+                        let end = r.end.min(utf16_len).max(start);
+                        start..end
+                    })
+                    .unwrap_or(utf16_len..utf16_len),
+            );
+            self.marked_text = Some(updated);
+        }
         cx.notify();
     }
 
     fn bounds_for_range(
         &mut self,
-        _range_utf16: std::ops::Range<usize>,
+        range_utf16: std::ops::Range<usize>,
         element_bounds: Bounds<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let cell_size = self.last_cell_size?;
+        let cell_size = self.last_cell_size.unwrap_or(size(px(8.0), px(18.0)));
         let (col, row) = self
             .session
             .as_ref()
             .map(|session| {
                 let term = session.term.lock();
                 let content = term.renderable_content();
-                let row =
-                    (content.cursor.point.line.0 + content.display_offset as i32).max(0) as usize;
+                let max_row = term.screen_lines().saturating_sub(1);
+                let row = ((content.cursor.point.line.0 + content.display_offset as i32).max(0)
+                    as usize)
+                    .min(max_row);
                 (content.cursor.point.column.0, row)
             })
             .unwrap_or((0, 0));
-        let origin = point(
-            element_bounds.left() + px(TERMINAL_PADDING_X) + cell_size.width * col as f32,
-            element_bounds.top() + px(TERMINAL_PADDING_Y) + cell_size.height * row as f32,
-        );
-        Some(Bounds::new(origin, cell_size))
+
+        let (prefix_cols, span_cols) = if let Some(marked) = self.marked_text.as_deref() {
+            let start_byte = utf16_offset_to_byte_index(marked, range_utf16.start);
+            let end_byte =
+                utf16_offset_to_byte_index(marked, range_utf16.end.max(range_utf16.start));
+            let prefix = ime_display_columns(&marked[..start_byte]);
+            let span = ime_display_columns(&marked[start_byte..end_byte]).max(1);
+            (prefix, span)
+        } else {
+            (0, 1)
+        };
+
+        let min_x = element_bounds.left() + px(TERMINAL_PADDING_X);
+        let max_x = (element_bounds.right() - px(TERMINAL_PADDING_X) - cell_size.width).max(min_x);
+        let raw_x = min_x + cell_size.width * (col + prefix_cols) as f32;
+        let x = raw_x.clamp(min_x, max_x);
+        let y = element_bounds.top() + px(TERMINAL_PADDING_Y) + cell_size.height * row as f32;
+        let width = (cell_size.width * span_cols as f32)
+            .min((element_bounds.right() - x).max(cell_size.width));
+        Some(Bounds::new(point(x, y), size(width, cell_size.height)))
     }
 
     fn character_index_for_point(

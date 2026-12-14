@@ -324,12 +324,8 @@ impl Element for TerminalElement {
             .as_deref()
             .filter(|text| !text.is_empty())
             .map(|text| {
-                let row = cursor_row.max(0) as usize;
+                let row = (cursor_row.max(0) as usize).min(screen_lines.saturating_sub(1));
                 let col = cursor_info.point.column.0;
-                let origin = point(
-                    origin_x + cell_size.width * col as f32,
-                    origin_y + cell_size.height * row as f32,
-                );
                 let run = TextRun {
                     len: text.len(),
                     font: mono_font(&font_family, false, false),
@@ -347,10 +343,14 @@ impl Element for TerminalElement {
                     std::slice::from_ref(&run),
                     None,
                 );
-                let bg_bounds = Bounds::new(
-                    origin,
-                    size(shaped.width.max(cell_size.width), cell_size.height),
+                let bg_width = shaped.width.max(cell_size.width);
+                let max_x = (bounds.right() - px(TERMINAL_PADDING_X) - bg_width).max(origin_x);
+                let raw_x = origin_x + cell_size.width * col as f32;
+                let origin = point(
+                    raw_x.clamp(origin_x, max_x),
+                    origin_y + cell_size.height * row as f32,
                 );
+                let bg_bounds = Bounds::new(origin, size(bg_width, cell_size.height));
                 MarkedTextPaint {
                     origin,
                     shaped,

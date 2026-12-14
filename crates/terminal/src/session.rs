@@ -234,17 +234,27 @@ pub(super) fn default_shell() -> Option<Shell> {
     }
 }
 
+pub(super) fn resolve_utf8_locale(value: Option<&str>) -> String {
+    match value.map(str::trim) {
+        Some(v)
+            if !v.is_empty()
+                && !v.eq_ignore_ascii_case("C")
+                && !v.eq_ignore_ascii_case("POSIX") =>
+        {
+            v.to_owned()
+        }
+        _ => "en_US.UTF-8".to_owned(),
+    }
+}
+
 pub(super) fn pty_options(working_dir: &Path) -> PtyOptions {
     let mut env = HashMap::new();
     env.insert("TERM".to_owned(), "xterm-256color".to_owned());
     env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
-    env.insert(
-        "LANG".to_owned(),
-        std::env::var("LANG")
-            .ok()
-            .filter(|lang| !lang.trim().is_empty())
-            .unwrap_or_else(|| "en_US.UTF-8".to_owned()),
-    );
+    let lang = resolve_utf8_locale(std::env::var("LANG").ok().as_deref());
+    let lc_ctype = resolve_utf8_locale(std::env::var("LC_CTYPE").ok().as_deref());
+    env.insert("LANG".to_owned(), lang);
+    env.insert("LC_CTYPE".to_owned(), lc_ctype);
     let working_directory = working_dir
         .is_dir()
         .then(|| working_dir.to_path_buf())

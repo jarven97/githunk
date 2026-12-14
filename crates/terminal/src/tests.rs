@@ -236,3 +236,70 @@ fn hidden_terminal_coalesces_events_until_visible(cx: &mut gpui_kit::TestAppCont
         "revealing a dirty hidden terminal should flush a single notification"
     );
 }
+
+#[test]
+fn ime_utf16_splicing_and_display_width_handle_cjk_and_surrogates() {
+    assert_eq!(splice_marked_text(None, None, "nihao"), "nihao");
+    assert_eq!(splice_marked_text(Some("nihao"), Some(2..5), "好"), "ni好");
+    assert_eq!(
+        splice_marked_text(Some("你😀好"), Some(1..3), "们"),
+        "你们好"
+    );
+    assert_eq!(ime_display_columns("abc"), 3);
+    assert_eq!(ime_display_columns("你好"), 4);
+    assert_eq!(ime_display_columns("git 提交"), 8);
+}
+
+#[test]
+fn resolve_utf8_locale_falls_back_from_posix_or_empty() {
+    assert_eq!(resolve_utf8_locale(None), "en_US.UTF-8");
+    assert_eq!(resolve_utf8_locale(Some("")), "en_US.UTF-8");
+    assert_eq!(resolve_utf8_locale(Some("C")), "en_US.UTF-8");
+    assert_eq!(resolve_utf8_locale(Some("POSIX")), "en_US.UTF-8");
+    assert_eq!(resolve_utf8_locale(Some("zh_CN.UTF-8")), "zh_CN.UTF-8");
+}
+
+#[gpui_kit::test]
+fn ime_composition_tracks_selected_range_and_clamps_candidate_bounds(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let dir = std::env::temp_dir();
+    let (terminal, cx) = cx.add_window_view(|_, cx| TerminalView::new(dir, cx));
+    cx.run_until_parked();
+
+    let elem_bounds = Bounds::new(point(px(10.0), px(20.0)), size(px(200.0), px(120.0)));
+    cx.update(|window, cx| {
+        terminal.update(cx, |view, cx| {
+            view.last_cell_size = Some(size(px(8.0), px(16.0)));
+            view.replace_and_mark_text_in_range(None, "你好世界", Some(1..3), window, cx);
+            assert_eq!(view.marked_text_range(window, cx), Some(0..4));
+            assert_eq!(
+                view.selected_text_range(false, window, cx).map(|s| s.range),
+                Some(1..3)
+            );
+            let mut adjusted = None;
+            assert_eq!(
+                view.text_for_range(1..3, &mut adjusted, window, cx),
+                Some("好世".to_owned())
+            );
+            assert_eq!(adjusted, Some(1..3));
+
+            let rect = view
+                .bounds_for_range(1..3, elem_bounds, window, cx)
+                .expect("bounds_for_range must always return candidate anchor");
+            assert!(rect.left() >= elem_bounds.left());
+            assert!(rect.right() <= elem_bounds.right());
+            assert!(rect.size.width >= px(16.0));
+
+            view.replace_text_in_range(Some(0..4), "你好世界", window, cx);
+            assert_eq!(view.marked_text_range(window, cx), None);
+            assert_eq!(
+                view.selected_text_range(false, window, cx).map(|s| s.range),
+                Some(0..0)
+            );
+        });
+    });
+}
