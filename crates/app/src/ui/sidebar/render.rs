@@ -1573,6 +1573,23 @@ pub(super) fn render_submodule_indicators(
     Some(row.into_any_element())
 }
 
+pub(super) fn entry_hover_tooltip(
+    compact: bool,
+    is_folder: bool,
+    explicit_tooltip: Option<SharedString>,
+    accessibility_label: SharedString,
+) -> Option<SharedString> {
+    if compact && !is_folder {
+        Some(accessibility_label)
+    } else if let Some(tooltip) = explicit_tooltip {
+        Some(tooltip)
+    } else if !accessibility_label.is_empty() {
+        Some(accessibility_label)
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_entry<V: Render>(
     entry: SidebarEntry,
@@ -1656,15 +1673,15 @@ pub(super) fn render_entry<V: Render>(
         )
         .accessibility_label(accessibility_label.clone())
         .when_some(folder.clone(), |this, _| this.aria_expanded(expanded))
-        .map(|this| {
-            if compact && folder.is_none() {
-                this.tooltip(accessibility_label)
-            } else if let Some(tooltip) = entry.tooltip.clone() {
-                this.tooltip(tooltip)
-            } else {
-                this
-            }
-        })
+        .when_some(
+            entry_hover_tooltip(
+                compact,
+                folder.is_some(),
+                entry.tooltip.clone(),
+                accessibility_label.into(),
+            ),
+            |this, tooltip| this.tooltip(tooltip),
+        )
         .on_click(move |event, window, cx| {
             if event.click_count() == 2
                 && let Some(action) = checkout_action.clone()
@@ -2247,17 +2264,22 @@ pub(crate) fn render_collapsed(
                             .child(
                                 div()
                                     .w_full()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .gap_2()
                                     .child(
                                         div()
+                                            .min_w_0()
+                                            .truncate()
                                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                             .text_color(cx.theme().colors.foreground)
                                             .child(group.title()),
                                     )
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .text_color(cx.theme().colors.muted_foreground)
                                             .child(flyout_count.to_string()),
                                     ),

@@ -752,3 +752,31 @@ fn sidebar_cache_reuses_entries_rc_and_filters_via_indices_without_cloning() {
         1
     );
 }
+
+#[test]
+fn sidebar_entry_hover_tooltip_falls_back_to_full_label_for_popover_and_truncated_rows() {
+    use super::render::entry_hover_tooltip;
+
+    // Non-compact flyout popover row without explicit tooltip still exposes the full label.
+    assert_eq!(
+        entry_hover_tooltip(
+            false,
+            false,
+            None,
+            "feature/very-long-branch-name-that-truncates".into(),
+        ),
+        Some("feature/very-long-branch-name-that-truncates".into())
+    );
+    // Explicit richer tooltip (e.g. ahead/behind or worktree path) takes precedence.
+    assert_eq!(
+        entry_hover_tooltip(
+            false,
+            false,
+            Some("/Users/dev/worktrees/feature-x".into()),
+            "feature-x".into(),
+        ),
+        Some("/Users/dev/worktrees/feature-x".into())
+    );
+    // Empty label yields None rather than an empty tooltip bubble.
+    assert_eq!(entry_hover_tooltip(false, true, None, "".into()), None);
+}

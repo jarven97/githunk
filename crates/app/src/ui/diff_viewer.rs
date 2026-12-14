@@ -3889,6 +3889,7 @@ fn render_review_view_popover_body(
     let pos_for_add = pos.clone();
     let pos_for_close = pos.clone();
     let header_range = review_view_popover_header_label(pos, comments);
+    let header_range_tooltip = header_range.clone();
 
     div()
         .debug_selector(|| "review-popover-content".into())
@@ -3898,20 +3899,30 @@ fn render_review_view_popover_body(
         .gap_2()
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
                     div()
+                        .id("review-popover-header-range")
                         .debug_selector(|| "review-popover-header-range".into())
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(header_range_tooltip.clone())
+                                .build(window, cx)
+                        })
                         .child(header_range),
                 )
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
                         .gap_1()
@@ -4110,6 +4121,8 @@ fn render_review_compose_popover_body(
         crate::t!("review.comment_add").to_string()
     };
 
+    let target_label_tooltip = composer.target_label.clone();
+
     div()
         .debug_selector(|| "review-popover-content".into())
         .w(rems(22.0))
@@ -4118,25 +4131,35 @@ fn render_review_compose_popover_body(
         .gap_2()
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
                     div()
+                        .id("review-popover-compose-target")
                         .debug_selector(|| "review-popover-compose-target".into())
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .truncate()
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(target_label_tooltip.clone())
+                                .build(window, cx)
+                        })
                         .child(composer.target_label.clone()),
                 )
                 .child(
-                    Button::new("review-popover-compose-close")
-                        .xsmall()
-                        .ghost()
-                        .icon(Icon::new(AssetIconName::Close).size_3())
-                        .on_click(move |_, window, cx| on_cancel_top(window, cx)),
+                    div().flex_shrink_0().child(
+                        Button::new("review-popover-compose-close")
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(AssetIconName::Close).size_3())
+                            .on_click(move |_, window, cx| on_cancel_top(window, cx)),
+                    ),
                 ),
         )
         .child(div().flex().items_center().flex_wrap().gap_1().children(
