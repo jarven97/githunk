@@ -145,8 +145,6 @@ struct WorktreeReview {
     history: Option<Arc<CommitHistory>>,
     /// Branch/remote visibility filters narrowing or excluding graph refs.
     history_visibility: HistoryVisibility,
-    /// High-level branch scope mode persisted per repository.
-    history_scope_mode: crate::workspaces::HistoryScopeMode,
     graph_layout: Option<Arc<GraphLayout>>,
     /// Baseline commit color assignments from full repository visibility so
     /// filtering (Solo / Hide) keeps each commit and line in its original color.
@@ -161,9 +159,8 @@ struct WorktreeReview {
     history_head: Option<[u8; 20]>,
     history_refs: Option<u64>,
     /// The effective visibility filter the loaded history was restricted to, so switching
-    /// filters or scope modes is detected as a stale history instead of a no-op.
+    /// filters is detected as a stale history instead of a no-op.
     loaded_history_visibility: Option<HistoryVisibility>,
-    loaded_history_scope_mode: Option<crate::workspaces::HistoryScopeMode>,
     selected_commits: Vec<[u8; 20]>,
     active_commit: Option<[u8; 20]>,
     selected_commit_path: Option<PathBuf>,
@@ -223,7 +220,6 @@ impl Default for WorktreeReview {
             viewed_hashes: HashMap::new(),
             history: None,
             history_visibility: HistoryVisibility::default(),
-            history_scope_mode: crate::workspaces::HistoryScopeMode::default(),
             graph_layout: None,
             base_commit_colors: Arc::new(HashMap::new()),
             history_loaded: false,
@@ -236,7 +232,6 @@ impl Default for WorktreeReview {
             history_head: None,
             history_refs: None,
             loaded_history_visibility: None,
-            loaded_history_scope_mode: None,
             selected_commits: Vec::new(),
             active_commit: None,
             selected_commit_path: None,
@@ -338,7 +333,6 @@ impl WorktreeReview {
             self.history_head = None;
             self.history_refs = None;
             self.loaded_history_visibility = None;
-            self.loaded_history_scope_mode = None;
             self.loaded_history_limit = None;
             self.history_target_limit = Some(initial_window);
             self.commit_search_matches.clear();

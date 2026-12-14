@@ -16,7 +16,6 @@ pub(super) struct SidebarKey {
     pub(super) search_queries: [String; 6],
     pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) history_visibility: HistoryVisibility,
-    pub(super) history_scope_mode: crate::workspaces::HistoryScopeMode,
 }
 
 impl SidebarKey {
@@ -45,7 +44,6 @@ impl SidebarKey {
             search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
             search_options: tab.sidebar_search_options(),
             history_visibility: tab.history_visibility().clone(),
-            history_scope_mode: tab.history_scope_mode(),
         }
     }
 
@@ -71,7 +69,6 @@ impl SidebarKey {
                 .all(|&group| self.search_queries[group.index()] == tab.sidebar_search_query(group))
             && self.search_options == tab.sidebar_search_options()
             && self.history_visibility == *tab.history_visibility()
-            && self.history_scope_mode == tab.history_scope_mode()
             && self.locale == crate::i18n::current()
     }
 }
@@ -510,8 +507,6 @@ pub(crate) type SidebarEditRemoteFn =
 pub(crate) type SidebarRemoveRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type SidebarFetchRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type SidebarVisibilityFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
-pub(crate) type SidebarHistoryScopeFn =
-    Rc<dyn Fn(&Entity<RepoTab>, crate::workspaces::HistoryScopeMode, bool, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct SidebarHost {
@@ -532,7 +527,6 @@ pub(crate) struct SidebarHost {
     pub(crate) on_fetch_remote: SidebarFetchRemoteFn,
     pub(crate) on_toggle_hide: SidebarVisibilityFn,
     pub(crate) on_toggle_solo: SidebarVisibilityFn,
-    pub(crate) on_set_history_scope: SidebarHistoryScopeFn,
     pub(crate) commit_menu_host: crate::ui::CommitMenuHost,
 }
 

@@ -228,32 +228,12 @@ impl WorkspaceColor {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum HistoryScopeMode {
-    /// Show commits from all branches, tags, and remotes (dimming non-current-branch commits).
-    #[default]
-    AllBranches,
-    /// Show only commits reachable from the current checked-out branch.
-    CurrentBranch,
-    /// Show commits reachable from the current branch and its upstream remote tracking branch.
-    CurrentBranchWithRemote,
-}
-
-impl HistoryScopeMode {
-    pub(crate) fn is_default(&self) -> bool {
-        *self == Self::AllBranches
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RepositoryEntry {
     pub(crate) id: String,
     pub(crate) path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "HistoryScopeMode::is_default")]
-    pub(crate) history_scope: HistoryScopeMode,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -362,7 +342,6 @@ impl WorkspaceStore {
                             .display_name
                             .map(|value| value.trim().to_owned())
                             .filter(|value| !value.is_empty()),
-                        history_scope: entry.history_scope,
                     });
                 }
                 store.repositories = unique_repos;
@@ -450,7 +429,6 @@ impl WorkspaceStore {
             id: id.clone(),
             path: canonical,
             display_name: None,
-            history_scope: HistoryScopeMode::default(),
         });
         id
     }
@@ -477,7 +455,6 @@ impl WorkspaceStore {
             id: id.clone(),
             path: canonical,
             display_name: None,
-            history_scope: HistoryScopeMode::default(),
         });
         id
     }
@@ -524,31 +501,6 @@ impl WorkspaceStore {
             }
         }
         map
-    }
-
-    pub(crate) fn history_scope_for_path(&self, path: &Path) -> HistoryScopeMode {
-        let canonical = canonicalize_cached(path);
-        self.repositories
-            .iter()
-            .find(|entry| entry.path == path || entry.path == canonical)
-            .map(|entry| entry.history_scope)
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn set_history_scope(&mut self, path: &Path, scope: HistoryScopeMode) -> bool {
-        let canonical = canonicalize_cached(path);
-        let Some(entry) = self
-            .repositories
-            .iter_mut()
-            .find(|entry| entry.path == path || entry.path == canonical)
-        else {
-            return false;
-        };
-        if entry.history_scope == scope {
-            return false;
-        }
-        entry.history_scope = scope;
-        true
     }
 
     pub(crate) fn set_session_tabs(&mut self, tabs: Vec<String>, active_tab_id: Option<String>) {
@@ -997,37 +949,6 @@ mod tests {
         assert!(loaded.set_display_name(&repo, Some("   ".to_owned())));
         assert_eq!(loaded.display_name_for_path(&repo), None);
         assert!(loaded.display_names_map().is_empty());
-
-        let _ = fs::remove_file(file);
-    }
-
-    #[test]
-    fn per_repo_history_scope_round_trips() {
-        let dir = std::env::temp_dir().join(format!("githunk-ws-scope-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
-        let file = dir.join("workspaces.json");
-        let repo = PathBuf::from("/tmp/githunk-scope-repo");
-
-        let mut store = WorkspaceStore::default();
-        store.record_repository(&repo, None);
-        assert_eq!(
-            store.history_scope_for_path(&repo),
-            HistoryScopeMode::AllBranches
-        );
-
-        assert!(store.set_history_scope(&repo, HistoryScopeMode::CurrentBranchWithRemote));
-        assert!(!store.set_history_scope(&repo, HistoryScopeMode::CurrentBranchWithRemote));
-        assert_eq!(
-            store.history_scope_for_path(&repo),
-            HistoryScopeMode::CurrentBranchWithRemote
-        );
-
-        save(&file, &store).expect("save scope");
-        let loaded = WorkspaceStore::load(&file);
-        assert_eq!(
-            loaded.history_scope_for_path(&repo),
-            HistoryScopeMode::CurrentBranchWithRemote
-        );
 
         let _ = fs::remove_file(file);
     }

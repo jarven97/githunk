@@ -17,7 +17,6 @@ fn key(tab: &RepoTab) -> SidebarKey {
         search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
         search_options: tab.sidebar_search_options(),
         history_visibility: tab.history_visibility().clone(),
-        history_scope_mode: tab.history_scope_mode(),
     }
 }
 

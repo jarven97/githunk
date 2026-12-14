@@ -299,11 +299,9 @@ impl GitHunk {
         let id = self.tab_state.next_tab_id;
         self.tab_state.next_tab_id += 1;
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-        let history_scope = self.tab_state.workspaces.history_scope_for_path(&path);
         let placeholder = cx.new(|_| {
             let mut tab = RepoTab::new(id, path.clone());
             tab.set_sidebar_collapsed(sidebar_collapsed);
-            tab.set_history_scope_mode(history_scope, false);
             tab
         });
         self.tab_state
@@ -335,12 +333,10 @@ impl GitHunk {
         let id = self.tab_state.next_tab_id;
         self.tab_state.next_tab_id += 1;
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-        let history_scope = self.tab_state.workspaces.history_scope_for_path(&path);
         let tab = cx.new(|_| {
             let mut tab = RepoTab::new(id, path.clone());
             tab.mark_session_confirmed();
             tab.set_sidebar_collapsed(sidebar_collapsed);
-            tab.set_history_scope_mode(history_scope, false);
             tab
         });
         self.tab_state.tabs.push(AppTab::repository(id, tab));
@@ -434,14 +430,12 @@ impl GitHunk {
                     let id = self.tab_state.next_tab_id;
                     self.tab_state.next_tab_id += 1;
                     let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-                    let history_scope = self.tab_state.workspaces.history_scope_for_path(&path);
                     let session_id = tab_id.clone();
                     let tab = cx.new(|_| {
                         let mut tab = RepoTab::new(id, path);
                         tab.set_session_id(session_id);
                         tab.mark_session_confirmed();
                         tab.set_sidebar_collapsed(sidebar_collapsed);
-                        tab.set_history_scope_mode(history_scope, false);
                         tab
                     });
                     self.tab_state.tabs.push(AppTab::repository(id, tab));

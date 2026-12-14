@@ -726,43 +726,6 @@ impl GitHunk {
         self.update_visibility(tab, cx, RepoTab::clear_history_visibility);
     }
 
-    /// Switches the repository's history scope mode (`Current Branch` /
-    /// `Current Branch + Remote` / `All Branches`), cancels any in-flight
-    /// revwalk via `reset_tab_cancel_token`, persists the preference per repo
-    /// in `workspaces.json`, and reloads history.
-    pub(crate) fn set_history_scope_mode(
-        &mut self,
-        tab: &Entity<RepoTab>,
-        mode: workspaces::HistoryScopeMode,
-        clear_visibility: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let (changed, tab_id, repo_path) = tab.update(cx, |tab, cx| {
-            let changed = tab.set_history_scope_mode(mode, clear_visibility);
-            if changed {
-                tab.error = None;
-                cx.notify();
-            }
-            (changed, tab.id, tab.root_repo_path.clone())
-        });
-        if !changed {
-            return;
-        }
-        if self
-            .tab_state
-            .workspaces
-            .set_history_scope(&repo_path, mode)
-        {
-            self.save_workspaces(cx);
-        }
-        self.reset_tab_cancel_token(tab_id);
-        app_log::info("history", "scope", format!("{mode:?}"));
-        if mode != workspaces::HistoryScopeMode::AllBranches {
-            self.scroll_commit_graph_to_top(tab);
-        }
-        self.load_history(tab.clone(), cx);
-    }
-
     /// Starts loading the commit history of a tab.
     ///
     /// Returns whether a load was started. `false` means the tab already has

@@ -4,8 +4,6 @@ use std::sync::Arc;
 use githunk_git_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
 use githunk_review_model::GraphLayout;
 
-use crate::workspaces::HistoryScopeMode;
-
 use super::*;
 
 impl RepoTab {
@@ -17,97 +15,9 @@ impl RepoTab {
         &self.review().history_visibility
     }
 
-    pub(crate) fn history_scope_mode(&self) -> HistoryScopeMode {
-        self.review().history_scope_mode
-    }
-
-    pub(crate) fn set_history_scope_mode(
-        &mut self,
-        mode: HistoryScopeMode,
-        clear_visibility: bool,
-    ) -> bool {
-        let current_mode = self.review().history_scope_mode;
-        let vis_empty = self.review().history_visibility.is_empty();
-        if current_mode == mode && (!clear_visibility || vis_empty) {
-            return false;
-        }
-        if mode != HistoryScopeMode::AllBranches && vis_empty {
-            self.ensure_base_commit_colors_captured();
-        }
-        let review = self.review_mut();
-        review.history_scope_mode = mode;
-        if clear_visibility {
-            review.history_visibility.clear();
-        }
-        if review.history_scope_mode == HistoryScopeMode::AllBranches
-            && review.history_visibility.is_empty()
-        {
-            review.base_commit_colors = Arc::new(HashMap::new());
-        }
-        self.retire_history_load_for_visibility();
-        true
-    }
-
     /// Computes the effective `HistoryVisibility` passed to `githunk-git-core`.
-    /// Explicit per-branch Solo/Hide filters take precedence; otherwise the
-    /// repository's persisted `HistoryScopeMode` scopes the walk.
     pub(crate) fn effective_history_visibility(&self) -> HistoryVisibility {
-        let review = self.review();
-        if !review.history_visibility.is_empty() {
-            return review.history_visibility.clone();
-        }
-        match review.history_scope_mode {
-            HistoryScopeMode::AllBranches => HistoryVisibility::default(),
-            HistoryScopeMode::CurrentBranch => {
-                let Some(snapshot) = self.snapshot.as_ref() else {
-                    return HistoryVisibility::default();
-                };
-                if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
-                    return HistoryVisibility::default();
-                }
-                HistoryVisibility::single_solo(VisibilityTarget::LocalBranch(
-                    snapshot.branch.clone(),
-                ))
-            }
-            HistoryScopeMode::CurrentBranchWithRemote => {
-                let Some(snapshot) = self.snapshot.as_ref() else {
-                    return HistoryVisibility::default();
-                };
-                if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
-                    return HistoryVisibility::default();
-                }
-                let mut solo = vec![VisibilityTarget::LocalBranch(snapshot.branch.clone())];
-                if let Some((_, upstream)) = snapshot
-                    .branch_upstreams
-                    .iter()
-                    .find(|(local, _)| local.as_ref() == snapshot.branch.as_str())
-                {
-                    solo.push(VisibilityTarget::RemoteBranch(upstream.to_string()));
-                } else {
-                    let suffix = format!("/{}", snapshot.branch);
-                    let origin_match = format!("origin/{}", snapshot.branch);
-                    if let Some(remote) = snapshot
-                        .remote_branches
-                        .iter()
-                        .find(|rb| rb.as_ref() == origin_match.as_str())
-                        .or_else(|| {
-                            snapshot
-                                .remote_branches
-                                .iter()
-                                .find(|rb| rb.as_ref().ends_with(&suffix))
-                        })
-                    {
-                        solo.push(VisibilityTarget::RemoteBranch(remote.to_string()));
-                    }
-                }
-                solo.sort();
-                solo.dedup();
-                HistoryVisibility {
-                    solo,
-                    hidden: Vec::new(),
-                }
-            }
-        }
+        self.review().history_visibility.clone()
     }
 
     /// The single branch the graph is narrowed to, when exactly one solo
@@ -404,7 +314,6 @@ impl RepoTab {
                 || review.history_head != snapshot.and_then(|snapshot| snapshot.head)
                 || review.history_refs != snapshot.map(|snapshot| snapshot.refs_fingerprint)
                 || review.loaded_history_visibility.as_ref() != Some(&effective_vis)
-                || review.loaded_history_scope_mode != Some(review.history_scope_mode)
                 || self.history_needs_expansion())
     }
 
@@ -412,7 +321,6 @@ impl RepoTab {
         let review = self.review();
         let effective_vis = self.effective_history_visibility();
         review.loaded_history_visibility.as_ref() != Some(&effective_vis)
-            || review.loaded_history_scope_mode != Some(review.history_scope_mode)
     }
 
     pub(crate) fn history_loading(&self) -> bool {
@@ -532,7 +440,6 @@ impl RepoTab {
         let (old_idx, new_idx) = {
             let review = self.review();
             if !review.history_loaded
-                || review.history_scope_mode != HistoryScopeMode::AllBranches
                 || review.history_refs != Some(refs_fingerprint)
                 || review.loaded_history_visibility.as_ref() != Some(&effective_vis)
             {
@@ -735,7 +642,6 @@ impl RepoTab {
         review.history_head = history.head;
         review.history_refs = refs_fingerprint;
         review.loaded_history_visibility = Some(effective_vis);
-        review.loaded_history_scope_mode = Some(review.history_scope_mode);
         review.loaded_history_limit = if history_is_complete {
             None
         } else {
@@ -924,65 +830,3 @@ impl RepoTab {
     }
 }
 
-#[cfg(test)]
-mod history_scope_tests {
-    use super::*;
-    use githunk_git_core::{RepoContext, RepoSnapshot};
-
-    #[test]
-    fn effective_history_visibility_respects_scope_mode_and_explicit_solo_override() {
-        let mut tab = RepoTab::new(1, PathBuf::from("/tmp/repo"));
-        tab.apply_snapshot(RepoSnapshot {
-            context: RepoContext {
-                work_dir: PathBuf::from("/tmp/repo"),
-                git_dir: PathBuf::from("/tmp/repo/.git"),
-                common_dir: PathBuf::from("/tmp/repo/.git"),
-                parent_stack: Vec::new(),
-            },
-            branch: "feature/scope".into(),
-            head: Some([1; 20]),
-            merge_head: None,
-            rebase_in_progress: false,
-            bisect_in_progress: false,
-            branches: vec!["main".into(), "feature/scope".into()],
-            remote_branches: vec!["origin/main".into(), "upstream/feature/scope".into()],
-            tags: Vec::new(),
-            branch_tips: Vec::new(),
-            tag_tips: Vec::new(),
-            branch_upstreams: vec![("feature/scope".into(), "upstream/feature/scope".into())],
-            remotes: Vec::new(),
-            remote_url: None,
-            refs_fingerprint: 1,
-            sidebar_fingerprint: 1,
-            remote_and_tag_refs_stamp: None,
-            stashes: Vec::new(),
-            worktrees: Vec::new(),
-            submodules: Vec::new(),
-            changes: Vec::new(),
-        });
-
-        assert_eq!(tab.history_scope_mode(), HistoryScopeMode::AllBranches);
-        assert!(tab.effective_history_visibility().is_empty());
-
-        tab.set_history_scope_mode(HistoryScopeMode::CurrentBranch, true);
-        assert_eq!(
-            tab.effective_history_visibility().solo,
-            vec![VisibilityTarget::LocalBranch("feature/scope".into())]
-        );
-
-        tab.set_history_scope_mode(HistoryScopeMode::CurrentBranchWithRemote, true);
-        let mut expected = vec![
-            VisibilityTarget::LocalBranch("feature/scope".into()),
-            VisibilityTarget::RemoteBranch("upstream/feature/scope".into()),
-        ];
-        expected.sort();
-        assert_eq!(tab.effective_history_visibility().solo, expected);
-
-        // Explicit per-branch Solo overrides the persisted scope mode.
-        tab.toggle_solo(VisibilityTarget::LocalBranch("main".into()));
-        assert_eq!(
-            tab.effective_history_visibility().solo,
-            vec![VisibilityTarget::LocalBranch("main".into())]
-        );
-    }
-}

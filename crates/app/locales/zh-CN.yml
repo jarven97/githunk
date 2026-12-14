@@ -253,12 +253,6 @@ commit_detail.copy_message: 复制提交信息
 sidebar.tags: 标签
 sidebar.stashes: 储藏
 sidebar.branches: 分支
-sidebar.scope_current: 当前分支
-sidebar.scope_current_tooltip: "仅显示当前分支上的提交"
-sidebar.scope_current_remote: 本地+远程
-sidebar.scope_current_remote_tooltip: "显示当前分支及其上游远程跟踪分支的提交"
-sidebar.scope_all: 全部
-sidebar.scope_all_tooltip: "显示全部分支提交"
 sidebar.remote: 远程
 sidebar.local: 本地
 sidebar.worktrees: 工作树
