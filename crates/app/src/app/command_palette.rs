@@ -244,6 +244,13 @@ impl GitHunk {
             current_theme: self.settings_form.settings.theme,
             pet: pet_snapshot,
             mru_keys: self.settings_form.settings.command_palette_mru.clone(),
+            shortcuts: crate::keymap::ACTION_REGISTRY
+                .iter()
+                .filter_map(|spec| {
+                    crate::keymap::display_shortcut(spec.id, cx)
+                        .map(|label| (spec.id.to_owned(), label))
+                })
+                .collect(),
         }
     }
 

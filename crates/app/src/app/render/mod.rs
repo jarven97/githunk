@@ -355,6 +355,26 @@ impl Render for GitHunk {
             .text_color(colors.foreground)
             .track_focus(&self.focus_handle)
             .key_context("GitHunk")
+            .when(
+                self.settings_form.recording_keymap_action.is_some(),
+                |this| {
+                    this.capture_key_down(cx.listener(|app, event: &KeyDownEvent, _, cx| {
+                        let key = event.keystroke.key.to_ascii_lowercase();
+                        let no_mods = !event.keystroke.modifiers.control
+                            && !event.keystroke.modifiers.alt
+                            && !event.keystroke.modifiers.shift
+                            && !event.keystroke.modifiers.platform;
+                        if key == "escape" && no_mods {
+                            app.cancel_recording_keymap_action(cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        if app.record_keymap_keystroke(&event.keystroke, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                },
+            )
             .on_action(
                 cx.listener(|app, _: &OpenRepository, window, cx| app.open_picker(window, cx)),
             )

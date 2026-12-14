@@ -172,6 +172,7 @@ pub(crate) struct TabState {
 pub(crate) struct StartupConfig {
     pub(crate) settings: AppSettings,
     pub(crate) workspaces: WorkspaceStore,
+    pub(crate) keymap: crate::keymap::KeymapStore,
 }
 
 impl StartupConfig {
@@ -180,11 +181,13 @@ impl StartupConfig {
             return Self {
                 settings: AppSettings::default(),
                 workspaces: WorkspaceStore::default(),
+                keymap: crate::keymap::KeymapStore::default(),
             };
         }
         Self {
             settings: AppSettings::load(&settings::default_path()),
             workspaces: WorkspaceStore::load(&workspaces::default_path()),
+            keymap: crate::keymap::KeymapStore::load(&crate::keymap::default_path()),
         }
     }
 }
@@ -1133,12 +1136,15 @@ pub(crate) struct SettingsFormState {
     pub(crate) cli_install_status: Option<crate::cli::CliInstallStatus>,
     pub(crate) cli_busy: bool,
     pub(crate) cli_feedback: Option<(bool, String)>,
+    pub(crate) keymap: crate::keymap::KeymapStore,
+    pub(crate) keymap_path: Option<PathBuf>,
+    pub(crate) recording_keymap_action: Option<String>,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
     pub(crate) _pet_nickname_subscription: Option<Subscription>,
 }
 
 impl SettingsFormState {
-    fn new_with(settings: AppSettings) -> Self {
+    fn new_with(settings: AppSettings, keymap: crate::keymap::KeymapStore) -> Self {
         Self {
             active_section: SettingsSection::General,
             inputs_initialized: false,
@@ -1158,6 +1164,9 @@ impl SettingsFormState {
             cli_install_status: None,
             cli_busy: false,
             cli_feedback: None,
+            keymap,
+            keymap_path: (!cfg!(test)).then(crate::keymap::default_path),
+            recording_keymap_action: None,
             pet_nickname_input: None,
             _pet_nickname_subscription: None,
         }
@@ -1523,10 +1532,8 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Contextual widget-navigation bindings that remain fixed regardless of user keymap.
         cx.bind_keys([
-            KeyBinding::new("cmd-o", OpenRepository, Some("GitHunk")),
-            KeyBinding::new("cmd-r", Refresh, Some("GitHunk")),
-            KeyBinding::new("cmd-enter", CommitActive, Some("GitHunk")),
             KeyBinding::new("enter", NextCommitSearchMatch, Some("CommitSearch")),
             KeyBinding::new(
                 "shift-enter",
@@ -1538,7 +1545,6 @@ impl GitHunk {
             KeyBinding::new("shift-enter", PreviousDiffSearchMatch, Some("DiffSearch")),
             KeyBinding::new("escape", CloseDiffSearch, Some("DiffSearch")),
             KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
-            KeyBinding::new("escape", CloseDiff, Some("GitHunk")),
             KeyBinding::new("up", CodeCursorUp, Some("Diff")),
             KeyBinding::new("down", CodeCursorDown, Some("Diff")),
             KeyBinding::new("up", CodeCursorUp, Some("CodeCursorView")),
@@ -1550,57 +1556,19 @@ impl GitHunk {
             ),
             KeyBinding::new("alt-space", ShowHover, Some("Input && mode == editor")),
         ]);
-        #[cfg(target_os = "macos")]
-        cx.bind_keys([
-            KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk")),
-            KeyBinding::new("ctrl-shift-f", FocusBranchSearch, Some("GitHunk")),
-            KeyBinding::new("cmd-shift-f", FocusBranchSearch, Some("GitHunk")),
-            KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
-            KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
-            KeyBinding::new("cmd-s", SaveResolvedConflict, Some("GitHunk")),
-            KeyBinding::new("ctrl-s", SaveResolvedConflict, Some("GitHunk")),
-            KeyBinding::new("cmd-z", ConflictUndo, Some("CodeCursorView")),
-            KeyBinding::new("cmd-shift-z", ConflictRedo, Some("CodeCursorView")),
-            KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
-            KeyBinding::new("cmd-k", OpenCommandPalette, None),
-            KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),
-            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
-            KeyBinding::new("cmd-p", OpenFilePalette, None),
-            KeyBinding::new("ctrl-p", OpenFilePalette, None),
-            KeyBinding::new("cmd-=", ZoomIn, None),
-            KeyBinding::new("cmd-+", ZoomIn, None),
-            KeyBinding::new("cmd--", ZoomOut, None),
-            KeyBinding::new("cmd-0", ZoomReset, None),
-        ]);
-        #[cfg(not(target_os = "macos"))]
-        cx.bind_keys([
-            KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
-            KeyBinding::new("ctrl-shift-f", FocusBranchSearch, Some("GitHunk")),
-            KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
-            KeyBinding::new("ctrl-s", SaveResolvedConflict, Some("GitHunk")),
-            KeyBinding::new("ctrl-z", ConflictUndo, Some("CodeCursorView")),
-            KeyBinding::new("ctrl-y", ConflictRedo, Some("CodeCursorView")),
-            KeyBinding::new("ctrl-shift-z", ConflictRedo, Some("CodeCursorView")),
-            KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
-            KeyBinding::new("ctrl-k", OpenCommandPalette, None),
-            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
-            KeyBinding::new("ctrl-p", OpenFilePalette, None),
-            KeyBinding::new("ctrl-=", ZoomIn, None),
-            KeyBinding::new("ctrl-+", ZoomIn, None),
-            KeyBinding::new("ctrl--", ZoomOut, None),
-            KeyBinding::new("ctrl-0", ZoomReset, None),
-        ]);
 
         let StartupConfig {
             settings,
             workspaces,
+            keymap,
         } = startup;
+        crate::keymap::apply_keybindings(&keymap, cx);
         let initial_code_font_size =
             settings::sanitize_code_diff_font_size(settings.code_diff_font_size);
         cx.set_global(CurrentCodeDiffFontSize(initial_code_font_size));
         let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
         apply_ui_zoom_to_window(initial_zoom, window, cx);
-        let settings_form = SettingsFormState::new_with(settings);
+        let settings_form = SettingsFormState::new_with(settings, keymap);
         let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
         let search_inputs = SearchInputState::new(window, cx);
         let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);

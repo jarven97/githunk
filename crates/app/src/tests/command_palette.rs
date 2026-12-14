@@ -78,6 +78,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
             focus_running: false,
         },
         mru_keys: vec!["git.push".into(), "terminal.open".into()],
+        shortcuts: std::collections::HashMap::new(),
     }
 }
 

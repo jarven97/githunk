@@ -12,6 +12,7 @@ mod dock;
 mod drag_drop;
 mod events;
 mod i18n;
+mod keymap;
 mod open_in;
 mod pet_window;
 mod pet_window_platform;

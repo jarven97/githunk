@@ -206,6 +206,7 @@ pub(crate) struct CommandPaletteSnapshot {
     pub(crate) current_theme: ThemePreference,
     pub(crate) pet: CommandPalettePetSnapshot,
     pub(crate) mru_keys: Vec<String>,
+    pub(crate) shortcuts: HashMap<String, SharedString>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -739,7 +740,7 @@ impl CommandPaletteCatalog {
                 cat_repo.clone(),
                 crate::t!("hub.open").to_string(),
                 None,
-                Some(shortcut("⌘O", "Ctrl+O")),
+                snapshot.shortcuts.get("repo.open").cloned(),
                 AssetIconName::FolderOpen,
                 &["open", "repo", "repository", "folder", "打开", "仓库"],
                 false,
@@ -845,7 +846,7 @@ impl CommandPaletteCatalog {
                 cat_view.clone(),
                 crate::t!("graph.search_commits").to_string(),
                 None,
-                Some(shortcut("⌘F", "Ctrl+F")),
+                snapshot.shortcuts.get("search.commits").cloned(),
                 AssetIconName::Search,
                 &[
                     "open", "search", "find", "commit", "graph", "打开", "搜索", "提交",
@@ -881,7 +882,7 @@ impl CommandPaletteCatalog {
                 cat_view.clone(),
                 crate::t!("hub.activity").to_string(),
                 None,
-                Some(shortcut("⌘⇧A", "Ctrl+Shift+A")),
+                snapshot.shortcuts.get("view.activity").cloned(),
                 AssetIconName::Activity,
                 &[
                     "open",
@@ -1323,7 +1324,7 @@ impl CommandPaletteCatalog {
                 cat_view.clone(),
                 crate::t!("command_palette.action.show_graph").to_string(),
                 None,
-                Some("Esc".into()),
+                snapshot.shortcuts.get("diff.close").cloned(),
                 AssetIconName::GitBranch,
                 &[
                     "close",
@@ -1433,7 +1434,7 @@ impl CommandPaletteCatalog {
                     cat_git.clone(),
                     crate::t!("command_palette.action.refresh").to_string(),
                     None,
-                    Some(shortcut("⌘R", "Ctrl+R")),
+                    snapshot.shortcuts.get("git.refresh").cloned(),
                     AssetIconName::RefreshCw,
                     &["git", "refresh", "reload", "fetch", "刷新"],
                     false,
@@ -1469,7 +1470,7 @@ impl CommandPaletteCatalog {
                     cat_git.clone(),
                     crate::t!("command_palette.action.commit").to_string(),
                     None,
-                    Some(shortcut("⌘↵", "Ctrl+Enter")),
+                    snapshot.shortcuts.get("git.commit").cloned(),
                     AssetIconName::Check,
                     &["git", "commit", "提交"],
                     false,
@@ -2244,17 +2245,6 @@ fn entry(
         priority_bonus: 0,
         action,
     }
-}
-
-fn shortcut(mac: &'static str, other: &'static str) -> SharedString {
-    #[cfg(target_os = "macos")]
-    let _ = other;
-    #[cfg(target_os = "macos")]
-    return SharedString::from(mac);
-    #[cfg(not(target_os = "macos"))]
-    let _ = mac;
-    #[cfg(not(target_os = "macos"))]
-    return SharedString::from(other);
 }
 
 fn shorten_path_for_display(path: &std::path::Path) -> String {

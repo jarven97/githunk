@@ -528,6 +528,87 @@ impl GitHunk {
         .detach();
     }
 
+    pub(crate) fn start_recording_keymap_action(
+        &mut self,
+        action_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_form.recording_keymap_action = Some(action_id);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_recording_keymap_action(&mut self, cx: &mut Context<Self>) {
+        if self.settings_form.recording_keymap_action.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn record_keymap_keystroke(
+        &mut self,
+        keystroke: &Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(action_id) = self.settings_form.recording_keymap_action.clone() else {
+            return false;
+        };
+        let Some(binding) = crate::keymap::keystroke_to_binding_string(keystroke) else {
+            return false;
+        };
+        self.settings_form.recording_keymap_action = None;
+        if self
+            .settings_form
+            .keymap
+            .set_keystroke(&action_id, &binding)
+        {
+            crate::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.save_keymap();
+        }
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn unbind_keymap_action(&mut self, action_id: &str, cx: &mut Context<Self>) {
+        if self.settings_form.recording_keymap_action.as_deref() == Some(action_id) {
+            self.settings_form.recording_keymap_action = None;
+        }
+        if self.settings_form.keymap.unbind(action_id) {
+            crate::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.save_keymap();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn reset_keymap_action(&mut self, action_id: &str, cx: &mut Context<Self>) {
+        if self.settings_form.recording_keymap_action.as_deref() == Some(action_id) {
+            self.settings_form.recording_keymap_action = None;
+        }
+        if self.settings_form.keymap.reset_action(action_id) {
+            crate::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.save_keymap();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn reset_all_keymaps(&mut self, cx: &mut Context<Self>) {
+        self.settings_form.recording_keymap_action = None;
+        if self.settings_form.keymap.reset_all() {
+            crate::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.save_keymap();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn save_keymap(&self) {
+        let Some(path) = &self.settings_form.keymap_path else {
+            return;
+        };
+        if let Err(error) = self.settings_form.keymap.save(path) {
+            log::warn!("Could not save {}: {error}", path.display());
+        }
+    }
+
     pub(crate) fn clear_activity_cache(&mut self, cx: &mut Context<Self>) {
         if let Err(error) =
             githunk_activity::cache::clear_line_stats_cache(&self.activity_cache_dir)

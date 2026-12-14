@@ -3044,6 +3044,7 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
     let startup = crate::app::StartupConfig {
         settings,
         workspaces: crate::workspaces::WorkspaceStore::default(),
+        keymap: crate::keymap::KeymapStore::default(),
     };
     cx.update(|cx| {
         gpui_kit::init(cx);

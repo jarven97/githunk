@@ -70,6 +70,8 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) cli_install_status: Option<crate::cli::CliInstallStatus>,
     pub(crate) cli_busy: bool,
     pub(crate) cli_feedback: Option<(bool, String)>,
+    pub(crate) keymap: &'a crate::keymap::KeymapStore,
+    pub(crate) recording_keymap_action: Option<&'a str>,
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
@@ -94,6 +96,7 @@ pub(crate) type AppActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
 pub(crate) type SetItemBoolCallback = Rc<dyn Fn(String, bool, &mut App)>;
+pub(crate) type StartRecordKeymapCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 pub(crate) struct SettingsCallbacks {
     #[allow(dead_code)]
@@ -131,6 +134,11 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_open_log_directory: AppActionCallback,
     pub(crate) on_install_cli: AppActionCallback,
     pub(crate) on_uninstall_cli: AppActionCallback,
+    pub(crate) on_start_record_keymap: StartRecordKeymapCallback,
+    pub(crate) on_cancel_record_keymap: AppActionCallback,
+    pub(crate) on_unbind_keymap: RemoveItemCallback,
+    pub(crate) on_reset_keymap_action: RemoveItemCallback,
+    pub(crate) on_reset_all_keymaps: AppActionCallback,
     pub(crate) on_reset_defaults: WindowActionCallback,
 }
 
@@ -1696,6 +1704,233 @@ pub(crate) fn render(
         .group(activity_aliases_group)
         .group(activity_cache_group);
 
+    // ── Shortcuts Page ──
+    let keymap_store = props.keymap.clone();
+    let recording_action = props.recording_keymap_action.map(str::to_owned);
+    let conflicts = keymap_store.detect_conflicts();
+    let has_custom_keymaps = !keymap_store.bindings.is_empty();
+    let mut shortcuts_page = SettingPage::new(crate::t!("settings.keymap.title").to_string())
+        .icon(Icon::new(AssetIconName::Terminal))
+        .default_open(true)
+        .resettable(false)
+        .group({
+            let on_reset_all = callbacks.on_reset_all_keymaps.clone();
+            SettingGroup::new()
+                .title(crate::t!("settings.keymap.title").to_string())
+                .description(crate::t!("settings.keymap.description").to_string())
+                .item(
+                    SettingItem::render(move |_, _, cx| {
+                        let colors = cx.theme().colors;
+                        let on_reset_all = on_reset_all.clone();
+                        h_flex()
+                            .id("settings-keymap-header")
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(crate::t!("settings.keymap.hint").to_string()),
+                            )
+                            .child(
+                                Button::new("settings-keymap-reset-all")
+                                    .ghost()
+                                    .small()
+                                    .label(crate::t!("settings.keymap.reset_all").to_string())
+                                    .disabled(!has_custom_keymaps)
+                                    .on_click(move |_, _, cx| on_reset_all(cx)),
+                            )
+                    })
+                    .keywords([
+                        crate::t!("settings.keymap.title").to_string(),
+                        "shortcut".to_owned(),
+                        "shortcuts".to_owned(),
+                        "keymap".to_owned(),
+                        "keybinding".to_owned(),
+                        "快捷键".to_owned(),
+                        "键位".to_owned(),
+                    ]),
+                )
+        });
+
+    for category in crate::keymap::ActionCategory::ALL {
+        let cat_title = crate::t!(category.label_key()).to_string();
+        let mut group = SettingGroup::new().title(cat_title.clone());
+        for spec in crate::keymap::ACTION_REGISTRY
+            .iter()
+            .filter(|spec| spec.category == category)
+        {
+            let action_id = spec.id.to_owned();
+            let action_label = crate::t!(spec.label_key).to_string();
+            let effective = keymap_store.effective_keystrokes(spec.id);
+            let is_unbound = keymap_store.is_unbound(spec.id);
+            let is_customized = keymap_store.is_customized(spec.id);
+            let is_recording = recording_action.as_deref() == Some(spec.id);
+            let conflict_labels: Vec<String> = conflicts
+                .get(spec.id)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|id| crate::keymap::action_spec(id))
+                        .map(|other| crate::t!(other.label_key).to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let display_text = if is_recording {
+                crate::t!("settings.keymap.recording").to_string()
+            } else if is_unbound || effective.is_empty() {
+                crate::t!("settings.keymap.unbound").to_string()
+            } else {
+                effective
+                    .iter()
+                    .map(|ks| crate::keymap::format_keystroke_for_display(ks))
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            };
+            let on_start = callbacks.on_start_record_keymap.clone();
+            let on_cancel = callbacks.on_cancel_record_keymap.clone();
+            let on_unbind = callbacks.on_unbind_keymap.clone();
+            let on_reset = callbacks.on_reset_keymap_action.clone();
+            let row_label = action_label.clone();
+            let row_id = action_id.clone();
+            group = group.item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = cx.theme().colors;
+                    let id_for_record = row_id.clone();
+                    let id_for_unbind = row_id.clone();
+                    let id_for_reset = row_id.clone();
+                    let on_start = on_start.clone();
+                    let on_cancel = on_cancel.clone();
+                    let on_unbind = on_unbind.clone();
+                    let on_reset = on_reset.clone();
+                    v_flex()
+                        .id(ElementId::Name(
+                            format!("settings-keymap-row-{row_id}").into(),
+                        ))
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(colors.foreground)
+                                        .child(row_label.clone()),
+                                )
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_sm()
+                                                .border_1()
+                                                .border_color(if is_recording {
+                                                    colors.primary
+                                                } else if !conflict_labels.is_empty() {
+                                                    colors.warning
+                                                } else {
+                                                    colors.border
+                                                })
+                                                .bg(if is_recording {
+                                                    colors.primary.opacity(0.12)
+                                                } else {
+                                                    colors.secondary
+                                                })
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(if is_recording {
+                                                    colors.primary
+                                                } else if is_unbound {
+                                                    colors.muted_foreground
+                                                } else {
+                                                    colors.foreground
+                                                })
+                                                .child(display_text.clone()),
+                                        )
+                                        .child(if is_recording {
+                                            Button::new(ElementId::Name(
+                                                format!("settings-keymap-cancel-{row_id}").into(),
+                                            ))
+                                            .small()
+                                            .secondary()
+                                            .label(crate::t!("common.cancel").to_string())
+                                            .on_click(move |_, _, cx| on_cancel(cx))
+                                        } else {
+                                            Button::new(ElementId::Name(
+                                                format!("settings-keymap-record-{row_id}").into(),
+                                            ))
+                                            .small()
+                                            .ghost()
+                                            .label(crate::t!("settings.keymap.record").to_string())
+                                            .on_click(
+                                                move |_, window, cx| {
+                                                    on_start(id_for_record.clone(), window, cx)
+                                                },
+                                            )
+                                        })
+                                        .child(
+                                            Button::new(ElementId::Name(
+                                                format!("settings-keymap-unbind-{row_id}").into(),
+                                            ))
+                                            .small()
+                                            .ghost()
+                                            .label(crate::t!("settings.keymap.unbind").to_string())
+                                            .disabled(is_unbound)
+                                            .on_click(move |_, _, cx| {
+                                                on_unbind(id_for_unbind.clone(), cx)
+                                            }),
+                                        )
+                                        .when(is_customized, |row| {
+                                            row.child(
+                                                Button::new(ElementId::Name(
+                                                    format!("settings-keymap-reset-{row_id}")
+                                                        .into(),
+                                                ))
+                                                .small()
+                                                .ghost()
+                                                .label(
+                                                    crate::t!("settings.keymap.reset").to_string(),
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    on_reset(id_for_reset.clone(), cx)
+                                                }),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .when(!conflict_labels.is_empty(), |col| {
+                            col.child(
+                                div().text_xs().text_color(colors.warning).child(
+                                    crate::t!(
+                                        "settings.keymap.conflict_warning",
+                                        actions = conflict_labels.join(", ")
+                                    )
+                                    .to_string(),
+                                ),
+                            )
+                        })
+                })
+                .keywords([
+                    action_label,
+                    cat_title.clone(),
+                    action_id,
+                    "shortcut".to_owned(),
+                    "keymap".to_owned(),
+                    "快捷键".to_owned(),
+                ]),
+            );
+        }
+        shortcuts_page = shortcuts_page.group(group);
+    }
+
     div()
         .id("settings-page")
         .debug_selector(|| "settings-page".into())
@@ -1712,7 +1947,8 @@ pub(crate) fn render(
                 .sidebar_size_range(px(180.0)..px(320.0))
                 .with_group_variant(GroupBoxVariant::Normal)
                 .page(general_page)
-                .page(activity_page),
+                .page(activity_page)
+                .page(shortcuts_page),
         )
 }
 

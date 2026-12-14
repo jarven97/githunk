@@ -112,6 +112,8 @@ impl GitHunk {
                 cli_install_status: self.settings_form.cli_install_status.clone(),
                 cli_busy: self.settings_form.cli_busy,
                 cli_feedback: self.settings_form.cli_feedback.clone(),
+                keymap: &self.settings_form.keymap,
+                recording_keymap_action: self.settings_form.recording_keymap_action.as_deref(),
             },
             ui::SettingsCallbacks {
                 on_set_section: std::rc::Rc::new({
@@ -340,6 +342,42 @@ impl GitHunk {
                     let app = app_entity.clone();
                     move |cx| {
                         app.update(cx, |app, cx| app.uninstall_cli_command(cx)).ok();
+                    }
+                }),
+                on_start_record_keymap: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |action_id, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.start_recording_keymap_action(action_id, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_cancel_record_keymap: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.cancel_recording_keymap_action(cx))
+                            .ok();
+                    }
+                }),
+                on_unbind_keymap: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |action_id, cx| {
+                        app.update(cx, |app, cx| app.unbind_keymap_action(&action_id, cx))
+                            .ok();
+                    }
+                }),
+                on_reset_keymap_action: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |action_id, cx| {
+                        app.update(cx, |app, cx| app.reset_keymap_action(&action_id, cx))
+                            .ok();
+                    }
+                }),
+                on_reset_all_keymaps: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.reset_all_keymaps(cx)).ok();
                     }
                 }),
                 on_reset_defaults: std::rc::Rc::new(move |window, cx| {
