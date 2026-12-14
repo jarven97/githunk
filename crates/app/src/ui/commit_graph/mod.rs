@@ -390,12 +390,6 @@ pub(crate) fn render(
     let search_position = tab.read(cx).commit_search_match_position();
     let author_filter_active = tab.read(cx).commit_author_filter_active();
     let author_filter_matches = tab.read(cx).commit_author_match_oids();
-    let dim_non_current_branch = tab.read(cx).should_dim_non_current_branch_commits();
-    let current_branch_commits = if dim_non_current_branch {
-        tab.read(cx).current_branch_commit_oids()
-    } else {
-        Arc::default()
-    };
     let loading = tab.read(cx).history_loading();
     let tab_loading = tab.read(cx).loading && tab.read(cx).snapshot.is_none() && history.is_none();
     let colors = cx.theme().colors;
@@ -478,8 +472,6 @@ pub(crate) fn render(
                     search_options,
                     author_filter_active,
                     author_filter_matches,
-                    dim_non_current_branch,
-                    current_branch_commits,
                     ref_metadata,
                     working_tree_change_count,
                     merge_head,

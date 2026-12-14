@@ -253,13 +253,12 @@ commit_detail.copy_message: Copy commit message
 sidebar.tags: Tags
 sidebar.stashes: Stashes
 sidebar.branches: Branches
-sidebar.all_commits: All Commits
 sidebar.scope_current: Current
 sidebar.scope_current_tooltip: "Show only commits on the current branch"
 sidebar.scope_current_remote: Local+Remote
 sidebar.scope_current_remote_tooltip: "Show commits on the current branch and its upstream remote branch"
 sidebar.scope_all: All
-sidebar.scope_all_tooltip: "Show commits across all branches (dimming non-current branches)"
+sidebar.scope_all_tooltip: "Show commits across all branches"
 sidebar.remote: Remote
 sidebar.local: Local
 sidebar.worktrees: Worktrees

@@ -200,8 +200,6 @@ pub(super) struct CommitGraphBodyState {
     pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) author_filter_active: bool,
     pub(super) author_filter_matches: Arc<HashSet<[u8; 20]>>,
-    pub(super) dim_non_current_branch: bool,
-    pub(super) current_branch_commits: Arc<HashSet<[u8; 20]>>,
     pub(super) ref_metadata: Arc<RefSlotMetadata>,
     pub(super) working_tree_change_count: usize,
     pub(super) merge_head: Option<[u8; 20]>,
@@ -224,8 +222,6 @@ impl CommitGraphBodyState {
             && self.search_options == other.search_options
             && self.author_filter_active == other.author_filter_active
             && Arc::ptr_eq(&self.author_filter_matches, &other.author_filter_matches)
-            && self.dim_non_current_branch == other.dim_non_current_branch
-            && Arc::ptr_eq(&self.current_branch_commits, &other.current_branch_commits)
             && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
             && self.working_tree_change_count == other.working_tree_change_count
             && self.merge_head == other.merge_head
@@ -632,8 +628,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let search_options = state.search_options;
         let author_filter_active = state.author_filter_active;
         let author_filter_matches = state.author_filter_matches;
-        let dim_non_current_branch = state.dim_non_current_branch;
-        let current_branch_commits = state.current_branch_commits;
         let visible_columns = state.visible_columns;
         let raw_column_widths = state.raw_column_widths;
         let column_widths = state.column_widths;
@@ -713,23 +707,11 @@ impl gpui_kit::Render for CommitGraphBodyView {
             let commit = commits.commits.get(target.commit.index)?;
             let is_selected = selected_commits.contains(commit.oid);
             let is_search_match = search_match == Some(commit.oid);
-            let is_author_dimmed = author_filter_active
+            let is_dimmed = author_filter_active
                 && !author_filter_matches.contains(&commit.oid)
                 && !is_selected
                 && !is_search_match;
-            let is_branch_dimmed = !is_author_dimmed
-                && dim_non_current_branch
-                && !current_branch_commits.contains(&commit.oid)
-                && !is_selected
-                && !is_search_match;
-            let is_dimmed = is_author_dimmed || is_branch_dimmed;
-            let content_opacity = if is_author_dimmed {
-                0.28
-            } else if is_branch_dimmed {
-                0.56
-            } else {
-                1.0
-            };
+            let content_opacity = if is_dimmed { 0.28 } else { 1.0 };
             let lane_palette = lane_palette(colors);
             let fitted = self.text_cache.0.borrow_mut().get_or_fit(
                 &commits,
@@ -747,7 +729,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 is_selected,
                 is_search_match,
                 content_opacity,
-                author_filter_active || dim_non_current_branch,
+                author_filter_active,
                 is_dimmed,
                 &search_query,
                 search_options,
@@ -780,7 +762,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_search_query = search_query.clone();
         let paint_search_options = search_options;
         let paint_author_filter_matches = author_filter_matches.clone();
-        let paint_current_branch_commits = current_branch_commits.clone();
         let paint_ref_metadata = state.ref_metadata.clone();
         let paint_horizontal_scroll = self.horizontal_scroll.clone();
         let paint_text_cache = self.text_cache.clone();
@@ -835,8 +816,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     paint_search_options,
                                     author_filter_active,
                                     &paint_author_filter_matches,
-                                    dim_non_current_branch,
-                                    &paint_current_branch_commits,
                                     &paint_ref_metadata,
                                     colors,
                                     paint_offset_y,

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use githunk_git_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
@@ -7,33 +7,6 @@ use githunk_review_model::GraphLayout;
 use crate::workspaces::HistoryScopeMode;
 
 use super::*;
-
-pub(crate) fn compute_current_branch_commits(history: &CommitHistory) -> HashSet<[u8; 20]> {
-    let Some(head) = history.head else {
-        return HashSet::new();
-    };
-    let index: HashMap<[u8; 20], usize> = history
-        .commits
-        .iter()
-        .enumerate()
-        .map(|(idx, commit)| (commit.oid, idx))
-        .collect();
-    let mut reachable = HashSet::new();
-    let mut stack = vec![head];
-    while let Some(oid) = stack.pop() {
-        if !reachable.insert(oid) {
-            continue;
-        }
-        if let Some(&idx) = index.get(&oid) {
-            for &parent in &history.commits[idx].parents {
-                if !reachable.contains(&parent) {
-                    stack.push(parent);
-                }
-            }
-        }
-    }
-    reachable
-}
 
 impl RepoTab {
     pub(crate) fn history(&self) -> Option<&Arc<CommitHistory>> {
@@ -135,29 +108,6 @@ impl RepoTab {
                 }
             }
         }
-    }
-
-    pub(crate) fn should_dim_non_current_branch_commits(&self) -> bool {
-        let review = self.review();
-        review.history_scope_mode == HistoryScopeMode::AllBranches
-            && review.history_visibility.is_empty()
-            && review
-                .history
-                .as_ref()
-                .is_some_and(|history| history.head.is_some())
-    }
-
-    pub(crate) fn current_branch_commit_oids(&self) -> Arc<HashSet<[u8; 20]>> {
-        let review = self.review();
-        review
-            .current_branch_commits
-            .get_or_init(|| {
-                let Some(history) = review.history.as_ref() else {
-                    return Arc::default();
-                };
-                Arc::new(compute_current_branch_commits(history))
-            })
-            .clone()
     }
 
     /// The single branch the graph is narrowed to, when exactly one solo
@@ -665,7 +615,6 @@ impl RepoTab {
         review.history_head = next_head;
         review.history_generation += 1;
         review.branch_owners_cache.clear();
-        review.current_branch_commits = OnceLock::new();
         true
     }
 
@@ -787,7 +736,6 @@ impl RepoTab {
         review.history_refs = refs_fingerprint;
         review.loaded_history_visibility = Some(effective_vis);
         review.loaded_history_scope_mode = Some(review.history_scope_mode);
-        review.current_branch_commits = OnceLock::new();
         review.loaded_history_limit = if history_is_complete {
             None
         } else {
@@ -979,53 +927,7 @@ impl RepoTab {
 #[cfg(test)]
 mod history_scope_tests {
     use super::*;
-    use githunk_git_core::{CompactAuthor, RepoContext, RepoSnapshot};
-
-    fn make_commit(oid_byte: u8, parents: &[[u8; 20]]) -> CommitInfo {
-        CommitInfo {
-            oid: [oid_byte; 20],
-            parents: parents.iter().copied().collect(),
-            author: CompactAuthor::new("Dev", "dev@example.invalid"),
-            authored_at: "2026-12-14T00:00:00Z".into(),
-            subject: format!("commit {oid_byte}").into(),
-            body: Default::default(),
-            refs: Default::default(),
-        }
-    }
-
-    #[test]
-    fn compute_current_branch_commits_walks_head_ancestry_and_excludes_side_branches() {
-        // Graph:
-        //   base (1) <- main_1 (2) <- main_head (4, merge of 2 and 3)
-        //   base (1) <- merged_side (3)
-        //   base (1) <- unmerged_side (5) <- unmerged_tip (6)
-        let history = CommitHistory {
-            head: Some([4; 20]),
-            commits: vec![
-                make_commit(6, &[[5; 20]]),
-                make_commit(5, &[[1; 20]]),
-                make_commit(4, &[[2; 20], [3; 20]]),
-                make_commit(3, &[[1; 20]]),
-                make_commit(2, &[[1; 20]]),
-                make_commit(1, &[]),
-            ],
-            truncated: false,
-        };
-
-        let on_head = compute_current_branch_commits(&history);
-        assert!(on_head.contains(&[4; 20]));
-        assert!(on_head.contains(&[3; 20]));
-        assert!(on_head.contains(&[2; 20]));
-        assert!(on_head.contains(&[1; 20]));
-        assert!(!on_head.contains(&[5; 20]));
-        assert!(!on_head.contains(&[6; 20]));
-
-        let detached_none = CommitHistory {
-            head: None,
-            ..history
-        };
-        assert!(compute_current_branch_commits(&detached_none).is_empty());
-    }
+    use githunk_git_core::{RepoContext, RepoSnapshot};
 
     #[test]
     fn effective_history_visibility_respects_scope_mode_and_explicit_solo_override() {

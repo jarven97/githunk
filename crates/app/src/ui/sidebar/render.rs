@@ -490,11 +490,13 @@ pub(super) fn render_sidebar<V: Render>(
         .when(is_branches_panel, |this| {
             let scope_mode = data.key.history_scope_mode;
             let has_manual_filter = !data.key.history_visibility.is_empty();
-            let all_commits_active = !has_manual_filter
-                && scope_mode == crate::workspaces::HistoryScopeMode::AllBranches;
-            let on_all_commits = host.on_set_history_scope.clone();
-            let all_commits_tab = tab_entity.clone();
             let scope_options = [
+                (
+                    crate::workspaces::HistoryScopeMode::AllBranches,
+                    "sidebar-scope-all",
+                    crate::t!("sidebar.scope_all").to_string(),
+                    crate::t!("sidebar.scope_all_tooltip").to_string(),
+                ),
                 (
                     crate::workspaces::HistoryScopeMode::CurrentBranch,
                     "sidebar-scope-current",
@@ -506,12 +508,6 @@ pub(super) fn render_sidebar<V: Render>(
                     "sidebar-scope-current-remote",
                     crate::t!("sidebar.scope_current_remote").to_string(),
                     crate::t!("sidebar.scope_current_remote_tooltip").to_string(),
-                ),
-                (
-                    crate::workspaces::HistoryScopeMode::AllBranches,
-                    "sidebar-scope-all",
-                    crate::t!("sidebar.scope_all").to_string(),
-                    crate::t!("sidebar.scope_all_tooltip").to_string(),
                 ),
             ];
             let switcher_buttons = scope_options.into_iter().map(|(mode, id, label, tip)| {
@@ -543,59 +539,10 @@ pub(super) fn render_sidebar<V: Render>(
             this.child(
                 div()
                     .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
                     .px_2()
                     .py_1p5()
                     .border_b_1()
                     .border_color(colors.sidebar_border)
-                    .child(
-                        Button::new(("sidebar-all-commits", data.key.tab_id))
-                            .debug_selector(|| "sidebar-all-commits".into())
-                            .ghost()
-                            .focus_ring(false)
-                            .w_full()
-                            .h(rems(ROW_HEIGHT))
-                            .px_2()
-                            .py_0()
-                            .justify_start()
-                            .gap_1p5()
-                            .rounded_sm()
-                            .when(all_commits_active, |b| {
-                                b.bg(colors.accent)
-                                    .text_color(colors.accent_foreground)
-                                    .font_weight(FontWeight::MEDIUM)
-                            })
-                            .when(!all_commits_active, |b| b.text_color(colors.foreground))
-                            .tooltip(crate::t!("sidebar.scope_all_tooltip").to_string())
-                            .child(
-                                Icon::new(AssetIconName::GitBranch)
-                                    .size_3()
-                                    .flex_none()
-                                    .text_color(if all_commits_active {
-                                        colors.accent_foreground
-                                    } else {
-                                        colors.muted_foreground
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_left()
-                                    .child(crate::t!("sidebar.all_commits").to_string()),
-                            )
-                            .on_click(move |_, _, cx| {
-                                on_all_commits(
-                                    &all_commits_tab,
-                                    crate::workspaces::HistoryScopeMode::AllBranches,
-                                    true,
-                                    cx,
-                                );
-                            }),
-                    )
                     .child(
                         div()
                             .debug_selector(|| "sidebar-history-scope-switcher".into())

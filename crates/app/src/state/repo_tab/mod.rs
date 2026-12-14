@@ -151,9 +151,6 @@ struct WorktreeReview {
     /// Baseline commit color assignments from full repository visibility so
     /// filtering (Solo / Hide) keeps each commit and line in its original color.
     base_commit_colors: Arc<HashMap<[u8; 20], usize>>,
-    /// Lazily computed set of commit OIDs reachable from `HEAD` in the loaded history,
-    /// used to dim non-current-branch commits in All Branches view.
-    current_branch_commits: OnceLock<Arc<HashSet<[u8; 20]>>>,
     history_loaded: bool,
     history_loading: bool,
     history_generation: u64,
@@ -229,7 +226,6 @@ impl Default for WorktreeReview {
             history_scope_mode: crate::workspaces::HistoryScopeMode::default(),
             graph_layout: None,
             base_commit_colors: Arc::new(HashMap::new()),
-            current_branch_commits: OnceLock::new(),
             history_loaded: false,
             history_loading: false,
             history_generation: 0,
@@ -343,7 +339,6 @@ impl WorktreeReview {
             self.history_refs = None;
             self.loaded_history_visibility = None;
             self.loaded_history_scope_mode = None;
-            self.current_branch_commits = OnceLock::new();
             self.loaded_history_limit = None;
             self.history_target_limit = Some(initial_window);
             self.commit_search_matches.clear();
