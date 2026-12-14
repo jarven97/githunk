@@ -160,6 +160,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     pet: PetSettings::default(),
                     ui_zoom: UI_ZOOM_DEFAULT,
                     code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
+                    window_bounds: None,
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -262,6 +263,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         pet: PetSettings::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
         code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
+        window_bounds: None,
     };
 
     save(&path, &settings).expect("save settings");
@@ -434,6 +436,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         pet: PetSettings::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
         code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
+        window_bounds: None,
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -814,4 +817,32 @@ fn pet_settings_round_trip() {
     expected.pet.accessory = Some(PetAccessory::Scarf);
     save(&path, &expected).expect("save pet settings");
     assert_eq!(AppSettings::load(&path), expected);
+}
+
+#[test]
+fn saved_window_bounds_round_trips_and_rejects_invalid_geometry() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+    let expected = AppSettings {
+        window_bounds: Some(SavedWindowBounds {
+            x: -1400.0,
+            y: 80.0,
+            width: 1440.0,
+            height: 900.0,
+            maximized: false,
+        }),
+        ..AppSettings::default()
+    };
+    save(&path, &expected).expect("save window_bounds");
+    assert_eq!(
+        AppSettings::load(&path).window_bounds,
+        expected.window_bounds
+    );
+
+    fs::write(
+        &path,
+        r#"{"version":1,"window_bounds":{"x":0,"y":0,"width":50,"height":50}}"#,
+    )
+    .expect("write too-small window_bounds");
+    assert_eq!(AppSettings::load(&path).window_bounds, None);
 }

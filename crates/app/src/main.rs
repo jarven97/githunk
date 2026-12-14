@@ -83,6 +83,9 @@ fn register_system_fonts(cx: &mut App) {
     }
 }
 
+const MAIN_WINDOW_MIN_WIDTH: f32 = 960.0;
+const MAIN_WINDOW_MIN_HEIGHT: f32 = 640.0;
+
 fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Size<Pixels> {
     match visible {
         None => size(px(1800.), px(1080.)),
@@ -102,6 +105,112 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
     }
 }
 
+fn rect_intersection_area(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
+    let left = f32::from(a.left()).max(f32::from(b.left()));
+    let right = f32::from(a.right()).min(f32::from(b.right()));
+    let top = f32::from(a.top()).max(f32::from(b.top()));
+    let bottom = f32::from(a.bottom()).min(f32::from(b.bottom()));
+    (right - left).max(0.0) * (bottom - top).max(0.0)
+}
+
+fn clamp_bounds_into_display(
+    rect: Bounds<Pixels>,
+    display: Bounds<Pixels>,
+    min_size: Size<Pixels>,
+) -> Bounds<Pixels> {
+    let disp_x = f32::from(display.origin.x);
+    let disp_y = f32::from(display.origin.y);
+    let disp_w = f32::from(display.size.width).max(1.0);
+    let disp_h = f32::from(display.size.height).max(1.0);
+    let min_w = f32::from(min_size.width).min(disp_w);
+    let min_h = f32::from(min_size.height).min(disp_h);
+    let width = f32::from(rect.size.width).clamp(min_w, disp_w).round();
+    let height = f32::from(rect.size.height).clamp(min_h, disp_h).round();
+    let max_x = disp_x + (disp_w - width).max(0.0);
+    let max_y = disp_y + (disp_h - height).max(0.0);
+    let x = f32::from(rect.origin.x).clamp(disp_x, max_x).round();
+    let y = f32::from(rect.origin.y).clamp(disp_y, max_y).round();
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+fn center_size_in_display(
+    desired: Size<Pixels>,
+    display: Bounds<Pixels>,
+    min_size: Size<Pixels>,
+) -> Bounds<Pixels> {
+    let disp_x = f32::from(display.origin.x);
+    let disp_y = f32::from(display.origin.y);
+    let disp_w = f32::from(display.size.width).max(1.0);
+    let disp_h = f32::from(display.size.height).max(1.0);
+    let min_w = f32::from(min_size.width).min(disp_w);
+    let min_h = f32::from(min_size.height).min(disp_h);
+    let width = f32::from(desired.width).clamp(min_w, disp_w).round();
+    let height = f32::from(desired.height).clamp(min_h, disp_h).round();
+    let x = (disp_x + (disp_w - width) * 0.5).round();
+    let y = (disp_y + (disp_h - height) * 0.5).round();
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+/// Resolves initial window bounds from persisted geometry, clamping it into
+/// connected display visible bounds so unplugging an external monitor or
+/// changing DPI never leaves the main window off-screen.
+fn resolve_initial_window_bounds(
+    saved: Option<settings::SavedWindowBounds>,
+    displays: &[Bounds<Pixels>],
+    primary_visible: Option<Bounds<Pixels>>,
+    min_size: Size<Pixels>,
+) -> Option<WindowBounds> {
+    let saved = saved.and_then(settings::SavedWindowBounds::sanitized)?;
+    let saved_rect = Bounds::new(
+        point(px(saved.x), px(saved.y)),
+        size(px(saved.width), px(saved.height)),
+    );
+    let best_display = displays
+        .iter()
+        .copied()
+        .map(|display| (display, rect_intersection_area(saved_rect, display)))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+
+    const MIN_VISIBLE_AREA: f32 = 120.0 * 80.0;
+    let clamped = match best_display {
+        Some((display, area)) if area >= MIN_VISIBLE_AREA => {
+            clamp_bounds_into_display(saved_rect, display, min_size)
+        }
+        _ => {
+            let fallback = primary_visible.or_else(|| displays.first().copied())?;
+            center_size_in_display(saved_rect.size, fallback, min_size)
+        }
+    };
+
+    Some(if saved.maximized {
+        WindowBounds::Maximized(clamped)
+    } else {
+        WindowBounds::Windowed(clamped)
+    })
+}
+
+fn saved_bounds_from_window(window: &Window) -> Option<settings::SavedWindowBounds> {
+    match window.window_bounds() {
+        WindowBounds::Windowed(bounds) => settings::SavedWindowBounds {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+            maximized: false,
+        }
+        .sanitized(),
+        WindowBounds::Maximized(bounds) => settings::SavedWindowBounds {
+            x: f32::from(bounds.origin.x),
+            y: f32::from(bounds.origin.y),
+            width: f32::from(bounds.size.width),
+            height: f32::from(bounds.size.height),
+            maximized: true,
+        }
+        .sanitized(),
+        WindowBounds::Fullscreen(_) => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct WindowBuildTimings {
     app_new_ms: u64,
@@ -115,18 +224,24 @@ type MainWindowOpenResult = Result<(
 )>;
 
 fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<MainWindowOpenResult> {
-    let initial_size = default_window_size(
-        cx.primary_display()
-            .map(|display| display.visible_bounds().size),
-    );
+    let min_size = size(px(MAIN_WINDOW_MIN_WIDTH), px(MAIN_WINDOW_MIN_HEIGHT));
+    let primary_visible = cx.primary_display().map(|display| display.visible_bounds());
+    let displays: Vec<Bounds<Pixels>> = cx
+        .displays()
+        .into_iter()
+        .map(|display| display.visible_bounds())
+        .collect();
+    let saved_bounds = startup.as_ref().and_then(|cfg| cfg.settings.window_bounds);
+    let window_bounds =
+        resolve_initial_window_bounds(saved_bounds, &displays, primary_visible, min_size)
+            .unwrap_or_else(|| {
+                let initial_size = default_window_size(primary_visible.map(|b| b.size));
+                WindowBounds::Windowed(Bounds::centered(None, initial_size, cx))
+            });
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            initial_size,
-            cx,
-        ))),
-        window_min_size: Some(size(px(960.), px(640.))),
+        window_bounds: Some(window_bounds),
+        window_min_size: Some(min_size),
         ..TitleBar::window_options()
     };
     #[cfg(target_os = "macos")]
@@ -144,6 +259,18 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         let app_new_started = Instant::now();
         let startup = startup.take().unwrap_or_else(StartupConfig::load);
         let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
+        app.update(cx, |_, cx| {
+            cx.observe_window_bounds(window, |app, window, _| {
+                let Some(next) = saved_bounds_from_window(window) else {
+                    return;
+                };
+                if app.settings_form.settings.window_bounds != Some(next) {
+                    app.settings_form.settings.window_bounds = Some(next);
+                    app.save_settings();
+                }
+            })
+            .detach();
+        });
         let app_new_ms = app_new_started.elapsed().as_millis() as u64;
         let root_started = Instant::now();
         let (pet_controller, pet_overlay) = {

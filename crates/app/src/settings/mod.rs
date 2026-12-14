@@ -865,6 +865,38 @@ pub(crate) use githunk_pet::{
     PetActivityScope, PetHabitatMode, PetSettings, PetSpecies, PetWanderZone,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SavedWindowBounds {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    #[serde(default)]
+    pub(crate) maximized: bool,
+}
+
+impl SavedWindowBounds {
+    pub(crate) fn sanitized(self) -> Option<Self> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.width.is_finite()
+            || !self.height.is_finite()
+        {
+            return None;
+        }
+        if self.width < 200.0 || self.height < 200.0 {
+            return None;
+        }
+        Some(Self {
+            x: self.x.round(),
+            y: self.y.round(),
+            width: self.width.round(),
+            height: self.height.round(),
+            maximized: self.maximized,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -930,6 +962,8 @@ pub(crate) struct AppSettings {
         skip_serializing_if = "is_default_code_diff_font_size"
     )]
     pub(crate) code_diff_font_size: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) window_bounds: Option<SavedWindowBounds>,
 }
 
 #[derive(Deserialize)]
@@ -987,6 +1021,8 @@ struct AppSettingsWire {
     ui_zoom: f32,
     #[serde(default = "default_code_diff_font_size")]
     code_diff_font_size: f32,
+    #[serde(default)]
+    window_bounds: Option<SavedWindowBounds>,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -1040,6 +1076,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             pet,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
             code_diff_font_size: sanitize_code_diff_font_size(wire.code_diff_font_size),
+            window_bounds: wire.window_bounds.and_then(SavedWindowBounds::sanitized),
         })
     }
 }
@@ -1073,6 +1110,7 @@ impl Default for AppSettings {
             pet: PetSettings::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
             code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
+            window_bounds: None,
         }
     }
 }
