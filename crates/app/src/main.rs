@@ -18,8 +18,6 @@ mod pet_window;
 mod pet_window_platform;
 mod resource_limits;
 mod settings;
-#[cfg_attr(windows, allow(dead_code))]
-mod shell_environment;
 mod state;
 mod themes;
 mod tray;

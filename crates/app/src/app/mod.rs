@@ -46,7 +46,7 @@ use gpui_kit::*;
 use lru::LruCache;
 
 #[cfg(not(windows))]
-use githunk_git_core::capture_login_shell_environment;
+use githunk_git_core::{capture_login_shell_environment, fallback_shell_environment};
 use githunk_git_core::{
     CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
     ResetMode, Rewrite, VisibilityTarget, WatchEvent, abort_rebase as git_abort_rebase, add_remote,
@@ -79,7 +79,7 @@ use crate::{
     FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity,
     OpenCommandPalette, OpenFilePalette, OpenRepository, PreviousCommitSearchMatch,
     PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,
-    custom_commands, i18n, open_in, settings, shell_environment, state, tray, ui,
+    custom_commands, i18n, open_in, settings, state, tray, ui,
 };
 
 #[cfg(test)]
@@ -137,8 +137,6 @@ pub(crate) struct TabState {
     pub(crate) workspaces: WorkspaceStore,
     pub(crate) last_saved_workspaces: Option<WorkspaceStore>,
     pub(crate) workspaces_path: Option<PathBuf>,
-    #[cfg_attr(windows, allow(dead_code))]
-    pub(crate) shell_environment_path: Option<PathBuf>,
     /// Tabs brought back from the previous session (or parked while inactive)
     /// whose repository has not been read yet. Their snapshot is loaded the
     /// next time they are shown.
@@ -211,7 +209,6 @@ impl TabState {
             last_saved_workspaces: (!cfg!(test)).then(|| workspaces.clone()),
             workspaces,
             workspaces_path: (!cfg!(test)).then(workspaces::default_path),
-            shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
             restored_tabs: HashSet::new(),
             session_restored: false,
             pending_repositories: HashSet::new(),

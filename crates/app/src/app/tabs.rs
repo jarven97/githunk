@@ -2667,92 +2667,53 @@ impl GitHunk {
             let shell = std::env::var_os("SHELL")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-            // Reading the login shell costs a whole shell startup. A cached copy
-            // makes the difference between showing the loading tab right away and
-            // keeping the window empty until the shell answers.
-            let cached = self
-                .tab_state
-                .shell_environment_path
-                .as_ref()
-                .and_then(|path| shell_environment::load(path, &shell));
-            let reused = cached.is_some();
-            if let Some(environment) = cached {
-                self.cli = GitCli::with_environment(environment);
-            }
+            // Install an immediate, zero-disk fallback PATH for GUI launches
+            // started with launchd's bare system PATH, then asynchronously
+            // capture the full login-shell environment into memory so startup
+            // never blocks on shell profile scripts and never serves stale
+            // on-disk caches.
+            self.cli = GitCli::with_environment(fallback_shell_environment());
 
-            let cache_is_fresh = reused
-                && self
-                    .tab_state
-                    .shell_environment_path
-                    .as_ref()
-                    .and_then(|path| std::fs::metadata(path).ok())
-                    .and_then(|meta| meta.modified().ok())
-                    .and_then(|modified| modified.elapsed().ok())
-                    .is_some_and(|age| age < Duration::from_secs(24 * 60 * 60));
-
-            // Start restoring repositories and painting the initial gix snapshot
-            // immediately without waiting for login-shell startup; the shell
-            // environment refreshes in the background and updates `self.cli`
-            // as soon as it finishes.
             self.finish_startup(cx);
 
-            if !cache_is_fresh {
-                let started = Instant::now();
-                let app = cx.entity();
-                let cache_path = self.tab_state.shell_environment_path.clone();
-                cx.spawn(async move |_, cx| {
-                    let shell_for_capture = shell.clone();
-                    let cache_path_for_save = cache_path.clone();
-                    let Some((environment, save_error)) =
-                        run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
-                            let environment = capture_login_shell_environment(&shell_for_capture);
-                            let save_error = match (&environment, cache_path_for_save.as_deref()) {
-                                (Ok(env), Some(path)) => {
-                                    shell_environment::save(path, &shell_for_capture, env)
-                                        .err()
-                                        .map(|err| (path.to_path_buf(), err.to_string()))
-                                }
-                                _ => None,
-                            };
-                            (environment, save_error)
-                        })
-                        .await
-                    else {
-                        return;
-                    };
-                    if let Some((path, error)) = save_error {
-                        log::warn!(
-                            "Could not cache the login shell environment in {}: {error}",
-                            path.display()
+            let started = Instant::now();
+            let app = cx.entity();
+            cx.spawn(async move |_, cx| {
+                let shell_for_capture = shell.clone();
+                let Some(environment) =
+                    run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
+                        capture_login_shell_environment(&shell_for_capture)
+                    })
+                    .await
+                else {
+                    return;
+                };
+                match environment {
+                    Ok(environment) => {
+                        app_log::timed(
+                            "env",
+                            "shell-env-capture",
+                            shell.display().to_string(),
+                            started,
                         );
+                        app.update(cx, |app, cx| {
+                            app.cli = GitCli::with_environment(environment);
+                            cx.notify();
+                        });
                     }
-                    match environment {
-                        Ok(environment) => {
-                            app_log::timed(
-                                "env",
-                                "shell-env-capture",
-                                format!("{} (cached_before={reused})", shell.display()),
-                                started,
-                            );
-                            app.update(cx, |app, cx| {
-                                app.cli = GitCli::with_environment(environment);
-                                cx.notify();
-                            });
-                        }
-                        Err(error) => {
-                            app_log::timed_level(
-                                app_log::AppLogLevel::Warn,
-                                "env",
-                                "shell-env-capture",
-                                format!("{}: {error}", shell.display()),
-                                started,
-                            );
-                            log::warn!("Could not capture login shell environment: {error}");
-                        }
+                    Err(error) => {
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Warn,
+                            "env",
+                            "shell-env-capture",
+                            format!("{}: {error}", shell.display()),
+                            started,
+                        );
+                        log::warn!("Could not capture login shell environment: {error}");
                     }
-                })
-                .detach();
-            }
+                }
+            })
+            .detach();
         }
     }
 
