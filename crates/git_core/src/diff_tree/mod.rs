@@ -88,6 +88,23 @@ pub struct FileDiff {
     pub conflict_stages: Option<ConflictStages>,
 }
 
+impl FileDiff {
+    /// Returns `true` when two diffs represent the same file content, patch,
+    /// and metadata so UI refreshes can skip resetting scroll or fold state.
+    pub fn is_equivalent_to(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.fingerprint == other.fingerprint
+            && self.added == other.added
+            && self.removed == other.removed
+            && (Arc::ptr_eq(&self.patch, &other.patch) || *self.patch == *other.patch)
+            && (Arc::ptr_eq(&self.full_patch, &other.full_patch)
+                || *self.full_patch == *other.full_patch)
+            && self.submodule == other.submodule
+            && self.image == other.image
+            && self.conflict_stages == other.conflict_stages
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RepoFilePreviewContent {
     Text {

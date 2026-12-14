@@ -164,17 +164,24 @@ impl GitHunk {
                         started,
                     );
                 }
-                let overview_patch = if !diff.full_patch.is_empty() {
-                    diff.full_patch.as_str()
-                } else {
-                    diff.patch.as_str()
-                };
                 let state = self.diff_state_for_target(&current, &target, cx);
-                self.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
-                current.update(cx, |tab, cx| {
-                    tab.apply_diff(target, diff);
-                    cx.notify();
-                });
+                let unchanged_diff = !state.read(cx).files().is_empty()
+                    && current
+                        .read(cx)
+                        .diff_for(&target)
+                        .is_some_and(|existing| existing.is_equivalent_to(&diff));
+                if !unchanged_diff {
+                    let overview_patch = if !diff.full_patch.is_empty() {
+                        diff.full_patch.as_str()
+                    } else {
+                        diff.patch.as_str()
+                    };
+                    self.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
+                    current.update(cx, |tab, cx| {
+                        tab.apply_diff(target, diff);
+                        cx.notify();
+                    });
+                }
             }
             Err(error) => {
                 if let Some((diff_kind, started)) = timing {

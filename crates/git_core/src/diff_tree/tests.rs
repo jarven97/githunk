@@ -1104,3 +1104,24 @@ fn reads_staged_and_unstaged_diffs_on_detached_head() {
         RepoFilePreviewContent::Text { ref text, .. } if text.as_str() == "unstaged on detached\n"
     ));
 }
+
+#[test]
+fn file_diff_is_equivalent_to_detects_identical_and_changed_diffs() {
+    let first = diff_contents(Path::new("a.rs"), b"one\n", b"two\n").unwrap();
+    let identical = diff_contents(Path::new("a.rs"), b"one\n", b"two\n").unwrap();
+    let changed_content = diff_contents(Path::new("a.rs"), b"one\n", b"three\n").unwrap();
+    let changed_path = diff_contents(Path::new("b.rs"), b"one\n", b"two\n").unwrap();
+
+    assert!(first.is_equivalent_to(&identical));
+    assert!(!first.is_equivalent_to(&changed_content));
+    assert!(!first.is_equivalent_to(&changed_path));
+
+    let mut with_conflict = first.clone();
+    with_conflict.conflict_stages = Some(ConflictStages {
+        base: Some(Arc::new("base".to_owned())),
+        current: Some(Arc::new("ours".to_owned())),
+        incoming: Some(Arc::new("theirs".to_owned())),
+        working: Arc::new("working".to_owned()),
+    });
+    assert!(!first.is_equivalent_to(&with_conflict));
+}

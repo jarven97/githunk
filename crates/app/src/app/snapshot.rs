@@ -1324,11 +1324,16 @@ impl GitHunk {
                     {
                         app.record_worktree_scan_duration(started.elapsed());
                     }
-                    let reload_worktree_diff = {
-                        let tab_ref = current.read(cx);
-                        !tab_ref.changes().is_empty()
-                            && matches!(tab_ref.active_diff(), Some(ActiveDiff::Worktree { .. }))
-                    };
+                    let reload_worktree_diff = scope
+                        .is_none_or(|s| s.intersects(githunk_git_core::WatchScope::WORKTREE_FILES))
+                        && {
+                            let tab_ref = current.read(cx);
+                            !tab_ref.changes().is_empty()
+                                && matches!(
+                                    tab_ref.active_diff(),
+                                    Some(ActiveDiff::Worktree { .. })
+                                )
+                        };
                     if reload_worktree_diff {
                         app.load_active_diff(current.clone(), cx);
                     }

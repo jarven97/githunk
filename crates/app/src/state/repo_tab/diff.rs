@@ -118,6 +118,13 @@ impl RepoTab {
             .flatten()
     }
 
+    pub(crate) fn diff_for(&self, target: &ActiveDiff) -> Option<&FileDiff> {
+        let review = self.review();
+        (self.center_view() == CenterView::Diff && review.diff_target.as_ref() == Some(target))
+            .then_some(review.diff.as_ref())
+            .flatten()
+    }
+
     pub(crate) fn commit_message(&self) -> &str {
         &self.review().commit_message
     }
