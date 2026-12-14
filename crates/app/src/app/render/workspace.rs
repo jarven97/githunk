@@ -379,9 +379,11 @@ impl GitHunk {
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
                 let review_comment = self.review.comment_input.clone();
+                let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
                 view.update(cx, |view, cx| {
                     view.sync(
+                        tab_id,
                         key,
                         diff_state,
                         conflict_result_textarea,
@@ -411,9 +413,11 @@ impl GitHunk {
                     self.file_preview_center_cache_key(&tab, preview_editor.as_ref(), window, cx);
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
+                let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
                 view.update(cx, |view, cx| {
                     view.sync(
+                        tab_id,
                         key,
                         diff_state,
                         preview_editor,

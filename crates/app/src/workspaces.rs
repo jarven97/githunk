@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -19,9 +19,13 @@ pub(crate) const ACTIVITY_TAB_ID: &str = "activity";
 /// Caches successful `fs::canonicalize` resolutions so frequent tab switches
 /// and session syncs do not hit the filesystem repeatedly for the same paths.
 pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock()
+    static CACHE: OnceLock<Mutex<lru::LruCache<PathBuf, PathBuf>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(lru::LruCache::new(
+            NonZeroUsize::new(256).expect("non-zero canonicalize cache cap"),
+        ))
+    });
+    if let Ok(mut guard) = cache.lock()
         && let Some(cached) = guard.get(path)
     {
         return cached.clone();
@@ -29,9 +33,9 @@ pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
     match fs::canonicalize(path) {
         Ok(canonical) => {
             if let Ok(mut guard) = cache.lock() {
-                guard.insert(path.to_path_buf(), canonical.clone());
+                guard.put(path.to_path_buf(), canonical.clone());
                 if canonical != path {
-                    guard.insert(canonical.clone(), canonical.clone());
+                    guard.put(canonical.clone(), canonical.clone());
                 }
             }
             canonical
@@ -337,10 +341,8 @@ impl WorkspaceStore {
                 store.repositories = unique_repos;
 
                 for workspace in &mut store.workspaces {
-                    workspace.root_path = workspace
-                        .root_path
-                        .take()
-                        .map(|p| canonicalize_cached(&p));
+                    workspace.root_path =
+                        workspace.root_path.take().map(|p| canonicalize_cached(&p));
                     workspace.repositories = deduplicated_strings(
                         workspace
                             .repositories
@@ -541,12 +543,8 @@ impl WorkspaceStore {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| canonical_root.display().to_string());
         let color = self.next_unused_color();
-        let id = self.create_workspace(
-            name,
-            color,
-            Some(canonical_root),
-            discovered_repos.to_vec(),
-        );
+        let id =
+            self.create_workspace(name, color, Some(canonical_root), discovered_repos.to_vec());
         (id, true)
     }
 

@@ -28,6 +28,7 @@ fn sync_cached_observer<T: 'static, V: 'static>(
 pub(crate) struct DiffCenterView {
     app: WeakEntity<GitHunk>,
     last_key: Option<u64>,
+    last_tab_id: Option<u64>,
     diff_state_obs: Option<(gpui_kit::EntityId, Subscription)>,
     conflict_editor_obs: Option<(gpui_kit::EntityId, Subscription)>,
     search_left_obs: Option<(gpui_kit::EntityId, Subscription)>,
@@ -40,6 +41,7 @@ impl DiffCenterView {
         Self {
             app,
             last_key: None,
+            last_tab_id: None,
             diff_state_obs: None,
             conflict_editor_obs: None,
             search_left_obs: None,
@@ -51,6 +53,7 @@ impl DiffCenterView {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync(
         &mut self,
+        tab_id: u64,
         key: u64,
         diff_state: Entity<DiffState>,
         conflict_editor: Option<Entity<EditorState>>,
@@ -59,13 +62,14 @@ impl DiffCenterView {
         review_comment: Option<Entity<TextareaState>>,
         cx: &mut Context<Self>,
     ) {
-        let mut changed = self.last_key != Some(key);
+        let mut changed = self.last_tab_id != Some(tab_id) || self.last_key != Some(key);
         changed |= sync_cached_observer(&mut self.diff_state_obs, Some(diff_state), cx);
         changed |= sync_cached_observer(&mut self.conflict_editor_obs, conflict_editor, cx);
         changed |= sync_cached_observer(&mut self.search_left_obs, Some(search_left), cx);
         changed |= sync_cached_observer(&mut self.search_right_obs, Some(search_right), cx);
         changed |= sync_cached_observer(&mut self.review_comment_obs, review_comment, cx);
         if changed {
+            self.last_tab_id = Some(tab_id);
             self.last_key = Some(key);
             cx.notify();
         }
@@ -73,11 +77,18 @@ impl DiffCenterView {
 
     pub(crate) fn clear(&mut self) {
         self.last_key = None;
+        self.last_tab_id = None;
         self.diff_state_obs = None;
         self.conflict_editor_obs = None;
         self.search_left_obs = None;
         self.search_right_obs = None;
         self.review_comment_obs = None;
+    }
+
+    pub(crate) fn clear_if_tab(&mut self, tab_id: u64) {
+        if self.last_tab_id == Some(tab_id) {
+            self.clear();
+        }
     }
 }
 

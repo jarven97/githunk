@@ -244,7 +244,9 @@ impl PetFloatingWindowManager {
             ];
             if let Some(main_root) = main_root {
                 subscriptions.push(cx.observe(&main_root, |this: &mut Self, _, cx| {
-                    this.schedule_sync(cx);
+                    if this.should_have_floating_window(cx) || this.pet_window.is_some() {
+                        this.schedule_sync(cx);
+                    }
                 }));
             }
             let main_win_id = main_window.window_id();
@@ -735,7 +737,10 @@ impl PetFloatingWindowManager {
             let frame_changed = self.last_frame != Some(key);
             let frame_op = if frame_changed || !native_visible {
                 self.last_frame = Some(key);
-                Some(((geom.win_origin_x, geom.win_origin_y), (geom.win_w, geom.win_h)))
+                Some((
+                    (geom.win_origin_x, geom.win_origin_y),
+                    (geom.win_w, geom.win_h),
+                ))
             } else {
                 None
             };
@@ -993,10 +998,7 @@ mod tests {
             ..Default::default()
         };
         cx.new(|_| {
-            githunk_pet::PetController::new(
-                settings,
-                githunk_pet::PetGrowthSnapshot::default(),
-            )
+            githunk_pet::PetController::new(settings, githunk_pet::PetGrowthSnapshot::default())
         })
     }
 

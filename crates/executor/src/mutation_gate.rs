@@ -23,8 +23,11 @@ pub struct MutationGateMetrics {
 }
 
 /// Process-wide per-repository read/write concurrency gate.
+const CANONICAL_PATH_CACHE_CAP: usize = 128;
+
 pub struct MutationGate {
     locks: Mutex<HashMap<PathBuf, Arc<RwLock<()>>>>,
+    canonical_paths: Mutex<HashMap<PathBuf, PathBuf>>,
     read_acquisitions: AtomicU64,
     write_acquisitions: AtomicU64,
 }
@@ -39,6 +42,7 @@ impl MutationGate {
     pub fn new() -> Self {
         Self {
             locks: Mutex::new(HashMap::new()),
+            canonical_paths: Mutex::new(HashMap::new()),
             read_acquisitions: AtomicU64::new(0),
             write_acquisitions: AtomicU64::new(0),
         }
@@ -49,14 +53,44 @@ impl MutationGate {
         GLOBAL.get_or_init(MutationGate::new)
     }
 
+    fn canonical_key(&self, common_dir: &Path) -> PathBuf {
+        if let Some(cached) = self.canonical_paths.lock().get(common_dir) {
+            return cached.clone();
+        }
+        let resolved =
+            std::fs::canonicalize(common_dir).unwrap_or_else(|_| common_dir.to_path_buf());
+        let mut cache = self.canonical_paths.lock();
+        if cache.len() >= CANONICAL_PATH_CACHE_CAP {
+            cache.clear();
+        }
+        cache.insert(common_dir.to_path_buf(), resolved.clone());
+        resolved
+    }
+
     fn lock_for(&self, common_dir: &Path) -> Arc<RwLock<()>> {
-        let key = std::fs::canonicalize(common_dir).unwrap_or_else(|_| common_dir.to_path_buf());
+        let key = self.canonical_key(common_dir);
         let mut guard = self.locks.lock();
         Arc::clone(
             guard
                 .entry(key)
                 .or_insert_with(|| Arc::new(RwLock::new(()))),
         )
+    }
+
+    /// Removes cached canonical path and lock state for `common_dir` if no thread
+    /// currently holds an active lock handle for it.
+    pub fn evict(&self, common_dir: &Path) {
+        let cached_key = self.canonical_paths.lock().remove(common_dir);
+        let key = cached_key
+            .or_else(|| std::fs::canonicalize(common_dir).ok())
+            .unwrap_or_else(|| common_dir.to_path_buf());
+        let mut guard = self.locks.lock();
+        if guard
+            .get(&key)
+            .is_some_and(|lock| Arc::strong_count(lock) == 1)
+        {
+            guard.remove(&key);
+        }
     }
 
     /// Executes `f` while holding a shared read lock for `common_dir`.
@@ -230,5 +264,50 @@ mod tests {
         release_write.wait();
         writer.join().unwrap();
         assert_eq!(gate.try_with_read(&parent_repo, || 7), Some(7));
+    }
+
+    #[test]
+    fn evict_removes_idle_lock_but_preserves_held_lock() {
+        let gate = Arc::new(MutationGate::new());
+        let idle_repo = PathBuf::from("/tmp/githunk-gate-idle");
+        let held_repo = PathBuf::from("/tmp/githunk-gate-held");
+
+        assert_eq!(gate.with_read(&idle_repo, || 1), 1);
+        assert_eq!(gate.metrics().tracked_repositories, 1);
+        gate.evict(&idle_repo);
+        assert_eq!(gate.metrics().tracked_repositories, 0);
+
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let gate_bg = Arc::clone(&gate);
+        let held_bg = held_repo.clone();
+        let entered_bg = Arc::clone(&entered);
+        let release_bg = Arc::clone(&release);
+        let writer = thread::spawn(move || {
+            gate_bg.with_write(&held_bg, || {
+                entered_bg.wait();
+                release_bg.wait();
+            });
+        });
+
+        entered.wait();
+        gate.evict(&held_repo);
+        assert_eq!(gate.metrics().tracked_repositories, 1);
+        assert!(gate.try_with_read(&held_repo, || 1).is_none());
+
+        release.wait();
+        writer.join().unwrap();
+        gate.evict(&held_repo);
+        assert_eq!(gate.metrics().tracked_repositories, 0);
+    }
+
+    #[test]
+    fn canonical_path_cache_bounds_entries() {
+        let gate = MutationGate::new();
+        for idx in 0..=CANONICAL_PATH_CACHE_CAP + 8 {
+            let path = PathBuf::from(format!("/tmp/githunk-gate-cap-{idx}"));
+            let _ = gate.canonical_key(&path);
+        }
+        assert!(gate.canonical_paths.lock().len() <= CANONICAL_PATH_CACHE_CAP);
     }
 }

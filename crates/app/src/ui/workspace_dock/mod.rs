@@ -114,9 +114,13 @@ fn read_layout_snapshot(area: &DockArea) -> DockLayoutSnapshot {
 #[derive(Clone)]
 pub(crate) struct WorkspaceDock {
     area: Entity<DockArea>,
+    inspector_panel: Entity<WorkspaceInspectorPanel>,
+    log_panel: Entity<WorkspaceLogPanel>,
     sidebar_view: Entity<ui::sidebar::SidebarView>,
     drag: Rc<RefCell<SidebarDragState>>,
     bottom_open: Rc<Cell<bool>>,
+    inspector_visible: Rc<Cell<bool>>,
+    log_panel_visible: Rc<Cell<bool>>,
     rem_size: Rc<Cell<Pixels>>,
     _subscriptions: Rc<Vec<Subscription>>,
 }
@@ -133,6 +137,9 @@ impl WorkspaceDock {
         let host = cx.entity();
         let drag = Rc::new(RefCell::new(SidebarDragState::default()));
         let bottom_open = Rc::new(Cell::new(initial.bottom_open));
+        let inspector_visible = Rc::new(Cell::new(!initial.right_collapsed));
+        let log_panel_visible =
+            Rc::new(Cell::new(initial.bottom_open && !initial.bottom_minimized));
         let rem_size = Rc::new(Cell::new(window.rem_size()));
         let mut skin_slot = None;
         let renderer_bottom_open = bottom_open.clone();
@@ -158,9 +165,22 @@ impl WorkspaceDock {
         let center_panel = cx.new(|cx| {
             WorkspaceCenterPanel::new(&host, callbacks.render_center, bottom_open.clone(), cx)
         });
-        let inspector_panel =
-            cx.new(|cx| WorkspaceInspectorPanel::new(&host, callbacks.render_inspector, cx));
-        let log_panel = cx.new(|cx| WorkspaceLogPanel::new(&host, callbacks.render_log_panel, cx));
+        let inspector_panel = cx.new(|cx| {
+            WorkspaceInspectorPanel::new(
+                &host,
+                callbacks.render_inspector,
+                inspector_visible.clone(),
+                cx,
+            )
+        });
+        let log_panel = cx.new(|cx| {
+            WorkspaceLogPanel::new(
+                &host,
+                callbacks.render_log_panel,
+                log_panel_visible.clone(),
+                cx,
+            )
+        });
 
         let initial_rem_size = window.rem_size();
         let clamped_right = initial.right_width.clamp(
@@ -168,6 +188,8 @@ impl WorkspaceDock {
             rems(INSPECTOR_MAX_WIDTH).to_pixels(initial_rem_size),
         );
         let bottom_height = initial.bottom_height.max(PANEL_MIN_SIZE);
+        let inspector_panel_handle = panel_handle(inspector_panel.clone());
+        let log_panel_handle = panel_handle(log_panel.clone());
         area.update(cx, |area, cx| {
             area.set_locked(true, window, cx);
             area.set_center(
@@ -178,7 +200,7 @@ impl WorkspaceDock {
 
             area.set_dock(
                 DockPlacement::Right,
-                DockLayout::tabs().panel_view(panel_handle(inspector_panel), cx),
+                DockLayout::tabs().panel_view(inspector_panel_handle, cx),
                 window,
                 cx,
             );
@@ -190,7 +212,7 @@ impl WorkspaceDock {
 
             area.set_dock(
                 DockPlacement::Bottom,
-                DockLayout::tabs().panel_view(panel_handle(log_panel), cx),
+                DockLayout::tabs().panel_view(log_panel_handle, cx),
                 window,
                 cx,
             );
@@ -203,16 +225,33 @@ impl WorkspaceDock {
         });
 
         let on_bottom_toggled = callbacks.on_bottom_toggled;
+        let inspector_visible_toggle = inspector_visible.clone();
+        let log_visible_toggle = log_panel_visible.clone();
+        let inspector_toggle_entity = inspector_panel.downgrade();
+        let log_toggle_entity = log_panel.downgrade();
         let toggle_sub = cx.subscribe_in(
             &area,
             window,
             move |_, _, event: &DockToggleEvent, _, cx| {
-                if event.placement() == DockPlacement::Bottom {
-                    let is_open = event.is_open();
-                    let on_bottom_toggled = on_bottom_toggled.clone();
-                    cx.defer(move |cx| {
-                        on_bottom_toggled(is_open, cx);
-                    });
+                let is_open = event.is_open();
+                match event.placement() {
+                    DockPlacement::Bottom => {
+                        let was_visible = log_visible_toggle.replace(is_open);
+                        if !was_visible && is_open {
+                            let _ = log_toggle_entity.update(cx, |_, cx| cx.notify());
+                        }
+                        let on_bottom_toggled = on_bottom_toggled.clone();
+                        cx.defer(move |cx| {
+                            on_bottom_toggled(is_open, cx);
+                        });
+                    }
+                    DockPlacement::Right => {
+                        let was_visible = inspector_visible_toggle.replace(is_open);
+                        if !was_visible && is_open {
+                            let _ = inspector_toggle_entity.update(cx, |_, cx| cx.notify());
+                        }
+                    }
+                    _ => {}
                 }
             },
         );
@@ -233,9 +272,13 @@ impl WorkspaceDock {
 
         Self {
             area,
+            inspector_panel,
+            log_panel,
             sidebar_view,
             drag,
             bottom_open,
+            inspector_visible,
+            log_panel_visible,
             rem_size,
             _subscriptions: Rc::new(vec![toggle_sub, layout_sub, clamp_sub]),
         }
@@ -268,6 +311,7 @@ impl WorkspaceDock {
     ) {
         let prev_open = self.bottom_open.replace(open);
         let dock_expanded = open && !minimized;
+        let was_visible = self.log_panel_visible.replace(dock_expanded);
         self.area.update(cx, |area, cx| {
             if area.is_dock_open(DockPlacement::Bottom) != dock_expanded {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
@@ -275,6 +319,9 @@ impl WorkspaceDock {
                 cx.notify();
             }
         });
+        if !was_visible && dock_expanded {
+            self.log_panel.update(cx, |_, cx| cx.notify());
+        }
     }
 
     pub(crate) fn set_inspector_collapsed(
@@ -283,11 +330,16 @@ impl WorkspaceDock {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let visible = !collapsed;
+        let was_visible = self.inspector_visible.replace(visible);
         self.area.update(cx, |area, cx| {
             if area.is_dock_open(DockPlacement::Right) == collapsed {
                 area.toggle_dock(DockPlacement::Right, window, cx);
             }
         });
+        if !was_visible && visible {
+            self.inspector_panel.update(cx, |_, cx| cx.notify());
+        }
     }
 
     pub(crate) fn set_sidebar_width(

@@ -79,6 +79,7 @@ impl Render for WorkspaceCenterPanel {
 
 pub(super) struct WorkspaceInspectorPanel {
     pub(super) render_content: DockPanelRenderFn,
+    pub(super) visible: Rc<Cell<bool>>,
     pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -87,11 +88,18 @@ impl WorkspaceInspectorPanel {
     pub(super) fn new<H: 'static>(
         host: &Entity<H>,
         render_content: DockPanelRenderFn,
+        visible: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
+        let observe_visible = visible.clone();
+        let subscriptions = vec![cx.observe(host, move |_, _, cx| {
+            if observe_visible.get() {
+                cx.notify();
+            }
+        })];
         Self {
             render_content,
+            visible,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -140,6 +148,7 @@ impl Panel for WorkspaceInspectorPanel {
 
 impl Render for WorkspaceInspectorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = self.visible.get();
         let content = (self.render_content)(window, cx);
         div()
             .size_full()
@@ -153,6 +162,7 @@ impl Render for WorkspaceInspectorPanel {
 
 pub(super) struct WorkspaceLogPanel {
     pub(super) render_content: DockPanelRenderFn,
+    pub(super) visible: Rc<Cell<bool>>,
     pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -161,11 +171,18 @@ impl WorkspaceLogPanel {
     pub(super) fn new<H: 'static>(
         host: &Entity<H>,
         render_content: DockPanelRenderFn,
+        visible: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
+        let observe_visible = visible.clone();
+        let subscriptions = vec![cx.observe(host, move |_, _, cx| {
+            if observe_visible.get() {
+                cx.notify();
+            }
+        })];
         Self {
             render_content,
+            visible,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -214,6 +231,7 @@ impl Panel for WorkspaceLogPanel {
 
 impl Render for WorkspaceLogPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = self.visible.get();
         (self.render_content)(window, cx)
     }
 }

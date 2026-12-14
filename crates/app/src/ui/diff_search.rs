@@ -270,6 +270,16 @@ impl DiffSearchState {
         self.left.open || self.right.open
     }
 
+    pub(crate) fn clear_results(&mut self) {
+        self.left.clear_results();
+        self.right.clear_results();
+        self.selection_matches.clear();
+        self.multi_selected.clear();
+        self.multi_selected_set.clear();
+        self.side_lines = SideLinesCache::default();
+        self.cached_highlights = None;
+    }
+
     /// Returns `(has_left, has_right)` indicating which panes actually contain
     /// lines in the current diff. Newly added files have `(false, true)` and
     /// deleted files have `(true, false)`.

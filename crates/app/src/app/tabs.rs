@@ -1209,7 +1209,16 @@ impl GitHunk {
         }
         self.file_tree_diff
             .diff_center_view
-            .update(cx, |view, _| view.clear());
+            .update(cx, |view, _| view.clear_if_tab(tab_id));
+        if self
+            .active_tab()
+            .is_none_or(|active| active.read(cx).id == tab_id)
+        {
+            self.search_inputs.diff_search.clear_results();
+            ui::clear_diff_viewer_caches();
+            ui::clear_conflict_editor_caches();
+            ui::clear_image_viewer_cache();
+        }
         self.bottom_panel.terminal_visibility_dirty = true;
     }
 
@@ -1272,6 +1281,9 @@ impl GitHunk {
             cx.notify();
         });
         githunk_git_core::evict_cached_repo(&worktree_path, common_dir.as_deref());
+        if let Some(common_dir) = common_dir.as_deref() {
+            githunk_executor::MutationGate::global().evict(common_dir);
+        }
         if let Some(snapshot) = self.tab_state.deferred_working_tree.remove(&tab_id) {
             self.tab_state
                 .pending_repositories
@@ -1412,6 +1424,9 @@ impl GitHunk {
                     .then_some(closed_common_dir.as_deref())
                     .flatten(),
             );
+            if !shared_common_dir && let Some(common_dir) = closed_common_dir.as_deref() {
+                githunk_executor::MutationGate::global().evict(common_dir);
+            }
             app_log::info("repo", "close-tab", closed_path.display().to_string());
             self.cancel_tab_token(tab_id);
             // A tab that is closed before its working-tree scan started would
@@ -1508,6 +1523,7 @@ impl GitHunk {
                 self.file_tree_diff
                     .diff_center_view
                     .update(cx, |view, _| view.clear());
+                self.search_inputs.diff_search.clear_results();
                 ui::clear_diff_viewer_caches();
                 ui::clear_conflict_editor_caches();
                 ui::clear_image_viewer_cache();
@@ -1755,6 +1771,10 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.tab_state.open_busy = None;
+                    cx.notify();
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -1817,6 +1837,10 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.tab_state.open_busy = None;
+                    cx.notify();
+                });
                 return;
             };
             app.update(cx, |app, cx| {
