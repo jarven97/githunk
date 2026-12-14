@@ -40,6 +40,12 @@ pub(crate) enum CommandPaletteAction {
     Commit,
     Stash,
     PopStash,
+    Undo,
+    Redo,
+    SoloCurrentBranch,
+    SoloCurrentBranchWithRemote,
+    SoloBranch(String),
+    ClearHistoryVisibility,
     SwitchBranch(String),
     SwitchWorktree { tab_id: u64, path: PathBuf },
     CloseCurrentTab,
@@ -50,10 +56,15 @@ pub(crate) enum CommandPaletteAction {
     CloneRepository,
     InitRepository,
     OpenWorkspace,
+    CreateWorkspace,
     SearchCommits,
     SearchSidebar,
+    FocusBranchSearch,
+    JumpToHead,
     OpenDiffSearch,
     CloseDiffSearch,
+    ToggleTabBarDisplayMode,
+    ResetCommitGraphColumns,
     OpenActivity,
     OpenSettings,
     OpenSettingsSection(SettingsSection),
@@ -98,6 +109,12 @@ impl CommandPaletteAction {
             Self::Commit => "git.commit".into(),
             Self::Stash => "git.stash".into(),
             Self::PopStash => "git.pop_stash".into(),
+            Self::Undo => "git.undo".into(),
+            Self::Redo => "git.redo".into(),
+            Self::SoloCurrentBranch => "git.solo_current".into(),
+            Self::SoloCurrentBranchWithRemote => "git.solo_current_remote".into(),
+            Self::SoloBranch(branch) => format!("solo_branch:{branch}"),
+            Self::ClearHistoryVisibility => "git.clear_visibility".into(),
             Self::SwitchBranch(branch) => format!("branch:{branch}"),
             Self::SwitchWorktree { path, .. } => format!("worktree:{}", path.display()),
             Self::CloseCurrentTab => "tab.close_current".into(),
@@ -108,10 +125,15 @@ impl CommandPaletteAction {
             Self::CloneRepository => "repo.clone".into(),
             Self::InitRepository => "repo.init".into(),
             Self::OpenWorkspace => "repo.open_workspace".into(),
+            Self::CreateWorkspace => "repo.create_workspace".into(),
             Self::SearchCommits => "view.search_commits".into(),
             Self::SearchSidebar => "view.search_sidebar".into(),
+            Self::FocusBranchSearch => "view.search_branches".into(),
+            Self::JumpToHead => "view.jump_to_head".into(),
             Self::OpenDiffSearch => "view.open_diff_search".into(),
             Self::CloseDiffSearch => "view.close_diff_search".into(),
+            Self::ToggleTabBarDisplayMode => "view.toggle_tab_bar_mode".into(),
+            Self::ResetCommitGraphColumns => "view.reset_graph_columns".into(),
             Self::OpenActivity => "view.open_activity".into(),
             Self::OpenSettings => "settings.open".into(),
             Self::OpenSettingsSection(SettingsSection::General) => "settings.general".into(),
@@ -173,6 +195,10 @@ pub(crate) struct CommandPaletteRepoSnapshot {
     pub(crate) staged_count: usize,
     pub(crate) stash_count: usize,
     pub(crate) can_commit: bool,
+    pub(crate) can_undo: bool,
+    pub(crate) can_redo: bool,
+    pub(crate) has_head: bool,
+    pub(crate) has_visibility_filter: bool,
     pub(crate) sidebar_collapsed: bool,
     pub(crate) center_view: CenterView,
     pub(crate) diff_search_open: bool,
@@ -422,6 +448,17 @@ impl FilteredCommandPalette {
 }
 
 const BRANCH_STATIC_KEYWORDS: &[&str] = &["branch", "checkout", "switch", "open", "分支", "切换"];
+const SOLO_BRANCH_INTENT_KEYWORDS: &[&str] = &["solo", "filter", "isolate", "only", "聚焦", "仅显示"];
+const SOLO_BRANCH_STATIC_KEYWORDS: &[&str] = &[
+    "solo",
+    "filter",
+    "isolate",
+    "only",
+    "branch",
+    "聚焦",
+    "仅显示",
+    "分支",
+];
 const FILE_STATIC_KEYWORDS: &[&str] = &["file", "open", "workspace", "文件", "打开"];
 
 struct LazyBranchCatalog {
@@ -453,6 +490,85 @@ impl LazyBranchCatalog {
             priority_bonus: 0,
             action,
         }
+    }
+
+    fn make_solo_entry(&self, branch: &str) -> PaletteEntry {
+        let action = CommandPaletteAction::SoloBranch(branch.to_owned());
+        PaletteEntry {
+            mru_key: action.mru_key(),
+            kind: PaletteEntryKind::Branch,
+            category: self.category.clone(),
+            label: crate::t!("command_palette.action.solo_branch", branch = branch)
+                .to_string()
+                .into(),
+            detail: None,
+            shortcut: None,
+            icon: AssetIconName::Eye,
+            search: None,
+            checked: false,
+            disabled: self.repo_busy,
+            priority_bonus: 0,
+            action,
+        }
+    }
+
+    fn has_solo_intent(tokens: &[String]) -> bool {
+        tokens.iter().any(|token| {
+            SOLO_BRANCH_INTENT_KEYWORDS
+                .iter()
+                .any(|kw| *kw == token || kw.starts_with(token.as_str()))
+        })
+    }
+
+    fn score_solo_branch(&self, branch: &str, tokens: &[String]) -> Option<i32> {
+        let mut total_score = 0i32;
+        for token in tokens {
+            let mut best = 0i32;
+            if branch.eq_ignore_ascii_case(token) {
+                best = 220;
+            } else if let Some(range) = find_case_insensitive_substring(branch, token) {
+                let is_prefix = range.start == 0;
+                let is_word_boundary = is_prefix
+                    || branch[..range.start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(is_word_separator);
+                best = if is_prefix {
+                    160
+                } else if is_word_boundary {
+                    125
+                } else {
+                    95
+                };
+            } else if let Some(fuzzy_score) = fuzzy_match_score(branch, token) {
+                best = fuzzy_score;
+            }
+
+            if self.category_lower == *token {
+                best = best.max(92);
+            } else if self.category_lower.starts_with(token.as_str()) {
+                best = best.max(78);
+            }
+
+            for &kw in SOLO_BRANCH_STATIC_KEYWORDS {
+                let kw_score = if kw == token {
+                    85
+                } else if kw.starts_with(token.as_str()) {
+                    70
+                } else if kw.contains(token.as_str()) {
+                    55
+                } else {
+                    0
+                };
+                best = best.max(kw_score);
+            }
+
+            if best == 0 {
+                return None;
+            }
+            total_score += best;
+        }
+        Some(total_score)
     }
 
     fn score_branch(&self, branch: &str, tokens: &[String]) -> Option<i32> {
@@ -793,6 +909,18 @@ impl CommandPaletteCatalog {
                 false,
                 CommandPaletteAction::OpenWorkspace,
             ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_repo.clone(),
+                crate::t!("command_palette.action.create_workspace").to_string(),
+                None,
+                None,
+                AssetIconName::FolderPlus,
+                &["create", "new", "workspace", "新建", "创建", "工作区"],
+                false,
+                false,
+                CommandPaletteAction::CreateWorkspace,
+            ),
         ];
 
         let has_repo = snapshot.repo.is_some();
@@ -876,6 +1004,47 @@ impl CommandPaletteCatalog {
                 false,
                 !has_repo,
                 CommandPaletteAction::SearchSidebar,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.focus_branch_search").to_string(),
+                None,
+                snapshot.shortcuts.get("search.branches").cloned(),
+                AssetIconName::GitBranch,
+                &[
+                    "search",
+                    "find",
+                    "filter",
+                    "branch",
+                    "branches",
+                    "搜索",
+                    "分支",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::FocusBranchSearch,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.jump_to_head").to_string(),
+                None,
+                None,
+                AssetIconName::ArrowUpFromLine,
+                &[
+                    "jump",
+                    "go",
+                    "head",
+                    "current",
+                    "commit",
+                    "graph",
+                    "跳转",
+                    "当前提交",
+                ],
+                false,
+                !snapshot.repo.as_ref().is_some_and(|repo| repo.has_head),
+                CommandPaletteAction::JumpToHead,
             ),
             entry(
                 PaletteEntryKind::Command,
@@ -1366,6 +1535,51 @@ impl CommandPaletteCatalog {
                 !diff_search_open,
                 CommandPaletteAction::CloseDiffSearch,
             ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.toggle_tab_bar_mode").to_string(),
+                None,
+                None,
+                AssetIconName::PanelLeftOpen,
+                &[
+                    "tab",
+                    "tabs",
+                    "bar",
+                    "vertical",
+                    "horizontal",
+                    "layout",
+                    "toggle",
+                    "标签栏",
+                    "侧边",
+                    "顶部",
+                    "切换",
+                ],
+                false,
+                false,
+                CommandPaletteAction::ToggleTabBarDisplayMode,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.reset_graph_columns").to_string(),
+                None,
+                None,
+                AssetIconName::RefreshCw,
+                &[
+                    "reset",
+                    "columns",
+                    "graph",
+                    "layout",
+                    "default",
+                    "重置",
+                    "列宽",
+                    "提交图",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::ResetCommitGraphColumns,
+            ),
         ]);
         groups.push(PaletteGroup {
             label: crate::t!("command_palette.group.view").to_string().into(),
@@ -1500,6 +1714,101 @@ impl CommandPaletteCatalog {
                     false,
                     busy || repo.stash_count == 0,
                     CommandPaletteAction::PopStash,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.undo").to_string(),
+                    None,
+                    snapshot.shortcuts.get("git.undo").cloned(),
+                    AssetIconName::CornerDownLeft,
+                    &["git", "undo", "revert", "撤销"],
+                    false,
+                    busy || !repo.can_undo,
+                    CommandPaletteAction::Undo,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.redo").to_string(),
+                    None,
+                    snapshot.shortcuts.get("git.redo").cloned(),
+                    AssetIconName::RefreshCw,
+                    &["git", "redo", "重做"],
+                    false,
+                    busy || !repo.can_redo,
+                    CommandPaletteAction::Redo,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.solo_current_branch").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Eye,
+                    &[
+                        "git",
+                        "solo",
+                        "current",
+                        "branch",
+                        "filter",
+                        "isolate",
+                        "only",
+                        "聚焦",
+                        "当前分支",
+                        "仅显示",
+                    ],
+                    false,
+                    busy || repo.current_branch.is_empty(),
+                    CommandPaletteAction::SoloCurrentBranch,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.solo_current_branch_remote").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Eye,
+                    &[
+                        "git",
+                        "solo",
+                        "current",
+                        "branch",
+                        "remote",
+                        "upstream",
+                        "filter",
+                        "聚焦",
+                        "当前分支",
+                        "远程",
+                    ],
+                    false,
+                    busy || repo.current_branch.is_empty(),
+                    CommandPaletteAction::SoloCurrentBranchWithRemote,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.clear_visibility").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Close,
+                    &[
+                        "git",
+                        "solo",
+                        "hide",
+                        "clear",
+                        "reset",
+                        "all",
+                        "show",
+                        "visibility",
+                        "filter",
+                        "清除",
+                        "取消聚焦",
+                        "显示全部",
+                    ],
+                    false,
+                    busy || !repo.has_visibility_filter,
+                    CommandPaletteAction::ClearHistoryVisibility,
                 ),
             ]);
             groups.push(PaletteGroup {
@@ -1998,6 +2307,30 @@ impl CommandPaletteCatalog {
                         label_highlights: highlights,
                     },
                 ));
+            }
+            if LazyBranchCatalog::has_solo_intent(&tokens) {
+                let mut solo_matches: Vec<(i32, usize, &str)> = Vec::new();
+                for branch in &branch_catalog.branches {
+                    order += 1;
+                    if let Some(score) = branch_catalog.score_solo_branch(branch, &tokens) {
+                        solo_matches.push((score, order, branch.as_str()));
+                    }
+                }
+                solo_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                for (score, ord, branch) in solo_matches {
+                    let entry = branch_catalog.make_solo_entry(branch);
+                    let highlights =
+                        LazyBranchCatalog::highlights_for_label(entry.label.as_ref(), &tokens);
+                    let item = FilteredEntry {
+                        entry,
+                        label_highlights: highlights,
+                    };
+                    if branch_catalog.repo_busy {
+                        disabled_matches.push((score, ord, item));
+                    } else {
+                        enabled_matches.push((score, ord, item));
+                    }
+                }
             }
         }
 

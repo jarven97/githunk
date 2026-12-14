@@ -945,6 +945,17 @@ command_palette.action.refresh: Refresh Repository
 command_palette.action.commit: Commit Staged Changes
 command_palette.action.stash: Stash Changes
 command_palette.action.pop_stash: Pop Latest Stash
+command_palette.action.undo: Undo Last Git Action
+command_palette.action.redo: Redo Git Action
+command_palette.action.jump_to_head: Jump to HEAD Commit
+command_palette.action.solo_current_branch: Solo Current Branch
+command_palette.action.solo_current_branch_remote: Solo Current Branch + Remote
+command_palette.action.solo_branch: "Solo %{branch}"
+command_palette.action.clear_visibility: Show All Branches (Clear Solo / Hide)
+command_palette.action.create_workspace: Create Workspace
+command_palette.action.focus_branch_search: Search Branches
+command_palette.action.toggle_tab_bar_mode: Toggle Tab Bar Workspace Grouping
+command_palette.action.reset_graph_columns: Reset Commit Graph Columns
 command_palette.action.switch_branch: "Switch to %{branch}"
 command_palette.action.switch_tab: "Switch to %{name}"
 command_palette.action.close_current_tab: Close Current Tab

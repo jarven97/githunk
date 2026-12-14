@@ -36,6 +36,10 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
             staged_count: 0,
             stash_count: 1,
             can_commit: false,
+            can_undo: true,
+            can_redo: false,
+            has_head: true,
+            has_visibility_filter: false,
             sidebar_collapsed: false,
             center_view: CenterView::Graph,
             diff_search_open: false,
@@ -713,4 +717,47 @@ fn command_palette_ctrl_p_opens_file_search_and_switches_modes() {
         assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
         assert!(with_app(cx, |cx| app.read(cx).command_palette_is_commands));
     });
+}
+
+#[test]
+fn command_palette_exposes_solo_and_utility_commands() {
+    rust_i18n::set_locale("en");
+    let mut snapshot = sample_snapshot();
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+
+    let solo_results = catalog.filter("> solo");
+    let solo_actions = solo_results.all_actions();
+    assert!(solo_actions.iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::SoloCurrentBranch && !disabled
+    }));
+    assert!(solo_actions.iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::SoloCurrentBranchWithRemote && !disabled
+    }));
+    assert!(solo_actions.iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::SoloBranch("feat/palette".into()) && !disabled
+    }));
+    assert!(solo_actions.iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::ClearHistoryVisibility && *disabled
+    }));
+
+    // When a visibility filter is active, ClearHistoryVisibility becomes enabled.
+    snapshot.repo.as_mut().unwrap().has_visibility_filter = true;
+    let filtered_catalog = CommandPaletteCatalog::build(&snapshot);
+    assert!(filtered_catalog.filter("> clear solo").all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::ClearHistoryVisibility && !disabled
+    }));
+
+    // Utility commands: Undo, Jump to HEAD, Create Workspace, Reset Graph Columns.
+    assert!(catalog.filter("> undo").all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::Undo && !disabled
+    }));
+    assert!(catalog.filter("> head").all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::JumpToHead && !disabled
+    }));
+    assert!(catalog.filter("> create workspace").all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::CreateWorkspace && !disabled
+    }));
+    assert!(catalog.filter("> reset columns").all_actions().iter().any(|(a, disabled)| {
+        *a == CommandPaletteAction::ResetCommitGraphColumns && !disabled
+    }));
 }

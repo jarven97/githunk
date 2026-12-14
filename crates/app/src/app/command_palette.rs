@@ -157,6 +157,10 @@ impl GitHunk {
                 staged_count,
                 stash_count,
                 can_commit: tab.can_commit(),
+                can_undo: tab.can_undo(),
+                can_redo: tab.can_redo(),
+                has_head: tab.snapshot.as_ref().and_then(|s| s.head).is_some(),
+                has_visibility_filter: !tab.history_visibility().is_empty(),
                 sidebar_collapsed: tab.is_sidebar_collapsed(),
                 center_view: tab.center_view(),
                 diff_search_open,
@@ -312,6 +316,102 @@ impl GitHunk {
             CommandPaletteAction::Commit => self.commit_active(cx),
             CommandPaletteAction::Stash => self.stash_changes(false, cx),
             CommandPaletteAction::PopStash => self.stash_changes(true, cx),
+            CommandPaletteAction::Undo => self.undo_active(cx),
+            CommandPaletteAction::Redo => self.redo_active(cx),
+            CommandPaletteAction::SoloCurrentBranch => {
+                if let Some(tab) = self.active_tab() {
+                    let branch = tab
+                        .read(cx)
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.branch.clone())
+                        .unwrap_or_default();
+                    if !branch.is_empty() && branch != "HEAD" {
+                        let target = githunk_git_core::VisibilityTarget::LocalBranch(branch);
+                        if self.update_visibility(&tab, cx, |tab| {
+                            let mut changed = tab.clear_history_visibility();
+                            changed |= tab.toggle_solo(target);
+                            changed
+                        }) {
+                            self.scroll_commit_graph_to_top(&tab);
+                        }
+                    }
+                }
+            }
+            CommandPaletteAction::SoloCurrentBranchWithRemote => {
+                if let Some(tab) = self.active_tab() {
+                    let targets = tab.read(cx).snapshot.as_ref().and_then(|snapshot| {
+                        if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
+                            return None;
+                        }
+                        let mut targets = vec![githunk_git_core::VisibilityTarget::LocalBranch(
+                            snapshot.branch.clone(),
+                        )];
+                        if let Some((_, upstream)) = snapshot
+                            .branch_upstreams
+                            .iter()
+                            .find(|(local, _)| local.as_ref() == snapshot.branch.as_str())
+                        {
+                            targets.push(githunk_git_core::VisibilityTarget::RemoteBranch(
+                                upstream.to_string(),
+                            ));
+                        } else {
+                            let suffix = format!("/{}", snapshot.branch);
+                            let origin_match = format!("origin/{}", snapshot.branch);
+                            if let Some(remote) = snapshot
+                                .remote_branches
+                                .iter()
+                                .find(|rb| rb.as_ref() == origin_match.as_str())
+                                .or_else(|| {
+                                    snapshot
+                                        .remote_branches
+                                        .iter()
+                                        .find(|rb| rb.as_ref().ends_with(&suffix))
+                                })
+                            {
+                                targets.push(githunk_git_core::VisibilityTarget::RemoteBranch(
+                                    remote.to_string(),
+                                ));
+                            }
+                        }
+                        Some(targets)
+                    });
+                    if let Some(targets) = targets
+                        && self.update_visibility(&tab, cx, |tab| {
+                            let mut changed = tab.clear_history_visibility();
+                            changed |= tab.add_solo_targets(targets);
+                            changed
+                        })
+                    {
+                        self.scroll_commit_graph_to_top(&tab);
+                    }
+                }
+            }
+            CommandPaletteAction::SoloBranch(branch) => {
+                if let Some(tab) = self.active_tab() {
+                    self.toggle_solo(
+                        &tab,
+                        githunk_git_core::VisibilityTarget::LocalBranch(branch),
+                        cx,
+                    );
+                }
+            }
+            CommandPaletteAction::ClearHistoryVisibility => {
+                if let Some(tab) = self.active_tab() {
+                    self.clear_history_visibility(&tab, cx);
+                }
+            }
+            CommandPaletteAction::JumpToHead => {
+                if let Some(tab) = self.active_tab() {
+                    let (tab_id, head) = {
+                        let tab_ref = tab.read(cx);
+                        (tab_ref.id, tab_ref.snapshot.as_ref().and_then(|s| s.head))
+                    };
+                    if let Some(oid) = head {
+                        self.reveal_sidebar_commit(tab_id, oid, cx);
+                    }
+                }
+            }
             CommandPaletteAction::SwitchBranch(branch) => self.switch_branch(branch, cx),
             CommandPaletteAction::SwitchWorktree { tab_id, path } => {
                 self.switch_worktree(tab_id, path, cx);
@@ -336,8 +436,10 @@ impl GitHunk {
             CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
             CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
             CommandPaletteAction::OpenWorkspace => self.open_workspace_picker(window, cx),
+            CommandPaletteAction::CreateWorkspace => self.open_create_workspace_dialog(window, cx),
             CommandPaletteAction::SearchCommits => self.focus_commit_search(window, cx),
             CommandPaletteAction::SearchSidebar => self.focus_left_sidebar_search(window, cx),
+            CommandPaletteAction::FocusBranchSearch => self.focus_branch_search(window, cx),
             CommandPaletteAction::OpenDiffSearch => self.open_diff_search(window, cx),
             CommandPaletteAction::CloseDiffSearch => self.close_all_diff_searches(window, cx),
             CommandPaletteAction::OpenActivity => self.open_activity(None, window, cx),
@@ -360,6 +462,12 @@ impl GitHunk {
             }
             CommandPaletteAction::SetLogPanelOpen(open) => {
                 self.set_log_panel_open(open, window, cx);
+            }
+            CommandPaletteAction::ToggleTabBarDisplayMode => {
+                self.toggle_tab_bar_display_mode(cx);
+            }
+            CommandPaletteAction::ResetCommitGraphColumns => {
+                self.reset_commit_graph_columns(cx);
             }
             CommandPaletteAction::OpenTerminal => {
                 self.set_log_panel_open(true, window, cx);

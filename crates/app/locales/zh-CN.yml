@@ -945,6 +945,17 @@ command_palette.action.refresh: 刷新仓库
 command_palette.action.commit: 提交已暂存改动
 command_palette.action.stash: 储藏当前改动
 command_palette.action.pop_stash: 恢复最新储藏
+command_palette.action.undo: 撤销上一步 Git 操作
+command_palette.action.redo: 重做 Git 操作
+command_palette.action.jump_to_head: 跳转到 HEAD 提交
+command_palette.action.solo_current_branch: Solo 当前分支
+command_palette.action.solo_current_branch_remote: Solo 当前分支 + 远程
+command_palette.action.solo_branch: "Solo %{branch}"
+command_palette.action.clear_visibility: 显示全部分支（清除 Solo / 隐藏）
+command_palette.action.create_workspace: 新建工作区
+command_palette.action.focus_branch_search: 搜索分支
+command_palette.action.toggle_tab_bar_mode: 切换标签栏工作区分组模式
+command_palette.action.reset_graph_columns: 重置提交图谱列布局
 command_palette.action.switch_branch: "切换到 %{branch}"
 command_palette.action.switch_tab: "切换到 %{name}"
 command_palette.action.close_current_tab: 关闭当前标签页

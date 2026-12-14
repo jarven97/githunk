@@ -594,7 +594,7 @@ impl GitHunk {
         cx.notify();
     }
 
-    fn scroll_commit_graph_to_top(&mut self, tab: &Entity<RepoTab>) {
+    pub(crate) fn scroll_commit_graph_to_top(&mut self, tab: &Entity<RepoTab>) {
         if self.active_tab().is_some_and(|active| active == *tab) {
             self.graph_ui.pending_reveal = None;
             self.graph_ui
