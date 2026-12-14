@@ -6,6 +6,7 @@ macro_rules! t {
 pub(crate) use t;
 
 pub(crate) use githunk_logger::app_log;
+mod autostart;
 mod cli;
 mod dock;
 mod drag_drop;
@@ -417,25 +418,31 @@ fn refresh_in_main_window(cx: &mut App) {
 fn main() {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cli_env_set = std::env::var_os(cli::CLI_ENV_FLAG).is_some();
-    let cli_paths = match cli::parse_cli_args(std::env::args_os().skip(1), &cwd, cli_env_set) {
-        cli::CliAction::PrintVersion => {
-            println!("{}", cli::version_text());
-            return;
-        }
-        cli::CliAction::PrintHelp => {
-            print!("{}", cli::help_text());
-            return;
-        }
-        cli::CliAction::Launch { paths, detach, .. } => {
-            if cli::try_forward_to_running_instance(&paths) {
+    let (cli_paths, cli_silent) =
+        match cli::parse_cli_args(std::env::args_os().skip(1), &cwd, cli_env_set) {
+            cli::CliAction::PrintVersion => {
+                println!("{}", cli::version_text());
                 return;
             }
-            if detach && cli::spawn_detached_gui(&paths).is_ok() {
+            cli::CliAction::PrintHelp => {
+                print!("{}", cli::help_text());
                 return;
             }
-            paths
-        }
-    };
+            cli::CliAction::Launch {
+                paths,
+                detach,
+                silent,
+                ..
+            } => {
+                if cli::try_forward_to_running_instance(&paths) {
+                    return;
+                }
+                if detach && cli::spawn_detached_gui(&paths).is_ok() {
+                    return;
+                }
+                (paths, silent)
+            }
+        };
 
     // Raise the soft file-descriptor limit before worker pools or child Git
     // processes start so multi-repository sessions do not exhaust macOS's
@@ -558,6 +565,28 @@ fn main() {
         githunk_updater::init(cx, githunk_updater::default_check_path());
         githunk_updater::set_open_window_handler(cx, update_view::open_first);
         let dock_tray_ms = dock_tray_started.elapsed().as_millis() as u64;
+
+        let start_silently = (cli_silent || startup_config.settings.silent_start)
+            && cli_paths.is_empty();
+        if start_silently {
+            githunk_updater::schedule_automatic_check(cx);
+            app_log::timed(
+                "app",
+                "startup-silent",
+                format!(
+                    "locale={}, theme={:?} (gpui_boot={}ms, kit_init={}ms, config={}ms, fonts_theme={}ms, dock_tray={}ms)",
+                    i18n::current(),
+                    startup_theme,
+                    gpui_boot_ms,
+                    kit_init_ms,
+                    config_ms,
+                    fonts_theme_ms,
+                    dock_tray_ms,
+                ),
+                app_started,
+            );
+            return;
+        }
 
         let window_started = Instant::now();
         let open_task = create_main_window(Some(startup_config), cx);

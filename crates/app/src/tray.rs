@@ -21,6 +21,7 @@ const ICON_BYTES: &[u8] = include_bytes!("../../../assets/githunk-icon.png");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TrayCommand {
+    ShowWindow,
     OpenRepository,
     Refresh,
     Settings,
@@ -29,7 +30,8 @@ pub(crate) enum TrayCommand {
 }
 
 impl TrayCommand {
-    const ITEMS: [(Self, &str); 5] = [
+    const ITEMS: [(Self, &str); 6] = [
+        (Self::ShowWindow, "show-window"),
         (Self::OpenRepository, "open-repository"),
         (Self::Refresh, "refresh"),
         (Self::Settings, "settings"),
@@ -46,6 +48,7 @@ impl TrayCommand {
 
     fn label(self) -> String {
         match self {
+            Self::ShowWindow => crate::t!("tray.show_window").to_string(),
             Self::OpenRepository => crate::t!("tray.open_repository").to_string(),
             Self::Refresh => crate::t!("tray.refresh").to_string(),
             Self::Settings => crate::t!("tray.settings").to_string(),
@@ -110,6 +113,7 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
         return;
     };
     match command {
+        TrayCommand::ShowWindow => events::perform_action(&AppAction::ActivateWindow, cx),
         TrayCommand::OpenRepository => events::perform_action(&AppAction::OpenRepository, cx),
         TrayCommand::Refresh => events::perform_action(&AppAction::Refresh, cx),
         TrayCommand::Settings => events::perform_action(&AppAction::OpenSettings, cx),
@@ -150,6 +154,15 @@ fn parse_recent_repo_id(id: &str) -> Option<usize> {
 
 fn build_menu(recent: &[RecentMenuEntry]) -> Result<Menu> {
     let menu = Menu::new();
+
+    let show_item = MenuItem::with_id(
+        "show-window",
+        TrayCommand::ShowWindow.label(),
+        true,
+        None,
+    );
+    menu.append(&show_item)
+        .context("Could not add show window tray menu item")?;
 
     let open_item = MenuItem::with_id(
         "open-repository",
@@ -294,7 +307,7 @@ mod tests {
             assert_eq!(TrayCommand::from_id(id), Some(command));
         }
         assert_eq!(TrayCommand::from_id("unknown"), None);
-        assert_eq!(TrayCommand::ITEMS.len(), 5);
+        assert_eq!(TrayCommand::ITEMS.len(), 6);
         assert_eq!(parse_recent_repo_id(&recent_repo_menu_id(3)), Some(3));
         assert_eq!(parse_recent_repo_id("recent-repo:bad"), None);
     }

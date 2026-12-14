@@ -471,6 +471,7 @@ update.failed: "更新失败：%{error}"
 update.no_release_notes: 未提供发布说明。
 update.no_asset: 此发布版本没有适用于你平台的已验证安装包。请打开发布页面手动下载。
 update.not_configured: 此构建未配置更新仓库。请在构建时设置 GITHUNK_UPDATE_REPO。
+tray.show_window: 显示 GitHunk
 tray.open_repository: 打开仓库
 tray.recent_repositories: 最近打开
 tray.no_recent_repositories: 暂无最近仓库
@@ -1180,3 +1181,9 @@ code_menu.exit_blame: 关闭 Blame
 code_menu.accept_both_current_first: 保留双方（当前在前）
 code_menu.accept_both_incoming_first: 保留双方（传入在前）
 code_menu.next_unresolved_conflict: 下一处未解决冲突
+settings.startup.title: 启动设置
+settings.startup.description: 配置 GitHunk 是否随系统登录自动启动，以及是否静默启动到系统托盘。
+settings.startup.launch_at_login.label: 开机自动启动
+settings.startup.launch_at_login.description: 登录系统时自动启动 GitHunk。
+settings.startup.silent_start.label: 静默启动到托盘
+settings.startup.silent_start.description: 启动时仅常驻系统托盘，不自动弹出主窗口。

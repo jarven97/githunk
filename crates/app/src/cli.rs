@@ -24,6 +24,7 @@ pub(crate) enum CliAction {
         paths: Vec<PathBuf>,
         detach: bool,
         foreground: bool,
+        silent: bool,
     },
 }
 
@@ -57,7 +58,8 @@ pub(crate) fn help_text() -> String {
          \x20   -V, --version       Print version information and exit\n\
          \x20   -w, --wait          Keep the CLI attached in the foreground (do not detach)\n\
          \x20   --foreground        Run directly in the foreground (do not detach)\n\
-         \x20   --detach            Detach immediately after launching the GUI\n",
+         \x20   --detach            Detach immediately after launching the GUI\n\
+         \x20   --silent            Start silently in the system tray without opening a window\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -73,6 +75,7 @@ where
     let mut paths = Vec::new();
     let mut detach = cli_env_set;
     let mut foreground = false;
+    let mut silent = false;
     let mut treat_rest_as_paths = false;
 
     for raw in args {
@@ -96,6 +99,10 @@ where
                     foreground = true;
                     continue;
                 }
+                "--silent" | "--minimized" => {
+                    silent = true;
+                    continue;
+                }
                 _ if text.starts_with('-') => {
                     // Ignore unknown flags gracefully so macOS/OS-injected flags
                     // never prevent launching the GUI.
@@ -114,6 +121,7 @@ where
         paths,
         detach: detach && !foreground,
         foreground,
+        silent,
     }
 }
 
@@ -764,6 +772,7 @@ mod tests {
                 paths: vec![std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone())],
                 detach: true,
                 foreground: false,
+                silent: false,
             }
         );
 
@@ -773,6 +782,7 @@ mod tests {
                 paths: vec![std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone())],
                 detach: false,
                 foreground: true,
+                silent: false,
             }
         );
 
@@ -782,6 +792,7 @@ mod tests {
                 paths: vec![cwd.join("-weird-repo")],
                 detach: true,
                 foreground: false,
+                silent: false,
             }
         );
     }
@@ -882,5 +893,28 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_silent_flag() {
+        let cwd = Path::new("/tmp");
+        assert_eq!(
+            parse_cli_args(["--silent"], cwd, false),
+            CliAction::Launch {
+                paths: Vec::new(),
+                detach: false,
+                foreground: false,
+                silent: true,
+            }
+        );
+        assert_eq!(
+            parse_cli_args(["--minimized"], cwd, false),
+            CliAction::Launch {
+                paths: Vec::new(),
+                detach: false,
+                foreground: false,
+                silent: true,
+            }
+        );
     }
 }

@@ -865,6 +865,7 @@ impl GitHunk {
         self.sync_activity_view_preferences(cx);
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
+        let _ = crate::autostart::apply(defaults.launch_at_login, defaults.silent_start);
         githunk_git_core::oplog::set_retention_days(defaults.log_retention_days);
         self.save_settings();
         self.refresh_settings_storage_summaries(cx);
@@ -874,6 +875,34 @@ impl GitHunk {
     pub(crate) fn set_highlight_commit_chain(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings_form.settings.highlight_commit_chain != enabled {
             self.settings_form.settings.highlight_commit_chain = enabled;
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_launch_at_login(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let silent = self.settings_form.settings.silent_start;
+        if let Err(error) = crate::autostart::apply(enabled, silent) {
+            log::warn!("Failed to update launch-at-login ({enabled}): {error}");
+            app_log::warn("app", "autostart", error);
+            return;
+        }
+        if self.settings_form.settings.launch_at_login != enabled {
+            self.settings_form.settings.launch_at_login = enabled;
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_silent_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.launch_at_login
+            && let Err(error) = crate::autostart::apply(true, enabled)
+        {
+            log::warn!("Failed to update silent launch-at-login ({enabled}): {error}");
+            app_log::warn("app", "autostart", error);
+        }
+        if self.settings_form.settings.silent_start != enabled {
+            self.settings_form.settings.silent_start = enabled;
             self.save_settings();
         }
         cx.notify();

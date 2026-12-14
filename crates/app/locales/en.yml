@@ -471,6 +471,7 @@ update.failed: "Update failed: %{error}"
 update.no_release_notes: No release notes were provided.
 update.no_asset: This release has no verified package for your platform. Open the release page to download it manually.
 update.not_configured: This build has no update repository. Set GITHUNK_UPDATE_REPO when building.
+tray.show_window: Show GitHunk
 tray.open_repository: Open repository
 tray.recent_repositories: Recent repositories
 tray.no_recent_repositories: No recent repositories
@@ -1180,3 +1181,9 @@ code_menu.exit_blame: Close Blame
 code_menu.accept_both_current_first: Accept Both (Current First)
 code_menu.accept_both_incoming_first: Accept Both (Incoming First)
 code_menu.next_unresolved_conflict: Next Unresolved Conflict
+settings.startup.title: Startup
+settings.startup.description: Control whether GitHunk launches automatically when you sign in and whether it starts silently in the system tray.
+settings.startup.launch_at_login.label: Launch at login
+settings.startup.launch_at_login.description: Automatically start GitHunk when you log into your computer.
+settings.startup.silent_start.label: Silent start to tray
+settings.startup.silent_start.description: Start GitHunk in the background with only the system tray icon, without opening the main window.

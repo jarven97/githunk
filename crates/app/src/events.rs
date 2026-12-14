@@ -32,6 +32,7 @@ pub(crate) enum AppEvent {
 impl AppEvent {
     pub(crate) fn from_tray_menu_id(id: &str) -> Option<Self> {
         match id {
+            "show-window" => Some(Self::Action(AppAction::ActivateWindow)),
             "open-repository" => Some(Self::Action(AppAction::OpenRepository)),
             "settings" => Some(Self::Action(AppAction::OpenSettings)),
             "refresh" => Some(Self::Action(AppAction::Refresh)),

@@ -45,6 +45,8 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) current_theme: ThemePreference,
     pub(crate) code_diff_font_size: f32,
     pub(crate) highlight_commit_chain: bool,
+    pub(crate) launch_at_login: bool,
+    pub(crate) silent_start: bool,
     pub(crate) pet_settings: &'a PetSettings,
     pub(crate) pet_growth: &'a PetGrowthSnapshot,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
@@ -94,6 +96,8 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_theme: SetThemeCallback,
     pub(crate) on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
     pub(crate) on_set_highlight_commit_chain: SetActivityBoolCallback,
+    pub(crate) on_set_launch_at_login: SetActivityBoolCallback,
+    pub(crate) on_set_silent_start: SetActivityBoolCallback,
     pub(crate) on_set_pet_species: SetPetSpeciesCallback,
 
     pub(crate) on_set_pet_habitat: SetPetHabitatCallback,
@@ -1326,6 +1330,117 @@ pub(crate) fn render(
             )
     };
 
+    let startup_group = {
+        let launch_at_login = props.launch_at_login;
+        let silent_start = props.silent_start;
+        let on_set_launch_at_login = callbacks.on_set_launch_at_login.clone();
+        let on_set_silent_start = callbacks.on_set_silent_start.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.startup.title").to_string())
+            .description(crate::t!("settings.startup.description").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_launch = on_set_launch_at_login.clone();
+                    let on_silent = on_set_silent_start.clone();
+                    v_flex()
+                        .id("settings-startup")
+                        .w_full()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .id("settings-launch-at-login-row")
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.foreground)
+                                                .child(
+                                                    crate::t!("settings.startup.launch_at_login.label")
+                                                        .to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!(
+                                                        "settings.startup.launch_at_login.description"
+                                                    )
+                                                    .to_string(),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    Switch::new("settings-launch-at-login")
+                                        .checked(launch_at_login)
+                                        .on_click(move |checked, _, cx| on_launch(*checked, cx)),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .id("settings-silent-start-row")
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.foreground)
+                                                .child(
+                                                    crate::t!("settings.startup.silent_start.label")
+                                                        .to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!(
+                                                        "settings.startup.silent_start.description"
+                                                    )
+                                                    .to_string(),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    Switch::new("settings-silent-start")
+                                        .checked(silent_start)
+                                        .on_click(move |checked, _, cx| on_silent(*checked, cx)),
+                                ),
+                        )
+                })
+                .keywords([
+                    crate::t!("settings.startup.title").to_string(),
+                    crate::t!("settings.startup.launch_at_login.label").to_string(),
+                    crate::t!("settings.startup.silent_start.label").to_string(),
+                    "startup".to_owned(),
+                    "autostart".to_owned(),
+                    "login".to_owned(),
+                    "silent".to_owned(),
+                    "tray".to_owned(),
+                    "开机".to_owned(),
+                    "自启".to_owned(),
+                    "静默".to_owned(),
+                    "托盘".to_owned(),
+                ]),
+            )
+    };
+
     let general_page = SettingPage::new(crate::t!("settings.general").to_string())
         .icon(Icon::new(AssetIconName::Settings))
         .default_open(true)
@@ -1333,6 +1448,7 @@ pub(crate) fn render(
         .group(appearance_group)
         .group(language_group)
         .group(cli_group)
+        .group(startup_group)
         .group(desktop_pet_group)
         .group(branch_grouping_group)
         .group(auto_refresh_group)

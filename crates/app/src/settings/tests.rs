@@ -155,6 +155,8 @@ fn three_theme_and_language_preferences_round_trip() {
                     command_palette_mru: Vec::new(),
                     log_retention_days: None,
                     highlight_commit_chain: false,
+                    launch_at_login: false,
+                    silent_start: false,
                     auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
                     tab_bar_display_mode: TabBarDisplayMode::default(),
                     pet: PetSettings::default(),
@@ -258,6 +260,8 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         command_palette_mru: Vec::new(),
         log_retention_days: None,
         highlight_commit_chain: false,
+        launch_at_login: false,
+        silent_start: false,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
@@ -798,4 +802,23 @@ fn highlight_commit_chain_defaults_off_and_round_trips() {
 
     let loaded = AppSettings::load(&path);
     assert!(loaded.highlight_commit_chain);
+}
+
+#[test]
+fn startup_settings_default_off_and_round_trip() {
+    let dir = TestDirectory::new();
+    let path = dir.0.join("settings.json");
+
+    let defaults = AppSettings::default();
+    assert!(!defaults.launch_at_login);
+    assert!(!defaults.silent_start);
+
+    let mut enabled = AppSettings::default();
+    enabled.launch_at_login = true;
+    enabled.silent_start = true;
+    save(&path, &enabled).expect("save settings");
+
+    let loaded = AppSettings::load(&path);
+    assert!(loaded.launch_at_login);
+    assert!(loaded.silent_start);
 }
