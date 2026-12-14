@@ -1953,6 +1953,37 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn apply_commit_inputs(
+        &mut self,
+        summary: String,
+        description: String,
+        focus_description: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let joined = ui::join_commit_message(&summary, &description);
+        self.search_inputs.commit_input_last_synced_message = joined.clone();
+        self.search_inputs
+            .commit_summary_input
+            .update(cx, |input, cx| {
+                input.set_value(summary, window, cx);
+            });
+        self.search_inputs.commit_input.update(cx, |input, cx| {
+            input.set_value(description, window, cx);
+        });
+        if focus_description {
+            let body_focus = self.search_inputs.commit_input.read(cx).focus_handle(cx);
+            body_focus.focus(window, cx);
+        }
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                tab.set_commit_message(joined);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
     pub(crate) fn commit_action_is_current(
         &self,
         tab_id: u64,

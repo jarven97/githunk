@@ -40,7 +40,7 @@ pub(crate) use command_palette::{
 pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 pub(crate) use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
-    split_commit_message,
+    split_commit_message, split_pasted_summary,
 };
 pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,

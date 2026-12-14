@@ -7,8 +7,26 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Entity, Window, div, relative, rems};
 
-const SUMMARY_SOFT_LIMIT: usize = 72;
+const SUMMARY_SOFT_LIMIT: usize = 50;
+const SUMMARY_HARD_LIMIT: usize = 72;
 const CONVENTIONAL_COMMIT_TYPES: &[&str] = &["feat", "fix", "refactor", "docs", "test", "chore"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SummaryLengthTier {
+    Normal,
+    SoftExceeded,
+    HardExceeded,
+}
+
+pub(crate) fn summary_length_tier(char_count: usize) -> SummaryLengthTier {
+    if char_count <= SUMMARY_SOFT_LIMIT {
+        SummaryLengthTier::Normal
+    } else if char_count <= SUMMARY_HARD_LIMIT {
+        SummaryLengthTier::SoftExceeded
+    } else {
+        SummaryLengthTier::HardExceeded
+    }
+}
 
 pub(crate) struct CommitSummaryCounterView {
     summary_input: Entity<InputState>,
@@ -33,13 +51,16 @@ impl gpui_kit::Render for CommitSummaryCounterView {
     ) -> impl IntoElement {
         let colors = cx.theme().colors;
         let summary_len = self.summary_input.read(cx).value().chars().count();
-        let remaining = SUMMARY_SOFT_LIMIT as isize - summary_len as isize;
-        let counter_color = if remaining < 0 {
-            colors.warning
-        } else {
-            colors.muted_foreground
+        let remaining = SUMMARY_HARD_LIMIT as isize - summary_len as isize;
+        let counter_color = match summary_length_tier(summary_len) {
+            SummaryLengthTier::Normal => colors.muted_foreground,
+            SummaryLengthTier::SoftExceeded => colors.warning,
+            SummaryLengthTier::HardExceeded => colors.danger,
         };
-        div().text_color(counter_color).child(remaining.to_string())
+        div()
+            .debug_selector(|| "commit-summary-counter".into())
+            .text_color(counter_color)
+            .child(remaining.to_string())
     }
 }
 
@@ -84,6 +105,28 @@ pub(crate) fn join_commit_message(summary: &str, description: &str) -> String {
     }
     let description = description.trim_start_matches(&['\r', '\n'][..]);
     format!("{summary}\n\n{description}")
+}
+
+/// If `summary` contains a newline (e.g. from pasting a multi-line commit message
+/// into the single-line Summary field), splits the first line into Summary and
+/// prepends any remaining lines onto `existing_description`.
+pub(crate) fn split_pasted_summary(
+    summary: &str,
+    existing_description: &str,
+) -> Option<(String, String)> {
+    if !summary.contains('\n') && !summary.contains('\r') {
+        return None;
+    }
+    let normalized = summary.replace("\r\n", "\n").replace('\r', "\n");
+    let (first_line, overflow) = split_commit_message(&normalized);
+    let merged_description = if overflow.is_empty() {
+        existing_description.to_owned()
+    } else if existing_description.is_empty() {
+        overflow
+    } else {
+        format!("{overflow}\n{existing_description}")
+    };
+    Some((first_line, merged_description))
 }
 
 /// Applies or replaces a Conventional Commit prefix (`feat:`, `fix(scope):`, etc.)
@@ -137,6 +180,7 @@ pub(crate) fn render_pane_parts(
     on_push_after_commit_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_apply_preset: CommitPresetCallback,
     on_load_template: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_multiline_paste: impl Fn(String, String, &mut Window, &mut App) + 'static,
     on_commit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_abort_merge: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -236,20 +280,41 @@ pub(crate) fn render_pane_parts(
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
         .child(presets_row)
-        .child(
+        .child({
+            let summary_input = props.commit_summary_input.clone();
+            let description_input = props.commit_input.clone();
             div()
                 .id("commit-summary")
                 .debug_selector(|| "commit-summary".into())
                 .test_support()
                 .flex_shrink_0()
                 .w_full()
+                .capture_action(move |_: &gpui_kit::component::input::Paste, window, cx| {
+                    let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+                        return;
+                    };
+                    let existing_description = description_input.read(cx).value().to_string();
+                    let Some((pasted_first_line, merged_description)) =
+                        split_pasted_summary(&pasted, &existing_description)
+                    else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let existing_summary = summary_input.read(cx).value().to_string();
+                    let next_summary = if existing_summary.is_empty() {
+                        pasted_first_line
+                    } else {
+                        format!("{existing_summary}{pasted_first_line}")
+                    };
+                    on_multiline_paste(next_summary, merged_description, window, cx);
+                })
                 .child(
                     Input::new(props.commit_summary_input)
                         .aria_label(crate::t!("commit.summary_label").to_string())
                         .w_full()
                         .suffix(props.commit_summary_counter.clone()),
-                ),
-        )
+                )
+        })
         .child(
             div()
                 .id("commit-message")
@@ -392,5 +457,34 @@ mod tests {
             "refactor(auth)!: add login"
         );
         assert_eq!(apply_conventional_commit_type("docs: ", "chore"), "chore: ");
+    }
+
+    #[test]
+    fn summary_length_tier_follows_50_72_guidelines() {
+        assert_eq!(summary_length_tier(0), SummaryLengthTier::Normal);
+        assert_eq!(summary_length_tier(50), SummaryLengthTier::Normal);
+        assert_eq!(summary_length_tier(51), SummaryLengthTier::SoftExceeded);
+        assert_eq!(summary_length_tier(72), SummaryLengthTier::SoftExceeded);
+        assert_eq!(summary_length_tier(73), SummaryLengthTier::HardExceeded);
+    }
+
+    #[test]
+    fn split_pasted_summary_splits_multiline_and_preserves_existing_description() {
+        assert_eq!(split_pasted_summary("single line", ""), None);
+        assert_eq!(
+            split_pasted_summary("feat: title\n\nbody line 1\nbody line 2", ""),
+            Some((
+                "feat: title".to_owned(),
+                "body line 1\nbody line 2".to_owned()
+            ))
+        );
+        assert_eq!(
+            split_pasted_summary("feat: title\r\nsecond line", "existing"),
+            Some(("feat: title".to_owned(), "second line\nexisting".to_owned()))
+        );
+        assert_eq!(
+            split_pasted_summary("feat: title\n", "existing"),
+            Some(("feat: title".to_owned(), "existing".to_owned()))
+        );
     }
 }

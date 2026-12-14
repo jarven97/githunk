@@ -838,12 +838,43 @@ impl SearchInputState {
                 }
             }
         };
-        let _commit_summary_subscription =
-            cx.subscribe(&commit_summary_input, move |app, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
+        let _commit_summary_subscription = cx.subscribe_in(
+            &commit_summary_input,
+            window,
+            move |app, _, event, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false, ..
+                } => {
+                    let body_focus = app.search_inputs.commit_input.read(cx).focus_handle(cx);
+                    body_focus.focus(window, cx);
+                }
+                InputEvent::Change => {
+                    let summary = app
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    let description = app.search_inputs.commit_input.read(cx).value().to_string();
+                    if let Some((first_line, merged_description)) =
+                        ui::split_pasted_summary(&summary, &description)
+                    {
+                        app.search_inputs
+                            .commit_summary_input
+                            .update(cx, |input, cx| {
+                                input.set_value(first_line, window, cx);
+                            });
+                        app.search_inputs.commit_input.update(cx, |input, cx| {
+                            input.set_value(merged_description, window, cx);
+                        });
+                        let body_focus = app.search_inputs.commit_input.read(cx).focus_handle(cx);
+                        body_focus.focus(window, cx);
+                    }
                     sync_from_inputs(app, cx);
                 }
-            });
+                _ => {}
+            },
+        );
         let _commit_subscription = cx.subscribe(&commit_input, move |app, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 sync_from_inputs(app, cx);

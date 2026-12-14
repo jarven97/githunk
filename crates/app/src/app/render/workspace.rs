@@ -2122,6 +2122,16 @@ impl GitHunk {
                 })
             },
             cx.listener(|app, _: &ClickEvent, _, cx| app.load_commit_template_into_box(cx)),
+            {
+                let app_weak = app_weak.clone();
+                move |summary, description, window, cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            app.apply_commit_inputs(summary, description, true, window, cx);
+                        })
+                        .ok();
+                }
+            },
             cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
             cx.listener(|app, _: &ClickEvent, _, cx| app.abort_merge(cx)),
             cx,

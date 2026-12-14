@@ -1741,3 +1741,201 @@ fn discard_and_delete_actions_require_confirmation_dialog() {
         },
     );
 }
+
+#[test]
+fn commit_summary_enter_moves_focus_and_multiline_paste_splits_and_amend_and_hook_failure_preserve_draft()
+ {
+    with_test_context(
+        "commit_summary_enter_moves_focus_and_multiline_paste_splits_and_amend_and_hook_failure_preserve_draft",
+        |cx| {
+            let repo = test_repo();
+            let cli = GitCli::default();
+            // Create a commit with subject + body so we can verify Amend reverse-split.
+            fs::write(repo.path.join("amend-target.txt"), "initial\n").expect("write amend target");
+            cli.run(&repo.path, &["add", "amend-target.txt"])
+                .expect("stage amend target");
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "feat: previous subject\n\nPrevious body line 1\nPrevious body line 2",
+                ],
+                None,
+            )
+            .expect("commit amend target");
+            let mut repo = repo;
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // 1. Pressing Enter in Summary moves focus to Description.
+            let summary_focus = with_app(cx, |cx| {
+                app.read(cx)
+                    .search_inputs
+                    .commit_summary_input
+                    .read(cx)
+                    .focus_handle(cx)
+            });
+            cx.update(|window, cx| summary_focus.focus(window, cx));
+            cx.simulate_input("feat: enter focus");
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+            let body_focused = cx.update(|window, cx| {
+                app.read(cx)
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            });
+            assert!(
+                body_focused,
+                "pressing Enter in commit summary should move focus to description"
+            );
+            cx.simulate_input("typed after enter");
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+                assert_eq!(
+                    tab.commit_message(),
+                    "feat: enter focus\n\ntyped after enter"
+                );
+            });
+
+            // 2. Multi-line paste into Summary auto-splits into Summary + Description.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.apply_commit_inputs(String::new(), String::new(), false, window, cx);
+                });
+                let summary_focus = app
+                    .read(cx)
+                    .search_inputs
+                    .commit_summary_input
+                    .read(cx)
+                    .focus_handle(cx);
+                summary_focus.focus(window, cx);
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                    "fix: pasted title\n\npasted body 1\npasted body 2".to_owned(),
+                ));
+                window.dispatch_action(Box::new(gpui_kit::component::input::Paste), cx);
+            });
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                assert_eq!(
+                    app_ref
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .value()
+                        .as_str(),
+                    "fix: pasted title"
+                );
+                assert_eq!(
+                    app_ref.search_inputs.commit_input.read(cx).value().as_str(),
+                    "pasted body 1\npasted body 2"
+                );
+                let tab = app_ref.active_tab().expect("active tab").read(cx);
+                assert_eq!(
+                    tab.commit_message(),
+                    "fix: pasted title\n\npasted body 1\npasted body 2"
+                );
+            });
+
+            // 3. Amend reverse-splits HEAD commit subject and body into Summary + Description.
+            let tab_id = with_app(cx, |cx| {
+                app.read(cx).active_tab().expect("active tab").read(cx).id
+            });
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.apply_commit_inputs(String::new(), String::new(), false, window, cx);
+                });
+            });
+            cx.run_until_parked();
+            app.update(cx, |app, cx| app.set_amend(tab_id, true, cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                assert_eq!(
+                    app_ref
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .value()
+                        .as_str(),
+                    "feat: previous subject"
+                );
+                assert_eq!(
+                    app_ref.search_inputs.commit_input.read(cx).value().as_str(),
+                    "Previous body line 1\nPrevious body line 2"
+                );
+            });
+
+            // 4. Hook failure preserves both Summary and Description drafts.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let hooks_dir = repo.path.join(".git").join("hooks");
+                fs::create_dir_all(&hooks_dir).expect("create hooks dir");
+                let hook_path = hooks_dir.join("pre-commit");
+                fs::write(&hook_path, "#!/bin/sh\necho 'hook blocked' >&2\nexit 1\n")
+                    .expect("write failing pre-commit hook");
+                fs::set_permissions(&hook_path, fs::Permissions::from_mode(0o755))
+                    .expect("chmod +x pre-commit hook");
+
+                app.update(cx, |app, cx| app.set_amend(tab_id, false, cx));
+                cx.update(|window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.apply_commit_inputs(
+                            "chore: keep draft on failure".to_owned(),
+                            "Important body preserved".to_owned(),
+                            false,
+                            window,
+                            cx,
+                        );
+                    });
+                });
+                cx.run_until_parked();
+                app.update(cx, |app, cx| app.stage_all(cx));
+                cx.run_until_parked();
+                app.update(cx, |app, cx| app.commit_active(cx));
+                cx.run_until_parked();
+                cx.update(|window, cx| window.render_frame(cx));
+
+                with_app(cx, |cx| {
+                    let app_ref = app.read(cx);
+                    let tab = app_ref.active_tab().expect("active tab").read(cx);
+                    assert!(tab.error.is_some(), "expected pre-commit hook failure");
+                    assert_eq!(
+                        tab.commit_message(),
+                        "chore: keep draft on failure\n\nImportant body preserved"
+                    );
+                    assert_eq!(
+                        app_ref
+                            .search_inputs
+                            .commit_summary_input
+                            .read(cx)
+                            .value()
+                            .as_str(),
+                        "chore: keep draft on failure"
+                    );
+                    assert_eq!(
+                        app_ref.search_inputs.commit_input.read(cx).value().as_str(),
+                        "Important body preserved"
+                    );
+                });
+            }
+        },
+    );
+}
