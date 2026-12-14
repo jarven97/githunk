@@ -530,9 +530,8 @@ impl LaneAllocator {
             // Never merge a secondary parent edge into a stash-only lane so
             // stash history stays visually separate from real merge commits.
             if parent_index_in_commit > 0
-                && let Some(&(existing_lane, existing_color)) = parent_lanes
-                    .get(parent)
-                    .and_then(|entries| {
+                && let Some(&(existing_lane, existing_color)) =
+                    parent_lanes.get(parent).and_then(|entries| {
                         entries
                             .iter()
                             .filter(|&&(candidate, _)| !stash_lanes.contains(&candidate))
@@ -779,8 +778,8 @@ fn layout_graph_with_options<'a>(
             .map(|color| color % GRAPH_COLOR_COUNT)
             .unwrap_or(allocator.lane_colors[lane]);
 
-        let reserved_head_lane_zero = reserved_head
-            .filter(|_| reservation.reserve_lane_zero && !reserve_wip_lane);
+        let reserved_head_lane_zero =
+            reserved_head.filter(|_| reservation.reserve_lane_zero && !reserve_wip_lane);
         let (outgoing_lanes, outgoing_colors, reused_lanes) = allocator.route_parents(
             lane,
             lane_color,

@@ -805,7 +805,6 @@ impl PetGrowthSnapshot {
     }
 }
 
-
 impl PetSpecies {
     pub fn label(self) -> SharedString {
         match self {
@@ -881,34 +880,34 @@ impl PetBondTier {
 impl PetAchievement {
     pub fn label(self) -> SharedString {
         match self {
-            PetAchievement::FirstCommit => {
-                rust_i18n::t!("pet.achievement.first_commit").to_string().into()
-            }
-            PetAchievement::EarlyBird => {
-                rust_i18n::t!("pet.achievement.early_bird").to_string().into()
-            }
-            PetAchievement::NightOwl => {
-                rust_i18n::t!("pet.achievement.night_owl").to_string().into()
-            }
+            PetAchievement::FirstCommit => rust_i18n::t!("pet.achievement.first_commit")
+                .to_string()
+                .into(),
+            PetAchievement::EarlyBird => rust_i18n::t!("pet.achievement.early_bird")
+                .to_string()
+                .into(),
+            PetAchievement::NightOwl => rust_i18n::t!("pet.achievement.night_owl")
+                .to_string()
+                .into(),
             PetAchievement::Streak7 => rust_i18n::t!("pet.achievement.streak_7").to_string().into(),
-            PetAchievement::Streak30 => {
-                rust_i18n::t!("pet.achievement.streak_30").to_string().into()
-            }
-            PetAchievement::MultiRepo => {
-                rust_i18n::t!("pet.achievement.multi_repo").to_string().into()
-            }
-            PetAchievement::CodeCleaner => {
-                rust_i18n::t!("pet.achievement.code_cleaner").to_string().into()
-            }
-            PetAchievement::LegendRank => {
-                rust_i18n::t!("pet.achievement.legend_rank").to_string().into()
-            }
+            PetAchievement::Streak30 => rust_i18n::t!("pet.achievement.streak_30")
+                .to_string()
+                .into(),
+            PetAchievement::MultiRepo => rust_i18n::t!("pet.achievement.multi_repo")
+                .to_string()
+                .into(),
+            PetAchievement::CodeCleaner => rust_i18n::t!("pet.achievement.code_cleaner")
+                .to_string()
+                .into(),
+            PetAchievement::LegendRank => rust_i18n::t!("pet.achievement.legend_rank")
+                .to_string()
+                .into(),
             PetAchievement::FocusCompanion => rust_i18n::t!("pet.achievement.focus_companion")
                 .to_string()
                 .into(),
-            PetAchievement::BondSynced => {
-                rust_i18n::t!("pet.achievement.bond_synced").to_string().into()
-            }
+            PetAchievement::BondSynced => rust_i18n::t!("pet.achievement.bond_synced")
+                .to_string()
+                .into(),
             PetAchievement::ConflictSolver => rust_i18n::t!("pet.achievement.conflict_solver")
                 .to_string()
                 .into(),

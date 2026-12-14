@@ -3,8 +3,8 @@ use std::rc::Rc;
 use crate::app::SettingsSection;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivitySettings,
-    ActivityWeekStartPreference, LanguagePreference, PetActivityScope,
-    PetHabitatMode, PetSettings, PetSpecies, PetWanderZone, ThemePreference,
+    ActivityWeekStartPreference, LanguagePreference, PetActivityScope, PetHabitatMode, PetSettings,
+    PetSpecies, PetWanderZone, ThemePreference,
 };
 use githunk_activity::cache::DiskCacheSummary;
 use githunk_activity::format_bytes_human;
@@ -493,8 +493,6 @@ pub(crate) fn render(
                             .on_click(move |_, _, cx| cb(species, cx))
                     };
 
-
-
                     let habitat_button = |id: &'static str, label: String, mode: PetHabitatMode| {
                         let selected = pet_settings.habitat == mode;
                         let cb = on_set_habitat.clone();
@@ -577,7 +575,6 @@ pub(crate) fn render(
                                         ),
                                 )
                             })
-
                             .child(
                                 v_flex()
                                     .gap_1p5()
@@ -860,15 +857,9 @@ pub(crate) fn render(
                         .id("settings-custom-commands")
                         .gap_3()
                         .when(has_commands, |content| {
-                            content.child(
-                                v_flex().gap_3().children(commands.iter().map(|row| {
-                                    custom_command_row(
-                                        row,
-                                        on_set_confirm.clone(),
-                                        on_remove.clone(),
-                                    )
-                                })),
-                            )
+                            content.child(v_flex().gap_3().children(commands.iter().map(|row| {
+                                custom_command_row(row, on_set_confirm.clone(), on_remove.clone())
+                            })))
                         })
                         .when(!has_commands, |content| {
                             content.child(

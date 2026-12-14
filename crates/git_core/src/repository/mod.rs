@@ -57,11 +57,7 @@ pub struct SnapshotRefreshTimings {
 
 impl SnapshotRefreshTimings {
     pub fn format_breakdown(&self) -> String {
-        let mode = if self.full_reload {
-            "full"
-        } else {
-            "scoped"
-        };
+        let mode = if self.full_reload { "full" } else { "scoped" };
         let refs_tag = if self.remote_tags_skipped {
             "[local-only]"
         } else {
@@ -69,11 +65,7 @@ impl SnapshotRefreshTimings {
         };
         format!(
             "mode={mode}, refs={}ms{refs_tag}, status={}ms, stashes={}ms, submodules={}ms, worktrees={}ms",
-            self.refs_ms,
-            self.status_ms,
-            self.stashes_ms,
-            self.submodules_ms,
-            self.worktrees_ms,
+            self.refs_ms, self.status_ms, self.stashes_ms, self.submodules_ms, self.worktrees_ms,
         )
     }
 }
@@ -227,11 +219,8 @@ pub fn load_snapshot_head_only(
 /// Merges a freshly loaded [`LocalRefsSnapshot`] into an existing [`RepoSnapshot`]
 /// while preserving any remote branches, tags, or working-tree state already present.
 pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
-    let remote_set: std::collections::HashSet<&str> = snapshot
-        .remote_branches
-        .iter()
-        .map(Arc::as_ref)
-        .collect();
+    let remote_set: std::collections::HashSet<&str> =
+        snapshot.remote_branches.iter().map(Arc::as_ref).collect();
     let mut merged_tips: Vec<(Arc<str>, [u8; 20])> = snapshot
         .branch_tips
         .iter()
@@ -425,9 +414,12 @@ fn load_working_tree_snapshot_with_timings(
             Ok(result) => result?,
             Err(_) => return Err(SnapshotError::StatusTaskPanicked),
         };
-        Ok::<_, SnapshotError>(
-            (changes, (stash_list, stashes_ms), submodule_list, worktree_list),
-        )
+        Ok::<_, SnapshotError>((
+            changes,
+            (stash_list, stashes_ms),
+            submodule_list,
+            worktree_list,
+        ))
     })?;
     // The worktree scan counted the other checkouts; the one on screen is
     // counted by the status above, which knows the list rather than just its
@@ -747,11 +739,8 @@ fn snapshot_local_refs_preserving_remote_and_tags(
     if !branches.iter().any(|b| b.as_ref() == branch) {
         branches.insert(0, Arc::from(branch.as_str()));
     }
-    let remote_set: std::collections::HashSet<&str> = previous
-        .remote_branches
-        .iter()
-        .map(Arc::as_ref)
-        .collect();
+    let remote_set: std::collections::HashSet<&str> =
+        previous.remote_branches.iter().map(Arc::as_ref).collect();
     let mut branch_tips: Vec<(Arc<str>, [u8; 20])> = previous
         .branch_tips
         .iter()

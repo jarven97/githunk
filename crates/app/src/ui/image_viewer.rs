@@ -568,11 +568,17 @@ mod tests {
         let img_a1 = to_gpui_image(&side_a);
         let img_a2 = to_gpui_image(&side_a_clone_bytes);
         assert!(Arc::ptr_eq(&img_a1, &img_a2));
-        assert_eq!(image_view_key_for_side(&side_a), image_view_key_for_side(&side_a_clone_bytes));
+        assert_eq!(
+            image_view_key_for_side(&side_a),
+            image_view_key_for_side(&side_a_clone_bytes)
+        );
 
         let img_b = to_gpui_image(&side_b);
         assert!(!Arc::ptr_eq(&img_a1, &img_b));
-        assert_ne!(image_view_key_for_side(&side_a), image_view_key_for_side(&side_b));
+        assert_ne!(
+            image_view_key_for_side(&side_a),
+            image_view_key_for_side(&side_b)
+        );
 
         clear_image_viewer_cache();
         let img_a3 = to_gpui_image(&side_a);

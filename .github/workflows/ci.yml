@@ -38,12 +38,14 @@ jobs:
           channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
           echo "rust-toolchain.toml channel=$channel"
           rustup toolchain install "$channel" --profile minimal
-          rustup component add clippy --toolchain "$channel"
+          rustup component add rustfmt clippy --toolchain "$channel"
           rustc --version
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: githunk
           cache-on-failure: true
+      - name: Format
+        run: cargo fmt --all -- --check
       - name: Test
         run: cargo test --locked --workspace
       - name: Clippy

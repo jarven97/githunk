@@ -8,7 +8,11 @@ pub(super) fn first_conflict_marker_offset(text: &str) -> Option<usize> {
     }
 }
 
-pub(super) fn scroll_diff_to_first_change(state: &mut DiffState, patch: &str, cx: &mut Context<DiffState>) {
+pub(super) fn scroll_diff_to_first_change(
+    state: &mut DiffState,
+    patch: &str,
+    cx: &mut Context<DiffState>,
+) {
     if let Some(pos) = ui::first_diff_change_position(patch, state.files()) {
         let lead_line = pos.line().saturating_sub(3).max(1);
         let lead_pos = gpui_kit::component::diff::DiffLinePosition::new(

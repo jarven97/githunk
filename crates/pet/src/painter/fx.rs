@@ -406,8 +406,12 @@ pub fn paint_front_fx_and_weather(
                 let flame_t = ((params.trick_progress - 0.22) / 0.68).clamp(0.0, 1.0);
                 let env_in = (flame_t / 0.18).clamp(0.0, 1.0);
                 let env_out = ((1.0 - flame_t) / 0.22).clamp(0.0, 1.0);
-                let flame_env = env_in * env_in * (3.0 - 2.0 * env_in)
-                    * env_out * env_out * (3.0 - 2.0 * env_out);
+                let flame_env = env_in
+                    * env_in
+                    * (3.0 - 2.0 * env_in)
+                    * env_out
+                    * env_out
+                    * (3.0 - 2.0 * env_out);
                 let fx = 0.65 + flame_t * 0.14;
                 let fy = 0.44 - (flame_t * 10.0).sin() * 0.018;
                 let outer_r = (0.032 + flame_env * 0.052).max(0.008);

@@ -555,8 +555,12 @@ fn local_branch_exists(sub_dir: &Path, branch: &str) -> bool {
 }
 
 fn is_git_ancestor(cli: &GitCli, dir: &Path, ancestor: &str, descendant: &str) -> bool {
-    cli.output_unchecked(dir, &["merge-base", "--is-ancestor", ancestor, descendant], None)
-        .is_ok_and(|out| out.status.success())
+    cli.output_unchecked(
+        dir,
+        &["merge-base", "--is-ancestor", ancestor, descendant],
+        None,
+    )
+    .is_ok_and(|out| out.status.success())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -609,7 +613,14 @@ fn attach_submodule_to_target_branch(
                     &remote_ref,
                 ]
             } else {
-                &["switch", "--quiet", "-c", &local_branch, "--track", &remote_ref]
+                &[
+                    "switch",
+                    "--quiet",
+                    "-c",
+                    &local_branch,
+                    "--track",
+                    &remote_ref,
+                ]
             };
             if cli
                 .output_unchecked(sub_dir, args, None)
@@ -619,7 +630,14 @@ fn attach_submodule_to_target_branch(
             }
         } else if is_git_ancestor(cli, sub_dir, &format!("refs/heads/{local_branch}"), oid_hex) {
             let args: &[&str] = if force_checkout {
-                &["checkout", "--force", "--quiet", "-B", &local_branch, oid_hex]
+                &[
+                    "checkout",
+                    "--force",
+                    "--quiet",
+                    "-B",
+                    &local_branch,
+                    oid_hex,
+                ]
             } else {
                 &["checkout", "--quiet", "-B", &local_branch, oid_hex]
             };
@@ -1144,7 +1162,14 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
         run_merge_ort_command(
             cli,
             context,
-            &["pull", mode_flag, "--progress", "--", &remote, &remote_branch],
+            &[
+                "pull",
+                mode_flag,
+                "--progress",
+                "--",
+                &remote,
+                &remote_branch,
+            ],
         )?;
     } else {
         run_merge_ort_command(cli, context, &["pull", mode_flag, "--progress"])?;

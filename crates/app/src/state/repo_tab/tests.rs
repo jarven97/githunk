@@ -1898,7 +1898,9 @@ fn repointing_head_in_place_allocates_new_history_arc_for_cache_invalidation() {
             authored_at: "2026-12-12T00:00:00Z".into(),
             subject: "tip".into(),
             body: Default::default(),
-            refs: ["HEAD".to_owned(), "feature".to_owned()].into_iter().collect(),
+            refs: ["HEAD".to_owned(), "feature".to_owned()]
+                .into_iter()
+                .collect(),
         }],
         head: Some(oid),
         truncated: false,
@@ -1921,7 +1923,10 @@ fn repointing_head_in_place_allocates_new_history_arc_for_cache_invalidation() {
         "in-place HEAD repoint must allocate a fresh Arc so ptr_eq caches invalidate"
     );
     assert!(tab.review().history_generation > prev_gen);
-    assert_eq!(next_history.commits[0].refs.as_slice(), &["HEAD -> feature"]);
+    assert_eq!(
+        next_history.commits[0].refs.as_slice(),
+        &["HEAD -> feature"]
+    );
 }
 
 #[test]
@@ -2474,15 +2479,16 @@ fn stashing_dirty_head_keeps_head_commit_pinned_on_lane_zero() {
     let base_oid = [0x74; 20];
     let stash_oid = [0x75; 20];
 
-    let commit = |oid: [u8; 20], parents: &[[u8; 20]], refs: &[&str]| githunk_git_core::CommitInfo {
-        oid,
-        parents: parents.iter().copied().collect(),
-        author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
-        authored_at: "2026-12-12T00:00:00Z".into(),
-        subject: "commit".into(),
-        body: Default::default(),
-        refs: refs.iter().map(|r| (*r).to_owned()).collect(),
-    };
+    let commit =
+        |oid: [u8; 20], parents: &[[u8; 20]], refs: &[&str]| githunk_git_core::CommitInfo {
+            oid,
+            parents: parents.iter().copied().collect(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
+            authored_at: "2026-12-12T00:00:00Z".into(),
+            subject: "commit".into(),
+            body: Default::default(),
+            refs: refs.iter().map(|r| (*r).to_owned()).collect(),
+        };
 
     // Before stashing: dirty working tree on HEAD, with other commits and a merge above HEAD.
     let before_history = CommitHistory {
@@ -2534,9 +2540,7 @@ fn stashing_dirty_head_keeps_head_commit_pinned_on_lane_zero() {
 
 #[test]
 fn park_preserves_diff_solo_selection_and_filters_across_staggered_unpark() {
-    use githunk_git_core::{
-        LocalRefsSnapshot, RemoteAndTagRefsSnapshot, VisibilityTarget,
-    };
+    use githunk_git_core::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot, VisibilityTarget};
 
     let mut tab = RepoTab::new(1, PathBuf::from("/repo-park-state"));
     let head = [0x42; 20];
@@ -2700,7 +2704,8 @@ fn trim_inactive_keeps_snapshot_bounded_history_and_ui_state_while_evicting_heav
         head: Some(head),
         truncated: false,
     };
-    let layout = crate::app::layout_history_graph_with_colors(&small_history, true, true, None, None);
+    let layout =
+        crate::app::layout_history_graph_with_colors(&small_history, true, true, None, None);
     tab.apply_history(small_history, layout);
     tab.set_repo_files(vec![PathBuf::from("src/main.rs")]);
     tab.apply_commit_files(
@@ -2726,7 +2731,10 @@ fn trim_inactive_keeps_snapshot_bounded_history_and_ui_state_while_evicting_heav
     assert!(tab.graph_layout().is_some());
     assert!(tab.repo_files().is_empty(), "repo_files cache is evicted");
     assert!(!tab.repo_files_loaded());
-    assert!(tab.commit_files(head).is_none(), "commit_files cache is evicted");
+    assert!(
+        tab.commit_files(head).is_none(),
+        "commit_files cache is evicted"
+    );
     assert!(tab.diff().is_none(), "diff payload is evicted");
     assert_eq!(tab.center_view(), CenterView::Diff);
     assert!(

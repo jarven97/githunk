@@ -139,183 +139,181 @@ pub fn render_sidebar(
     let drag_prepaint = props.drag.clone();
     let drag_handle = props.drag.clone();
 
-    let sidebar_slot = if sidebar_rail {
-        div()
-            .id("activity-sidebar-rail-slot")
-            .relative()
-            .flex_none()
-            .h_full()
-            .w_0()
-            .on_prepaint(move |bounds, _, _| {
-                drag_prepaint.borrow_mut().origin_x = bounds.left();
-            })
-            .child(activity_sidebar_resize_handle(
-                "activity-sidebar-rail-handle",
-                drag_handle,
-            ))
-    } else {
-        let query = props.search_query.trim().to_lowercase();
-        let panel_title = match props.dimension {
-            ActivityDimension::AllRepositories | ActivityDimension::Repository => {
-                props.labels.nav_all_repos.clone()
-            }
-            ActivityDimension::Author => props.labels.nav_author.clone(),
-            ActivityDimension::MonthlyReport => props.labels.nav_monthly.clone(),
-        };
-        let search_placeholder = match props.dimension {
-            ActivityDimension::Author => props.labels.search_authors.clone(),
-            _ => props.labels.search_repos.clone(),
-        };
-
-        let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
-            v_flex()
-                .id("activity-sidebar-skeleton")
-                .flex_1()
-                .min_h_0()
-                .px_2p5()
-                .gap_2()
-                .pt_1()
-                .children((0..6).map(|_| {
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .px_1p5()
-                        .py_1()
-                        .child(
-                            Skeleton::new()
-                                .w(rems(9.5))
-                                .h_3p5()
-                                .rounded_sm()
-                                .secondary(),
-                        )
-                        .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
-                }))
-                .into_any_element()
+    let sidebar_slot =
+        if sidebar_rail {
+            div()
+                .id("activity-sidebar-rail-slot")
+                .relative()
+                .flex_none()
+                .h_full()
+                .w_0()
+                .on_prepaint(move |bounds, _, _| {
+                    drag_prepaint.borrow_mut().origin_x = bounds.left();
+                })
+                .child(activity_sidebar_resize_handle(
+                    "activity-sidebar-rail-handle",
+                    drag_handle,
+                ))
         } else {
-            match props.dimension {
-                ActivityDimension::AllRepositories
-                | ActivityDimension::Repository
-                | ActivityDimension::MonthlyReport => {
-                    render_repo_multi_list(&props, &callbacks, &query, cx)
+            let query = props.search_query.trim().to_lowercase();
+            let panel_title = match props.dimension {
+                ActivityDimension::AllRepositories | ActivityDimension::Repository => {
+                    props.labels.nav_all_repos.clone()
                 }
-                ActivityDimension::Author => {
-                    render_author_multi_list(&props, &callbacks, &query, cx)
-                }
-            }
-        };
+                ActivityDimension::Author => props.labels.nav_author.clone(),
+                ActivityDimension::MonthlyReport => props.labels.nav_monthly.clone(),
+            };
+            let search_placeholder = match props.dimension {
+                ActivityDimension::Author => props.labels.search_authors.clone(),
+                _ => props.labels.search_repos.clone(),
+            };
 
-        div()
-            .id("activity-sidebar-slot")
-            .relative()
-            .flex_none()
-            .h_full()
-            .w(sidebar_width)
-            .overflow_hidden()
-            .on_prepaint(move |bounds, _, _| {
-                drag_prepaint.borrow_mut().origin_x = bounds.left();
-            })
-            .child(
+            let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
                 v_flex()
-                    .id("activity-sidebar")
-                    .size_full()
+                    .id("activity-sidebar-skeleton")
+                    .flex_1()
                     .min_h_0()
-                    .bg(colors.sidebar)
-                    .border_r_1()
-                    .border_color(colors.border)
-                    .py_2p5()
+                    .px_2p5()
                     .gap_2()
-                    .child(
-                        div()
-                            .px_3p5()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(colors.muted_foreground)
-                            .truncate()
-                            .child(panel_title),
-                    )
-                    .child({
-                        let options = props.search_options;
-                        let regex_error = CompiledSearchQuery::compile(
-                            props.search_query,
-                            options,
-                        )
-                        .err();
-                        let has_error = regex_error.is_some();
-                        let on_toggle_case = callbacks.on_set_search_options.clone();
-                        let on_toggle_word = callbacks.on_set_search_options.clone();
-                        let on_toggle_regex = callbacks.on_set_search_options.clone();
+                    .pt_1()
+                    .children((0..6).map(|_| {
                         h_flex()
-                            .px_2p5()
                             .items_center()
-                            .gap_1()
+                            .justify_between()
+                            .gap_2()
+                            .px_1p5()
+                            .py_1()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .when(has_error, |el| {
-                                        el.rounded_md().border_1().border_color(colors.danger)
-                                    })
-                                    .child(
-                                        Input::new(props.search_input)
-                                            .id("activity-sidebar-search")
-                                            .small()
-                                            .aria_label(search_placeholder)
-                                            .w_full(),
-                                    ),
+                                Skeleton::new()
+                                    .w(rems(9.5))
+                                    .h_3p5()
+                                    .rounded_sm()
+                                    .secondary(),
                             )
-                            .child(
-                                Button::new("activity-sidebar-search-case")
-                                    .label("Aa")
-                                    .xsmall()
-                                    .when(options.case_sensitive, |b| b.secondary())
-                                    .when(!options.case_sensitive, |b| b.ghost())
-                                    .toggled(options.case_sensitive)
-                                    .tooltip(props.labels.search_match_case.clone())
-                                    .on_click(move |_, window, cx| {
-                                        let mut next = options;
-                                        next.case_sensitive = !next.case_sensitive;
-                                        on_toggle_case(next, window, cx);
-                                    }),
-                            )
-                            .child(
-                                Button::new("activity-sidebar-search-word")
-                                    .label("ab")
-                                    .xsmall()
-                                    .when(options.whole_word, |b| b.secondary())
-                                    .when(!options.whole_word, |b| b.ghost())
-                                    .toggled(options.whole_word)
-                                    .tooltip(props.labels.search_whole_word.clone())
-                                    .on_click(move |_, window, cx| {
-                                        let mut next = options;
-                                        next.whole_word = !next.whole_word;
-                                        on_toggle_word(next, window, cx);
-                                    }),
-                            )
-                            .child(
-                                Button::new("activity-sidebar-search-regex")
-                                    .label(".*")
-                                    .xsmall()
-                                    .when(options.regex, |b| b.secondary())
-                                    .when(!options.regex, |b| b.ghost())
-                                    .toggled(options.regex)
-                                    .tooltip(regex_error.unwrap_or_else(|| {
-                                        props.labels.search_regex.to_string()
-                                    }))
-                                    .on_click(move |_, window, cx| {
-                                        let mut next = options;
-                                        next.regex = !next.regex;
-                                        on_toggle_regex(next, window, cx);
-                                    }),
-                            )
-                    })
-                    .child(filter_section),
-            )
-            .child(activity_sidebar_resize_handle(
-                "activity-sidebar-resize-handle",
-                drag_handle,
-            ))
-    };
+                            .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
+                    }))
+                    .into_any_element()
+            } else {
+                match props.dimension {
+                    ActivityDimension::AllRepositories
+                    | ActivityDimension::Repository
+                    | ActivityDimension::MonthlyReport => {
+                        render_repo_multi_list(&props, &callbacks, &query, cx)
+                    }
+                    ActivityDimension::Author => {
+                        render_author_multi_list(&props, &callbacks, &query, cx)
+                    }
+                }
+            };
+
+            div()
+                .id("activity-sidebar-slot")
+                .relative()
+                .flex_none()
+                .h_full()
+                .w(sidebar_width)
+                .overflow_hidden()
+                .on_prepaint(move |bounds, _, _| {
+                    drag_prepaint.borrow_mut().origin_x = bounds.left();
+                })
+                .child(
+                    v_flex()
+                        .id("activity-sidebar")
+                        .size_full()
+                        .min_h_0()
+                        .bg(colors.sidebar)
+                        .border_r_1()
+                        .border_color(colors.border)
+                        .py_2p5()
+                        .gap_2()
+                        .child(
+                            div()
+                                .px_3p5()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(colors.muted_foreground)
+                                .truncate()
+                                .child(panel_title),
+                        )
+                        .child({
+                            let options = props.search_options;
+                            let regex_error =
+                                CompiledSearchQuery::compile(props.search_query, options).err();
+                            let has_error = regex_error.is_some();
+                            let on_toggle_case = callbacks.on_set_search_options.clone();
+                            let on_toggle_word = callbacks.on_set_search_options.clone();
+                            let on_toggle_regex = callbacks.on_set_search_options.clone();
+                            h_flex()
+                                .px_2p5()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .when(has_error, |el| {
+                                            el.rounded_md().border_1().border_color(colors.danger)
+                                        })
+                                        .child(
+                                            Input::new(props.search_input)
+                                                .id("activity-sidebar-search")
+                                                .small()
+                                                .aria_label(search_placeholder)
+                                                .w_full(),
+                                        ),
+                                )
+                                .child(
+                                    Button::new("activity-sidebar-search-case")
+                                        .label("Aa")
+                                        .xsmall()
+                                        .when(options.case_sensitive, |b| b.secondary())
+                                        .when(!options.case_sensitive, |b| b.ghost())
+                                        .toggled(options.case_sensitive)
+                                        .tooltip(props.labels.search_match_case.clone())
+                                        .on_click(move |_, window, cx| {
+                                            let mut next = options;
+                                            next.case_sensitive = !next.case_sensitive;
+                                            on_toggle_case(next, window, cx);
+                                        }),
+                                )
+                                .child(
+                                    Button::new("activity-sidebar-search-word")
+                                        .label("ab")
+                                        .xsmall()
+                                        .when(options.whole_word, |b| b.secondary())
+                                        .when(!options.whole_word, |b| b.ghost())
+                                        .toggled(options.whole_word)
+                                        .tooltip(props.labels.search_whole_word.clone())
+                                        .on_click(move |_, window, cx| {
+                                            let mut next = options;
+                                            next.whole_word = !next.whole_word;
+                                            on_toggle_word(next, window, cx);
+                                        }),
+                                )
+                                .child(
+                                    Button::new("activity-sidebar-search-regex")
+                                        .label(".*")
+                                        .xsmall()
+                                        .when(options.regex, |b| b.secondary())
+                                        .when(!options.regex, |b| b.ghost())
+                                        .toggled(options.regex)
+                                        .tooltip(regex_error.unwrap_or_else(|| {
+                                            props.labels.search_regex.to_string()
+                                        }))
+                                        .on_click(move |_, window, cx| {
+                                            let mut next = options;
+                                            next.regex = !next.regex;
+                                            on_toggle_regex(next, window, cx);
+                                        }),
+                                )
+                        })
+                        .child(filter_section),
+                )
+                .child(activity_sidebar_resize_handle(
+                    "activity-sidebar-resize-handle",
+                    drag_handle,
+                ))
+        };
 
     h_flex()
         .id("activity-sidebar-shell")
@@ -745,122 +743,139 @@ fn render_repo_multi_list(
                 .relative()
                 .overflow_hidden()
                 .child(
-                    gpui_kit::uniform_list("activity-repo-multi-list", row_count, move |range, _, _| {
-                        range
-                            .map(|ix| {
-                                let item = &filtered_rows[ix];
-                                let common_dir = item.common_dir.clone();
-                                let name = item.name.clone();
-                                let available = item.available;
-                                let checked = item.checked;
-                                let count = item.commit_count;
-                                let on_toggle = on_toggle_repo.clone();
-                                let missing_badge = missing_repo_badge.clone();
-                                let row_id = ElementId::Name(
-                                    format!("activity-repo-check:{}", common_dir.display()).into(),
-                                );
-                                let cb_id = ElementId::Name(
-                                    format!("activity-repo-cb:{}", common_dir.display()).into(),
-                                );
-                                let label_id = ElementId::Name(
-                                    format!("activity-repo-label:{}", common_dir.display()).into(),
-                                );
+                    gpui_kit::uniform_list(
+                        "activity-repo-multi-list",
+                        row_count,
+                        move |range, _, _| {
+                            range
+                                .map(|ix| {
+                                    let item = &filtered_rows[ix];
+                                    let common_dir = item.common_dir.clone();
+                                    let name = item.name.clone();
+                                    let available = item.available;
+                                    let checked = item.checked;
+                                    let count = item.commit_count;
+                                    let on_toggle = on_toggle_repo.clone();
+                                    let missing_badge = missing_repo_badge.clone();
+                                    let row_id = ElementId::Name(
+                                        format!("activity-repo-check:{}", common_dir.display())
+                                            .into(),
+                                    );
+                                    let cb_id = ElementId::Name(
+                                        format!("activity-repo-cb:{}", common_dir.display()).into(),
+                                    );
+                                    let label_id = ElementId::Name(
+                                        format!("activity-repo-label:{}", common_dir.display())
+                                            .into(),
+                                    );
 
-                                div()
-                                    .w_full()
-                                    .h(rems(REPO_ROW_HEIGHT_REMS))
-                                    .pl_2p5()
-                                    .pr_3p5()
-                                    .py(px(1.0))
-                                    .child(
-                                        h_flex()
-                                            .id(row_id)
-                                            .size_full()
-                                            .min_w_0()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_1p5()
-                                            .px_1p5()
-                                            .rounded_sm()
-                                            .hover(|s| s.bg(colors.list_hover))
-                                            .child(
-                                                h_flex()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .when(available, |row| {
-                                                        let toggle_dir_cb = common_dir.clone();
-                                                        let on_toggle_cb = on_toggle.clone();
-                                                        let toggle_dir_label = common_dir.clone();
-                                                        let on_toggle_label = on_toggle.clone();
-                                                        row.child(
-                                                            Checkbox::new(cb_id)
-                                                                .small()
-                                                                .flex_shrink_0()
-                                                                .checked(checked)
-                                                                .accessibility_label(name.clone())
-                                                                .on_click(move |next, window, cx| {
-                                                                    on_toggle_cb(
-                                                                        toggle_dir_cb.clone(),
-                                                                        *next,
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .id(label_id)
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .text_xs()
-                                                                .truncate()
-                                                                .cursor_pointer()
-                                                                .on_click(move |_, window, cx| {
-                                                                    on_toggle_label(
-                                                                        toggle_dir_label.clone(),
-                                                                        !checked,
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                })
-                                                                .child(name.clone()),
-                                                        )
-                                                    })
-                                                    .when(!available, |row| {
-                                                        row.child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .text_xs()
-                                                                .text_color(colors.muted_foreground)
-                                                                .truncate()
-                                                                .child(name.clone()),
-                                                        )
-                                                        .child(
-                                                            Tag::warning()
-                                                                .small()
-                                                                .flex_shrink_0()
-                                                                .child(missing_badge),
-                                                        )
-                                                    }),
-                                            )
-                                            .when(available && count > 0, |row| {
-                                                row.child(
-                                                    div()
-                                                        .text_xs()
-                                                        .flex_shrink_0()
-                                                        .text_color(colors.muted_foreground)
-                                                        .child(count.to_string()),
+                                    div()
+                                        .w_full()
+                                        .h(rems(REPO_ROW_HEIGHT_REMS))
+                                        .pl_2p5()
+                                        .pr_3p5()
+                                        .py(px(1.0))
+                                        .child(
+                                            h_flex()
+                                                .id(row_id)
+                                                .size_full()
+                                                .min_w_0()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1p5()
+                                                .px_1p5()
+                                                .rounded_sm()
+                                                .hover(|s| s.bg(colors.list_hover))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .overflow_hidden()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .when(available, |row| {
+                                                            let toggle_dir_cb = common_dir.clone();
+                                                            let on_toggle_cb = on_toggle.clone();
+                                                            let toggle_dir_label =
+                                                                common_dir.clone();
+                                                            let on_toggle_label = on_toggle.clone();
+                                                            row.child(
+                                                                Checkbox::new(cb_id)
+                                                                    .small()
+                                                                    .flex_shrink_0()
+                                                                    .checked(checked)
+                                                                    .accessibility_label(
+                                                                        name.clone(),
+                                                                    )
+                                                                    .on_click(
+                                                                        move |next, window, cx| {
+                                                                            on_toggle_cb(
+                                                                                toggle_dir_cb
+                                                                                    .clone(),
+                                                                                *next,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id(label_id)
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .text_xs()
+                                                                    .truncate()
+                                                                    .cursor_pointer()
+                                                                    .on_click(
+                                                                        move |_, window, cx| {
+                                                                            on_toggle_label(
+                                                                                toggle_dir_label
+                                                                                    .clone(),
+                                                                                !checked,
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    )
+                                                                    .child(name.clone()),
+                                                            )
+                                                        })
+                                                        .when(!available, |row| {
+                                                            row.child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .text_xs()
+                                                                    .text_color(
+                                                                        colors.muted_foreground,
+                                                                    )
+                                                                    .truncate()
+                                                                    .child(name.clone()),
+                                                            )
+                                                            .child(
+                                                                Tag::warning()
+                                                                    .small()
+                                                                    .flex_shrink_0()
+                                                                    .child(missing_badge),
+                                                            )
+                                                        }),
                                                 )
-                                            }),
-                                    )
-                                    .into_any_element()
-                            })
-                            .collect()
-                    })
+                                                .when(available && count > 0, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .text_xs()
+                                                            .flex_shrink_0()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(count.to_string()),
+                                                    )
+                                                }),
+                                        )
+                                        .into_any_element()
+                                })
+                                .collect()
+                        },
+                    )
                     .size_full()
                     .track_scroll(repo_scroll),
                 )
@@ -1180,7 +1195,8 @@ mod tests {
         assert!(!all[1].available);
         assert!(!all[1].checked);
 
-        let filtered = filter_repo_rows(&repos, &counts, &selected, "hunk", SearchOptions::default());
+        let filtered =
+            filter_repo_rows(&repos, &counts, &selected, "hunk", SearchOptions::default());
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "GitHunk");
 
@@ -1234,12 +1250,8 @@ mod tests {
         ];
         let selected = HashSet::from(["bob".to_owned()]);
 
-        let by_email = filter_author_rows(
-            &authors,
-            &selected,
-            "corp.dev",
-            SearchOptions::default(),
-        );
+        let by_email =
+            filter_author_rows(&authors, &selected, "corp.dev", SearchOptions::default());
         assert_eq!(by_email.len(), 1);
         assert_eq!(by_email[0].canonical_id, "bob");
         assert!(by_email[0].checked);

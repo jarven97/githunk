@@ -844,7 +844,7 @@ impl CompiledSearchQuery {
 
     /// Evaluates whether all tokens (or the compiled regex) match across one or
     /// more fields provided by `fields`.
-    pub fn matches_any_field<'a>(&self, fields: &[&'a str]) -> bool {
+    pub fn matches_any_field(&self, fields: &[&str]) -> bool {
         match self {
             Self::DefaultSubstring(parsed) => {
                 parsed.matches_across(|token| fields.iter().any(|field| token.matches(field)))
@@ -1107,6 +1107,7 @@ mod tests {
         );
         assert!(invalid.is_err());
 
+        let expected_range = 0..3;
         assert_eq!(
             search_match_ranges(
                 "Fix hotfix",
@@ -1117,7 +1118,7 @@ mod tests {
                     regex: false,
                 },
             ),
-            Some(vec![0..3])
+            Some(vec![expected_range])
         );
         assert_eq!(
             search_match_ranges(

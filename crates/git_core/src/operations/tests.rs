@@ -899,10 +899,16 @@ fn checkout_remote_branch_creates_tracking_local_or_switches_existing() {
     let bare_url = bare_path.to_str().unwrap();
     cli.run(&repo.0, &["remote", "add", "origin", bare_url])
         .unwrap();
-    cli.run(&repo.0, &["checkout", "-q", "-b", "feature/fix-dialog-tooltip"])
-        .unwrap();
-    cli.run(&repo.0, &["push", "-q", "origin", "feature/fix-dialog-tooltip"])
-        .unwrap();
+    cli.run(
+        &repo.0,
+        &["checkout", "-q", "-b", "feature/fix-dialog-tooltip"],
+    )
+    .unwrap();
+    cli.run(
+        &repo.0,
+        &["push", "-q", "origin", "feature/fix-dialog-tooltip"],
+    )
+    .unwrap();
     cli.run(&repo.0, &["checkout", "-q", "main"]).unwrap();
     cli.run(&repo.0, &["branch", "-D", "feature/fix-dialog-tooltip"])
         .unwrap();
@@ -926,7 +932,8 @@ fn checkout_remote_branch_creates_tracking_local_or_switches_existing() {
     assert_eq!(current, "feature/fix-dialog-tooltip");
     let snapshot = crate::load_snapshot(&repo.0, &cli).unwrap();
     assert!(snapshot.branch_upstreams.iter().any(|(b, u)| {
-        b.as_ref() == "feature/fix-dialog-tooltip" && u.as_ref() == "origin/feature/fix-dialog-tooltip"
+        b.as_ref() == "feature/fix-dialog-tooltip"
+            && u.as_ref() == "origin/feature/fix-dialog-tooltip"
     }));
 
     checkout_remote_branch(&cli, &context, "origin/main", "main", false).unwrap();
@@ -2577,7 +2584,11 @@ fn resolve_submodule_conflict_preserves_and_reattaches_submodule_branches() {
         let sub_dir = parent.0.join("vendor/lib");
         cli.run(
             &sub_dir,
-            &["update-ref", "refs/remotes/origin/incoming-sub", &theirs_oid],
+            &[
+                "update-ref",
+                "refs/remotes/origin/incoming-sub",
+                &theirs_oid,
+            ],
         )
         .unwrap();
         let ctx = context(&parent);
@@ -2772,7 +2783,10 @@ fn gix_tag_annotation_reads_annotated_and_skips_lightweight() {
         tag_annotation(&cli, &ctx, "v1.0-annotated").unwrap(),
         Some("Release 1.0\n\nNotes".to_owned())
     );
-    assert_eq!(tag_annotation(&cli, &ctx, "v1.0-lightweight").unwrap(), None);
+    assert_eq!(
+        tag_annotation(&cli, &ctx, "v1.0-lightweight").unwrap(),
+        None
+    );
     assert_eq!(tag_annotation(&cli, &ctx, "v1.0-missing").unwrap(), None);
 }
 
@@ -2792,11 +2806,7 @@ fn gix_load_commit_template_reads_configured_file_and_strips_comments() {
     .unwrap();
     cli.run(
         &dir.0,
-        &[
-            "config",
-            "commit.template",
-            template_path.to_str().unwrap(),
-        ],
+        &["config", "commit.template", template_path.to_str().unwrap()],
     )
     .unwrap();
 
@@ -2812,7 +2822,8 @@ fn pull_with_mode_fetches_only_current_upstream_branch_and_supports_renamed_upst
     let bare = TestRepo::new(false);
     std::fs::remove_dir_all(&bare.0).unwrap();
     std::fs::create_dir_all(&bare.0).unwrap();
-    cli.run(&bare.0, &["init", "--bare", "-q", "-b", "main"]).unwrap();
+    cli.run(&bare.0, &["init", "--bare", "-q", "-b", "main"])
+        .unwrap();
 
     // Seed upstream repo with `main`, `other`, and `remote-feat`.
     let seed = TestRepo::new(true);
@@ -2936,5 +2947,3 @@ fn pull_with_mode_fetches_only_current_upstream_branch_and_supports_renamed_upst
         "renamed-upstream pull must still skip unrelated remote branches"
     );
 }
-
-

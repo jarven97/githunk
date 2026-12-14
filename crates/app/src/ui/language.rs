@@ -30,11 +30,26 @@ mod tests {
 
     #[test]
     fn detect_language_recognizes_common_and_special_extensions() {
-        assert_eq!(detect_language(Path::new("src/main.rs")).as_deref(), Some("rust"));
-        assert_eq!(detect_language(Path::new("src/App.VUE")).as_deref(), Some("vue"));
-        assert_eq!(detect_language(Path::new("styles/theme.scss")).as_deref(), Some("scss"));
-        assert_eq!(detect_language(Path::new("styles/theme.sass")).as_deref(), Some("scss"));
-        assert_eq!(detect_language(Path::new("config.json")).as_deref(), Some("json"));
+        assert_eq!(
+            detect_language(Path::new("src/main.rs")).as_deref(),
+            Some("rust")
+        );
+        assert_eq!(
+            detect_language(Path::new("src/App.VUE")).as_deref(),
+            Some("vue")
+        );
+        assert_eq!(
+            detect_language(Path::new("styles/theme.scss")).as_deref(),
+            Some("scss")
+        );
+        assert_eq!(
+            detect_language(Path::new("styles/theme.sass")).as_deref(),
+            Some("scss")
+        );
+        assert_eq!(
+            detect_language(Path::new("config.json")).as_deref(),
+            Some("json")
+        );
     }
 
     #[test]

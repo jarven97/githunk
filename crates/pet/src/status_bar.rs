@@ -76,14 +76,18 @@ pub fn build_status_bar_pet_context_menu(
     )
     .item(
         PopupMenuItem::new(label_random_outfit).on_click(move |_, _, cx| {
-            c_outfit.update(cx, |this, cx| {
-                this.randomize_outfit(cx);
-            }).ok();
+            c_outfit
+                .update(cx, |this, cx| {
+                    this.randomize_outfit(cx);
+                })
+                .ok();
         }),
     )
     .item(
         PopupMenuItem::new(label_perimeter_lap).on_click(move |_, _, cx| {
-            c_lap.update(cx, |this, cx| this.trigger_perimeter_lap(cx)).ok();
+            c_lap
+                .update(cx, |this, cx| this.trigger_perimeter_lap(cx))
+                .ok();
         }),
     )
     .item(
@@ -405,7 +409,13 @@ fn render_status_bar_pet_slot_for_controller(
                 build_status_bar_pet_context_menu(menu, c_menu.clone(), window, cx)
             })
             .occlude(true)
-            .child(div().ml(px(offset_px)).w(sprite_w).h(sprite_h).child(sprite))
+            .child(
+                div()
+                    .ml(px(offset_px))
+                    .w(sprite_w)
+                    .h(sprite_h)
+                    .child(sprite),
+            )
             .when(runtime.focus.is_active(), |el| {
                 let bar_col = if runtime.focus.status == PetFocusStatus::Paused {
                     colors.muted_foreground
@@ -449,17 +459,15 @@ fn render_status_bar_pet_slot_for_controller(
                         .shadow_sm()
                         .when(has_bubble_action, |el| {
                             let c_bubble = c_bubble.clone();
-                            el.cursor_pointer().on_mouse_down(
-                                MouseButton::Left,
-                                move |_, _, cx| {
+                            el.cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                     cx.stop_propagation();
                                     c_bubble
                                         .update(cx, |this, cx| {
                                             this.activate_bubble_action(cx);
                                         })
                                         .ok();
-                                },
-                            )
+                                })
                         })
                         .child(msg),
                 )

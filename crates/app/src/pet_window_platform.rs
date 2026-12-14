@@ -635,8 +635,7 @@ pub(crate) fn prepare_detach_pet_window(
     main_window: &Window,
     pet_window: &Window,
 ) -> Option<NativePetSyncOps> {
-    imp::prepare_detach_pet_window(main_window, pet_window)
-        .map(|inner| NativePetSyncOps { inner })
+    imp::prepare_detach_pet_window(main_window, pet_window).map(|inner| NativePetSyncOps { inner })
 }
 
 pub(crate) fn is_pet_window_visible(main_window: &Window, pet_window: &Window) -> bool {

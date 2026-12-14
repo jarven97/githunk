@@ -1568,7 +1568,9 @@ mod tests {
 
         let root = temp_dir("trace-perf");
         cli.run(&root, &["init", "-q"]).unwrap();
-        let ok_output = cli.output(&root, &["rev-parse", "--git-dir"], None).unwrap();
+        let ok_output = cli
+            .output(&root, &["rev-parse", "--git-dir"], None)
+            .unwrap();
         assert!(
             !String::from_utf8_lossy(&ok_output.stderr).contains("performance:"),
             "returned stderr should strip GIT_TRACE_PERFORMANCE lines: {:?}",

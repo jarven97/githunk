@@ -53,7 +53,9 @@ impl GitHunk {
         ui::render_change_section_body(section, &props, tree_state, &callbacks, cx)
     }
 
-    pub(super) fn build_changed_files_callbacks(app_weak: WeakEntity<GitHunk>) -> ui::FileTreeCallbacks {
+    pub(super) fn build_changed_files_callbacks(
+        app_weak: WeakEntity<GitHunk>,
+    ) -> ui::FileTreeCallbacks {
         ui::FileTreeCallbacks {
             on_refresh: std::rc::Rc::new({
                 let app = app_weak.clone();

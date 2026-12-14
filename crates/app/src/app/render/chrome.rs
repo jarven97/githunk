@@ -791,7 +791,12 @@ impl GitHunk {
             .into_any_element()
     }
 
-    pub(super) fn titlebar_cache_key(&self, active: Option<AppTabId>, window: &Window, cx: &App) -> u64 {
+    pub(super) fn titlebar_cache_key(
+        &self,
+        active: Option<AppTabId>,
+        window: &Window,
+        cx: &App,
+    ) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         active.hash(&mut h);

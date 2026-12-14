@@ -118,33 +118,28 @@ pub fn scan_repo_headers_or_cached(
     let loaded_from_disk = disk_scan.is_some();
     let base_scan = cached_scan.or(disk_scan.as_ref());
 
-    let result = match scan_repo_activity_headers_incremental(
-        context,
-        cli,
-        scope,
-        use_mailmap,
-        base_scan,
-    ) {
-        Ok(IncrementalHeaderScanOutcome::Unchanged) => {
-            if loaded_from_disk {
-                Ok(disk_scan)
-            } else {
-                Ok(None)
+    let result =
+        match scan_repo_activity_headers_incremental(context, cli, scope, use_mailmap, base_scan) {
+            Ok(IncrementalHeaderScanOutcome::Unchanged) => {
+                if loaded_from_disk {
+                    Ok(disk_scan)
+                } else {
+                    Ok(None)
+                }
             }
-        }
-        Ok(IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
-            if let Some(dir) = cache_dir
-                && let Err(error) = save_headers_cache(dir, scope, use_mailmap, &fresh_scan)
-            {
-                log::warn!(
-                    "Failed to save activity headers cache for {}: {error}",
-                    context.common_dir.display()
-                );
+            Ok(IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+                if let Some(dir) = cache_dir
+                    && let Err(error) = save_headers_cache(dir, scope, use_mailmap, &fresh_scan)
+                {
+                    log::warn!(
+                        "Failed to save activity headers cache for {}: {error}",
+                        context.common_dir.display()
+                    );
+                }
+                Ok(Some(fresh_scan))
             }
-            Ok(Some(fresh_scan))
-        }
-        Err(error) => Err(error.to_string()),
-    };
+            Err(error) => Err(error.to_string()),
+        };
 
     RepoHeaderTaskOutcome {
         common_dir: context.common_dir.clone(),

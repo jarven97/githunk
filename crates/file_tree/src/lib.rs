@@ -29,10 +29,10 @@ pub use tree_builder::{
     build_change_items, build_commit_items, build_repo_file_items,
     build_repo_file_items_with_options, build_section_change_items, change_expansion_ids,
     commit_expansion_ids, commit_items_all_expanded, file_action_id, file_path_from_tree_id,
-    file_selection_from_item_id, path_from_file_tree_id, path_from_item_id,
-    prepare_repo_file_tree, prepare_repo_file_tree_with_options, repo_file_expansion_ids,
-    repo_items_all_expanded, selected_file_id_for_section, selected_item_id_for_section,
-    selected_tree_item_id, selection_from_item_id,
+    file_selection_from_item_id, path_from_file_tree_id, path_from_item_id, prepare_repo_file_tree,
+    prepare_repo_file_tree_with_options, repo_file_expansion_ids, repo_items_all_expanded,
+    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
+    selection_from_item_id,
 };
 
 #[cfg(test)]

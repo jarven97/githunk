@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use githunk_pet::{
-    PetActivityDay, PetActivityScope, PetActivitySummary, PetGitEvent,
-    PetHabitatMode, PetRepoAlertState, PetSpecies, PetWanderZone, PetWorkspaceContext,
-    compute_pet_growth,
+    PetActivityDay, PetActivityScope, PetActivitySummary, PetGitEvent, PetHabitatMode,
+    PetRepoAlertState, PetSpecies, PetWanderZone, PetWorkspaceContext, compute_pet_growth,
 };
 
 use super::*;
@@ -36,7 +35,6 @@ pub(crate) struct PetRuntimeSyncKey {
 }
 
 impl GitHunk {
-
     pub(crate) fn sync_pet_controller_settings(&self, cx: &mut Context<Self>) {
         let next = self.settings_form.settings.pet.clone();
         self.pet_controller.update(cx, |ctrl, cx| {
@@ -481,10 +479,9 @@ impl GitHunk {
                 rebase_in_progress: snap.is_some_and(|s| s.rebase_in_progress),
                 bisect_in_progress: snap.is_some_and(|s| s.bisect_in_progress),
             };
-            let matches = self
-                .last_pet_runtime_sync
-                .as_ref()
-                .is_some_and(|prev| prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref);
+            let matches = self.last_pet_runtime_sync.as_ref().is_some_and(|prev| {
+                prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref
+            });
             (fast, matches)
         } else {
             let raw_busy_ref = self.tab_state.open_busy.as_deref();
@@ -504,10 +501,9 @@ impl GitHunk {
                 rebase_in_progress: false,
                 bisect_in_progress: false,
             };
-            let matches = self
-                .last_pet_runtime_sync
-                .as_ref()
-                .is_some_and(|prev| prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref);
+            let matches = self.last_pet_runtime_sync.as_ref().is_some_and(|prev| {
+                prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref
+            });
             (fast, matches)
         };
 

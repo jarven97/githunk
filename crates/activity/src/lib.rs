@@ -483,8 +483,14 @@ mod tests {
             keys(include_str!("../locales/zh-CN.yml"))
         );
         super::set_locale("zh-CN");
-        assert_eq!(super::ActivityLabels::localized().tab_title.as_ref(), "活跃度");
+        assert_eq!(
+            super::ActivityLabels::localized().tab_title.as_ref(),
+            "活跃度"
+        );
         super::set_locale("en");
-        assert_eq!(super::ActivityLabels::localized().tab_title.as_ref(), "Activity");
+        assert_eq!(
+            super::ActivityLabels::localized().tab_title.as_ref(),
+            "Activity"
+        );
     }
 }

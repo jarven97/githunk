@@ -234,10 +234,7 @@ fn custom_dash_separator_groups_local_and_remote_branches_with_nested_depths() {
         &separator,
         "sprint1-dev-featWorkspaceSettings",
     );
-    assert_eq!(
-        labels(&local),
-        ["sprint1", "dev", "featWorkspaceSettings"]
-    );
+    assert_eq!(labels(&local), ["sprint1", "dev", "featWorkspaceSettings"]);
     assert_eq!(
         local.iter().map(|row| row.depth).collect::<Vec<_>>(),
         [0, 1, 2]
@@ -258,12 +255,7 @@ fn custom_dash_separator_groups_local_and_remote_branches_with_nested_depths() {
     );
     assert_eq!(
         labels(&remote),
-        [
-            "origin",
-            "sprint1",
-            "dev",
-            "featWorkspaceSettings"
-        ]
+        ["origin", "sprint1", "dev", "featWorkspaceSettings"]
     );
     assert_eq!(
         remote.iter().map(|row| row.depth).collect::<Vec<_>>(),
@@ -283,10 +275,7 @@ fn custom_dash_separator_groups_local_and_remote_branches_with_nested_depths() {
 fn collapsing_folder_hides_children_even_when_sibling_branch_shares_folder_name() {
     let separator = grouping_key(&["-"]);
     let rows = local_rows(
-        &branches(&[
-            "sprint1-dev",
-            "sprint1-dev-featWorkspaceSettings",
-        ]),
+        &branches(&["sprint1-dev", "sprint1-dev-featWorkspaceSettings"]),
         &separator,
         "",
     );
@@ -303,10 +292,7 @@ fn collapsing_folder_hides_children_even_when_sibling_branch_shares_folder_name(
 
     collapsed.clear();
     collapsed.insert(root_folder);
-    assert_eq!(
-        labels(&visible_branch_rows(&rows, &collapsed)),
-        ["sprint1"]
-    );
+    assert_eq!(labels(&visible_branch_rows(&rows, &collapsed)), ["sprint1"]);
 }
 
 #[test]

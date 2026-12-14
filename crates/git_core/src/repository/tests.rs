@@ -93,7 +93,11 @@ fn loads_local_remote_tags_and_stashes_for_the_sidebar() {
 
     let snapshot = load_snapshot(&temp.0, &cli).expect("load test snapshot");
     assert_eq!(
-        snapshot.branches.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        snapshot
+            .branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
         ["feature/review", "main"]
     );
     assert_eq!(
@@ -233,7 +237,11 @@ fn loads_an_unborn_branch_without_a_head() {
     assert_eq!(snapshot.branch, "main");
     assert_eq!(snapshot.head, None);
     assert_eq!(
-        snapshot.branches.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        snapshot
+            .branches
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
         ["main"]
     );
     assert!(snapshot.stashes.is_empty());
@@ -548,7 +556,10 @@ fn loads_configured_remotes_including_empty_ones_and_branch_upstreams() {
     );
     assert_eq!(
         snapshot.branch_upstreams,
-        [(std::sync::Arc::from("main"), std::sync::Arc::from("origin/main"))]
+        [(
+            std::sync::Arc::from("main"),
+            std::sync::Arc::from("origin/main")
+        )]
     );
 }
 
@@ -1164,9 +1175,17 @@ fn remote_and_tag_refs_stamp_skips_remote_scan_on_local_ops_and_invalidates_on_t
 
     let after_local =
         refresh_snapshot_scoped(&initial, WatchScope::REFS_OR_HEAD, false, &cli).unwrap();
-    assert_eq!(after_local.remote_and_tag_refs_stamp, Some(initial_rt_stamp));
+    assert_eq!(
+        after_local.remote_and_tag_refs_stamp,
+        Some(initial_rt_stamp)
+    );
     assert_ne!(after_local.head, initial.head);
-    assert!(after_local.branches.iter().any(|b| b.as_ref() == "local-only"));
+    assert!(
+        after_local
+            .branches
+            .iter()
+            .any(|b| b.as_ref() == "local-only")
+    );
     assert_eq!(
         after_local
             .remote_branches
@@ -1176,7 +1195,11 @@ fn remote_and_tag_refs_stamp_skips_remote_scan_on_local_ops_and_invalidates_on_t
         ["origin/main"]
     );
     assert_eq!(
-        after_local.tags.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+        after_local
+            .tags
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
         ["v1.0"]
     );
 
@@ -1222,5 +1245,9 @@ fn snapshot_refresh_timings_reports_scoped_local_only_and_full_modes() {
             .unwrap();
     assert!(!local_ref_timings.full_reload);
     assert!(local_ref_timings.remote_tags_skipped);
-    assert!(local_ref_timings.format_breakdown().contains("[local-only]"));
+    assert!(
+        local_ref_timings
+            .format_breakdown()
+            .contains("[local-only]")
+    );
 }

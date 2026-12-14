@@ -3420,10 +3420,10 @@ fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestApp
             for &idx in &repo_indices {
                 app.activate_app_tab(idx, cx);
             }
-            if round % 2 == 1 {
-                if let AppTabId::Repository(first_id) = app.tab_state.tabs[repo_indices[0]].id {
-                    app.park_repository_tab(first_id, cx);
-                }
+            if round % 2 == 1
+                && let AppTabId::Repository(first_id) = app.tab_state.tabs[repo_indices[0]].id
+            {
+                app.park_repository_tab(first_id, cx);
             }
         }
 

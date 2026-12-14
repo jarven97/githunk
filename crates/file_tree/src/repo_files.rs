@@ -126,13 +126,25 @@ pub fn render_repo_files(
     let all_expanded = props.all_expanded;
     let status_maps = props.status_maps;
     let (view_icon, view_label) = match view {
-        FileTreeView::Tree => (AssetIconName::FolderTree, rust_i18n::t!("files.list_view").to_string()),
-        FileTreeView::List => (AssetIconName::List, rust_i18n::t!("files.tree_view").to_string()),
+        FileTreeView::Tree => (
+            AssetIconName::FolderTree,
+            rust_i18n::t!("files.list_view").to_string(),
+        ),
+        FileTreeView::List => (
+            AssetIconName::List,
+            rust_i18n::t!("files.tree_view").to_string(),
+        ),
     };
     let (expansion_icon, expansion_label) = if all_expanded {
-        (AssetIconName::ChevronsUp, rust_i18n::t!("files.collapse_all").to_string())
+        (
+            AssetIconName::ChevronsUp,
+            rust_i18n::t!("files.collapse_all").to_string(),
+        )
     } else {
-        (AssetIconName::ChevronsDown, rust_i18n::t!("files.expand_all").to_string())
+        (
+            AssetIconName::ChevronsDown,
+            rust_i18n::t!("files.expand_all").to_string(),
+        )
     };
     let on_refresh = callbacks.on_refresh;
     let on_set_view = callbacks.on_set_view;
@@ -454,12 +466,14 @@ pub fn render_repo_files(
                                     }),
                             )
                             .item(
-                                PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string())
-                                    .on_click({
-                                        let on_finder = on_finder.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_finder(path.clone(), cx)
-                                    }),
+                                PopupMenuItem::new(
+                                    rust_i18n::t!("files.show_in_finder").to_string(),
+                                )
+                                .on_click({
+                                    let on_finder = on_finder.clone();
+                                    let path = menu_path.clone();
+                                    move |_, _, cx| on_finder(path.clone(), cx)
+                                }),
                             )
                             .separator()
                             .item(

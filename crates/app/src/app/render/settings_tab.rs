@@ -2,7 +2,11 @@ use super::*;
 
 impl GitHunk {
     #[inline(never)]
-    pub(super) fn render_settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_settings_tab(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         self.ensure_settings_form_initialized(window, cx);
         let app_entity = cx.weak_entity();
         let branch_grouping_rules = self

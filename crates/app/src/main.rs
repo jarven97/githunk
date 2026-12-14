@@ -102,13 +102,13 @@ struct WindowBuildTimings {
     root_ms: u64,
 }
 
-type MainWindowOpenResult =
-    Result<(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, WindowBuildTimings)>;
+type MainWindowOpenResult = Result<(
+    WindowHandle<gpui_kit::base::Root>,
+    Entity<GitHunk>,
+    WindowBuildTimings,
+)>;
 
-fn create_main_window(
-    startup: Option<StartupConfig>,
-    cx: &mut App,
-) -> Task<MainWindowOpenResult> {
+fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<MainWindowOpenResult> {
     let initial_size = default_window_size(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),

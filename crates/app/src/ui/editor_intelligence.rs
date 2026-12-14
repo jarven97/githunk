@@ -35,101 +35,486 @@ struct KeywordHint {
 }
 
 const RUST_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "fn", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Define a function or method." },
-    KeywordHint { keyword: "pub", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Expose an item publicly or within a restricted visibility scope." },
-    KeywordHint { keyword: "struct", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Define a product data type." },
-    KeywordHint { keyword: "enum", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Define a sum data type with variants." },
-    KeywordHint { keyword: "impl", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Implement inherent methods or a trait for a type." },
-    KeywordHint { keyword: "trait", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Define shared behavior across types." },
-    KeywordHint { keyword: "match", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Branch exhaustively on a value using pattern matching." },
-    KeywordHint { keyword: "let", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Bind a value to a local variable." },
-    KeywordHint { keyword: "mut", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Mark a binding or reference as mutable." },
-    KeywordHint { keyword: "const", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Define a compile-time constant item." },
-    KeywordHint { keyword: "async", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Define an asynchronous function or block returning a Future." },
-    KeywordHint { keyword: "await", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Suspend execution until a Future completes." },
-    KeywordHint { keyword: "return", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Return early from the enclosing function." },
-    KeywordHint { keyword: "use", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Bring a path into the current scope." },
-    KeywordHint { keyword: "mod", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Declare or define a module." },
-    KeywordHint { keyword: "where", kind: CompletionItemKind::KEYWORD, detail: "Rust keyword", description: "Specify trait bounds on generic parameters." },
-    KeywordHint { keyword: "Option", kind: CompletionItemKind::ENUM, detail: "std::option::Option", description: "Represents an optional value: `Some(T)` or `None`." },
-    KeywordHint { keyword: "Result", kind: CompletionItemKind::ENUM, detail: "std::result::Result", description: "Represents either success (`Ok(T)`) or failure (`Err(E)`)." },
-    KeywordHint { keyword: "Some", kind: CompletionItemKind::ENUM_MEMBER, detail: "Option::Some", description: "Wraps a present value inside `Option`." },
-    KeywordHint { keyword: "None", kind: CompletionItemKind::ENUM_MEMBER, detail: "Option::None", description: "Represents the absence of a value in `Option`." },
-    KeywordHint { keyword: "Ok", kind: CompletionItemKind::ENUM_MEMBER, detail: "Result::Ok", description: "Contains the success value of a `Result`." },
-    KeywordHint { keyword: "Err", kind: CompletionItemKind::ENUM_MEMBER, detail: "Result::Err", description: "Contains the error value of a `Result`." },
-    KeywordHint { keyword: "Vec", kind: CompletionItemKind::STRUCT, detail: "std::vec::Vec", description: "Contiguous growable array type." },
-    KeywordHint { keyword: "String", kind: CompletionItemKind::STRUCT, detail: "std::string::String", description: "UTF-8 encoded, growable owned string." },
+    KeywordHint {
+        keyword: "fn",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Define a function or method.",
+    },
+    KeywordHint {
+        keyword: "pub",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Expose an item publicly or within a restricted visibility scope.",
+    },
+    KeywordHint {
+        keyword: "struct",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Define a product data type.",
+    },
+    KeywordHint {
+        keyword: "enum",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Define a sum data type with variants.",
+    },
+    KeywordHint {
+        keyword: "impl",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Implement inherent methods or a trait for a type.",
+    },
+    KeywordHint {
+        keyword: "trait",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Define shared behavior across types.",
+    },
+    KeywordHint {
+        keyword: "match",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Branch exhaustively on a value using pattern matching.",
+    },
+    KeywordHint {
+        keyword: "let",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Bind a value to a local variable.",
+    },
+    KeywordHint {
+        keyword: "mut",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Mark a binding or reference as mutable.",
+    },
+    KeywordHint {
+        keyword: "const",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Define a compile-time constant item.",
+    },
+    KeywordHint {
+        keyword: "async",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Define an asynchronous function or block returning a Future.",
+    },
+    KeywordHint {
+        keyword: "await",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Suspend execution until a Future completes.",
+    },
+    KeywordHint {
+        keyword: "return",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Return early from the enclosing function.",
+    },
+    KeywordHint {
+        keyword: "use",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Bring a path into the current scope.",
+    },
+    KeywordHint {
+        keyword: "mod",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Declare or define a module.",
+    },
+    KeywordHint {
+        keyword: "where",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Rust keyword",
+        description: "Specify trait bounds on generic parameters.",
+    },
+    KeywordHint {
+        keyword: "Option",
+        kind: CompletionItemKind::ENUM,
+        detail: "std::option::Option",
+        description: "Represents an optional value: `Some(T)` or `None`.",
+    },
+    KeywordHint {
+        keyword: "Result",
+        kind: CompletionItemKind::ENUM,
+        detail: "std::result::Result",
+        description: "Represents either success (`Ok(T)`) or failure (`Err(E)`).",
+    },
+    KeywordHint {
+        keyword: "Some",
+        kind: CompletionItemKind::ENUM_MEMBER,
+        detail: "Option::Some",
+        description: "Wraps a present value inside `Option`.",
+    },
+    KeywordHint {
+        keyword: "None",
+        kind: CompletionItemKind::ENUM_MEMBER,
+        detail: "Option::None",
+        description: "Represents the absence of a value in `Option`.",
+    },
+    KeywordHint {
+        keyword: "Ok",
+        kind: CompletionItemKind::ENUM_MEMBER,
+        detail: "Result::Ok",
+        description: "Contains the success value of a `Result`.",
+    },
+    KeywordHint {
+        keyword: "Err",
+        kind: CompletionItemKind::ENUM_MEMBER,
+        detail: "Result::Err",
+        description: "Contains the error value of a `Result`.",
+    },
+    KeywordHint {
+        keyword: "Vec",
+        kind: CompletionItemKind::STRUCT,
+        detail: "std::vec::Vec",
+        description: "Contiguous growable array type.",
+    },
+    KeywordHint {
+        keyword: "String",
+        kind: CompletionItemKind::STRUCT,
+        detail: "std::string::String",
+        description: "UTF-8 encoded, growable owned string.",
+    },
 ];
 
 const JS_TS_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "function", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Declare a function." },
-    KeywordHint { keyword: "const", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Declare a block-scoped read-only binding." },
-    KeywordHint { keyword: "let", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Declare a mutable block-scoped variable." },
-    KeywordHint { keyword: "async", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Mark a function as asynchronous returning a Promise." },
-    KeywordHint { keyword: "await", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Wait for a Promise to settle." },
-    KeywordHint { keyword: "return", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Return a value from the current function." },
-    KeywordHint { keyword: "export", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Export bindings from the current module." },
-    KeywordHint { keyword: "import", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Import bindings from another module." },
-    KeywordHint { keyword: "interface", kind: CompletionItemKind::KEYWORD, detail: "TypeScript keyword", description: "Declare a structural object type contract." },
-    KeywordHint { keyword: "type", kind: CompletionItemKind::KEYWORD, detail: "TypeScript keyword", description: "Define a type alias." },
-    KeywordHint { keyword: "class", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Declare a class definition." },
-    KeywordHint { keyword: "switch", kind: CompletionItemKind::KEYWORD, detail: "JS/TS keyword", description: "Dispatch execution based on matching case clauses." },
-    KeywordHint { keyword: "Promise", kind: CompletionItemKind::CLASS, detail: "Built-in Promise", description: "Represents the eventual completion or failure of an async operation." },
-    KeywordHint { keyword: "console", kind: CompletionItemKind::VARIABLE, detail: "Global Console", description: "Provides access to debugging console logging methods." },
+    KeywordHint {
+        keyword: "function",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Declare a function.",
+    },
+    KeywordHint {
+        keyword: "const",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Declare a block-scoped read-only binding.",
+    },
+    KeywordHint {
+        keyword: "let",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Declare a mutable block-scoped variable.",
+    },
+    KeywordHint {
+        keyword: "async",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Mark a function as asynchronous returning a Promise.",
+    },
+    KeywordHint {
+        keyword: "await",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Wait for a Promise to settle.",
+    },
+    KeywordHint {
+        keyword: "return",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Return a value from the current function.",
+    },
+    KeywordHint {
+        keyword: "export",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Export bindings from the current module.",
+    },
+    KeywordHint {
+        keyword: "import",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Import bindings from another module.",
+    },
+    KeywordHint {
+        keyword: "interface",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "TypeScript keyword",
+        description: "Declare a structural object type contract.",
+    },
+    KeywordHint {
+        keyword: "type",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "TypeScript keyword",
+        description: "Define a type alias.",
+    },
+    KeywordHint {
+        keyword: "class",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Declare a class definition.",
+    },
+    KeywordHint {
+        keyword: "switch",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "JS/TS keyword",
+        description: "Dispatch execution based on matching case clauses.",
+    },
+    KeywordHint {
+        keyword: "Promise",
+        kind: CompletionItemKind::CLASS,
+        detail: "Built-in Promise",
+        description: "Represents the eventual completion or failure of an async operation.",
+    },
+    KeywordHint {
+        keyword: "console",
+        kind: CompletionItemKind::VARIABLE,
+        detail: "Global Console",
+        description: "Provides access to debugging console logging methods.",
+    },
 ];
 
 const PYTHON_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "def", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Define a function or method." },
-    KeywordHint { keyword: "class", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Define a class." },
-    KeywordHint { keyword: "async", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Define a coroutine function or async context/loop." },
-    KeywordHint { keyword: "await", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Suspend coroutine execution on an awaitable." },
-    KeywordHint { keyword: "return", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Return a value from a function." },
-    KeywordHint { keyword: "import", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Import a module or package." },
-    KeywordHint { keyword: "from", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Import specific attributes from a module or delegate a generator." },
-    KeywordHint { keyword: "with", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Enter a context manager block." },
-    KeywordHint { keyword: "try", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Start an exception-handling block." },
-    KeywordHint { keyword: "except", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Handle exceptions raised in a `try` block." },
-    KeywordHint { keyword: "finally", kind: CompletionItemKind::KEYWORD, detail: "Python keyword", description: "Execute cleanup code unconditionally after `try`." },
-    KeywordHint { keyword: "None", kind: CompletionItemKind::CONSTANT, detail: "Python built-in", description: "The sole value representing null / absence of a value." },
-    KeywordHint { keyword: "True", kind: CompletionItemKind::CONSTANT, detail: "Python built-in", description: "Boolean true literal." },
-    KeywordHint { keyword: "False", kind: CompletionItemKind::CONSTANT, detail: "Python built-in", description: "Boolean false literal." },
+    KeywordHint {
+        keyword: "def",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Define a function or method.",
+    },
+    KeywordHint {
+        keyword: "class",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Define a class.",
+    },
+    KeywordHint {
+        keyword: "async",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Define a coroutine function or async context/loop.",
+    },
+    KeywordHint {
+        keyword: "await",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Suspend coroutine execution on an awaitable.",
+    },
+    KeywordHint {
+        keyword: "return",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Return a value from a function.",
+    },
+    KeywordHint {
+        keyword: "import",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Import a module or package.",
+    },
+    KeywordHint {
+        keyword: "from",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Import specific attributes from a module or delegate a generator.",
+    },
+    KeywordHint {
+        keyword: "with",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Enter a context manager block.",
+    },
+    KeywordHint {
+        keyword: "try",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Start an exception-handling block.",
+    },
+    KeywordHint {
+        keyword: "except",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Handle exceptions raised in a `try` block.",
+    },
+    KeywordHint {
+        keyword: "finally",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Python keyword",
+        description: "Execute cleanup code unconditionally after `try`.",
+    },
+    KeywordHint {
+        keyword: "None",
+        kind: CompletionItemKind::CONSTANT,
+        detail: "Python built-in",
+        description: "The sole value representing null / absence of a value.",
+    },
+    KeywordHint {
+        keyword: "True",
+        kind: CompletionItemKind::CONSTANT,
+        detail: "Python built-in",
+        description: "Boolean true literal.",
+    },
+    KeywordHint {
+        keyword: "False",
+        kind: CompletionItemKind::CONSTANT,
+        detail: "Python built-in",
+        description: "Boolean false literal.",
+    },
 ];
 
 const GO_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "func", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Declare a function or method." },
-    KeywordHint { keyword: "type", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Declare a named type or alias." },
-    KeywordHint { keyword: "struct", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Define a composite struct type." },
-    KeywordHint { keyword: "interface", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Define a method set interface." },
-    KeywordHint { keyword: "defer", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Schedule a function call to run when the surrounding function returns." },
-    KeywordHint { keyword: "select", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Wait on multiple channel communication operations." },
-    KeywordHint { keyword: "range", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Iterate over elements of a slice, map, string, or channel." },
-    KeywordHint { keyword: "return", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Return from the current function." },
-    KeywordHint { keyword: "package", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Declare the package name for this file." },
-    KeywordHint { keyword: "import", kind: CompletionItemKind::KEYWORD, detail: "Go keyword", description: "Import external or standard library packages." },
-    KeywordHint { keyword: "error", kind: CompletionItemKind::INTERFACE, detail: "Go built-in", description: "Built-in interface representing an error condition." },
+    KeywordHint {
+        keyword: "func",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Declare a function or method.",
+    },
+    KeywordHint {
+        keyword: "type",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Declare a named type or alias.",
+    },
+    KeywordHint {
+        keyword: "struct",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Define a composite struct type.",
+    },
+    KeywordHint {
+        keyword: "interface",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Define a method set interface.",
+    },
+    KeywordHint {
+        keyword: "defer",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Schedule a function call to run when the surrounding function returns.",
+    },
+    KeywordHint {
+        keyword: "select",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Wait on multiple channel communication operations.",
+    },
+    KeywordHint {
+        keyword: "range",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Iterate over elements of a slice, map, string, or channel.",
+    },
+    KeywordHint {
+        keyword: "return",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Return from the current function.",
+    },
+    KeywordHint {
+        keyword: "package",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Declare the package name for this file.",
+    },
+    KeywordHint {
+        keyword: "import",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Go keyword",
+        description: "Import external or standard library packages.",
+    },
+    KeywordHint {
+        keyword: "error",
+        kind: CompletionItemKind::INTERFACE,
+        detail: "Go built-in",
+        description: "Built-in interface representing an error condition.",
+    },
 ];
 
 const JSON_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "true", kind: CompletionItemKind::VALUE, detail: "JSON boolean", description: "Boolean true literal." },
-    KeywordHint { keyword: "false", kind: CompletionItemKind::VALUE, detail: "JSON boolean", description: "Boolean false literal." },
-    KeywordHint { keyword: "null", kind: CompletionItemKind::VALUE, detail: "JSON null", description: "Null literal value." },
+    KeywordHint {
+        keyword: "true",
+        kind: CompletionItemKind::VALUE,
+        detail: "JSON boolean",
+        description: "Boolean true literal.",
+    },
+    KeywordHint {
+        keyword: "false",
+        kind: CompletionItemKind::VALUE,
+        detail: "JSON boolean",
+        description: "Boolean false literal.",
+    },
+    KeywordHint {
+        keyword: "null",
+        kind: CompletionItemKind::VALUE,
+        detail: "JSON null",
+        description: "Null literal value.",
+    },
 ];
 
 const SHELL_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "export", kind: CompletionItemKind::KEYWORD, detail: "Shell built-in", description: "Export a variable to child processes." },
-    KeywordHint { keyword: "local", kind: CompletionItemKind::KEYWORD, detail: "Shell built-in", description: "Declare a function-scoped variable." },
-    KeywordHint { keyword: "function", kind: CompletionItemKind::KEYWORD, detail: "Shell keyword", description: "Declare a shell function." },
-    KeywordHint { keyword: "return", kind: CompletionItemKind::KEYWORD, detail: "Shell built-in", description: "Return from a shell function with an exit status." },
-    KeywordHint { keyword: "echo", kind: CompletionItemKind::FUNCTION, detail: "Shell built-in", description: "Write arguments to standard output." },
+    KeywordHint {
+        keyword: "export",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Shell built-in",
+        description: "Export a variable to child processes.",
+    },
+    KeywordHint {
+        keyword: "local",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Shell built-in",
+        description: "Declare a function-scoped variable.",
+    },
+    KeywordHint {
+        keyword: "function",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Shell keyword",
+        description: "Declare a shell function.",
+    },
+    KeywordHint {
+        keyword: "return",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "Shell built-in",
+        description: "Return from a shell function with an exit status.",
+    },
+    KeywordHint {
+        keyword: "echo",
+        kind: CompletionItemKind::FUNCTION,
+        detail: "Shell built-in",
+        description: "Write arguments to standard output.",
+    },
 ];
 
 const SQL_KEYWORDS: &[KeywordHint] = &[
-    KeywordHint { keyword: "SELECT", kind: CompletionItemKind::KEYWORD, detail: "SQL keyword", description: "Retrieve rows from one or more tables." },
-    KeywordHint { keyword: "FROM", kind: CompletionItemKind::KEYWORD, detail: "SQL keyword", description: "Specify source tables or views." },
-    KeywordHint { keyword: "WHERE", kind: CompletionItemKind::KEYWORD, detail: "SQL keyword", description: "Filter rows matching a predicate." },
-    KeywordHint { keyword: "JOIN", kind: CompletionItemKind::KEYWORD, detail: "SQL keyword", description: "Combine rows from two or more tables." },
-    KeywordHint { keyword: "GROUP BY", kind: CompletionItemKind::KEYWORD, detail: "SQL clause", description: "Group rows sharing common column values." },
-    KeywordHint { keyword: "ORDER BY", kind: CompletionItemKind::KEYWORD, detail: "SQL clause", description: "Sort query results by one or more expressions." },
+    KeywordHint {
+        keyword: "SELECT",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "SQL keyword",
+        description: "Retrieve rows from one or more tables.",
+    },
+    KeywordHint {
+        keyword: "FROM",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "SQL keyword",
+        description: "Specify source tables or views.",
+    },
+    KeywordHint {
+        keyword: "WHERE",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "SQL keyword",
+        description: "Filter rows matching a predicate.",
+    },
+    KeywordHint {
+        keyword: "JOIN",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "SQL keyword",
+        description: "Combine rows from two or more tables.",
+    },
+    KeywordHint {
+        keyword: "GROUP BY",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "SQL clause",
+        description: "Group rows sharing common column values.",
+    },
+    KeywordHint {
+        keyword: "ORDER BY",
+        kind: CompletionItemKind::KEYWORD,
+        detail: "SQL clause",
+        description: "Sort query results by one or more expressions.",
+    },
 ];
 
 fn language_keywords(language: &str) -> &'static [KeywordHint] {
@@ -275,13 +660,19 @@ fn collect_conflict_marker_diagnostics(
     for (line_idx, raw_line) in text.split('\n').enumerate() {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         let marker = if line.starts_with("<<<<<<<") {
-            Some("Unresolved Git conflict start marker (`<<<<<<<`). Choose a side or remove the marker.")
+            Some(
+                "Unresolved Git conflict start marker (`<<<<<<<`). Choose a side or remove the marker.",
+            )
         } else if line.starts_with("|||||||") {
             Some("Unresolved Git diff3 base marker (`|||||||`). Remove before saving.")
         } else if line == "=======" || line.starts_with("======= ") {
-            Some("Unresolved Git conflict separator (`=======`). Choose a side or remove the marker.")
+            Some(
+                "Unresolved Git conflict separator (`=======`). Choose a side or remove the marker.",
+            )
         } else if line.starts_with(">>>>>>>") {
-            Some("Unresolved Git conflict end marker (`>>>>>>>`). Choose a side or remove the marker.")
+            Some(
+                "Unresolved Git conflict end marker (`>>>>>>>`). Choose a side or remove the marker.",
+            )
         } else {
             None
         };
@@ -373,8 +764,10 @@ fn collect_bracket_diagnostics(text: &str, lang: &str, out: &mut Vec<Diagnostic>
             }
 
             if in_double_quote {
-                if ch == '\\' && next.is_some() {
-                    utf16_col += ch_utf16 + next.unwrap().len_utf16() as u32;
+                if ch == '\\'
+                    && let Some(next_ch) = next
+                {
+                    utf16_col += ch_utf16 + next_ch.len_utf16() as u32;
                     i += 2;
                     continue;
                 }
@@ -387,8 +780,10 @@ fn collect_bracket_diagnostics(text: &str, lang: &str, out: &mut Vec<Diagnostic>
             }
 
             if in_single_quote {
-                if ch == '\\' && next.is_some() {
-                    utf16_col += ch_utf16 + next.unwrap().len_utf16() as u32;
+                if ch == '\\'
+                    && let Some(next_ch) = next
+                {
+                    utf16_col += ch_utf16 + next_ch.len_utf16() as u32;
                     i += 2;
                     continue;
                 }
@@ -401,8 +796,10 @@ fn collect_bracket_diagnostics(text: &str, lang: &str, out: &mut Vec<Diagnostic>
             }
 
             if in_backtick {
-                if ch == '\\' && next.is_some() {
-                    utf16_col += ch_utf16 + next.unwrap().len_utf16() as u32;
+                if ch == '\\'
+                    && let Some(next_ch) = next
+                {
+                    utf16_col += ch_utf16 + next_ch.len_utf16() as u32;
                     i += 2;
                     continue;
                 }
@@ -448,14 +845,14 @@ fn collect_bracket_diagnostics(text: &str, lang: &str, out: &mut Vec<Diagnostic>
                 if is_rust {
                     // Distinguish Rust char literals ('a', '\n') from lifetimes ('a, 'static).
                     if next == Some('\\') {
-                        if let Some(close_rel) = chars[i + 2..].iter().position(|&c| c == '\'') {
-                            if close_rel <= 8 {
-                                for &c in &chars[i..=i + 2 + close_rel] {
-                                    utf16_col += c.len_utf16() as u32;
-                                }
-                                i = i + 3 + close_rel;
-                                continue;
+                        if let Some(close_rel) = chars[i + 2..].iter().position(|&c| c == '\'')
+                            && close_rel <= 8
+                        {
+                            for &c in &chars[i..=i + 2 + close_rel] {
+                                utf16_col += c.len_utf16() as u32;
                             }
+                            i = i + 3 + close_rel;
+                            continue;
                         }
                     } else if chars.get(i + 2) == Some(&'\'') {
                         utf16_col += 1 + next.map_or(0, |c| c.len_utf16() as u32) + 1;
@@ -564,7 +961,10 @@ fn collect_annotation_diagnostics(text: &str, out: &mut Vec<Diagnostic>) {
                 out.push(
                     Diagnostic::new(
                         Position::new(line_idx as u32, start_col)
-                            ..Position::new(line_idx as u32, end_col.max(start_col + tag.len() as u32)),
+                            ..Position::new(
+                                line_idx as u32,
+                                end_col.max(start_col + tag.len() as u32),
+                            ),
                         detail.to_owned(),
                     )
                     .with_severity(severity)
@@ -833,7 +1233,10 @@ pub(crate) fn compute_hover(text: &str, byte_offset: usize, language: &str) -> O
         return Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
-                value: format!("**`{}`** — *{}*\n\n{}", hint.keyword, hint.detail, hint.description),
+                value: format!(
+                    "**`{}`** — *{}*\n\n{}",
+                    hint.keyword, hint.detail, hint.description
+                ),
             }),
             range: Some(word_range),
         });
@@ -935,23 +1338,30 @@ mod tests {
 
     #[test]
     fn detects_git_conflict_markers_with_appropriate_severity() {
-        let content = "let a = 1;\n<<<<<<< HEAD\nlet x = 2;\n=======\nlet x = 3;\n>>>>>>> feature\n";
+        let content =
+            "let a = 1;\n<<<<<<< HEAD\nlet x = 2;\n=======\nlet x = 3;\n>>>>>>> feature\n";
         let conflict_diags = analyze_editor_diagnostics(content, "rust", true);
         let conflict_errors: Vec<_> = conflict_diags
             .iter()
             .filter(|d| d.source.as_deref() == Some("git-conflict"))
             .collect();
         assert_eq!(conflict_errors.len(), 3);
-        assert!(conflict_errors.iter().all(|d| d.severity == DiagnosticSeverity::Error));
+        assert!(
+            conflict_errors
+                .iter()
+                .all(|d| d.severity == DiagnosticSeverity::Error)
+        );
         assert_eq!(conflict_errors[0].range.start.line, 1);
         assert_eq!(conflict_errors[1].range.start.line, 3);
         assert_eq!(conflict_errors[2].range.start.line, 5);
 
         let preview_diags = analyze_editor_diagnostics(content, "rust", false);
-        assert!(preview_diags
-            .iter()
-            .filter(|d| d.source.as_deref() == Some("git-conflict"))
-            .all(|d| d.severity == DiagnosticSeverity::Warning));
+        assert!(
+            preview_diags
+                .iter()
+                .filter(|d| d.source.as_deref() == Some("git-conflict"))
+                .all(|d| d.severity == DiagnosticSeverity::Warning)
+        );
     }
 
     #[test]
@@ -986,9 +1396,8 @@ fn parse<'a>(input: &'a str) -> Option<char> {
         let broken_rust = "fn main() {\n    let x = vec![1, 2;\n}\n";
         let diags = analyze_editor_diagnostics(broken_rust, "rust", false);
         assert!(
-            diags
-                .iter()
-                .any(|d| d.source.as_deref() == Some("syntax") && d.severity == DiagnosticSeverity::Error),
+            diags.iter().any(|d| d.source.as_deref() == Some("syntax")
+                && d.severity == DiagnosticSeverity::Error),
             "expected syntax diagnostic, got: {diags:?}"
         );
     }
@@ -1008,14 +1417,24 @@ fn parse<'a>(input: &'a str) -> Option<char> {
     fn completions_combine_language_keywords_and_document_symbols() {
         let code = "fn compute_total(value: usize) -> usize {\n    let computed_sum = value;\n    comp\n}\n";
         let offset = code.find("comp\n").unwrap() + 4;
-        let items = compute_completions(code, offset, "rust", CompletionTriggerKind::TRIGGER_CHARACTER);
+        let items = compute_completions(
+            code,
+            offset,
+            "rust",
+            CompletionTriggerKind::TRIGGER_CHARACTER,
+        );
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         assert!(labels.contains(&"compute_total"));
         assert!(labels.contains(&"computed_sum"));
         assert!(!labels.contains(&"comp"));
 
         // Manual Ctrl+Space on empty prefix returns language keywords.
-        let empty_items = compute_completions("fn main() {\n    \n}", 16, "rust", CompletionTriggerKind::INVOKED);
+        let empty_items = compute_completions(
+            "fn main() {\n    \n}",
+            16,
+            "rust",
+            CompletionTriggerKind::INVOKED,
+        );
         assert!(empty_items.iter().any(|i| i.label == "match"));
         assert!(empty_items.iter().any(|i| i.label == "Result"));
     }

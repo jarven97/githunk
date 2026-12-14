@@ -749,8 +749,8 @@ impl RepoTab {
     pub(crate) fn park(&mut self) {
         let wip_count = self.changes().len();
         let wip_merge_head = self.merge_head();
-        self.parked_wip_hint = (wip_count > 0 || wip_merge_head.is_some())
-            .then_some((wip_count, wip_merge_head));
+        self.parked_wip_hint =
+            (wip_count > 0 || wip_merge_head.is_some()).then_some((wip_count, wip_merge_head));
         self.snapshot = None;
         self.ref_metadata_cache = OnceLock::new();
         self.snapshot_cache.clear();
@@ -1331,17 +1331,18 @@ impl RepoTab {
         self.working_tree_loading = false;
         self.error = None;
         let has_wip = !self.changes().is_empty() || self.merge_head().is_some();
-        let (stash_added, removed_visible_stash) = self.snapshot.as_ref().map_or((false, false), |s| {
-            let added = s.stashes.len() > prev_stash_oids.len()
-                || s.stashes
-                    .iter()
-                    .any(|stash| !prev_stash_oids.contains(&stash.oid));
-            let removed_visible = prev_stash_oids.iter().any(|oid| {
-                !s.stashes.iter().any(|stash| stash.oid == *oid)
-                    && self.review().commit_index(*oid).is_some()
+        let (stash_added, removed_visible_stash) =
+            self.snapshot.as_ref().map_or((false, false), |s| {
+                let added = s.stashes.len() > prev_stash_oids.len()
+                    || s.stashes
+                        .iter()
+                        .any(|stash| !prev_stash_oids.contains(&stash.oid));
+                let removed_visible = prev_stash_oids.iter().any(|oid| {
+                    !s.stashes.iter().any(|stash| stash.oid == *oid)
+                        && self.review().commit_index(*oid).is_some()
+                });
+                (added, removed_visible)
             });
-            (added, removed_visible)
-        });
         let awaiting_wip_replacement = !repointed_in_place
             && !self.review().history_loaded
             && (prev_head != next_head || stash_added)
