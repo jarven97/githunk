@@ -56,9 +56,11 @@ pub struct FileTreeCallbacks {
     pub on_unstage_all: FileTreeActionCallback,
     pub on_discard_all: FileTreeWindowActionCallback,
     pub on_stage_path: FileTreePathFlagCallback,
+    pub on_stage_dir: FileTreePathFlagCallback,
     pub on_select_path: FileTreePathFlagCallback,
     pub on_discard_path: FileTreeWindowPathCallback,
     pub on_stash_path: FileTreePathCallback,
+    pub on_stash_dir: FileTreePathCallback,
     pub on_ignore_pattern: FileTreeStringCallback,
     pub on_open_default: FileTreePathCallback,
     pub on_show_in_finder: FileTreePathCallback,
@@ -117,9 +119,11 @@ pub fn render_changed_files(
     let on_unstage_all = callbacks.on_unstage_all;
     let on_discard_all = callbacks.on_discard_all;
     let on_stage_path = callbacks.on_stage_path;
+    let on_stage_dir = callbacks.on_stage_dir;
     let on_select_path = callbacks.on_select_path;
     let on_discard_path = callbacks.on_discard_path;
     let on_stash_path = callbacks.on_stash_path;
+    let on_stash_dir = callbacks.on_stash_dir;
     let on_ignore_pattern = callbacks.on_ignore_pattern;
     let on_open_default = callbacks.on_open_default;
     let on_show_in_finder = callbacks.on_show_in_finder;
@@ -211,8 +215,12 @@ pub fn render_changed_files(
                     let on_stage_all_menu = on_stage_all.clone();
                     let on_unstage_all_menu = on_unstage_all.clone();
                     let on_stage_menu = on_stage_path.clone();
+                    let on_stage_dir_row = on_stage_dir.clone();
+                    let on_stage_dir_menu = on_stage_dir.clone();
+                    let on_stash_dir_menu = on_stash_dir.clone();
                     let on_resolve_submodule_menu = callbacks.on_resolve_submodule_conflict.clone();
                     let row_conflicted_paths = Rc::clone(&conflicted_paths);
+                    let menu_conflicted_paths = Rc::clone(&conflicted_paths);
                     let menu_conflicted_submodules = Rc::clone(&conflicted_submodules);
                     this.child(
                         Tree::new(&tree_state.clone(), move |_, entry, _, window, cx| {
@@ -327,7 +335,9 @@ pub fn render_changed_files(
                                     );
                             }
 
-                            let file_path = path_from_item_id(&id).filter(|_| !is_folder);
+                            let item_path = path_from_item_id(&id);
+                            let file_path = item_path.clone().filter(|_| !is_folder);
+                            let folder_path = item_path.filter(|_| is_folder);
                             let section = section_from_path_id(&id);
                             let icon_color = if is_folder {
                                 colors.muted_foreground
@@ -407,6 +417,43 @@ pub fn render_changed_files(
                                                 .on_click(move |_, _, cx| {
                                                     cx.stop_propagation();
                                                     on_stage_path(stage_path.clone(), unstage, cx);
+                                                }),
+                                        ),
+                                );
+                            } else if let Some(dir_path) = &folder_path
+                                && let Some(section) = section
+                            {
+                                let unstage = section == ChangeSection::Staged;
+                                let path_display = dir_path.display().to_string();
+                                let action_label = if unstage {
+                                    rust_i18n::t!("files.unstage_dir", path = path_display)
+                                        .to_string()
+                                } else {
+                                    rust_i18n::t!("files.stage_dir", path = path_display)
+                                        .to_string()
+                                };
+                                let on_stage_dir = on_stage_dir_row.clone();
+                                let stage_dir = dir_path.clone();
+                                contents = contents.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .opacity(0.0)
+                                        .group_hover(row_group, |style| style.opacity(1.0))
+                                        .child(
+                                            Button::new(file_action_id(&id))
+                                                .icon(Icon::new(if unstage {
+                                                    IconName::Minus
+                                                } else {
+                                                    IconName::Plus
+                                                }))
+                                                .small()
+                                                .ghost()
+                                                .disabled(busy)
+                                                .accessibility_label(action_label.clone())
+                                                .tooltip(action_label)
+                                                .on_click(move |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    on_stage_dir(stage_dir.clone(), unstage, cx);
                                                 }),
                                         ),
                                 );
@@ -512,11 +559,42 @@ pub fn render_changed_files(
                                     return menu;
                                 };
                                 if entry.is_folder() {
+                                    let selection_staged =
+                                        section_from_path_id(id) == Some(ChangeSection::Staged);
+                                    let stage_dir_label = if selection_staged {
+                                        rust_i18n::t!("diff.unstage").to_string()
+                                    } else {
+                                        rust_i18n::t!("diff.stage").to_string()
+                                    };
+                                    let dir_has_conflict = menu_conflicted_paths
+                                        .iter()
+                                        .any(|p| p.starts_with(&menu_path));
                                     let dir_pat = format!(
                                         "{}/",
                                         menu_path.to_string_lossy().trim_end_matches('/')
                                     );
                                     return menu
+                                        .item(PopupMenuItem::new(stage_dir_label).on_click({
+                                            let on_stage_dir = on_stage_dir_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| {
+                                                on_stage_dir(path.clone(), selection_staged, cx)
+                                            }
+                                        }))
+                                        .item(
+                                            PopupMenuItem::new(
+                                                rust_i18n::t!("files.stash_dir").to_string(),
+                                            )
+                                            .disabled(dir_has_conflict)
+                                            .on_click(
+                                                {
+                                                    let on_stash_dir = on_stash_dir_menu.clone();
+                                                    let path = menu_path.clone();
+                                                    move |_, _, cx| on_stash_dir(path.clone(), cx)
+                                                },
+                                            ),
+                                        )
+                                        .separator()
                                         .item(
                                             PopupMenuItem::new(
                                                 rust_i18n::t!("files.ignore_dir", dir = &dir_pat)
@@ -1030,6 +1108,9 @@ pub fn render_change_section_body(
             .into_any_element()
     } else {
         let on_stage_path = callbacks.on_stage_path.clone();
+        let on_stage_dir = callbacks.on_stage_dir.clone();
+        let on_stage_dir_menu = on_stage_dir.clone();
+        let on_stash_dir_menu = callbacks.on_stash_dir.clone();
         let on_select_path = callbacks.on_select_path.clone();
         let on_stage_menu = on_stage_path.clone();
         let on_discard_menu = callbacks.on_discard_path.clone();
@@ -1042,6 +1123,7 @@ pub fn render_change_section_body(
         let on_delete_menu = callbacks.on_delete_path.clone();
         let on_resolve_submodule_menu = callbacks.on_resolve_submodule_conflict.clone();
         let row_conflicted_paths = Rc::clone(&conflicted_paths);
+        let menu_conflicted_paths = Rc::clone(&conflicted_paths);
         let menu_conflicted_submodules = Rc::clone(&conflicted_submodules);
         let tree_for_click = tree_state.clone();
 
@@ -1064,7 +1146,9 @@ pub fn render_change_section_body(
             } else {
                 div().size_3().into_any_element()
             };
-            let file_path = path_from_item_id(&id).filter(|_| !is_folder);
+            let item_path = path_from_item_id(&id);
+            let file_path = item_path.clone().filter(|_| !is_folder);
+            let folder_path = item_path.filter(|_| is_folder);
             let icon_color = if is_folder {
                 colors.muted_foreground
             } else {
@@ -1164,6 +1248,39 @@ pub fn render_change_section_body(
                     );
                 }
                 contents = contents.child(trailing);
+            } else if let Some(dir_path) = &folder_path {
+                let unstage = section == ChangeSection::Staged;
+                let path_display = dir_path.display().to_string();
+                let action_label = if unstage {
+                    rust_i18n::t!("files.unstage_dir", path = path_display).to_string()
+                } else {
+                    rust_i18n::t!("files.stage_dir", path = path_display).to_string()
+                };
+                let on_stage_dir = on_stage_dir.clone();
+                let stage_dir = dir_path.clone();
+                contents = contents.child(
+                    div()
+                        .flex_shrink_0()
+                        .opacity(0.0)
+                        .group_hover(row_group, |style| style.opacity(1.0))
+                        .child(
+                            Button::new(file_action_id(&id))
+                                .icon(Icon::new(if unstage {
+                                    IconName::Minus
+                                } else {
+                                    IconName::Plus
+                                }))
+                                .small()
+                                .ghost()
+                                .disabled(busy)
+                                .accessibility_label(action_label.clone())
+                                .tooltip(action_label)
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    on_stage_dir(stage_dir.clone(), unstage, cx);
+                                }),
+                        ),
+                );
             }
             let accessibility = if file_path.is_some() {
                 rust_i18n::t!("files.open_file").to_string()
@@ -1198,8 +1315,32 @@ pub fn render_change_section_body(
                 return menu;
             };
             if entry.is_folder() {
+                let selection_staged = section == ChangeSection::Staged;
+                let stage_dir_label = if selection_staged {
+                    rust_i18n::t!("diff.unstage").to_string()
+                } else {
+                    rust_i18n::t!("diff.stage").to_string()
+                };
+                let dir_has_conflict = menu_conflicted_paths
+                    .iter()
+                    .any(|p| p.starts_with(&menu_path));
                 let dir_pat = format!("{}/", menu_path.to_string_lossy().trim_end_matches('/'));
                 return menu
+                    .item(PopupMenuItem::new(stage_dir_label).on_click({
+                        let on_stage_dir = on_stage_dir_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, _, cx| on_stage_dir(path.clone(), selection_staged, cx)
+                    }))
+                    .item(
+                        PopupMenuItem::new(rust_i18n::t!("files.stash_dir").to_string())
+                            .disabled(dir_has_conflict)
+                            .on_click({
+                                let on_stash_dir = on_stash_dir_menu.clone();
+                                let path = menu_path.clone();
+                                move |_, _, cx| on_stash_dir(path.clone(), cx)
+                            }),
+                    )
+                    .separator()
                     .item(
                         PopupMenuItem::new(
                             rust_i18n::t!("files.ignore_dir", dir = &dir_pat).to_string(),

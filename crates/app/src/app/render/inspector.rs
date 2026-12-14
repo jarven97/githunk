@@ -108,6 +108,13 @@ impl GitHunk {
                         .ok();
                 }
             }),
+            on_stage_dir: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |dir, unstage, cx| {
+                    app.update(cx, |app, cx| app.stage_directory(dir, unstage, cx))
+                        .ok();
+                }
+            }),
             on_select_path: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |path, staged, cx| {
@@ -126,6 +133,12 @@ impl GitHunk {
                 let app = app_weak.clone();
                 move |path, cx| {
                     app.update(cx, |app, cx| app.stash_path(path, cx)).ok();
+                }
+            }),
+            on_stash_dir: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |dir, cx| {
+                    app.update(cx, |app, cx| app.stash_directory(dir, cx)).ok();
                 }
             }),
             on_ignore_pattern: std::rc::Rc::new({

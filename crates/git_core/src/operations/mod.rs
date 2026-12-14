@@ -55,6 +55,46 @@ pub fn unstage_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<
     }
 }
 
+pub fn stage_directory(cli: &GitCli, context: &RepoContext, dir: &Path) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("add"),
+            OsStr::new("--"),
+            dir.as_os_str(),
+        ],
+    )
+}
+
+pub fn unstage_directory(cli: &GitCli, context: &RepoContext, dir: &Path) -> Result<(), CliError> {
+    if has_head_commit(cli, context)? {
+        cli.run(
+            &context.work_dir,
+            &[
+                OsStr::new("--literal-pathspecs"),
+                OsStr::new("restore"),
+                OsStr::new("--staged"),
+                OsStr::new("--"),
+                dir.as_os_str(),
+            ],
+        )
+    } else {
+        cli.run(
+            &context.work_dir,
+            &[
+                OsStr::new("--literal-pathspecs"),
+                OsStr::new("rm"),
+                OsStr::new("--cached"),
+                OsStr::new("-r"),
+                OsStr::new("--quiet"),
+                OsStr::new("--"),
+                dir.as_os_str(),
+            ],
+        )
+    }
+}
+
 pub fn stage_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(
         &context.work_dir,
@@ -2341,6 +2381,31 @@ pub fn stash_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<()
             path.as_os_str(),
         ],
     )
+}
+
+pub fn stash_directory(
+    cli: &GitCli,
+    context: &RepoContext,
+    dir: &Path,
+    message: Option<&str>,
+    include_untracked: bool,
+) -> Result<(), CliError> {
+    let mut args: Vec<&OsStr> = vec![
+        OsStr::new("--literal-pathspecs"),
+        OsStr::new("stash"),
+        OsStr::new("push"),
+    ];
+    if include_untracked {
+        args.push(OsStr::new("-u"));
+    }
+    let trimmed_message = message.map(str::trim).filter(|msg| !msg.is_empty());
+    if let Some(msg) = trimmed_message {
+        args.push(OsStr::new("-m"));
+        args.push(OsStr::new(msg));
+    }
+    args.push(OsStr::new("--"));
+    args.push(dir.as_os_str());
+    cli.run(&context.work_dir, &args)
 }
 
 pub fn ignore_patterns_for_path(path: &Path) -> (String, Option<String>, Option<String>) {

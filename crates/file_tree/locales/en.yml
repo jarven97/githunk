@@ -13,12 +13,15 @@ files.stage_all: Stage all
 files.unstage_all: Unstage all
 files.stage_file: Stage %{path}
 files.unstage_file: Unstage %{path}
+files.stage_dir: Stage directory %{path}
+files.unstage_dir: Unstage directory %{path}
 files.open_file: Open file
 files.list_view: List view
 files.tree_view: Tree view
 files.discard_all: Discard all
 files.discard_changes: Discard changes
 files.stash_file: Stash file
+files.stash_dir: Stash directory
 files.ignore: Ignore
 files.ignore_file: "Ignore '%{name}'"
 files.ignore_ext: "All files with extension '%{ext}'"

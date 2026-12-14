@@ -2947,3 +2947,65 @@ fn pull_with_mode_fetches_only_current_upstream_branch_and_supports_renamed_upst
         "renamed-upstream pull must still skip unrelated remote branches"
     );
 }
+
+#[test]
+fn directory_stage_unstage_and_partial_stash_scope_to_target_directory() {
+    let dir = TestRepo::new(false);
+    let cli = GitCli::default();
+    let stdout_str = |args: &[&str]| -> String {
+        let out = cli.output(&dir.0, args, None).unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+
+    // Unborn HEAD: stage & unstage directory via `git rm --cached -r`
+    std::fs::create_dir_all(dir.0.join("src/sub")).unwrap();
+    std::fs::create_dir_all(dir.0.join("docs")).unwrap();
+    std::fs::write(dir.0.join("src/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(dir.0.join("src/sub/b.rs"), "fn b() {}\n").unwrap();
+    std::fs::write(dir.0.join("docs/readme.md"), "# hi\n").unwrap();
+
+    let ctx = context(&dir);
+    stage_directory(&cli, &ctx, Path::new("src")).unwrap();
+    stage_directory(&cli, &ctx, Path::new("docs")).unwrap();
+    let staged_out = stdout_str(&["diff", "--cached", "--name-only"]);
+    assert!(staged_out.contains("src/a.rs"));
+    assert!(staged_out.contains("src/sub/b.rs"));
+    assert!(staged_out.contains("docs/readme.md"));
+
+    unstage_directory(&cli, &ctx, Path::new("src")).unwrap();
+    let staged_after_unborn = stdout_str(&["diff", "--cached", "--name-only"]);
+    assert!(!staged_after_unborn.contains("src/"));
+    assert!(staged_after_unborn.contains("docs/readme.md"));
+
+    // Create initial commit, then test normal HEAD stage/unstage/stash_directory
+    stage_directory(&cli, &ctx, Path::new("src")).unwrap();
+    cli.run(&dir.0, &["commit", "-qm", "initial"]).unwrap();
+
+    std::fs::write(dir.0.join("src/a.rs"), "fn a() { 1 }\n").unwrap();
+    std::fs::write(dir.0.join("src/new.rs"), "fn n() {}\n").unwrap();
+    std::fs::write(dir.0.join("docs/readme.md"), "# updated\n").unwrap();
+
+    stage_directory(&cli, &ctx, Path::new("src")).unwrap();
+    let staged_with_head = stdout_str(&["diff", "--cached", "--name-only"]);
+    assert!(staged_with_head.contains("src/a.rs"));
+    assert!(staged_with_head.contains("src/new.rs"));
+    assert!(!staged_with_head.contains("docs/readme.md"));
+
+    unstage_directory(&cli, &ctx, Path::new("src")).unwrap();
+    let staged_cleared = stdout_str(&["diff", "--cached", "--name-only"]);
+    assert!(staged_cleared.trim().is_empty());
+
+    // Partial stash only `src` (including untracked `src/new.rs`), leaving `docs/readme.md` dirty
+    stash_directory(&cli, &ctx, Path::new("src"), Some("stash src only"), true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("src/a.rs")).unwrap(),
+        "fn a() {}\n"
+    );
+    assert!(!dir.0.join("src/new.rs").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.0.join("docs/readme.md")).unwrap(),
+        "# updated\n"
+    );
+    let stash_list = stdout_str(&["stash", "list"]);
+    assert!(stash_list.contains("stash src only"));
+}

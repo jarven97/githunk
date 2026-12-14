@@ -933,6 +933,111 @@ impl GitHunk {
         .detach();
     }
 
+    pub(crate) fn stage_directory(&mut self, dir: PathBuf, unstage: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some()
+                || !tab.changes().iter().any(|change| {
+                    change.path.starts_with(&dir)
+                        && ((!unstage && change.unstaged.is_some())
+                            || (unstage && change.staged.is_some()))
+                })
+            {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(if unstage {
+                t!("commit.unstaging").to_string()
+            } else {
+                t!("commit.staging").to_string()
+            });
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::StageSelected);
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let action_dir = dir.clone();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        if unstage {
+                            githunk_git_core::unstage_directory(&cli, &context, &dir)
+                        } else {
+                            githunk_git_core::stage_directory(&cli, &context, &dir)
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    let op = if unstage {
+                        "unstage-directory"
+                    } else {
+                        "stage-directory"
+                    };
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op, action_dir.display().to_string(), started);
+                            tab.finish_operation(operation_generation)
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", action_dir.display()),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn stage_all(&mut self, cx: &mut Context<Self>) {
         self.set_all_staged(true, cx);
     }
@@ -1626,6 +1731,136 @@ impl GitHunk {
                                 started,
                             );
                             tab.notice = Some(t!("files.stashed_file").to_string());
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn stash_directory(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let mut blocked_by_conflict = false;
+        let Some((id, context, worktree)) = tab.update(cx, |tab, cx| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            let has_conflict = tab
+                .changes()
+                .iter()
+                .any(|change| change.path.starts_with(&dir) && change.is_conflict());
+            if has_conflict {
+                blocked_by_conflict = true;
+                tab.error = Some(
+                    t!(
+                        "files.stash_dir_conflict_blocked",
+                        dir = dir.display().to_string()
+                    )
+                    .to_string(),
+                );
+                cx.notify();
+                return None;
+            }
+            if !tab
+                .changes()
+                .iter()
+                .any(|change| change.path.starts_with(&dir))
+            {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            let _ = blocked_by_conflict;
+            return;
+        };
+        let draft_summary = self
+            .search_inputs
+            .commit_summary_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let stash_message = if draft_summary.is_empty() {
+            format!("Partial stash: {}", dir.display())
+        } else {
+            draft_summary
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("files.stashing_dir").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let dir_for_op = dir.clone();
+            let msg_for_op = stash_message.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::stash_directory(
+                            &cli,
+                            &context,
+                            &dir_for_op,
+                            Some(&msg_for_op),
+                            true,
+                        )
+                    })
+                },
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    if !tab.finish_operation(operation_generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed(
+                                "git",
+                                "stash-directory",
+                                dir.display().to_string(),
+                                started,
+                            );
+                            tab.notice = Some(t!("files.stashed_dir").to_string());
                             cx.notify();
                             true
                         }

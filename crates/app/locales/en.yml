@@ -101,6 +101,9 @@ files.discard_changes_confirm_title: Discard changes?
 files.discard_changes_confirm_description: "This will permanently discard uncommitted changes in %{path}. This action cannot be undone."
 files.stashing_file: Stashing file…
 files.stashed_file: Stashed file
+files.stashing_dir: Stashing directory…
+files.stashed_dir: Stashed directory
+files.stash_dir_conflict_blocked: "Cannot partially stash '%{dir}' while it contains unresolved conflicts."
 files.ignore: Ignore
 files.ignored_pattern: "Added '%{pattern}' to .gitignore"
 files.open_default: Open in default program

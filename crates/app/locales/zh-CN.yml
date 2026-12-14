@@ -101,6 +101,9 @@ files.discard_changes_confirm_title: 确认丢弃改动？
 files.discard_changes_confirm_description: "这将永久丢弃 %{path} 中的未提交改动，且无法撤销。"
 files.stashing_file: 正在储藏文件…
 files.stashed_file: 已储藏文件
+files.stashing_dir: 正在储藏目录…
+files.stashed_dir: 已储藏目录
+files.stash_dir_conflict_blocked: "目录 '%{dir}' 内存在未解决的冲突，已拦截部分储藏。"
 files.ignore: 忽略
 files.ignored_pattern: "已将 '%{pattern}' 添加到 .gitignore"
 files.open_default: 用默认程序打开

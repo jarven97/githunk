@@ -13,12 +13,15 @@ files.stage_all: 全部暂存
 files.unstage_all: 取消全部暂存
 files.stage_file: 暂存 %{path}
 files.unstage_file: 取消暂存 %{path}
+files.stage_dir: 暂存目录 %{path}
+files.unstage_dir: 取消暂存目录 %{path}
 files.open_file: 打开文件
 files.list_view: 列表视图
 files.tree_view: 树视图
 files.discard_all: 全部丢弃
 files.discard_changes: 丢弃改动
 files.stash_file: 储藏此文件
+files.stash_dir: 储藏此目录
 files.ignore: 忽略
 files.ignore_file: "忽略 '%{name}'"
 files.ignore_ext: "忽略所有 '%{ext}' 扩展名文件"

@@ -208,9 +208,10 @@ pub use operations::{
     push_branch_force, push_force, push_tag, push_to_remote_branch_and_track, rebase_onto,
     remove_remote, remove_submodule, remove_worktree, rename_branch, reset_branch_to_remote,
     reset_commit, resolve_head_hex, resolve_ref_hex, resolve_submodule_conflict, revert_commit,
-    set_upstream, stage_all_changes, stage_file, stage_patch, stash_apply, stash_drop, stash_file,
-    stash_pop, stash_push, tag_annotation, unstage_all_changes, unstage_file, unstage_patch,
-    update_submodule, write_resolved_file,
+    set_upstream, stage_all_changes, stage_directory, stage_file, stage_patch, stash_apply,
+    stash_directory, stash_drop, stash_file, stash_pop, stash_push, tag_annotation,
+    unstage_all_changes, unstage_directory, unstage_file, unstage_patch, update_submodule,
+    write_resolved_file,
 };
 
 #[cfg(test)]
