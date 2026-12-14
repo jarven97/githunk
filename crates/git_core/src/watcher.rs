@@ -1,8 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use notify::{RecommendedWatcher, RecursiveMode, Watcher, event::EventKind};
+use notify::{EventKindMask, RecommendedWatcher, RecursiveMode, Watcher, event::EventKind};
+
+const FSEVENT_LATENCY: Duration = Duration::from_millis(150);
+
+fn watcher_config() -> notify::Config {
+    notify::Config::default()
+        .with_event_kinds(EventKindMask::CORE)
+        .with_fsevent_latency(FSEVENT_LATENCY)
+        .with_follow_symlinks(false)
+}
 
 /// Bitmask describing which parts of a repository changed since the last
 /// watcher notification, so callers can run a targeted incremental refresh
@@ -243,23 +252,44 @@ pub fn spawn_watcher_with_callback(
                 EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
             ) =>
         {
-            let mut matchers = ignore_matchers.lock();
             let mut scope = WatchScope::EMPTY;
+            let mut needs_reload = false;
+            let mut needs_ignore_check = false;
             for path in &event.paths {
-                if matches!(
-                    path.file_name().and_then(|n| n.to_str()),
-                    Some(".gitignore" | "exclude")
-                ) {
+                match classify_fast_path(path, &work_roots, &relevant_metadata) {
+                    FastPathOutcome::Resolved {
+                        scope: resolved,
+                        reload_ignores,
+                    } => {
+                        scope = scope.union(resolved);
+                        needs_reload |= reload_ignores;
+                    }
+                    FastPathOutcome::NeedsIgnoreCheck => {
+                        needs_ignore_check = true;
+                    }
+                }
+            }
+            let check_ignores =
+                needs_ignore_check && !scope.contains(WatchScope::WORKTREE_FILES);
+            if needs_reload || check_ignores {
+                let mut matchers = ignore_matchers.lock();
+                if needs_reload {
                     for matcher in matchers.iter_mut() {
                         matcher.reload();
                     }
                 }
-                scope = scope.union(classify_change_with_ignores(
-                    path,
-                    &work_roots,
-                    &relevant_metadata,
-                    &matchers,
-                ));
+                if check_ignores {
+                    for path in &event.paths {
+                        if matches!(
+                            classify_fast_path(path, &work_roots, &relevant_metadata),
+                            FastPathOutcome::NeedsIgnoreCheck
+                        ) && !matchers.iter().any(|m| m.is_ignored(path))
+                        {
+                            scope = scope.union(WatchScope::WORKTREE_FILES);
+                            break;
+                        }
+                    }
+                }
             }
             if !scope.is_empty() {
                 let _ = debounce_tx.send(scope);
@@ -270,7 +300,7 @@ pub fn spawn_watcher_with_callback(
             let _ = handler_emit(WatchEvent::Failed(error.to_string()));
         }
     };
-    let mut watcher = match RecommendedWatcher::new(handler, notify::Config::default()) {
+    let mut watcher = match RecommendedWatcher::new(handler, watcher_config()) {
         Ok(watcher) => watcher,
         Err(error) => {
             let _ = emit(WatchEvent::Failed(error.to_string()));
@@ -293,6 +323,135 @@ pub fn spawn_watcher_with_callback(
         }
     });
     Ok(Box::new(watcher))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FastPathOutcome {
+    Resolved {
+        scope: WatchScope,
+        reload_ignores: bool,
+    },
+    NeedsIgnoreCheck,
+}
+
+fn is_metadata_info_exclude(relative: &Path) -> bool {
+    let mut components = relative.components();
+    matches!(
+        (components.next(), components.next(), components.next()),
+        (Some(Component::Normal(dir)), Some(Component::Normal(file)), None)
+            if dir == "info" && file == "exclude"
+    )
+}
+
+fn classify_metadata_path(relative: &Path) -> WatchScope {
+    if relative
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().ends_with(".lock"))
+    {
+        return WatchScope::EMPTY;
+    }
+    if relative == Path::new("index")
+        || (relative
+            .components()
+            .next()
+            .and_then(|c| c.as_os_str().to_str())
+            == Some("worktrees")
+            && relative.file_name().and_then(|n| n.to_str()) == Some("index"))
+    {
+        return WatchScope::WORKTREE_FILES;
+    }
+    let rel_str = relative.to_string_lossy();
+    if rel_str == "logs/refs/stash" || rel_str == "logs\\refs\\stash" {
+        return WatchScope::STASH.union(WatchScope::REFS_OR_HEAD);
+    }
+    if relative
+        .components()
+        .any(|component| matches!(component.as_os_str().to_str(), Some("objects" | "logs")))
+    {
+        return WatchScope::EMPTY;
+    }
+    if rel_str == "refs/stash" || rel_str == "refs\\stash" {
+        return WatchScope::STASH.union(WatchScope::REFS_OR_HEAD);
+    }
+    if relative
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        == Some("worktrees")
+    {
+        return WatchScope::WORKTREES_META.union(WatchScope::REFS_OR_HEAD);
+    }
+    if relative
+        .components()
+        .any(|component| component.as_os_str().to_str() == Some("refs"))
+        || relative.file_name().is_some_and(|name| {
+            matches!(
+                name.to_str(),
+                Some("HEAD" | "packed-refs" | "MERGE_HEAD" | "REBASE_HEAD" | "CHERRY_PICK_HEAD")
+            )
+        })
+    {
+        return WatchScope::REFS_OR_HEAD;
+    }
+    if relative.file_name().and_then(|n| n.to_str()) == Some("config") {
+        return WatchScope::CONFIG;
+    }
+    if relative
+        .file_name()
+        .is_some_and(|name| matches!(name.to_str(), Some("commondir" | "gitdir")))
+    {
+        return WatchScope::WORKTREES_META;
+    }
+    WatchScope::EMPTY
+}
+
+/// Lock-free, syscall-free fast path for classifying filesystem events before
+/// acquiring `ignore_matchers` or calling `stat` in `.gitignore` matching.
+fn classify_fast_path(
+    path: &Path,
+    work_roots: &[PathBuf],
+    metadata_paths: &[PathBuf],
+) -> FastPathOutcome {
+    if let Some(metadata_root) = metadata_paths
+        .iter()
+        .find(|metadata_root| path.starts_with(metadata_root))
+    {
+        let Ok(relative) = path.strip_prefix(metadata_root) else {
+            return FastPathOutcome::Resolved {
+                scope: WatchScope::ALL,
+                reload_ignores: false,
+            };
+        };
+        if is_metadata_info_exclude(relative) {
+            return FastPathOutcome::Resolved {
+                scope: WatchScope::EMPTY,
+                reload_ignores: true,
+            };
+        }
+        return FastPathOutcome::Resolved {
+            scope: classify_metadata_path(relative),
+            reload_ignores: false,
+        };
+    }
+
+    if is_ignored_build_path(path, work_roots) {
+        return FastPathOutcome::Resolved {
+            scope: WatchScope::EMPTY,
+            reload_ignores: false,
+        };
+    }
+
+    match path.file_name().and_then(|n| n.to_str()) {
+        Some(".gitmodules") => FastPathOutcome::Resolved {
+            scope: WatchScope::SUBMODULES.union(WatchScope::WORKTREE_FILES),
+            reload_ignores: false,
+        },
+        Some(".gitignore") => FastPathOutcome::Resolved {
+            scope: WatchScope::WORKTREE_FILES,
+            reload_ignores: true,
+        },
+        _ => FastPathOutcome::NeedsIgnoreCheck,
+    }
 }
 
 fn is_ignored_build_path(path: &Path, work_roots: &[PathBuf]) -> bool {
@@ -319,86 +478,16 @@ fn classify_change_with_ignores(
     metadata_paths: &[PathBuf],
     ignore_matchers: &[RepoIgnoreMatcher],
 ) -> WatchScope {
-    if let Some(metadata_root) = metadata_paths
-        .iter()
-        .find(|metadata_root| path.starts_with(metadata_root))
-    {
-        let Ok(relative) = path.strip_prefix(metadata_root) else {
-            return WatchScope::ALL;
-        };
-        if relative
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().ends_with(".lock"))
-        {
-            return WatchScope::EMPTY;
+    match classify_fast_path(path, work_roots, metadata_paths) {
+        FastPathOutcome::Resolved { scope, .. } => scope,
+        FastPathOutcome::NeedsIgnoreCheck => {
+            if ignore_matchers.iter().any(|m| m.is_ignored(path)) {
+                WatchScope::EMPTY
+            } else {
+                WatchScope::WORKTREE_FILES
+            }
         }
-        if relative == Path::new("index")
-            || (relative
-                .components()
-                .next()
-                .and_then(|c| c.as_os_str().to_str())
-                == Some("worktrees")
-                && relative.file_name().and_then(|n| n.to_str()) == Some("index"))
-        {
-            return WatchScope::WORKTREE_FILES;
-        }
-        let rel_str = relative.to_string_lossy();
-        if rel_str == "logs/refs/stash" || rel_str == "logs\\refs\\stash" {
-            return WatchScope::STASH.union(WatchScope::REFS_OR_HEAD);
-        }
-        if relative
-            .components()
-            .any(|component| matches!(component.as_os_str().to_str(), Some("objects" | "logs")))
-        {
-            return WatchScope::EMPTY;
-        }
-        if rel_str == "refs/stash" || rel_str == "refs\\stash" {
-            return WatchScope::STASH.union(WatchScope::REFS_OR_HEAD);
-        }
-        if relative
-            .components()
-            .next()
-            .and_then(|c| c.as_os_str().to_str())
-            == Some("worktrees")
-        {
-            return WatchScope::WORKTREES_META.union(WatchScope::REFS_OR_HEAD);
-        }
-        if relative
-            .components()
-            .any(|component| component.as_os_str().to_str() == Some("refs"))
-            || relative.file_name().is_some_and(|name| {
-                matches!(
-                    name.to_str(),
-                    Some(
-                        "HEAD" | "packed-refs" | "MERGE_HEAD" | "REBASE_HEAD" | "CHERRY_PICK_HEAD"
-                    )
-                )
-            })
-        {
-            return WatchScope::REFS_OR_HEAD;
-        }
-        if relative.file_name().and_then(|n| n.to_str()) == Some("config") {
-            return WatchScope::CONFIG;
-        }
-        if relative
-            .file_name()
-            .is_some_and(|name| matches!(name.to_str(), Some("commondir" | "gitdir")))
-        {
-            return WatchScope::WORKTREES_META;
-        }
-        return WatchScope::EMPTY;
     }
-
-    if is_ignored_build_path(path, work_roots) {
-        return WatchScope::EMPTY;
-    }
-    if ignore_matchers.iter().any(|m| m.is_ignored(path)) {
-        return WatchScope::EMPTY;
-    }
-    if path.file_name().and_then(|n| n.to_str()) == Some(".gitmodules") {
-        return WatchScope::SUBMODULES.union(WatchScope::WORKTREE_FILES);
-    }
-    WatchScope::WORKTREE_FILES
 }
 
 #[cfg(test)]
@@ -740,6 +829,84 @@ mod tests {
                 &matchers,
             ),
             WatchScope::WORKTREE_FILES
+        );
+    }
+
+    #[test]
+    fn watcher_config_uses_core_events_latency_and_disables_symlinks() {
+        let config = watcher_config();
+        assert_eq!(config.event_kinds(), EventKindMask::CORE);
+        assert_eq!(config.fsevent_latency(), FSEVENT_LATENCY);
+        assert!(!config.follow_symlinks());
+    }
+
+    #[test]
+    fn fast_path_resolves_metadata_build_dirs_and_ignore_rules_without_locking() {
+        let work_roots = vec![PathBuf::from("/workspace/repo")];
+        let metadata = vec![PathBuf::from("/workspace/repo/.git")];
+
+        assert_eq!(
+            classify_fast_path(
+                Path::new("/workspace/repo/.git/objects/ab/cd"),
+                &work_roots,
+                &metadata,
+            ),
+            FastPathOutcome::Resolved {
+                scope: WatchScope::EMPTY,
+                reload_ignores: false,
+            }
+        );
+        assert_eq!(
+            classify_fast_path(
+                Path::new("/workspace/repo/.git/info/exclude"),
+                &work_roots,
+                &metadata,
+            ),
+            FastPathOutcome::Resolved {
+                scope: WatchScope::EMPTY,
+                reload_ignores: true,
+            }
+        );
+        assert_eq!(
+            classify_fast_path(
+                Path::new("/workspace/repo/target/debug/exclude"),
+                &work_roots,
+                &metadata,
+            ),
+            FastPathOutcome::Resolved {
+                scope: WatchScope::EMPTY,
+                reload_ignores: false,
+            }
+        );
+        assert_eq!(
+            classify_fast_path(
+                Path::new("/workspace/repo/.gitignore"),
+                &work_roots,
+                &metadata,
+            ),
+            FastPathOutcome::Resolved {
+                scope: WatchScope::WORKTREE_FILES,
+                reload_ignores: true,
+            }
+        );
+        assert_eq!(
+            classify_fast_path(
+                Path::new("/workspace/repo/.gitmodules"),
+                &work_roots,
+                &metadata,
+            ),
+            FastPathOutcome::Resolved {
+                scope: WatchScope::SUBMODULES.union(WatchScope::WORKTREE_FILES),
+                reload_ignores: false,
+            }
+        );
+        assert_eq!(
+            classify_fast_path(
+                Path::new("/workspace/repo/src/lib.rs"),
+                &work_roots,
+                &metadata,
+            ),
+            FastPathOutcome::NeedsIgnoreCheck
         );
     }
 }
