@@ -62,6 +62,8 @@ activity.heatmap.title: 贡献热力图
 activity.heatmap.less: 少
 activity.heatmap.more: 多
 activity.heatmap.no_commits: 无提交
+activity.heatmap.unit_commits: 次提交
+activity.heatmap.unit_lines: 行变更
 activity.analytics.title: 分布趋势
 activity.chart.trend: 趋势图
 activity.chart.weekday: 星期分布

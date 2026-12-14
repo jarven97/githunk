@@ -152,6 +152,8 @@ pub struct ActivityLabels {
     pub heatmap_less: SharedString,
     pub heatmap_more: SharedString,
     pub heatmap_no_commits: SharedString,
+    pub heatmap_unit_commits: SharedString,
+    pub heatmap_unit_lines: SharedString,
     pub analytics_title: SharedString,
     pub chart_trend: SharedString,
     pub chart_weekday: SharedString,
@@ -291,6 +293,12 @@ impl ActivityLabels {
             heatmap_less: rust_i18n::t!("activity.heatmap.less").to_string().into(),
             heatmap_more: rust_i18n::t!("activity.heatmap.more").to_string().into(),
             heatmap_no_commits: rust_i18n::t!("activity.heatmap.no_commits")
+                .to_string()
+                .into(),
+            heatmap_unit_commits: rust_i18n::t!("activity.heatmap.unit_commits")
+                .to_string()
+                .into(),
+            heatmap_unit_lines: rust_i18n::t!("activity.heatmap.unit_lines")
                 .to_string()
                 .into(),
             analytics_title: rust_i18n::t!("activity.analytics.title").to_string().into(),

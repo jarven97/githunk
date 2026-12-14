@@ -249,6 +249,10 @@ fn decode_headers_bytes(
     }
 
     let author_count = read_u32(&mut cursor)? as usize;
+    // Each author entry stores at least two u32 string length prefixes (8 bytes).
+    if author_count > cursor.len() / 8 {
+        return None;
+    }
     let mut authors = Vec::with_capacity(author_count);
     for _ in 0..author_count {
         let name: Arc<str> = Arc::from(read_str(&mut cursor)?);
@@ -536,8 +540,23 @@ fn replace_file(temporary: &Path, path: &Path) -> io::Result<()> {
         match fs::rename(temporary, path) {
             Ok(()) => Ok(()),
             Err(error) if path.exists() => {
-                let _ = fs::remove_file(path);
-                fs::rename(temporary, path).map_err(|_| error)
+                let parent = path.parent().unwrap_or_else(|| Path::new("."));
+                let file_name = path.file_name().ok_or_else(|| {
+                    io::Error::new(ErrorKind::InvalidInput, "Cache path has no file name")
+                })?;
+                let (backup_path, backup_file) = create_unique_file(parent, file_name, "bak")?;
+                drop(backup_file);
+                let mut backup = TempFileGuard::new(backup_path);
+                fs::copy(path, &backup.path)?;
+                fs::remove_file(path)?;
+                if let Err(rename_err) = fs::rename(temporary, path) {
+                    if fs::rename(&backup.path, path).is_err() {
+                        backup.keep = true;
+                    }
+                    return Err(rename_err);
+                }
+                let _ = error;
+                Ok(())
             }
             Err(error) => Err(error),
         }
@@ -546,17 +565,20 @@ fn replace_file(temporary: &Path, path: &Path) -> io::Result<()> {
 
 struct TempFileGuard {
     path: PathBuf,
+    keep: bool,
 }
 
 impl TempFileGuard {
     fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self { path, keep: false }
     }
 }
 
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if !self.keep {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -633,8 +655,13 @@ mod tests {
 
         // Mismatched scope or mailmap must not load
         assert!(
-            load_headers_cache(&cache_dir, &common_dir, &ActivityBranchScope::HeadOnly, true)
-                .is_none()
+            load_headers_cache(
+                &cache_dir,
+                &common_dir,
+                &ActivityBranchScope::HeadOnly,
+                true
+            )
+            .is_none()
         );
         assert!(
             load_headers_cache(
@@ -657,5 +684,26 @@ mod tests {
         assert_eq!(line_stats_cache_summary(&cache_dir).files, 0);
 
         let _ = fs::remove_dir_all(&cache_dir);
+    }
+
+    #[test]
+    fn corrupt_headers_cache_with_huge_author_count_returns_none_without_oom() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(HEADERS_CACHE_MAGIC);
+        bytes.push(0); // use_mailmap = false
+        bytes.push(0); // scope = LocalBranchesAndHead
+        bytes.extend_from_slice(&0u64.to_le_bytes()); // refs_fingerprint
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // tip_count
+        bytes.extend_from_slice(&u32::MAX.to_le_bytes()); // forged author_count
+
+        assert!(
+            decode_headers_bytes(
+                &bytes,
+                Path::new("/tmp/repo/.git"),
+                &ActivityBranchScope::LocalBranchesAndHead,
+                false,
+            )
+            .is_none()
+        );
     }
 }

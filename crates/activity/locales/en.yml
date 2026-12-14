@@ -62,6 +62,8 @@ activity.heatmap.title: Contributions
 activity.heatmap.less: Less
 activity.heatmap.more: More
 activity.heatmap.no_commits: No commits
+activity.heatmap.unit_commits: commits
+activity.heatmap.unit_lines: lines
 activity.analytics.title: Distribution
 activity.chart.trend: Trend
 activity.chart.weekday: Weekday

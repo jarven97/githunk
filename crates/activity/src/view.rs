@@ -43,8 +43,8 @@ use crate::heatmap::{
 use crate::model::{
     ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityLeaderboardSort, ActivityMetric,
     ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver,
-    MonthlyReport, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
-    build_monthly_report, build_pet_activity_summary, collect_day_commits,
+    AuthorRankItem, MonthlyReport, MonthlyReportFilter, RepoActivityInput, RepoRankItem,
+    aggregate_activity, build_monthly_report, build_pet_activity_summary, collect_day_commits,
 };
 use crate::monthly_report::{
     MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportTableDelegate, render_monthly_report,
@@ -64,6 +64,15 @@ use crate::types::{
     ActivityRepoSnapshotInput, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
     REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
 };
+
+struct CachedLeaderboard {
+    agg_ptr: usize,
+    agg_generation: u64,
+    sort: ActivityLeaderboardSort,
+    show_authors: bool,
+    authors: Vec<AuthorRankItem>,
+    repos: Vec<RepoRankItem>,
+}
 
 pub struct ActivityView {
     prefs: ActivityPreferences,
@@ -121,6 +130,7 @@ pub struct ActivityView {
     aggregation: Option<Arc<AggregatedActivity>>,
     aggregation_generation: u64,
     aggregation_loading: bool,
+    leaderboard_cache: RefCell<Option<CachedLeaderboard>>,
     repo_commit_counts: HashMap<PathBuf, u64>,
     me_canonical_ids: HashSet<String>,
 
@@ -332,6 +342,7 @@ impl ActivityView {
             aggregation: None,
             aggregation_generation: 0,
             aggregation_loading: false,
+            leaderboard_cache: RefCell::new(None),
             repo_commit_counts: HashMap::new(),
             me_canonical_ids: HashSet::new(),
             range_picker,
@@ -2095,22 +2106,57 @@ impl ActivityView {
                         on_delete_review_record: Rc::new(move |id, created_at, window, cx| {
                             let deleted_msg = deleted_msg.clone();
                             let on_toast = Rc::clone(&on_toast_for_delete);
-                            let deleted = view_delete
-                                .update(cx, |v, cx| {
-                                    let store = githunk_review_ledger::LocalReviewStore::new(
-                                        v.reviews_dir.clone(),
-                                    );
-                                    let ok = store.delete_record(&id, created_at).unwrap_or(false);
+                            if cfg!(test) {
+                                let deleted = view_delete
+                                    .update(cx, |v, cx| {
+                                        let store = githunk_review_ledger::LocalReviewStore::new(
+                                            v.reviews_dir.clone(),
+                                        );
+                                        let ok =
+                                            store.delete_record(&id, created_at).unwrap_or(false);
+                                        if ok {
+                                            v.monthly_reviews.retain(|r| r.id != id);
+                                            v.recompute_aggregation_async(false, false, cx);
+                                            cx.notify();
+                                        }
+                                        ok
+                                    })
+                                    .unwrap_or(false);
+                                if deleted {
+                                    on_toast(deleted_msg, window, cx);
+                                }
+                            } else {
+                                let Some(reviews_dir) =
+                                    view_delete.read_with(cx, |v, _| v.reviews_dir.clone()).ok()
+                                else {
+                                    return;
+                                };
+                                let view = view_delete.clone();
+                                let window_handle = window.window_handle();
+                                cx.spawn(async move |cx| {
+                                    let id_bg = id.clone();
+                                    let ok = cx
+                                        .background_executor()
+                                        .spawn(async move {
+                                            let store =
+                                                githunk_review_ledger::LocalReviewStore::new(
+                                                    reviews_dir,
+                                                );
+                                            store.delete_record(&id_bg, created_at).unwrap_or(false)
+                                        })
+                                        .await;
                                     if ok {
-                                        v.monthly_reviews.retain(|r| r.id != id);
-                                        v.recompute_aggregation_async(false, false, cx);
-                                        cx.notify();
+                                        let _ = window_handle.update(cx, |_, window, cx| {
+                                            let _ = view.update(cx, |v, cx| {
+                                                v.monthly_reviews.retain(|r| r.id != id);
+                                                v.recompute_aggregation_async(false, false, cx);
+                                                cx.notify();
+                                            });
+                                            on_toast(deleted_msg, window, cx);
+                                        });
                                     }
-                                    ok
                                 })
-                                .unwrap_or(false);
-                            if deleted {
-                                on_toast(deleted_msg, window, cx);
+                                .detach();
                             }
                         }),
                         on_export_file: on_export,
@@ -2544,18 +2590,60 @@ impl ActivityView {
         let current_sort = self.leaderboard_sort;
         let view_sort = cx.weak_entity();
 
-        let rows: Vec<AnyElement> = if show_authors {
-            let mut items = agg.author_ranks.clone();
-            items.sort_by_key(|item| {
-                std::cmp::Reverse(match current_sort {
-                    ActivityLeaderboardSort::Commits => item.commit_count,
-                    ActivityLeaderboardSort::Insertions => item.insertions,
-                    ActivityLeaderboardSort::TotalLines => {
-                        item.insertions.saturating_add(item.deletions)
-                    }
-                    ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
-                })
+        let agg_ptr = std::ptr::from_ref(agg) as usize;
+        let agg_gen = self.aggregation_generation;
+        {
+            let mut cache = self.leaderboard_cache.borrow_mut();
+            let valid = cache.as_ref().is_some_and(|c| {
+                c.agg_ptr == agg_ptr
+                    && c.agg_generation == agg_gen
+                    && c.sort == current_sort
+                    && c.show_authors == show_authors
             });
+            if !valid {
+                let (authors, repos) = if show_authors {
+                    let mut items = agg.author_ranks.clone();
+                    items.sort_by_key(|item| {
+                        std::cmp::Reverse(match current_sort {
+                            ActivityLeaderboardSort::Commits => item.commit_count,
+                            ActivityLeaderboardSort::Insertions => item.insertions,
+                            ActivityLeaderboardSort::TotalLines => {
+                                item.insertions.saturating_add(item.deletions)
+                            }
+                            ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
+                        })
+                    });
+                    items.truncate(20);
+                    (items, Vec::new())
+                } else {
+                    let mut items = agg.repo_ranks.clone();
+                    items.sort_by_key(|item| {
+                        std::cmp::Reverse(match current_sort {
+                            ActivityLeaderboardSort::Commits => item.commit_count,
+                            ActivityLeaderboardSort::Insertions => item.insertions,
+                            ActivityLeaderboardSort::TotalLines => {
+                                item.insertions.saturating_add(item.deletions)
+                            }
+                            ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
+                        })
+                    });
+                    items.truncate(20);
+                    (Vec::new(), items)
+                };
+                *cache = Some(CachedLeaderboard {
+                    agg_ptr,
+                    agg_generation: agg_gen,
+                    sort: current_sort,
+                    show_authors,
+                    authors,
+                    repos,
+                });
+            }
+        }
+        let cache_borrow = self.leaderboard_cache.borrow();
+        let cached = cache_borrow.as_ref().expect("leaderboard cache populated");
+
+        let rows: Vec<AnyElement> = if show_authors {
             let active_work_dir = single_repo.as_ref().and_then(|dir| {
                 self.ready_repos()
                     .into_iter()
@@ -2563,9 +2651,9 @@ impl ActivityView {
                     .map(|(ctx, _)| ctx.work_dir)
             });
 
-            items
-                .into_iter()
-                .take(20)
+            cached
+                .authors
+                .iter()
                 .map(|author| {
                     let view_drill = cx.weak_entity();
                     let id = author.canonical_id.clone();
@@ -2651,21 +2739,9 @@ impl ActivityView {
                 })
                 .collect()
         } else {
-            let mut items = agg.repo_ranks.clone();
-            items.sort_by_key(|item| {
-                std::cmp::Reverse(match current_sort {
-                    ActivityLeaderboardSort::Commits => item.commit_count,
-                    ActivityLeaderboardSort::Insertions => item.insertions,
-                    ActivityLeaderboardSort::TotalLines => {
-                        item.insertions.saturating_add(item.deletions)
-                    }
-                    ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
-                })
-            });
-
-            items
-                .into_iter()
-                .take(20)
+            cached
+                .repos
+                .iter()
                 .map(|repo| {
                     let view_drill = cx.weak_entity();
                     let common_dir = repo.common_dir.clone();

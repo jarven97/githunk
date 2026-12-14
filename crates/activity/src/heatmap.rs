@@ -422,34 +422,19 @@ pub fn render_heatmap_legend(
     let is_dark = cx.theme().mode.is_dark();
     let palette = HeatmapPalette::from_theme(&colors, is_dark);
 
+    let unit = threshold_unit(metric, labels);
     let items = [
-        (HeatmapLevel::Zero, format!("0 {}", threshold_unit(metric))),
-        (
-            HeatmapLevel::Low,
-            format!("1..={} {}", thresholds[0], threshold_unit(metric)),
-        ),
+        (HeatmapLevel::Zero, format!("0 {unit}")),
+        (HeatmapLevel::Low, format!("1..={} {unit}", thresholds[0])),
         (
             HeatmapLevel::Medium,
-            format!(
-                "{}..={} {}",
-                thresholds[0] + 1,
-                thresholds[1],
-                threshold_unit(metric)
-            ),
+            format!("{}..={} {unit}", thresholds[0] + 1, thresholds[1]),
         ),
         (
             HeatmapLevel::High,
-            format!(
-                "{}..={} {}",
-                thresholds[1] + 1,
-                thresholds[2],
-                threshold_unit(metric)
-            ),
+            format!("{}..={} {unit}", thresholds[1] + 1, thresholds[2]),
         ),
-        (
-            HeatmapLevel::Max,
-            format!("> {} {}", thresholds[2], threshold_unit(metric)),
-        ),
+        (HeatmapLevel::Max, format!("> {} {unit}", thresholds[2])),
     ];
 
     h_flex()
@@ -478,10 +463,10 @@ pub fn render_heatmap_legend(
         .into_any_element()
 }
 
-fn threshold_unit(metric: ActivityMetric) -> &'static str {
+fn threshold_unit(metric: ActivityMetric, labels: &ActivityLabels) -> &str {
     match metric {
-        ActivityMetric::Commits => "commits",
-        ActivityMetric::Lines => "lines",
+        ActivityMetric::Commits => labels.heatmap_unit_commits.as_ref(),
+        ActivityMetric::Lines => labels.heatmap_unit_lines.as_ref(),
     }
 }
 
