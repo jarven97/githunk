@@ -50,13 +50,25 @@ impl Render for DraggedHubRepoPreview {
     }
 }
 
+use std::collections::HashMap;
+
+use githunk_git_core::{RepoBadgeStatus, RepoOperationBadge};
+
 use crate::open_in;
 use crate::workspaces::{GroupedRepositories, Workspace};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HubRepoBadgeState {
+    Loading,
+    Loaded(RepoBadgeStatus),
+}
 
 pub(crate) struct HubProps<'a> {
     pub(crate) navigation_rail: AnyElement,
     pub(crate) recent: Vec<PathBuf>,
-    pub(crate) display_names: std::collections::HashMap<PathBuf, String>,
+    pub(crate) display_names: HashMap<PathBuf, String>,
+    pub(crate) repo_statuses: HashMap<PathBuf, HubRepoBadgeState>,
+    pub(crate) refreshing_statuses: bool,
     pub(crate) workspaces: Vec<Workspace>,
     pub(crate) should_group: bool,
     pub(crate) grouped: GroupedRepositories,
@@ -78,6 +90,7 @@ pub(crate) struct HubCallbacks {
     pub(crate) on_init_repo: HubClickFn,
     pub(crate) on_open_workspace: HubClickFn,
     pub(crate) on_create_workspace: HubClickFn,
+    pub(crate) on_refresh_statuses: HubClickFn,
     pub(crate) on_open_repo: HubPathWindowFn,
     pub(crate) on_open_in_app: HubOpenInAppFn,
     pub(crate) on_toggle_workspace: HubStringWindowFn,
@@ -89,11 +102,199 @@ pub(crate) struct HubCallbacks {
     pub(crate) on_remove_repo: HubPathAppFn,
 }
 
+fn render_badge_pill(bg: Hsla, fg: Hsla, text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded_sm()
+        .bg(bg)
+        .text_color(fg)
+        .text_size(px(10.0))
+        .line_height(px(14.0))
+        .font_medium()
+        .flex_shrink_0()
+        .child(text.into())
+        .into_any_element()
+}
+
+fn render_repo_status_badges(state: Option<&HubRepoBadgeState>, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors;
+    match state {
+        None | Some(HubRepoBadgeState::Loading) => h_flex()
+            .items_center()
+            .gap_1()
+            .mt(px(2.0))
+            .child(
+                div()
+                    .h(px(15.0))
+                    .w(px(58.0))
+                    .rounded_sm()
+                    .bg(colors.muted.opacity(0.65)),
+            )
+            .child(
+                div()
+                    .h(px(15.0))
+                    .w(px(36.0))
+                    .rounded_sm()
+                    .bg(colors.muted.opacity(0.45)),
+            )
+            .into_any_element(),
+        Some(HubRepoBadgeState::Loaded(status)) if status.missing => h_flex()
+            .items_center()
+            .gap_1()
+            .mt(px(2.0))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded_sm()
+                    .bg(colors.danger.opacity(0.14))
+                    .text_color(colors.danger)
+                    .text_size(px(10.0))
+                    .line_height(px(14.0))
+                    .font_medium()
+                    .child(Icon::new(IconName::TriangleAlert).size(px(10.0)))
+                    .child(crate::t!("hub.status_missing").to_string()),
+            )
+            .into_any_element(),
+        Some(HubRepoBadgeState::Loaded(status)) => {
+            let mut strip = h_flex().items_center().flex_wrap().gap_1().mt(px(2.0));
+
+            if let Some(branch) = status.branch.as_deref() {
+                strip = strip.child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded_sm()
+                        .bg(colors.secondary)
+                        .text_color(colors.secondary_foreground)
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .font_medium()
+                        .max_w(px(140.0))
+                        .child(
+                            Icon::new(IconName::GitBranch)
+                                .size(px(10.0))
+                                .flex_shrink_0()
+                                .text_color(colors.muted_foreground),
+                        )
+                        .child(div().truncate().child(branch.to_owned())),
+                );
+            } else if let Some(oid) = status.detached_short_oid.as_deref() {
+                strip = strip.child(render_badge_pill(
+                    colors.warning.opacity(0.16),
+                    colors.warning,
+                    format!("HEAD@{oid}"),
+                ));
+            }
+
+            if status.is_linked_worktree {
+                strip = strip.child(render_badge_pill(
+                    colors.info.opacity(0.14),
+                    colors.info,
+                    crate::t!("hub.status_worktree").to_string(),
+                ));
+            }
+
+            if let Some(op) = status.operation {
+                let label = match op {
+                    RepoOperationBadge::Merging => "MERGING",
+                    RepoOperationBadge::Rebasing => "REBASING",
+                    RepoOperationBadge::CherryPicking => "CHERRY-PICK",
+                    RepoOperationBadge::Reverting => "REVERTING",
+                    RepoOperationBadge::Bisecting => "BISECTING",
+                };
+                strip = strip.child(render_badge_pill(
+                    colors.danger.opacity(0.16),
+                    colors.danger,
+                    label,
+                ));
+            }
+
+            if status.has_upstream {
+                if status.ahead > 0 {
+                    strip = strip.child(render_badge_pill(
+                        colors.primary.opacity(0.14),
+                        colors.primary,
+                        format!("↑{}", status.ahead),
+                    ));
+                }
+                if status.behind > 0 {
+                    strip = strip.child(render_badge_pill(
+                        colors.warning.opacity(0.16),
+                        colors.warning,
+                        format!("↓{}", status.behind),
+                    ));
+                }
+            } else if !status.is_unborn && status.branch.is_some() {
+                strip = strip.child(render_badge_pill(
+                    colors.muted.opacity(0.75),
+                    colors.muted_foreground,
+                    crate::t!("hub.status_no_upstream").to_string(),
+                ));
+            }
+
+            if status.conflicted > 0 {
+                strip = strip.child(render_badge_pill(
+                    colors.danger.opacity(0.16),
+                    colors.danger,
+                    format!("!{}", status.conflicted),
+                ));
+            }
+            if status.staged > 0 {
+                strip = strip.child(render_badge_pill(
+                    colors.success.opacity(0.15),
+                    colors.success,
+                    format!("+{}", status.staged),
+                ));
+            }
+            if status.unstaged > 0 {
+                strip = strip.child(render_badge_pill(
+                    colors.warning.opacity(0.16),
+                    colors.warning,
+                    format!("~{}", status.unstaged),
+                ));
+            }
+            if status.untracked > 0 {
+                strip = strip.child(render_badge_pill(
+                    colors.muted.opacity(0.8),
+                    colors.muted_foreground,
+                    format!("?{}", status.untracked),
+                ));
+            }
+            if status.is_clean() && status.operation.is_none() {
+                strip = strip.child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .px(px(5.0))
+                        .py(px(1.0))
+                        .rounded_sm()
+                        .bg(colors.success.opacity(0.12))
+                        .text_color(colors.success)
+                        .text_size(px(10.0))
+                        .line_height(px(14.0))
+                        .font_medium()
+                        .child(Icon::new(IconName::Check).size(px(10.0)))
+                        .child(crate::t!("hub.status_clean").to_string()),
+                );
+            }
+
+            strip.into_any_element()
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_repo_row(
     id_prefix: &str,
     path: PathBuf,
     custom_alias: Option<&str>,
+    badge_state: Option<&HubRepoBadgeState>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
     on_open_repo: HubPathWindowFn,
@@ -151,10 +352,11 @@ fn render_repo_row(
     div()
         .id(id.clone())
         .group(hover_group.clone())
-        .h(gpui_kit::rems(54.0 / 16.0))
+        .min_h(gpui_kit::rems(70.0 / 16.0))
         .w_full()
         .min_w_0()
         .px_3()
+        .py_2()
         .rounded(theme.radius)
         .border_1()
         .border_color(colors.border.opacity(0.55))
@@ -270,7 +472,8 @@ fn render_repo_row(
                         .text_color(colors.muted_foreground)
                         .truncate()
                         .child(tooltip),
-                ),
+                )
+                .child(render_repo_status_badges(badge_state, cx)),
         )
         .child(
             h_flex()
@@ -320,7 +523,8 @@ fn render_repo_row(
 fn render_repo_grid(
     id_prefix: &str,
     repos: Vec<PathBuf>,
-    display_names: &std::collections::HashMap<PathBuf, String>,
+    display_names: &HashMap<PathBuf, String>,
+    repo_statuses: &HashMap<PathBuf, HubRepoBadgeState>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
     on_open_repo: HubPathWindowFn,
@@ -337,10 +541,12 @@ fn render_repo_grid(
         .gap_2()
         .children(repos.into_iter().map(|path| {
             let alias = display_names.get(&path).map(String::as_str);
+            let badge_state = repo_statuses.get(&path);
             render_repo_row(
                 id_prefix,
                 path,
                 alias,
+                badge_state,
                 accent,
                 preferred_app,
                 on_open_repo.clone(),
@@ -510,6 +716,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                             &prefix,
                             group.repositories,
                             &props.display_names,
+                            &props.repo_statuses,
                             Some(accent),
                             &preferred_app,
                             callbacks.on_open_repo.clone(),
@@ -570,6 +777,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                     "hub-ungrouped",
                     ungrouped,
                     &props.display_names,
+                    &props.repo_statuses,
                     None,
                     &preferred_app,
                     callbacks.on_open_repo.clone(),
@@ -604,6 +812,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                     "hub-recent",
                     recent,
                     &props.display_names,
+                    &props.repo_statuses,
                     None,
                     &preferred_app,
                     callbacks.on_open_repo.clone(),
@@ -643,6 +852,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
     });
 
     let on_create_ws_header = callbacks.on_create_workspace.clone();
+    let on_refresh_statuses = callbacks.on_refresh_statuses.clone();
 
     let header = h_flex()
         .id("hub-header")
@@ -801,6 +1011,20 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                                                         .child(
                                                             crate::t!("hub.drop_hint").to_string(),
                                                         ),
+                                                )
+                                                .child(
+                                                    Button::new("hub-refresh-statuses")
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .icon(Icon::new(IconName::RefreshCw))
+                                                        .tooltip(
+                                                            crate::t!("hub.refresh_statuses")
+                                                                .to_string(),
+                                                        )
+                                                        .disabled(props.refreshing_statuses)
+                                                        .on_click(move |e, w, cx| {
+                                                            on_refresh_statuses(e, w, cx)
+                                                        }),
                                                 )
                                                 .child(
                                                     Button::new("hub-recent-new-workspace")

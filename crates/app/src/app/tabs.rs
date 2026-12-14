@@ -2264,6 +2264,97 @@ impl GitHunk {
         });
     }
 
+    pub(crate) fn ensure_hub_repo_statuses(&mut self, force: bool, cx: &mut Context<Self>) {
+        const HUB_STATUS_TTL: Duration = Duration::from_secs(15);
+        const HUB_STATUS_SCAN_CONCURRENCY: usize = 4;
+
+        let all_paths = self.tab_state.workspaces.repository_paths();
+        let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
+        self.tab_state
+            .hub_repo_statuses
+            .retain(|path, _| active_set.contains(path));
+
+        let now = Instant::now();
+        let mut to_scan = Vec::new();
+        for path in all_paths {
+            let needs_scan = match self.tab_state.hub_repo_statuses.get(&path) {
+                None => true,
+                Some((ui::HubRepoBadgeState::Loading, _)) => force,
+                Some((ui::HubRepoBadgeState::Loaded(_), updated_at)) => {
+                    force || now.saturating_duration_since(*updated_at) >= HUB_STATUS_TTL
+                }
+            };
+            if needs_scan {
+                to_scan.push(path);
+            }
+        }
+
+        if to_scan.is_empty() {
+            return;
+        }
+
+        if force {
+            self.tab_state.hub_status_scan_generation =
+                self.tab_state.hub_status_scan_generation.wrapping_add(1);
+        }
+        let generation = self.tab_state.hub_status_scan_generation;
+
+        for path in &to_scan {
+            self.tab_state
+                .hub_repo_statuses
+                .insert(path.clone(), (ui::HubRepoBadgeState::Loading, now));
+        }
+        if force {
+            cx.notify();
+        }
+
+        self.tab_state.hub_status_scan_task = Some(cx.spawn(async move |this, cx| {
+            for chunk in to_scan.chunks(HUB_STATUS_SCAN_CONCURRENCY) {
+                let futures = chunk.iter().cloned().map(|path| {
+                    let cx_ref = &cx;
+                    async move {
+                        let scan_path = path.clone();
+                        let status = run_git_task(
+                            cx_ref,
+                            githunk_executor::GitExecutorPool::DiffAndMetadata,
+                            move || githunk_git_core::inspect_repo_badge_status(&scan_path),
+                        )
+                        .await;
+                        (path, status)
+                    }
+                });
+                let results = futures::future::join_all(futures).await;
+                let completed_at = Instant::now();
+                let keep_going = this
+                    .update(cx, |app, cx| {
+                        if app.tab_state.hub_status_scan_generation != generation {
+                            return false;
+                        }
+                        for (path, status) in results {
+                            if let Some(status) = status {
+                                app.tab_state.hub_repo_statuses.insert(
+                                    path,
+                                    (ui::HubRepoBadgeState::Loaded(status), completed_at),
+                                );
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |app, cx| {
+                if app.tab_state.hub_status_scan_generation == generation {
+                    app.tab_state.hub_status_scan_task = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub(crate) fn toggle_workspace_home_collapsed(
         &mut self,
         workspace_id: &str,

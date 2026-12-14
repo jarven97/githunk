@@ -14,6 +14,12 @@ hub.rename_repo_reset: Reset to default
 hub.recent: Recent repositories
 hub.empty_recent: Your recently opened repositories will appear here.
 hub.open_error: Cannot open %{error}
+hub.refresh_statuses: Refresh repository statuses
+hub.status_missing: Path missing
+hub.status_clean: Clean
+hub.status_no_upstream: No upstream
+hub.status_worktree: Linked worktree
+hub.status_detached: Detached HEAD
 common.choose_directory: Choose folder…
 settings.title: Settings
 settings.general: General

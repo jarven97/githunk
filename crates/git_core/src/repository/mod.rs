@@ -1,8 +1,10 @@
+mod badge;
 pub(crate) mod refs;
 mod worktrees;
 
 pub use crate::error::SnapshotError;
 pub use crate::remote::RemoteInfo;
+pub use badge::{RepoBadgeStatus, RepoOperationBadge, inspect_repo_badge_status};
 
 use std::collections::HashMap;
 use std::path::PathBuf;

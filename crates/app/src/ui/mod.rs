@@ -98,7 +98,7 @@ pub(crate) use githunk_file_tree::{
     selected_tree_item_id,
 };
 pub(crate) use githunk_terminal::{TerminalView, TerminalViewEvent};
-pub(crate) use hub::{HubCallbacks, HubProps, render as render_hub};
+pub(crate) use hub::{HubCallbacks, HubProps, HubRepoBadgeState, render as render_hub};
 pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
     image_view_key_for_side,

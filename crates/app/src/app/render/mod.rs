@@ -509,6 +509,7 @@ impl GitHunk {
                 .cached(gpui_kit::StyleRefinement::default().size_full())
                 .into_any_element()
         } else {
+            self.ensure_hub_repo_statuses(false, cx);
             let app_handle = cx.weak_entity();
             let app_nav_activity = app_handle.clone();
             let activity_labels = githunk_activity::ActivityLabels::localized();
@@ -539,6 +540,7 @@ impl GitHunk {
             let app_init_repo = app_handle.clone();
             let app_open_workspace = app_handle.clone();
             let app_create_workspace = app_handle.clone();
+            let app_refresh_statuses = app_handle.clone();
             let app_open_repo = app_handle.clone();
             let app_toggle_ws = app_handle.clone();
             let app_open_ws_all = app_handle.clone();
@@ -550,11 +552,20 @@ impl GitHunk {
             let app_open_in_app = app_handle.clone();
             let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
             let display_names = self.tab_state.workspaces.display_names_map();
+            let repo_statuses: HashMap<PathBuf, ui::HubRepoBadgeState> = self
+                .tab_state
+                .hub_repo_statuses
+                .iter()
+                .map(|(path, (state, _))| (path.clone(), state.clone()))
+                .collect();
+            let refreshing_statuses = self.tab_state.hub_status_scan_task.is_some();
             ui::render_hub(
                 ui::HubProps {
                     navigation_rail,
                     recent,
                     display_names,
+                    repo_statuses,
+                    refreshing_statuses,
                     workspaces: workspaces_list,
                     should_group,
                     grouped,
@@ -586,6 +597,11 @@ impl GitHunk {
                     on_create_workspace: std::rc::Rc::new(move |_, window, cx| {
                         app_create_workspace
                             .update(cx, |app, cx| app.open_create_workspace_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_refresh_statuses: std::rc::Rc::new(move |_, _, cx| {
+                        app_refresh_statuses
+                            .update(cx, |app, cx| app.ensure_hub_repo_statuses(true, cx))
                             .ok();
                     }),
                     on_open_repo: std::rc::Rc::new(move |path, _, cx| {
