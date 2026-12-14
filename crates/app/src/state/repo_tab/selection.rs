@@ -44,6 +44,14 @@ impl RepoTab {
         self.clear_active_diff();
     }
 
+    pub(super) fn clear_commit_selection_preserving_diff(&mut self) {
+        let review = self.review_mut();
+        review.selected_commits.clear();
+        review.active_commit = None;
+        review.selected_commit_path = None;
+        review.clear_comparison();
+    }
+
     pub(crate) fn toggle_commit_selection(&mut self, oid: [u8; 20]) -> Option<CommitPair> {
         self.diff_generation += 1;
         self.clear_active_diff();

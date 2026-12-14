@@ -213,10 +213,11 @@ impl RepoTab {
     }
 
     pub(crate) fn select_preserving_diff(&mut self, path: PathBuf, staged: bool) {
-        self.clear_commit_selection();
+        self.clear_commit_selection_preserving_diff();
         let review = self.review_mut();
         review.selected_path = Some(path.clone());
         review.selected_change_staged = staged;
+        review.diff_request = None;
         self.set_active_diff_preserving(ActiveDiff::Worktree { path });
     }
 

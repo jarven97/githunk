@@ -1320,7 +1320,9 @@ impl RepoTab {
                     self.diff_generation += 1;
                     let review = self.review_mut();
                     review.selected_change_staged = next_staged;
-                    review.clear_diff_contents();
+                    // Keep the previous `diff` on screen until the replacement diff
+                    // arrives so staging/unstaging does not flash an empty frame.
+                    review.diff_request = None;
                 }
             }
             None => {}

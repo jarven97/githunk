@@ -2763,3 +2763,54 @@ fn trim_inactive_keeps_snapshot_bounded_history_and_ui_state_while_evicting_heav
     assert!(tab.graph_layout().is_none());
     assert!(tab.history_needs_load());
 }
+
+#[test]
+fn staging_or_unstaging_active_file_preserves_previous_diff_until_reload() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-stage-no-flash"));
+    tab.apply_snapshot(snapshot("/repo-stage-no-flash", "a.rs"));
+    tab.select("a.rs".into());
+    let target = ActiveDiff::Worktree {
+        path: PathBuf::from("a.rs"),
+    };
+    let initial_diff = diff("unstaged-frame");
+    tab.apply_diff(target.clone(), initial_diff.clone());
+    assert_eq!(
+        tab.diff().map(|d| d.fingerprint),
+        Some(initial_diff.fingerprint)
+    );
+
+    // File is staged (moves from unstaged -> staged): `apply_snapshot` must keep
+    // showing the previous diff frame instead of flashing blank while reloading.
+    let mut staged_snap = snapshot("/repo-stage-no-flash", "a.rs");
+    staged_snap.changes[0].unstaged = None;
+    staged_snap.changes[0].staged = Some(ChangeKind::Modified);
+    tab.apply_snapshot(staged_snap);
+
+    assert!(tab.selected_change_is_staged());
+    assert_eq!(tab.center_view(), CenterView::Diff);
+    assert_eq!(
+        tab.diff().map(|d| d.fingerprint),
+        Some(initial_diff.fingerprint),
+        "staging active file must preserve previous diff until replacement loads"
+    );
+
+    // And `begin_diff_load` must accept the new reload request cleanly.
+    let reload_gen = tab
+        .begin_diff_load(target.clone())
+        .expect("replacement diff load must be accepted");
+    assert!(tab.accepts_diff_result(target.clone(), reload_gen));
+
+    // Explicit `select_preserving_diff` on the same path must also keep the diff frame.
+    tab.select_preserving_diff(PathBuf::from("a.rs"), false);
+    assert_eq!(
+        tab.diff().map(|d| d.fingerprint),
+        Some(initial_diff.fingerprint),
+        "select_preserving_diff must not wipe previous diff frame"
+    );
+    let next_diff = diff("reloaded-frame");
+    tab.apply_diff(target, next_diff.clone());
+    assert_eq!(
+        tab.diff().map(|d| d.fingerprint),
+        Some(next_diff.fingerprint)
+    );
+}
