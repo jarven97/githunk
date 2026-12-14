@@ -3418,6 +3418,8 @@ fn commit_card_message_copy_includes_subject_and_body() {
         reload_test_repo(&mut repo);
 
         let body_oid = repo.history.commits[0].oid;
+        let body_full_oid = githunk_git_core::oid_hex(&body_oid);
+        let body_short_oid = repo.history.commits[0].short_oid();
         let subject_only_oid = repo.history.commits[1].oid;
         let subject_only_expected = repo.history.commits[1].subject.to_string();
         let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -3432,6 +3434,60 @@ fn commit_card_message_copy_includes_subject_and_body() {
         app.update(cx, |app, cx| app.select_commit(body_oid, cx));
         draw_frames(cx);
 
+        // One-click SHA copy button copies full 40-char SHA.
+        let copy_sha_btn = cx
+            .debug_bounds("commit-card-copy-sha")
+            .expect("commit-card-copy-sha button should be visible");
+        cx.simulate_click(copy_sha_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some(body_full_oid)
+        );
+
+        // Drag-selecting the commit SHA text and pressing Cmd/Ctrl+C copies the displayed SHA.
+        let sha_bounds = cx
+            .debug_bounds("commit-card-sha")
+            .expect("commit-card-sha should be visible");
+        cx.update(|_, cx| {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("stale".to_owned()));
+        });
+        let sha_start =
+            gpui_kit::point(sha_bounds.left() + gpui_kit::px(1.0), sha_bounds.center().y);
+        let sha_end = gpui_kit::point(
+            sha_bounds.right() - gpui_kit::px(1.0),
+            sha_bounds.center().y,
+        );
+        cx.simulate_mouse_down(
+            sha_start,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            sha_end,
+            Some(gpui_kit::MouseButton::Left),
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            sha_end,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        draw_frames(cx);
+        #[cfg(target_os = "macos")]
+        cx.simulate_keystrokes("cmd-c");
+        #[cfg(not(target_os = "macos"))]
+        cx.simulate_keystrokes("ctrl-c");
+        cx.run_until_parked();
+        let copied_sha = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("selected SHA should copy");
+        assert!(
+            !copied_sha.is_empty() && body_short_oid.contains(&copied_sha),
+            "expected copied SHA substring of `{body_short_oid}`, got `{copied_sha}`"
+        );
+
         let copy_btn = cx
             .debug_bounds("commit-card-copy-message")
             .expect("commit-card-copy-message button should be visible");
@@ -3442,21 +3498,59 @@ fn commit_card_message_copy_includes_subject_and_body() {
             Some("feat: add commit body copy\n\nDetailed line 1\nDetailed line 2".to_owned())
         );
 
+        // Drag-selecting the commit subject and pressing Cmd/Ctrl+C copies the selected text.
         cx.update(|_, cx| {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("stale".to_owned()));
         });
         let msg_bounds = cx
             .debug_bounds("commit-card-message")
             .expect("commit-card-message should be visible");
-        cx.simulate_click(msg_bounds.center(), gpui_kit::Modifiers::default());
+        let msg_start =
+            gpui_kit::point(msg_bounds.left() + gpui_kit::px(1.0), msg_bounds.center().y);
+        let msg_end = gpui_kit::point(
+            msg_bounds.right() - gpui_kit::px(1.0),
+            msg_bounds.center().y,
+        );
+        cx.simulate_mouse_down(
+            msg_start,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_move(
+            msg_end,
+            Some(gpui_kit::MouseButton::Left),
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            msg_end,
+            gpui_kit::MouseButton::Left,
+            gpui_kit::Modifiers::default(),
+        );
+        draw_frames(cx);
+        #[cfg(target_os = "macos")]
+        cx.simulate_keystrokes("cmd-c");
+        #[cfg(not(target_os = "macos"))]
+        cx.simulate_keystrokes("ctrl-c");
         cx.run_until_parked();
-        assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()),
-            Some("feat: add commit body copy\n\nDetailed line 1\nDetailed line 2".to_owned())
+        let copied_msg = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("selected commit message should copy");
+        assert!(
+            !copied_msg.is_empty() && "feat: add commit body copy".contains(&copied_msg),
+            "expected selected commit subject substring, got `{copied_msg}`"
+        );
+        assert!(
+            cx.debug_bounds("commit-card-body").is_some(),
+            "commit with body should render selectable commit-card-body"
         );
 
         app.update(cx, |app, cx| app.select_commit(subject_only_oid, cx));
         draw_frames(cx);
+        assert!(
+            cx.debug_bounds("commit-card-body").is_none(),
+            "subject-only commit should not render commit-card-body"
+        );
         let copy_btn = cx
             .debug_bounds("commit-card-copy-message")
             .expect("commit-card-copy-message button should be visible");

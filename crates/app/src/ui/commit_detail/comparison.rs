@@ -27,6 +27,7 @@ pub(super) fn worktree_comparison_pane_height(rem: f32, base_badges: bool) -> f3
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::clipboard::Clipboard;
 use lru::LruCache;
 
@@ -298,8 +299,8 @@ pub(super) fn commit_card(
         None
     };
     let raw_body = on_demand_body.as_deref().unwrap_or(commit.body.as_ref());
+    let trimmed_body = raw_body.trim().to_owned();
     let full_message = format_commit_full_message(&commit.subject, Some(raw_body));
-    let click_copy_message = full_message.clone();
     let button_copy_message = full_message.clone();
     let copy_message_label = crate::t!("commit_detail.copy_message").to_string();
     let direct_badges = build_ref_slot_badges(&commit.refs, ref_metadata);
@@ -492,34 +493,39 @@ pub(super) fn commit_card(
                         })
                         .child(
                             div()
-                                .id(("commit-card-copy-sha", oid_key))
-                                .debug_selector(|| "commit-card-copy-sha".into())
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded_xs()
                                 .bg(colors.muted.opacity(0.65))
-                                .hover(|style| style.bg(colors.accent.opacity(0.85)))
-                                .cursor_pointer()
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .text_xs()
-                                .font_family(crate::ui::MONO_FONT_FAMILY)
-                                .text_color(colors.muted_foreground)
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(hash_tooltip.clone()).build(window, cx)
-                                })
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        copy_oid.clone(),
-                                    ));
-                                })
-                                .child(commit.short_oid())
                                 .child(
-                                    Icon::new(AssetIconName::Copy)
-                                        .size_2p5()
+                                    div()
+                                        .debug_selector(|| "commit-card-sha".into())
+                                        .cursor_text()
+                                        .text_xs()
+                                        .font_family(crate::ui::MONO_FONT_FAMILY)
+                                        .text_color(colors.muted_foreground)
+                                        .child(SelectableText::new(
+                                            gpui_kit::ElementId::Name(
+                                                format!("{selector}-sha-{oid_key}").into(),
+                                            ),
+                                            commit.short_oid(),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(|| "commit-card-copy-sha".into())
                                         .flex_shrink_0()
-                                        .text_color(colors.muted_foreground),
+                                        .child(
+                                            Clipboard::new(gpui_kit::ElementId::Name(
+                                                format!("{selector}-copy-sha-{oid_key}").into(),
+                                            ))
+                                            .value(copy_oid)
+                                            .tooltip(hash_tooltip.clone())
+                                            .accessibility_label(hash_tooltip),
+                                        ),
                                 ),
                         ),
                 )
@@ -541,16 +547,15 @@ pub(super) fn commit_card(
                 .child(
                     div()
                         .id(gpui_kit::ElementId::Name(
-                            format!("{selector}-message-{oid_key}").into(),
+                            format!("{selector}-message-wrap-{oid_key}").into(),
                         ))
                         .debug_selector(|| "commit-card-message".into())
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .overflow_hidden()
                         .whitespace_nowrap()
                         .rounded_xs()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(colors.muted.opacity(0.45)))
+                        .cursor_text()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
                         .tooltip(move |window, cx| {
@@ -572,12 +577,12 @@ pub(super) fn commit_card(
                             .whitespace_normal()
                             .build(window, cx)
                         })
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                click_copy_message.clone(),
-                            ));
-                        })
-                        .child(commit.subject.to_string()),
+                        .child(SelectableText::new(
+                            gpui_kit::ElementId::Name(
+                                format!("{selector}-message-{oid_key}").into(),
+                            ),
+                            commit.subject.to_string(),
+                        )),
                 )
                 .child(
                     div()
@@ -593,6 +598,25 @@ pub(super) fn commit_card(
                         ),
                 ),
         )
+        .when(!trimmed_body.is_empty(), |card| {
+            card.child(
+                div()
+                    .id(gpui_kit::ElementId::Name(
+                        format!("{selector}-body-scroll-{oid_key}").into(),
+                    ))
+                    .debug_selector(|| "commit-card-body".into())
+                    .max_h(gpui_kit::rems(4.5))
+                    .overflow_y_scroll()
+                    .cursor_text()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .whitespace_normal()
+                    .child(SelectableText::new(
+                        gpui_kit::ElementId::Name(format!("{selector}-body-{oid_key}").into()),
+                        trimmed_body,
+                    )),
+            )
+        })
         .child(
             div()
                 .flex()
