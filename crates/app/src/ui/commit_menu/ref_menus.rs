@@ -36,9 +36,9 @@ fn reset_submenu(
         reset_label,
         window,
         cx,
-        move |submenu, _, _| {
+        move |submenu, window, _| {
             submenu
-                .min_w(px(324.0))
+                .min_w(rems(20.25).to_pixels(window.rem_size()))
                 .item(reset_menu_item(
                     crate::t!("commit_menu.reset_soft").to_string(),
                     ResetMode::Soft,
@@ -102,8 +102,13 @@ fn build_tag_menu(
     window: &mut Window,
     cx: &mut gpui_kit::Context<PopupMenu>,
 ) -> PopupMenu {
-    let max_height = (window.viewport_size().height - px(120.0)).max(px(240.0));
-    let mut menu = menu.min_w(px(290.0)).max_h(max_height).scrollable(true);
+    let rem_size = window.rem_size();
+    let max_height = (window.viewport_size().height - rems(7.5).to_pixels(rem_size))
+        .max(rems(15.0).to_pixels(rem_size));
+    let mut menu = menu
+        .min_w(rems(18.125).to_pixels(rem_size))
+        .max_h(max_height)
+        .scrollable(true);
 
     let resolved_oid = oid.unwrap_or([0u8; 20]);
     let target = CommitMenuTarget {
@@ -157,8 +162,8 @@ fn build_tag_menu(
                 crate::t!("commit_menu.push_tag").to_string(),
                 window,
                 cx,
-                move |mut submenu, _, _| {
-                    submenu = submenu.min_w(px(240.0));
+                move |mut submenu, window, _| {
+                    submenu = submenu.min_w(rems(15.0).to_pixels(window.rem_size()));
                     for remote in &push_remotes {
                         let label = crate::t!(
                             "commit_menu.push_tag_named",
@@ -293,196 +298,151 @@ fn build_tag_menu(
         ));
     }
 
-    // 5. Delete <tag> locally / from <remote> / everywhere
-    let del_local_tab = tab.clone();
-    let del_local_host = host.clone();
-    let del_local_scope = scope.clone();
-    let del_local_tag = tag.clone();
-    menu = menu.separator().item(
-        PopupMenuItem::new(crate::t!("commit_menu.delete_tag_locally", name = &tag).to_string())
-            .icon(Icon::new(IconName::Trash))
-            .disabled(op_disabled)
-            .on_click(move |_, window, cx| {
-                confirm_delete_local_tag(
-                    del_local_tab.clone(),
-                    del_local_host.clone(),
-                    del_local_scope.clone(),
-                    del_local_tag.clone(),
-                    window,
-                    cx,
-                );
-            }),
+    // 5. Delete <tag> locally / from <remote> / everywhere (consolidated Level-2 submenu)
+    let del_tab = tab.clone();
+    let del_host = host.clone();
+    let del_scope = scope.clone();
+    let del_tag = tag.clone();
+    let del_remotes: Vec<String> = remotes.iter().map(|r| r.name.clone()).collect();
+    menu = menu.separator().submenu_with_icon(
+        Some(Icon::new(IconName::Trash)),
+        crate::t!("commit_menu.delete_tag").to_string(),
+        window,
+        cx,
+        move |mut submenu, window, _| {
+            submenu = submenu.min_w(rems(17.5).to_pixels(window.rem_size()));
+            let tab_l = del_tab.clone();
+            let host_l = del_host.clone();
+            let scope_l = del_scope.clone();
+            let tag_l = del_tag.clone();
+            submenu = submenu.item(
+                PopupMenuItem::new(
+                    crate::t!("commit_menu.delete_tag_locally", name = &del_tag).to_string(),
+                )
+                .icon(Icon::new(IconName::Trash))
+                .disabled(op_disabled)
+                .on_click(move |_, window, cx| {
+                    confirm_delete_local_tag(
+                        tab_l.clone(),
+                        host_l.clone(),
+                        scope_l.clone(),
+                        tag_l.clone(),
+                        window,
+                        cx,
+                    );
+                }),
+            );
+            if !del_remotes.is_empty() {
+                submenu = submenu.separator();
+                for remote in &del_remotes {
+                    let tab_r = del_tab.clone();
+                    let host_r = del_host.clone();
+                    let scope_r = del_scope.clone();
+                    let tag_r = del_tag.clone();
+                    let remote_r = remote.clone();
+                    submenu = submenu.item(
+                        PopupMenuItem::new(
+                            crate::t!(
+                                "commit_menu.delete_tag_from_remote",
+                                name = &del_tag,
+                                remote = remote
+                            )
+                            .to_string(),
+                        )
+                        .icon(Icon::new(IconName::CloudOff))
+                        .disabled(op_disabled)
+                        .on_click(move |_, window, cx| {
+                            confirm_delete_remote_tag(
+                                tab_r.clone(),
+                                host_r.clone(),
+                                scope_r.clone(),
+                                remote_r.clone(),
+                                tag_r.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                    );
+                }
+                submenu = submenu.separator();
+                for remote in &del_remotes {
+                    let tab_b = del_tab.clone();
+                    let host_b = del_host.clone();
+                    let scope_b = del_scope.clone();
+                    let tag_b = del_tag.clone();
+                    let remote_b = remote.clone();
+                    submenu = submenu.item(
+                        PopupMenuItem::new(
+                            crate::t!(
+                                "commit_menu.delete_tag_everywhere_named",
+                                name = &del_tag,
+                                remote = remote
+                            )
+                            .to_string(),
+                        )
+                        .icon(Icon::new(IconName::TriangleAlert))
+                        .disabled(op_disabled)
+                        .on_click(move |_, window, cx| {
+                            confirm_delete_tag_everywhere(
+                                tab_b.clone(),
+                                host_b.clone(),
+                                scope_b.clone(),
+                                remote_b.clone(),
+                                tag_b.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                    );
+                }
+            }
+            submenu
+        },
     );
 
-    if !remotes.is_empty() {
-        if remotes.len() == 1 {
-            let remote = remotes[0].name.clone();
-            let tab_r = tab.clone();
-            let host_r = host.clone();
-            let scope_r = scope.clone();
-            let tag_r = tag.clone();
-            let remote_r = remote.clone();
-            let tab_b = tab.clone();
-            let host_b = host.clone();
-            let scope_b = scope.clone();
-            let tag_b = tag.clone();
-            let remote_b = remote.clone();
-            menu = menu
-                .item(
-                    PopupMenuItem::new(
-                        crate::t!(
-                            "commit_menu.delete_tag_from_remote",
-                            name = &tag,
-                            remote = &remote
-                        )
-                        .to_string(),
-                    )
-                    .icon(Icon::new(IconName::CloudOff))
-                    .disabled(op_disabled)
-                    .on_click(move |_, window, cx| {
-                        confirm_delete_remote_tag(
-                            tab_r.clone(),
-                            host_r.clone(),
-                            scope_r.clone(),
-                            remote_r.clone(),
-                            tag_r.clone(),
-                            window,
-                            cx,
-                        );
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(
-                        crate::t!(
-                            "commit_menu.delete_tag_everywhere_named",
-                            name = &tag,
-                            remote = &remote
-                        )
-                        .to_string(),
-                    )
-                    .icon(Icon::new(IconName::TriangleAlert))
-                    .disabled(op_disabled)
-                    .on_click(move |_, window, cx| {
-                        confirm_delete_tag_everywhere(
-                            tab_b.clone(),
-                            host_b.clone(),
-                            scope_b.clone(),
-                            remote_b.clone(),
-                            tag_b.clone(),
-                            window,
-                            cx,
-                        );
-                    }),
-                );
-        } else {
-            let remotes_r: Vec<String> = remotes.iter().map(|r| r.name.clone()).collect();
-            let tab_r = tab.clone();
-            let host_r = host.clone();
-            let scope_r = scope.clone();
-            let tag_r = tag.clone();
-            menu = menu.submenu_with_icon(
-                Some(Icon::new(IconName::CloudOff)),
-                crate::t!("commit_menu.delete_remote_tag").to_string(),
-                window,
-                cx,
-                move |mut submenu, _, _| {
-                    submenu = submenu.min_w(px(240.0));
-                    for remote in &remotes_r {
-                        let tab = tab_r.clone();
-                        let host = host_r.clone();
-                        let scope = scope_r.clone();
-                        let tag = tag_r.clone();
-                        let remote = remote.clone();
-                        submenu = submenu.item(
-                            PopupMenuItem::new(
-                                crate::t!(
-                                    "commit_menu.delete_tag_from_remote",
-                                    name = &tag,
-                                    remote = &remote
-                                )
-                                .to_string(),
-                            )
-                            .disabled(op_disabled)
-                            .on_click(move |_, window, cx| {
-                                confirm_delete_remote_tag(
-                                    tab.clone(),
-                                    host.clone(),
-                                    scope.clone(),
-                                    remote.clone(),
-                                    tag.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        );
-                    }
+    // 6. Copy tag name & Copy link to this tag on remote
+    let copy_links: Vec<(String, String)> = remotes
+        .iter()
+        .filter_map(|remote| {
+            githunk_git_core::tag_url_from_remote(&remote.fetch_url, &tag)
+                .map(|url| (remote.name.clone(), url))
+        })
+        .collect();
+    if copy_links.is_empty() {
+        menu = menu.separator().item(copy_text_item(
+            crate::t!("commit_menu.copy_tag_name").to_string(),
+            IconName::Copy,
+            tag.clone(),
+            !scope_active,
+        ));
+    } else {
+        let copy_tag = tag.clone();
+        menu = menu.separator().submenu_with_icon(
+            Some(Icon::new(IconName::Copy)),
+            crate::t!("commit_menu.submenu_copy").to_string(),
+            window,
+            cx,
+            move |mut submenu, window, _| {
+                submenu =
                     submenu
-                },
-            );
-
-            let remotes_b: Vec<String> = remotes.iter().map(|r| r.name.clone()).collect();
-            let tab_b = tab.clone();
-            let host_b = host.clone();
-            let scope_b = scope.clone();
-            let tag_b = tag.clone();
-            menu = menu.submenu_with_icon(
-                Some(Icon::new(IconName::TriangleAlert)),
-                crate::t!("commit_menu.delete_tag_everywhere").to_string(),
-                window,
-                cx,
-                move |mut submenu, _, _| {
-                    submenu = submenu.min_w(px(240.0));
-                    for remote in &remotes_b {
-                        let tab = tab_b.clone();
-                        let host = host_b.clone();
-                        let scope = scope_b.clone();
-                        let tag = tag_b.clone();
-                        let remote = remote.clone();
-                        submenu = submenu.item(
-                            PopupMenuItem::new(
-                                crate::t!(
-                                    "commit_menu.delete_tag_everywhere_named",
-                                    name = &tag,
-                                    remote = &remote
-                                )
-                                .to_string(),
-                            )
-                            .disabled(op_disabled)
-                            .on_click(move |_, window, cx| {
-                                confirm_delete_tag_everywhere(
-                                    tab.clone(),
-                                    host.clone(),
-                                    scope.clone(),
-                                    remote.clone(),
-                                    tag.clone(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        );
-                    }
-                    submenu
-                },
-            );
-        }
-    }
-
-    // 6. Copy tag name & Copy link to this tag on remote: <remote>
-    menu = menu.separator().item(copy_text_item(
-        crate::t!("commit_menu.copy_tag_name").to_string(),
-        IconName::Copy,
-        tag.clone(),
-        !scope_active,
-    ));
-    for remote in &remotes {
-        if let Some(url) = githunk_git_core::tag_url_from_remote(&remote.fetch_url, &tag) {
-            menu = menu.item(copy_text_item(
-                crate::t!("commit_menu.copy_tag_link", remote = &remote.name).to_string(),
-                IconName::Link,
-                url,
-                !scope_active,
-            ));
-        }
+                        .min_w(rems(17.5).to_pixels(window.rem_size()))
+                        .item(copy_text_item(
+                            crate::t!("commit_menu.copy_tag_name").to_string(),
+                            IconName::Copy,
+                            copy_tag.clone(),
+                            !scope_active,
+                        ));
+                for (remote_name, url) in &copy_links {
+                    submenu = submenu.item(copy_text_item(
+                        crate::t!("commit_menu.copy_tag_link", remote = remote_name).to_string(),
+                        IconName::Link,
+                        url.clone(),
+                        !scope_active,
+                    ));
+                }
+                submenu
+            },
+        );
     }
 
     // 7. Solo & Hide

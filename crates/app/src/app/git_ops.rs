@@ -184,7 +184,7 @@ pub(crate) fn default_pull_remote_name(remotes: &[githunk_git_core::RemoteInfo])
 }
 
 impl GitHunk {
-    pub(crate) fn commit_context_menu(
+    pub(crate) fn commit_copy_patch_menu(
         &mut self,
         tab: &Entity<RepoTab>,
         commit: githunk_git_core::CommitInfo,
@@ -201,7 +201,7 @@ impl GitHunk {
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.remote_url.clone());
-        let scope = (id, worktree.clone(), generation);
+        let scope = (id, worktree, generation);
         let full_oid = githunk_git_core::oid_hex(&commit.oid);
         let branch = preferred_branch.or_else(|| commit_branch_name(&commit).map(str::to_owned));
         let branch_link = branch.as_deref().and_then(|branch_name| {
@@ -240,9 +240,6 @@ impl GitHunk {
         });
         let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
         let app = cx.weak_entity();
-        // The items below are appended to the commit menu itself, so they must
-        // not constrain its width or height, and they form one GitKraken-style
-        // group instead of several.
         let mut menu = menu;
 
         if let Some(branch) = branch {
@@ -272,7 +269,7 @@ impl GitHunk {
         for (label, value, icon, notice) in [
             (
                 t!("commit_menu.copy_sha").to_string(),
-                full_oid.clone(),
+                full_oid,
                 AssetIconName::Copy,
                 t!("commit_menu.sha_copied").to_string(),
             ),
@@ -351,6 +348,7 @@ impl GitHunk {
             );
         }
 
+        menu = menu.separator();
         for (kind, label, icon, notice) in [
             (
                 CommitPatchKind::FormatPatch,
@@ -380,18 +378,33 @@ impl GitHunk {
                     }),
             );
         }
+        menu
+    }
 
+    pub(crate) fn commit_compare_menu(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        commit: githunk_git_core::CommitInfo,
+        menu: PopupMenu,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let tab = tab.clone();
+        let tab_state = tab.read(cx);
+        let scope = (
+            tab_state.id,
+            tab_state.active_worktree.clone(),
+            tab_state.generation,
+        );
         let default_base = tab_state.snapshot.as_ref().and_then(|snapshot| {
             let branch = githunk_git_core::default_review_base_branch(&snapshot.branches)?;
             let oid = snapshot.ref_tip(&branch)?;
             Some((branch, oid))
         });
+        let app = cx.weak_entity();
         let app_for_compare = app.clone();
         let tab_for_worktree = tab.clone();
         let scope_for_compare = scope.clone();
-        let author_email = commit.author_email().to_owned();
-        let author_name = commit.author_name().to_owned();
-        menu = menu.item(
+        let mut menu = menu.item(
             PopupMenuItem::new(t!("commit_menu.compare_worktree").to_string())
                 .icon(AssetIconName::GitCompareArrows)
                 .on_click(move |_, _, cx| {
@@ -436,9 +449,6 @@ impl GitHunk {
                 }),
             );
 
-            let app_merge_base = app.clone();
-            let tab_merge_base = tab.clone();
-            let scope_merge_base = scope;
             let merge_base_branch = base_branch.clone();
             menu = menu.item(
                 PopupMenuItem::new(
@@ -447,38 +457,36 @@ impl GitHunk {
                 .icon(AssetIconName::GitCompareArrows)
                 .disabled(same_as_base)
                 .on_click(move |_, _, cx| {
-                    let scope = scope_merge_base.clone();
+                    let scope = scope.clone();
                     let branch = merge_base_branch.clone();
-                    app_merge_base
-                        .update(cx, |app, cx| {
-                            app.compare_commit_with_merge_base(
-                                &tab_merge_base,
-                                commit.oid,
-                                branch,
-                                base_oid,
-                                scope,
-                                cx,
-                            )
-                        })
-                        .ok();
-                }),
-            );
-        }
-
-        menu.separator().item(
-            PopupMenuItem::new(t!("commit_menu.view_author_activity").to_string())
-                .icon(AssetIconName::Activity)
-                .on_click(move |_, window, cx| {
-                    let target = githunk_activity::ActivityLaunchTarget::Author {
-                        email: author_email.clone(),
-                        name: author_name.clone(),
-                    };
                     app.update(cx, |app, cx| {
-                        app.open_activity(Some(target), window, cx);
+                        app.compare_commit_with_merge_base(
+                            &tab, commit.oid, branch, base_oid, scope, cx,
+                        )
                     })
                     .ok();
                 }),
-        )
+            );
+        }
+        menu
+    }
+
+    pub(crate) fn finish_aborted_tab_operation(
+        &mut self,
+        id: u64,
+        worktree: &Path,
+        operation_generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.repository_tab(id, cx) else {
+            return;
+        };
+        current.update(cx, |tab, cx| {
+            if tab.active_worktree == worktree && tab.accepts_operation(operation_generation) {
+                tab.finish_operation(operation_generation);
+                cx.notify();
+            }
+        });
     }
 
     pub(crate) fn copy_commit_text(
@@ -874,6 +882,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -915,7 +926,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -990,6 +1000,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -1027,7 +1040,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1074,6 +1086,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -1156,7 +1171,7 @@ impl GitHunk {
                                         label: if amend {
                                             t!("commit.amend").to_string()
                                         } else {
-                                            t!("commit.submit").to_string()
+                                            t!("commit.action").to_string()
                                         },
                                         action: state::RepoUndoAction::Commit {
                                             prev_head,
@@ -1176,6 +1191,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -1371,6 +1389,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -1414,7 +1435,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1487,6 +1507,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -1530,7 +1553,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1577,6 +1599,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -2024,6 +2049,14 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(
+                        id,
+                        &command_worktree,
+                        operation_generation,
+                        cx,
+                    );
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -2077,7 +2110,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
                 cx.notify();
@@ -2426,6 +2458,14 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(
+                        id,
+                        &operation_worktree,
+                        operation_generation,
+                        cx,
+                    );
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -3317,6 +3357,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -3501,6 +3544,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -3560,7 +3606,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.refresh_tab_after_failure(current, cx);
@@ -3916,6 +3961,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -4250,6 +4298,9 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
@@ -4290,7 +4341,6 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
                 cx.notify();

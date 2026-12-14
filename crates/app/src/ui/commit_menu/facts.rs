@@ -11,7 +11,7 @@ pub(crate) type CommitInteractiveRebaseFn =
 pub(crate) type CommitBisectStartFn = Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut App)>;
 pub(crate) type CommitDeleteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type CommitDeleteRemoteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, String, &mut App)>;
-pub(crate) type CommitContextMenuFn = Rc<
+pub(crate) type CommitCopyPatchMenuFn = Rc<
     dyn Fn(
         &Entity<RepoTab>,
         githunk_git_core::CommitInfo,
@@ -20,6 +20,9 @@ pub(crate) type CommitContextMenuFn = Rc<
         &mut App,
     ) -> PopupMenu,
 >;
+pub(crate) type CommitCompareMenuFn =
+    Rc<dyn Fn(&Entity<RepoTab>, githunk_git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
+pub(crate) type CommitOpenAuthorActivityFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 pub(crate) type CommitRunCustomCmdFn =
     Rc<dyn Fn(Entity<RepoTab>, CustomCommand, [u8; 20], &mut App)>;
 pub(crate) type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
@@ -42,7 +45,9 @@ pub(crate) struct CommitMenuHost {
     pub(crate) delete_tag: CommitDeleteTagFn,
     pub(crate) delete_remote_tag: CommitDeleteRemoteTagFn,
     pub(crate) delete_tag_everywhere: CommitDeleteRemoteTagFn,
-    pub(crate) append_commit_context_menu: CommitContextMenuFn,
+    pub(crate) append_copy_patch_menu: CommitCopyPatchMenuFn,
+    pub(crate) append_compare_menu: CommitCompareMenuFn,
+    pub(crate) open_author_activity: CommitOpenAuthorActivityFn,
     pub(crate) run_custom_command: CommitRunCustomCmdFn,
     pub(crate) add_solo_targets: CommitAddSoloFn,
     pub(crate) clear_history_visibility: CommitClearVisFn,

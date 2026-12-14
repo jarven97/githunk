@@ -80,24 +80,12 @@ settings.branch_grouping.invalid_regex: "非法正则表达式：%{error}。此�
 common.loading: 加载中…
 files.title: 文件
 files.reviewed: 已审阅 %{reviewed}/%{total}
-files.changed_count: "%{count} 个文件改动"
 files.view_list: 列表
 files.view_tree: 树
-files.unstaged: 未暂存文件
-files.staged: 已暂存文件
-files.conflicted: 冲突文件
-files.resolved: 已解决文件
-files.empty_unstaged: 暂无未暂存改动
-files.empty_staged: 暂无已暂存改动
-files.empty_conflicted: 暂无冲突文件
-files.empty_resolved: 暂无已解决文件
 files.expand_all: 全部展开
 files.collapse_all: 全部折叠
 files.stage_all: 全部暂存
 files.unstage_all: 取消全部暂存
-files.stage_file: 暂存 %{path}
-files.unstage_file: 取消暂存 %{path}
-files.open_file: 打开文件
 files.list_view: 列表视图
 files.tree_view: 树视图
 files.discard_all: 全部丢弃
@@ -108,19 +96,14 @@ files.discarded: 已丢弃改动
 files.discard_changes: 丢弃改动
 files.discard_changes_confirm_title: 确认丢弃改动？
 files.discard_changes_confirm_description: "这将永久丢弃 %{path} 中的未提交改动，且无法撤销。"
-files.stash_file: 储藏此文件
 files.stashing_file: 正在储藏文件…
 files.stashed_file: 已储藏文件
 files.ignore: 忽略
-files.ignore_file: "忽略 '%{name}'"
-files.ignore_ext: "忽略所有 '%{ext}' 扩展名文件"
-files.ignore_dir: "忽略 '%{dir}' 目录下的所有文件"
 files.ignored_pattern: "已将 '%{pattern}' 添加到 .gitignore"
 files.open_default: 用默认程序打开
 files.show_in_finder: 在访达中显示
 files.copy_path: 复制文件路径
 files.copied_path: 已复制文件路径
-files.create_patch: 从文件改动创建补丁
 files.copied_patch: 已复制文件补丁
 files.delete_file: 删除文件
 files.delete_file_confirm_title: 确认删除文件？
@@ -275,9 +258,7 @@ sidebar.add_worktree: "添加工作树…"
 sidebar.add_submodule: "添加子模块…"
 sidebar.activity_git_refs: Git 引用与分支
 sidebar.activity_file_tree: 仓库文件树
-sidebar.repo_files_title: 文件树
 sidebar.repo_files_search: 搜索文件…
-sidebar.repo_files_empty: 仓库中暂无文件
 sidebar_menu.context_action: "%{name}，右键菜单"
 sidebar_menu.deleting_tag: 正在删除标签…
 sidebar_menu.tag_deleted: "已删除标签 %{name}"
@@ -440,18 +421,6 @@ tabs.close_others: 关闭其他
 tabs.close_to_right: 关闭右侧
 tabs.close_to_left: 关闭左侧
 tabs.close_all: 关闭全部
-graph.month.jan: "1"
-graph.month.feb: "2"
-graph.month.mar: "3"
-graph.month.apr: "4"
-graph.month.may: "5"
-graph.month.jun: "6"
-graph.month.jul: "7"
-graph.month.aug: "8"
-graph.month.sep: "9"
-graph.month.oct: "10"
-graph.month.nov: "11"
-graph.month.dec: "12"
 graph.date: "%{year}年%{month}月%{day}日"
 update.title: 更新
 update.window_title: GitHunk 更新
@@ -708,6 +677,11 @@ commit_menu.delete_tag_locally: "删除本地标签 %{name}"
 commit_menu.delete_tag_from_remote: "从 %{remote} 删除标签 %{name}"
 commit_menu.worktree_from_commit: 从此提交创建 worktree
 commit_menu.worktree_from_branch: "基于 %{name} 创建 worktree"
+commit_menu.submenu_rewrite: 历史改写
+commit_menu.submenu_compare_review: 对比与审阅
+commit_menu.submenu_copy_patch: 复制与补丁
+commit_menu.submenu_copy: 复制
+commit_menu.submenu_tag: 创建标签
 commit_menu.branch_name_label: 分支名称
 commit_menu.branch_name_placeholder: feature/my-branch
 commit_menu.tag_name_label: 标签名称
@@ -849,27 +823,6 @@ settings.activity.cache_title: 行数统计磁盘缓存
 settings.activity.cache_summary: "已缓存 %{repos} 个仓库 · %{commits} 个提交 · %{size}"
 settings.activity.cache_clear: 清理统计缓存
 activity.tab: 活跃度
-activity.nav.all_repos: 仓库
-activity.nav.repository: 单仓库
-activity.nav.author: 按作者
-activity.nav.monthly: 报表
-activity.search_repos: 搜索仓库…
-activity.search_authors: 搜索作者…
-activity.select_all: 全选
-activity.select_none: 全不选
-activity.open_repos: 已打开仓库
-activity.recent_repos: 最近仓库
-activity.me_chip: 我
-activity.merge_alias: 合并为别名分组…
-activity.clear_selection: 清除选择
-activity.options: 统计选项
-activity.metric.commits: 提交数
-activity.metric.lines: 增删行数
-activity.insertions: 新增行数
-activity.deletions: 删除行数
-activity.range.last_12_months: 近 12 个月
-activity.range.last_90_days: 近 90 天
-activity.range.last_30_days: 近 30 天
 activity.branch_scope: 分支范围
 activity.scope_local_and_head: 全部本地分支 + HEAD
 activity.scope_head_only: 仅当前 HEAD
@@ -882,86 +835,6 @@ activity.week_monday: 周一
 activity.date_basis: 时间口径
 activity.date_author: 作者时间
 activity.date_committer: 提交时间
-activity.manage_aliases: 管理作者邮箱别名分组…
-activity.kpi.total_commits: 提交次数
-activity.kpi.active_days: 活跃天数
-activity.kpi.current_streak: 当前连续活跃
-activity.kpi.longest_streak: 最长连续活跃
-activity.kpi.peak_day: 单日最高
-activity.kpi.none: "—"
-activity.heatmap.title: 贡献热力图
-activity.heatmap.less: 少
-activity.heatmap.more: 多
-activity.heatmap.no_commits: 无提交
-activity.analytics.title: 分布趋势
-activity.chart.trend: 趋势图
-activity.chart.weekday: 星期分布
-activity.chart.hour: 时段分布
-activity.leaderboard.repos: 仓库排行榜
-activity.leaderboard.authors: 作者排行榜
-activity.sort.commits: 按提交数
-activity.sort.insertions: 按新增行
-activity.sort.total_lines: 按总变动行
-activity.sort.active_days: 按活跃天数
-activity.filter_in_graph: 在提交图谱中筛选
-activity.day.title: 当日提交明细
-activity.day.loading: 正在加载提交明细…
-activity.day.empty: 当天没有提交记录。
-activity.open_repo: 打开仓库
-activity.empty.repos_title: 暂无可统计的仓库
-activity.empty.repos_description: 打开任意 Git 仓库后，即可在此查看多仓库聚合活跃度统计。
-activity.empty.commits_title: 没有匹配的提交
-activity.empty.commits_description: 尝试放宽时间范围、切换分支统计范围或清除作者筛选条件。
-activity.missing_repo: 路径失效
-activity.partial_line_stats: 正在统计代码行…
-activity.weekday.mon: 周一
-activity.weekday.tue: 周二
-activity.weekday.wed: 周三
-activity.weekday.thu: 周四
-activity.weekday.fri: 周五
-activity.weekday.sat: 周六
-activity.weekday.sun: 周日
-activity.monthly.title: 产出与 Code Review 报表
-activity.monthly.local_source_hint: "数据源：本地 Review（远程平台留占位）"
-activity.monthly.export: 导出报表
-activity.monthly.preview_markdown: 预览 Markdown
-activity.monthly.copy_markdown: 复制 Markdown 摘要
-activity.monthly.export_markdown: 导出 Markdown (.md)
-activity.monthly.export_csv: 导出 CSV (.csv)
-activity.monthly.copied: 已复制报表 Markdown
-activity.monthly.kpi_members: 参与人员
-activity.monthly.kpi_output: 团队代码产出
-activity.monthly.kpi_reviews: 完成 Review
-activity.monthly.kpi_issues: 审阅问题 (阻/般/建)
-activity.monthly.col_member: 人员
-activity.monthly.col_commits: 提交数
-activity.monthly.col_lines: 代码变更
-activity.monthly.col_active_days: 活跃天
-activity.monthly.col_large_commits: 大提交
-activity.monthly.col_reviewed: 被审次数
-activity.monthly.col_approval_rate: 一次通过率
-activity.monthly.col_issues: 问题 (阻/般/建)
-activity.monthly.col_reviews_given: 审阅他人
-activity.monthly.detail_output: 产出分解
-activity.monthly.detail_received: 被 Review 记录
-activity.monthly.detail_given: 审阅他人记录
-activity.monthly.large_commits_title: 大提交明细
-activity.monthly.empty: 所选时间范围内暂无提交或 Review 记录。
-activity.monthly.no_reviews: 暂无 Review 记录。
-activity.monthly.no_large_commits: 暂无大提交记录。
-activity.monthly.files_reviewed: "已审 %{done}/%{total} 文件 · +%{ins} / -%{del}"
-activity.review.verdict_approved: 通过
-activity.review.verdict_commented: 已批注
-activity.review.verdict_changes_requested: 需修改
-activity.review.severity_blocker: 阻断
-activity.review.severity_major: 一般
-activity.review.severity_suggestion: 建议
-activity.review.severity_note: 备注
-activity.progress.headers: "扫描提交头 %{done}/%{total}…"
-activity.progress.line_stats: "统计代码行 %{done}/%{total}…"
-activity.commits_count: "%{count} 次提交"
-activity.streak_days: "%{days} 天"
-activity.repos_count: "%{count} 个仓库"
 review.menu.incremental: "增量审阅（自上次已审起）"
 review.menu.compare_base: "相对基准分支审阅…"
 review.menu.clear_bookmark: "清除分支审阅书签"
@@ -1150,9 +1023,9 @@ diff.discard_hunk_confirm_description: "这将永久丢弃工作区中对应的�
 diff.stage_lines: "暂存选中行 (L%{start}–L%{end})"
 diff.unstage_lines: "取消暂存选中行 (L%{start}–L%{end})"
 diff.discard_lines: "丢弃选中行 (L%{start}–L%{end})"
-diff.stage_hunk_busy: 正在暂存变更块...
-diff.unstage_hunk_busy: 正在取消暂存变更块...
-diff.discard_hunk_busy: 正在丢弃变更块...
+diff.stage_hunk_busy: 正在暂存变更块…
+diff.unstage_hunk_busy: 正在取消暂存变更块…
+diff.discard_hunk_busy: 正在丢弃变更块…
 history.toggle: 历史
 history.tooltip: 显示/隐藏文件历史（git log --follow）
 history.title: 文件历史

@@ -98,12 +98,12 @@ impl GitHunk {
                     .ok();
                 }
             }),
-            append_commit_context_menu: std::rc::Rc::new({
+            append_copy_patch_menu: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab, commit, preferred_branch, menu, cx| {
                     let mut menu_slot = Some(menu);
                     if let Ok(updated) = app.update(cx, |app, cx| {
-                        app.commit_context_menu(
+                        app.commit_copy_patch_menu(
                             tab,
                             commit,
                             preferred_branch,
@@ -115,6 +115,29 @@ impl GitHunk {
                     } else {
                         menu_slot.take().unwrap()
                     }
+                }
+            }),
+            append_compare_menu: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, commit, menu, cx| {
+                    let mut menu_slot = Some(menu);
+                    if let Ok(updated) = app.update(cx, |app, cx| {
+                        app.commit_compare_menu(tab, commit, menu_slot.take().unwrap(), cx)
+                    }) {
+                        updated
+                    } else {
+                        menu_slot.take().unwrap()
+                    }
+                }
+            }),
+            open_author_activity: std::rc::Rc::new({
+                let app = app.clone();
+                move |email, name, window, cx| {
+                    let target = githunk_activity::ActivityLaunchTarget::Author { email, name };
+                    app.update(cx, |app, cx| {
+                        app.open_activity(Some(target), window, cx);
+                    })
+                    .ok();
                 }
             }),
             run_custom_command: std::rc::Rc::new({

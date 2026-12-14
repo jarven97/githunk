@@ -125,14 +125,13 @@ fn commit_menu_deletes_the_branch_that_points_at_the_commit() {
         repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        // The menu now carries every branch action, so the window has to be
-        // tall enough for the delete row to be on screen.
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        // The consolidated submenus keep the branch context menu compact enough
+        // to fit on a standard 800px window without scrolling.
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
         right_click_graph_row(cx, 0);
 
-        // A single deletable branch is offered inline; a nested submenu only
-        // appears when several branches share the commit.
+        hover_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
         let item = crate::t!("commit_menu.delete_branch_named", name = &branch).to_string();
         let checked_out = crate::t!("commit_menu.delete_branch_named", name = "main").to_string();
         assert!(
@@ -254,6 +253,7 @@ fn commit_menu_edits_the_message_of_the_commit() {
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
         cx.run_until_parked();
         right_click_graph_row(cx, 0);
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         click_label(cx, crate::t!("commit_menu.edit_message").as_ref());
         cx.run_until_parked();
 
@@ -281,6 +281,7 @@ fn commit_menu_drops_a_commit_and_replays_its_descendants() {
 
         // Row 1 is the middle commit: dropping it must keep the child.
         right_click_graph_row(cx, 1);
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         click_label(cx, crate::t!("commit_menu.drop_commit").as_ref());
         cx.run_until_parked();
 
@@ -302,6 +303,7 @@ fn commit_menu_moves_a_commit_one_step_down() {
         cx.run_until_parked();
 
         right_click_graph_row(cx, 0);
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         click_label(cx, crate::t!("commit_menu.move_down").as_ref());
         cx.run_until_parked();
 
@@ -327,13 +329,15 @@ fn commit_menu_moves_a_commit_one_step_up() {
         cx.run_until_parked();
 
         right_click_graph_row(cx, 0);
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         assert!(
-            !popup_has_label(cx, crate::t!("commit_menu.move_up").as_ref()),
+            !menu_has_label(cx, crate::t!("commit_menu.move_up").as_ref()),
             "the HEAD commit omits Move commit up"
         );
         dismiss_menu(cx);
 
         right_click_graph_row(cx, 1);
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         click_label(cx, crate::t!("commit_menu.move_up").as_ref());
         cx.run_until_parked();
 
@@ -355,10 +359,11 @@ fn commit_menu_offers_to_abort_a_rebase_that_stopped_on_a_conflict() {
         rust_i18n::set_locale("en");
         let repo = test_repo_with_conflicting_commits();
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
 
         right_click_graph_row(cx, 1);
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         click_label(cx, crate::t!("commit_menu.drop_commit").as_ref());
         cx.run_until_parked();
         assert!(
@@ -424,6 +429,7 @@ fn commit_menu_deletes_a_remote_branch() {
         cx.run_until_parked();
 
         right_click_graph_row(cx, 1);
+        hover_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
         click_label(
             cx,
             crate::t!(
@@ -510,7 +516,7 @@ fn stash_lines_are_painted_with_dashes() {
         reload_test_repo(&mut repo);
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
 
         with_app(cx, |cx| {
@@ -562,7 +568,7 @@ fn solo_narrows_the_history_to_one_branch() {
         repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
 
         // Solo only lists branches associated with the right-clicked commit,
@@ -714,7 +720,7 @@ fn solo_menu_scopes_to_associated_branches_and_preserves_graph_colors() {
         reload_test_repo(&mut repo);
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
 
@@ -801,7 +807,7 @@ fn solo_banner_exits_solo_in_one_click() {
         repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
         assert!(
             cx.debug_bounds("graph-solo-banner").is_none(),
@@ -1654,12 +1660,12 @@ fn configured_custom_command_is_reachable_from_the_context_menu() {
             right_click_graph_row(cx, 0);
             assert!(cx.update(|window, _| {
                 window
-                    .try_find_by_label(crate::t!("commit_menu.copy_short_sha").as_ref())
+                    .try_find_by_label(crate::t!("commit_menu.submenu_copy_patch").as_ref())
                     .is_some()
             }));
             assert!(cx.update(|window, _| {
                 window
-                    .try_find_by_label(crate::t!("commit_menu.compare_worktree").as_ref())
+                    .try_find_by_label(crate::t!("commit_menu.submenu_compare_review").as_ref())
                     .is_some()
             }));
             assert!(cx.update(|window, _| window.try_find_by_label("UI Command").is_some()));
@@ -1980,7 +1986,7 @@ fn commit_menu_solo_branch_with_associated_remote_and_hide() {
         let main_head_oid = repo.history.head.unwrap();
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
 
@@ -2411,7 +2417,7 @@ fn commit_menu_quick_compares_against_default_branch_and_merge_base() {
         reload_test_repo(&mut repo);
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
 
@@ -2426,6 +2432,7 @@ fn commit_menu_quick_compares_against_default_branch_and_merge_base() {
         });
 
         right_click_graph_row(cx, feature_row);
+        hover_label(cx, crate::t!("commit_menu.submenu_compare_review").as_ref());
         click_label(
             cx,
             crate::t!("commit_menu.compare_default_branch", branch = "main").as_ref(),
@@ -2446,6 +2453,7 @@ fn commit_menu_quick_compares_against_default_branch_and_merge_base() {
         });
 
         right_click_graph_row(cx, feature_row);
+        hover_label(cx, crate::t!("commit_menu.submenu_compare_review").as_ref());
         click_label(
             cx,
             crate::t!("commit_menu.compare_merge_base", branch = "main").as_ref(),
@@ -2954,6 +2962,7 @@ fn right_click_graph_ref_column(cx: &mut gpui_kit::VisualTestContext, row: usize
 
 fn dismiss_menu(cx: &mut gpui_kit::VisualTestContext) {
     cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -3010,7 +3019,7 @@ fn branch_and_commit_right_click_menus_match() {
         reload_test_repo(&mut repo);
 
         let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -3025,20 +3034,13 @@ fn branch_and_commit_right_click_menus_match() {
             crate::t!("commit_menu.checkout_detached").to_string(),
             crate::t!("commit_menu.worktree").to_string(),
             crate::t!("commit_menu.create_branch").to_string(),
-            crate::t!("commit_menu.cherry_pick").to_string(),
             crate::t!("commit_menu.reset_named", name = "dev").to_string(),
-            crate::t!("commit_menu.edit_message").to_string(),
-            crate::t!("commit_menu.revert").to_string(),
-            crate::t!("commit_menu.drop_commit").to_string(),
-            crate::t!("commit_menu.move_down").to_string(),
+            crate::t!("commit_menu.submenu_rewrite").to_string(),
+            crate::t!("commit_menu.submenu_compare_review").to_string(),
+            crate::t!("commit_menu.submenu_copy_patch").to_string(),
+            crate::t!("commit_menu.submenu_tag").to_string(),
             crate::t!("commit_menu.rename_named", name = "dev").to_string(),
             crate::t!("commit_menu.delete_branch_is_current").to_string(),
-            crate::t!("commit_menu.copy_branch").to_string(),
-            crate::t!("commit_menu.copy_sha").to_string(),
-            crate::t!("commit_menu.create_tag").to_string(),
-            crate::t!("review.menu.incremental").to_string(),
-            crate::t!("review.menu.compare_base").to_string(),
-            crate::t!("review.menu.clear_bookmark").to_string(),
         ];
 
         right_click_graph_ref_column(cx, 0);
@@ -3048,10 +3050,46 @@ fn branch_and_commit_right_click_menus_match() {
                 "dev ref pill menu missing `{label}`"
             );
         }
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
+        for label in [
+            crate::t!("commit_menu.cherry_pick").to_string(),
+            crate::t!("commit_menu.edit_message").to_string(),
+            crate::t!("commit_menu.revert").to_string(),
+            crate::t!("commit_menu.drop_commit").to_string(),
+            crate::t!("commit_menu.move_down").to_string(),
+        ] {
+            assert!(
+                menu_has_label(cx, &label),
+                "dev rewrite submenu missing `{label}`"
+            );
+        }
         assert!(
-            !popup_has_label(cx, &crate::t!("commit_menu.move_up")),
+            !menu_has_label(cx, &crate::t!("commit_menu.move_up")),
             "HEAD ref pill omits Move commit up"
         );
+        hover_label(cx, crate::t!("commit_menu.submenu_compare_review").as_ref());
+        for label in [
+            crate::t!("review.menu.incremental").to_string(),
+            crate::t!("review.menu.compare_base").to_string(),
+            crate::t!("review.menu.clear_bookmark").to_string(),
+        ] {
+            assert!(
+                menu_has_label(cx, &label),
+                "dev compare/review submenu missing `{label}`"
+            );
+        }
+        hover_label(cx, crate::t!("commit_menu.submenu_copy_patch").as_ref());
+        for label in [
+            crate::t!("commit_menu.copy_branch").to_string(),
+            crate::t!("commit_menu.copy_sha").to_string(),
+        ] {
+            assert!(
+                menu_has_label(cx, &label),
+                "dev copy/patch submenu missing `{label}`"
+            );
+        }
+        hover_label(cx, crate::t!("commit_menu.submenu_tag").as_ref());
+        assert!(menu_has_label(cx, &crate::t!("commit_menu.create_tag")));
         dismiss_menu(cx);
 
         right_click_graph_row(cx, 0);
@@ -3061,8 +3099,9 @@ fn branch_and_commit_right_click_menus_match() {
                 "dev commit row menu missing `{label}`"
             );
         }
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
         assert!(
-            !popup_has_label(cx, &crate::t!("commit_menu.move_up")),
+            !menu_has_label(cx, &crate::t!("commit_menu.move_up")),
             "HEAD commit row omits Move commit up"
         );
         dismiss_menu(cx);
@@ -3084,12 +3123,12 @@ fn branch_and_commit_right_click_menus_match() {
                 target = "dev"
             )
             .to_string(),
-            crate::t!("commit_menu.move_up").to_string(),
+            crate::t!("commit_menu.submenu_rewrite").to_string(),
+            crate::t!("commit_menu.submenu_compare_review").to_string(),
+            crate::t!("commit_menu.submenu_copy_patch").to_string(),
+            crate::t!("commit_menu.submenu_tag").to_string(),
             crate::t!("commit_menu.rename_named", name = "feature/side").to_string(),
-            crate::t!("commit_menu.delete_branch_named", name = "feature/side").to_string(),
-            crate::t!("commit_menu.cherry_pick").to_string(),
-            crate::t!("commit_menu.create_tag").to_string(),
-            crate::t!("review.menu.incremental").to_string(),
+            crate::t!("commit_menu.delete_branch").to_string(),
         ];
 
         right_click_graph_ref_column(cx, 1);
@@ -3099,6 +3138,14 @@ fn branch_and_commit_right_click_menus_match() {
                 "feature/side ref pill menu missing `{label}`"
             );
         }
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
+        assert!(menu_has_label(cx, &crate::t!("commit_menu.move_up")));
+        assert!(menu_has_label(cx, &crate::t!("commit_menu.cherry_pick")));
+        hover_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
+        assert!(menu_has_label(
+            cx,
+            &crate::t!("commit_menu.delete_branch_named", name = "feature/side")
+        ));
         dismiss_menu(cx);
 
         right_click_graph_row(cx, 1);
@@ -3140,7 +3187,7 @@ fn branch_and_commit_right_click_menus_match() {
             crate::t!("commit_menu.cherry_pick").to_string(),
             crate::t!("commit_menu.reset_named", name = "dev").to_string(),
             crate::t!("commit_menu.revert").to_string(),
-            crate::t!("commit_menu.delete_tag_locally", name = "v1.0.0").to_string(),
+            crate::t!("commit_menu.delete_tag").to_string(),
             crate::t!("commit_menu.copy_tag_name").to_string(),
             crate::t!("commit_menu.annotate_tag", name = "v1.0.0").to_string(),
         ] {
@@ -3149,8 +3196,13 @@ fn branch_and_commit_right_click_menus_match() {
                 "tag pill menu missing `{label}`"
             );
         }
+        hover_label(cx, crate::t!("commit_menu.delete_tag").as_ref());
+        assert!(menu_has_label(
+            cx,
+            &crate::t!("commit_menu.delete_tag_locally", name = "v1.0.0")
+        ));
         assert!(
-            !popup_has_label(cx, &crate::t!("commit_menu.create_tag")),
+            !menu_has_label(cx, &crate::t!("commit_menu.create_tag")),
             "tag menu remains separate from commit menu"
         );
         dismiss_menu(cx);
@@ -3160,18 +3212,34 @@ fn branch_and_commit_right_click_menus_match() {
             crate::t!("commit_menu.checkout_detached").to_string(),
             crate::t!("commit_menu.worktree_from_commit").to_string(),
             crate::t!("commit_menu.create_branch").to_string(),
-            crate::t!("commit_menu.cherry_pick").to_string(),
-            crate::t!("commit_menu.move_up").to_string(),
-            crate::t!("commit_menu.move_down").to_string(),
-            crate::t!("commit_menu.copy_sha").to_string(),
-            crate::t!("commit_menu.create_tag").to_string(),
-            crate::t!("commit_menu.create_annotated_tag").to_string(),
+            crate::t!("commit_menu.submenu_rewrite").to_string(),
+            crate::t!("commit_menu.submenu_copy_patch").to_string(),
+            crate::t!("commit_menu.submenu_tag").to_string(),
         ] {
             assert!(
                 popup_has_label(cx, &label),
                 "tag commit row menu missing `{label}`"
             );
         }
+        hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
+        for label in [
+            crate::t!("commit_menu.cherry_pick").to_string(),
+            crate::t!("commit_menu.move_up").to_string(),
+            crate::t!("commit_menu.move_down").to_string(),
+        ] {
+            assert!(
+                menu_has_label(cx, &label),
+                "tag commit row rewrite submenu missing `{label}`"
+            );
+        }
+        hover_label(cx, crate::t!("commit_menu.submenu_copy_patch").as_ref());
+        assert!(menu_has_label(cx, &crate::t!("commit_menu.copy_sha")));
+        hover_label(cx, crate::t!("commit_menu.submenu_tag").as_ref());
+        assert!(menu_has_label(cx, &crate::t!("commit_menu.create_tag")));
+        assert!(menu_has_label(
+            cx,
+            &crate::t!("commit_menu.create_annotated_tag")
+        ));
         for label in [
             crate::t!("commit_menu.copy_branch").to_string(),
             crate::t!("commit_menu.copy_branch_unavailable").to_string(),
@@ -3180,7 +3248,7 @@ fn branch_and_commit_right_click_menus_match() {
             crate::t!("commit_menu.annotate_tag", name = "v1.0.0").to_string(),
         ] {
             assert!(
-                !popup_has_label(cx, &label),
+                !menu_has_label(cx, &label),
                 "tag commit row menu unexpectedly includes `{label}`"
             );
         }

@@ -973,17 +973,37 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
     for label in [
         crate::t!("commit_menu.pull").to_string(),
         crate::t!("commit_menu.create_branch").to_string(),
-        crate::t!("commit_menu.cherry_pick").to_string(),
-        crate::t!("commit_menu.copy_branch").to_string(),
+        crate::t!("commit_menu.submenu_rewrite").to_string(),
+        crate::t!("commit_menu.submenu_compare_review").to_string(),
+        crate::t!("commit_menu.submenu_copy_patch").to_string(),
+        crate::t!("commit_menu.submenu_tag").to_string(),
         crate::t!("commit_menu.rename_named", name = "main").to_string(),
-        crate::t!("commit_menu.create_tag").to_string(),
-        crate::t!("review.menu.incremental").to_string(),
     ] {
         assert!(
             menu_has_label(cx, &label),
             "a local branch row shows the unified branch + commit menu: {label}"
         );
     }
+    hover_label(cx, crate::t!("commit_menu.submenu_rewrite").as_ref());
+    assert!(menu_has_label(
+        cx,
+        crate::t!("commit_menu.cherry_pick").as_ref()
+    ));
+    hover_label(cx, crate::t!("commit_menu.submenu_copy_patch").as_ref());
+    assert!(menu_has_label(
+        cx,
+        crate::t!("commit_menu.copy_branch").as_ref()
+    ));
+    hover_label(cx, crate::t!("commit_menu.submenu_tag").as_ref());
+    assert!(menu_has_label(
+        cx,
+        crate::t!("commit_menu.create_tag").as_ref()
+    ));
+    hover_label(cx, crate::t!("commit_menu.submenu_compare_review").as_ref());
+    assert!(menu_has_label(
+        cx,
+        crate::t!("review.menu.incremental").as_ref()
+    ));
 }
 
 #[test]

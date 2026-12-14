@@ -80,24 +80,12 @@ settings.branch_grouping.invalid_regex: "Invalid regular expression: %{error}. T
 common.loading: Loading…
 files.title: Files
 files.reviewed: "%{reviewed}/%{total} reviewed"
-files.changed_count: "%{count} files changed"
 files.view_list: List
 files.view_tree: Tree
-files.unstaged: Unstaged Files
-files.staged: Staged Files
-files.conflicted: Conflicted Files
-files.resolved: Resolved Files
-files.empty_unstaged: No unstaged changes
-files.empty_staged: No staged changes
-files.empty_conflicted: No conflicted files
-files.empty_resolved: No resolved files
 files.expand_all: Expand All
 files.collapse_all: Collapse All
 files.stage_all: Stage all
 files.unstage_all: Unstage all
-files.stage_file: Stage %{path}
-files.unstage_file: Unstage %{path}
-files.open_file: Open file
 files.list_view: List view
 files.tree_view: Tree view
 files.discard_all: Discard all
@@ -108,19 +96,14 @@ files.discarded: Discarded changes
 files.discard_changes: Discard changes
 files.discard_changes_confirm_title: Discard changes?
 files.discard_changes_confirm_description: "This will permanently discard uncommitted changes in %{path}. This action cannot be undone."
-files.stash_file: Stash file
 files.stashing_file: Stashing file…
 files.stashed_file: Stashed file
 files.ignore: Ignore
-files.ignore_file: "Ignore '%{name}'"
-files.ignore_ext: "All files with extension '%{ext}'"
-files.ignore_dir: "All files in '%{dir}'"
 files.ignored_pattern: "Added '%{pattern}' to .gitignore"
 files.open_default: Open in default program
 files.show_in_finder: Show in Finder
 files.copy_path: Copy file path
 files.copied_path: Copied file path
-files.create_patch: Create patch from file changes
 files.copied_patch: Copied file patch
 files.delete_file: Delete file
 files.delete_file_confirm_title: Delete file?
@@ -275,9 +258,7 @@ sidebar.add_worktree: "Add worktree…"
 sidebar.add_submodule: "Add submodule…"
 sidebar.activity_git_refs: Source Control & References
 sidebar.activity_file_tree: Explorer (Files)
-sidebar.repo_files_title: Files
 sidebar.repo_files_search: Filter files…
-sidebar.repo_files_empty: No files in repository
 sidebar_menu.context_action: "%{name}, context menu"
 sidebar_menu.deleting_tag: Deleting tag…
 sidebar_menu.tag_deleted: "Deleted tag %{name}"
@@ -440,18 +421,6 @@ tabs.close_others: Close Others
 tabs.close_to_right: Close to the Right
 tabs.close_to_left: Close to the Left
 tabs.close_all: Close All
-graph.month.jan: Jan
-graph.month.feb: Feb
-graph.month.mar: Mar
-graph.month.apr: Apr
-graph.month.may: May
-graph.month.jun: Jun
-graph.month.jul: Jul
-graph.month.aug: Aug
-graph.month.sep: Sep
-graph.month.oct: Oct
-graph.month.nov: Nov
-graph.month.dec: Dec
 graph.date: "%{day} %{month} %{year}"
 update.title: Updates
 update.window_title: GitHunk Updates
@@ -708,6 +677,11 @@ commit_menu.delete_tag_locally: "Delete %{name} locally"
 commit_menu.delete_tag_from_remote: "Delete %{name} from %{remote}"
 commit_menu.worktree_from_commit: Create worktree from this commit
 commit_menu.worktree_from_branch: "Create worktree from %{name}"
+commit_menu.submenu_rewrite: Rewrite & history
+commit_menu.submenu_compare_review: Compare & review
+commit_menu.submenu_copy_patch: Copy & patch
+commit_menu.submenu_copy: Copy
+commit_menu.submenu_tag: Create tag
 commit_menu.branch_name_label: Branch name
 commit_menu.branch_name_placeholder: feature/my-branch
 commit_menu.tag_name_label: Tag name
@@ -849,27 +823,6 @@ settings.activity.cache_title: Line Stats Disk Cache
 settings.activity.cache_summary: "Cached %{repos} repositories · %{commits} commits · %{size}"
 settings.activity.cache_clear: Clear activity cache
 activity.tab: Activity
-activity.nav.all_repos: Repositories
-activity.nav.repository: Repository
-activity.nav.author: Author
-activity.nav.monthly: Report
-activity.search_repos: Filter repositories…
-activity.search_authors: Filter authors…
-activity.select_all: All
-activity.select_none: None
-activity.open_repos: Open Repositories
-activity.recent_repos: Recent Repositories
-activity.me_chip: Me
-activity.merge_alias: Merge into alias group…
-activity.clear_selection: Clear
-activity.options: Options
-activity.metric.commits: Commits
-activity.metric.lines: Lines (+/-)
-activity.insertions: Insertions
-activity.deletions: Deletions
-activity.range.last_12_months: Last 12 Months
-activity.range.last_90_days: Last 90 Days
-activity.range.last_30_days: Last 30 Days
 activity.branch_scope: Branch Scope
 activity.scope_local_and_head: Local Branches + HEAD
 activity.scope_head_only: HEAD Only
@@ -882,86 +835,6 @@ activity.week_monday: Monday
 activity.date_basis: Timestamp Basis
 activity.date_author: Author Date
 activity.date_committer: Commit Date
-activity.manage_aliases: Manage author email aliases…
-activity.kpi.total_commits: Commits
-activity.kpi.active_days: Active Days
-activity.kpi.current_streak: Current Streak
-activity.kpi.longest_streak: Longest Streak
-activity.kpi.peak_day: Peak Day
-activity.kpi.none: "—"
-activity.heatmap.title: Contributions
-activity.heatmap.less: Less
-activity.heatmap.more: More
-activity.heatmap.no_commits: No commits
-activity.analytics.title: Distribution
-activity.chart.trend: Trend
-activity.chart.weekday: Weekday
-activity.chart.hour: Hour
-activity.leaderboard.repos: Top Repositories
-activity.leaderboard.authors: Contributors
-activity.sort.commits: Commits
-activity.sort.insertions: Insertions
-activity.sort.total_lines: Changed Lines
-activity.sort.active_days: Active Days
-activity.filter_in_graph: Filter in Commit Graph
-activity.day.title: Commits on Selected Day
-activity.day.loading: Loading commit details…
-activity.day.empty: No commits recorded on this day.
-activity.open_repo: Open repository
-activity.empty.repos_title: No repositories to analyze
-activity.empty.repos_description: Open a repository in GitHunk to see multi-repository activity statistics.
-activity.empty.commits_title: No matching commits
-activity.empty.commits_description: Try expanding the date range, changing branch scope, or clearing filters.
-activity.missing_repo: Missing
-activity.partial_line_stats: Loading line stats…
-activity.weekday.mon: Mon
-activity.weekday.tue: Tue
-activity.weekday.wed: Wed
-activity.weekday.thu: Thu
-activity.weekday.fri: Fri
-activity.weekday.sat: Sat
-activity.weekday.sun: Sun
-activity.monthly.title: Output & Review Report
-activity.monthly.local_source_hint: "Source: Local Reviews (Remote sync reserved)"
-activity.monthly.export: Export
-activity.monthly.preview_markdown: Preview Markdown
-activity.monthly.copy_markdown: Copy Markdown
-activity.monthly.export_markdown: Save Markdown (.md)
-activity.monthly.export_csv: Save CSV (.csv)
-activity.monthly.copied: Report Markdown copied
-activity.monthly.kpi_members: Active Members
-activity.monthly.kpi_output: Team Output
-activity.monthly.kpi_reviews: Completed Reviews
-activity.monthly.kpi_issues: Review Issues (B/M/S)
-activity.monthly.col_member: Member
-activity.monthly.col_commits: Commits
-activity.monthly.col_lines: Lines (+/-)
-activity.monthly.col_active_days: Days
-activity.monthly.col_large_commits: Large
-activity.monthly.col_reviewed: Reviewed
-activity.monthly.col_approval_rate: Pass Rate
-activity.monthly.col_issues: Issues
-activity.monthly.col_reviews_given: Reviews Given
-activity.monthly.detail_output: Output Breakdown
-activity.monthly.detail_received: Received Reviews
-activity.monthly.detail_given: Reviews Given
-activity.monthly.large_commits_title: Large Commits
-activity.monthly.empty: No commits or review records in this date range.
-activity.monthly.no_reviews: No review records.
-activity.monthly.no_large_commits: No large commits.
-activity.monthly.files_reviewed: "%{done}/%{total} files · +%{ins} / -%{del}"
-activity.review.verdict_approved: Approved
-activity.review.verdict_commented: Commented
-activity.review.verdict_changes_requested: Changes Requested
-activity.review.severity_blocker: Blocker
-activity.review.severity_major: Major
-activity.review.severity_suggestion: Suggestion
-activity.review.severity_note: Note
-activity.progress.headers: "Scanning commits %{done}/%{total}…"
-activity.progress.line_stats: "Scanning line stats %{done}/%{total}…"
-activity.commits_count: "%{count} commits"
-activity.streak_days: "%{days} d"
-activity.repos_count: "%{count} repos"
 review.menu.incremental: "Incremental review (since last reviewed)"
 review.menu.compare_base: "Review against base branch…"
 review.menu.clear_bookmark: "Clear review bookmark"
@@ -1150,9 +1023,9 @@ diff.discard_hunk_confirm_description: "This will permanently discard the select
 diff.stage_lines: "Stage Lines (L%{start}–L%{end})"
 diff.unstage_lines: "Unstage Lines (L%{start}–L%{end})"
 diff.discard_lines: "Discard Lines (L%{start}–L%{end})"
-diff.stage_hunk_busy: Staging hunk...
-diff.unstage_hunk_busy: Unstaging hunk...
-diff.discard_hunk_busy: Discarding hunk...
+diff.stage_hunk_busy: Staging hunk…
+diff.unstage_hunk_busy: Unstaging hunk…
+diff.discard_hunk_busy: Discarding hunk…
 history.toggle: History
 history.tooltip: Toggle File History (git log --follow)
 history.title: File History

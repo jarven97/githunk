@@ -15,7 +15,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, Window, div, px, rems};
+use gpui_kit::{App, Entity, Focusable, Window, div, rems};
 
 use crate::custom_commands::CustomCommand;
 use crate::{CommitHistoryAction, state::RepoTab};
@@ -121,8 +121,8 @@ fn branch_picker(
             )
         }
         _ => menu.submenu_with_icon(Some(Icon::new(icon)), submenu_label, window, cx, {
-            move |submenu, _, _| {
-                let mut submenu = submenu.min_w(px(240.0));
+            move |submenu, window, _| {
+                let mut submenu = submenu.min_w(rems(15.0).to_pixels(window.rem_size()));
                 for choice in &choices {
                     let label = item_label(choice);
                     let on_pick = on_pick.clone();
@@ -237,10 +237,13 @@ pub(super) fn build(
     let disabled = tab_busy || !scope_active || !current;
     let custom_commands = (target.host.custom_menu_commands)(cx);
     let custom_disabled = tab_busy || !scope_active;
-    // The menu carries every branch action, so it follows the window height and
-    // scrolls only when the window itself is short.
-    let max_height = (window.viewport_size().height - px(120.0)).max(px(240.0));
-    let mut menu = menu.min_w(px(300.0)).max_h(max_height).scrollable(true);
+    let rem_size = window.rem_size();
+    let max_height = (window.viewport_size().height - rems(7.5).to_pixels(rem_size))
+        .max(rems(15.0).to_pixels(rem_size));
+    let mut menu = menu
+        .min_w(rems(18.75).to_pixels(rem_size))
+        .max_h(max_height)
+        .scrollable(true);
 
     // A stopped rebase has to be escapable from here, and GitKraken keeps it out
     // of the regular order, so it leads the menu and never leaves a stray rule
@@ -516,8 +519,8 @@ pub(super) fn build(
             crate::t!("commit_menu.checkout").to_string(),
             window,
             cx,
-            move |submenu, _, _| {
-                let mut submenu = submenu.min_w(px(280.0));
+            move |submenu, window, _| {
+                let mut submenu = submenu.min_w(rems(17.5).to_pixels(window.rem_size()));
                 for branch in &checkout_branches {
                     let label = crate::t!("commit_menu.checkout_named", name = branch).to_string();
                     let action = CommitHistoryAction::CheckoutBranch(branch.clone());
@@ -574,8 +577,8 @@ pub(super) fn build(
             crate::t!("commit_menu.worktree").to_string(),
             window,
             cx,
-            move |submenu, _, _| {
-                let mut submenu = submenu.min_w(px(280.0));
+            move |submenu, window, _| {
+                let mut submenu = submenu.min_w(rems(17.5).to_pixels(window.rem_size()));
                 for branch in &worktree_branches {
                     let label = crate::t!("commit_menu.worktree_named", name = branch).to_string();
                     let target = worktree_target.clone();
@@ -621,25 +624,7 @@ pub(super) fn build(
         NameDialogKind::Branch,
         disabled,
     ));
-    if caps.show_cherry_pick {
-        menu = menu.item(menu_action(
-            crate::t!("commit_menu.cherry_pick").to_string(),
-            IconName::GitFork,
-            &target,
-            CommitHistoryAction::CherryPick,
-            disabled,
-        ));
-    }
-    if let Some(checked_out) = facts.checked_out.as_deref() {
-        let target_hex = githunk_git_core::oid_hex(&oid);
-        menu = menu.item(menu_action(
-            crate::t!("commit_menu.rebase_onto_commit", current = checked_out).to_string(),
-            IconName::GitBranch,
-            &target,
-            CommitHistoryAction::RebaseOnto(target_hex),
-            disabled || facts.mid_rebase,
-        ));
-    }
+
     let reset_target = target.clone();
     // GitKraken names the branch the reset moves, so the row cannot be mistaken
     // for one that rewrites the commit itself.
@@ -652,9 +637,9 @@ pub(super) fn build(
         reset_label,
         window,
         cx,
-        move |submenu, _, _| {
+        move |submenu, window, _| {
             submenu
-                .min_w(px(324.0))
+                .min_w(rems(20.25).to_pixels(window.rem_size()))
                 .item(reset_menu_item(
                     crate::t!("commit_menu.reset_soft").to_string(),
                     ResetMode::Soft,
@@ -675,167 +660,302 @@ pub(super) fn build(
                 ))
         },
     );
-    if caps.show_edit_message {
-        menu = menu.item(edit_message_action(&target, disabled));
-    }
-    if caps.show_revert {
-        menu = menu.item(menu_action(
-            crate::t!("commit_menu.revert").to_string(),
-            IconName::Undo2,
-            &target,
-            CommitHistoryAction::Revert,
-            disabled,
-        ));
-    }
-    if caps.show_drop_and_move {
-        let rebase_target = target.clone();
-        menu = menu
-            .separator()
-            .item(
-                PopupMenuItem::new(crate::t!("rebase.menu_action").to_string())
-                    .icon(Icon::new(IconName::GitBranch))
-                    .disabled(disabled || facts.mid_rebase)
-                    .on_click(move |_, window, cx| {
-                        if can_use_action(&rebase_target, cx) {
-                            (rebase_target.host.open_interactive_rebase)(
-                                rebase_target.tab.clone(),
-                                rebase_target.oid,
-                                window,
-                                cx,
-                            );
-                        }
-                    }),
-            )
-            .item(menu_action(
-                crate::t!("commit_menu.drop_commit").to_string(),
-                IconName::Trash,
-                &target,
-                CommitHistoryAction::DropCommit,
-                disabled,
-            ));
-        if caps.show_move_up {
-            menu = menu.item(menu_action(
-                crate::t!("commit_menu.move_up").to_string(),
-                IconName::ArrowUp,
-                &target,
-                CommitHistoryAction::MoveUp,
-                disabled,
-            ));
-        }
-        menu = menu
-            .item(menu_action(
-                crate::t!("commit_menu.move_down").to_string(),
-                IconName::ArrowDown,
-                &target,
-                CommitHistoryAction::MoveDown,
-                disabled,
-            ))
-            .item({
-                let bisect_target = target.clone();
-                PopupMenuItem::new(crate::t!("bisect.menu_start_good").to_string())
-                    .icon(Icon::new(IconName::Search))
-                    .disabled(disabled || facts.mid_rebase)
-                    .on_click(move |_, _, cx| {
-                        if can_use_action(&bisect_target, cx) {
-                            (bisect_target.host.start_bisect_good)(
-                                bisect_target.tab.clone(),
-                                bisect_target.oid,
-                                cx,
-                            );
-                        }
-                    })
-            });
-    }
+
     menu = menu.separator();
 
-    // Branch-scoped actions only appear for branches actually on this commit.
-    menu = branch_section(menu, &target, &facts, &caps, custom_disabled, window, cx);
-
-    // Copying and patch extraction follow the branch actions, again flat, the
-    // way GitKraken lists them.
-    if let Some(commit) = commit {
-        menu = menu.separator();
-        menu = (target.host.append_commit_context_menu)(
-            &target.tab,
-            commit,
-            facts.primary_branch_on_commit(),
-            menu,
+    // Level-2: Rewrite & history
+    let has_rewrite_section = caps.show_cherry_pick
+        || facts.checked_out.is_some()
+        || caps.show_edit_message
+        || caps.show_revert
+        || caps.show_drop_and_move;
+    if has_rewrite_section {
+        let rewrite_target = target.clone();
+        let checked_out_name = facts.checked_out.clone();
+        let mid_rebase = facts.mid_rebase;
+        menu = menu.submenu_with_icon(
+            Some(Icon::new(IconName::GitCommitVertical)),
+            crate::t!("commit_menu.submenu_rewrite").to_string(),
+            window,
             cx,
-        );
-    } else if let Some(branch) = facts.primary_branch_on_commit() {
-        menu = menu.separator().item(
-            PopupMenuItem::new(crate::t!("commit_menu.copy_branch").to_string())
-                .icon(Icon::new(IconName::GitBranch))
-                .disabled(!scope_active)
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(branch.clone()));
-                }),
+            move |submenu, window, _| {
+                let mut submenu = submenu.min_w(rems(18.75).to_pixels(window.rem_size()));
+                let mut has_top = false;
+                if caps.show_cherry_pick {
+                    submenu = submenu.item(menu_action(
+                        crate::t!("commit_menu.cherry_pick").to_string(),
+                        IconName::GitFork,
+                        &rewrite_target,
+                        CommitHistoryAction::CherryPick,
+                        disabled,
+                    ));
+                    has_top = true;
+                }
+                if let Some(checked_out) = checked_out_name.as_deref() {
+                    let target_hex = githunk_git_core::oid_hex(&oid);
+                    submenu = submenu.item(menu_action(
+                        crate::t!("commit_menu.rebase_onto_commit", current = checked_out)
+                            .to_string(),
+                        IconName::GitBranch,
+                        &rewrite_target,
+                        CommitHistoryAction::RebaseOnto(target_hex),
+                        disabled || mid_rebase,
+                    ));
+                    has_top = true;
+                }
+                if caps.show_drop_and_move {
+                    let rebase_target = rewrite_target.clone();
+                    submenu = submenu.item(
+                        PopupMenuItem::new(crate::t!("rebase.menu_action").to_string())
+                            .icon(Icon::new(IconName::GitBranch))
+                            .disabled(disabled || mid_rebase)
+                            .on_click(move |_, window, cx| {
+                                if can_use_action(&rebase_target, cx) {
+                                    (rebase_target.host.open_interactive_rebase)(
+                                        rebase_target.tab.clone(),
+                                        rebase_target.oid,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }),
+                    );
+                    has_top = true;
+                }
+
+                let has_mid = caps.show_edit_message || caps.show_revert || caps.show_drop_and_move;
+                if has_top && has_mid {
+                    submenu = submenu.separator();
+                }
+
+                if caps.show_edit_message {
+                    submenu = submenu.item(edit_message_action(&rewrite_target, disabled));
+                }
+                if caps.show_revert {
+                    submenu = submenu.item(menu_action(
+                        crate::t!("commit_menu.revert").to_string(),
+                        IconName::Undo2,
+                        &rewrite_target,
+                        CommitHistoryAction::Revert,
+                        disabled,
+                    ));
+                }
+                if caps.show_drop_and_move {
+                    submenu = submenu.item(menu_action(
+                        crate::t!("commit_menu.drop_commit").to_string(),
+                        IconName::Trash,
+                        &rewrite_target,
+                        CommitHistoryAction::DropCommit,
+                        disabled,
+                    ));
+                    if caps.show_move_up {
+                        submenu = submenu.item(menu_action(
+                            crate::t!("commit_menu.move_up").to_string(),
+                            IconName::ArrowUp,
+                            &rewrite_target,
+                            CommitHistoryAction::MoveUp,
+                            disabled,
+                        ));
+                    }
+                    submenu = submenu
+                        .item(menu_action(
+                            crate::t!("commit_menu.move_down").to_string(),
+                            IconName::ArrowDown,
+                            &rewrite_target,
+                            CommitHistoryAction::MoveDown,
+                            disabled,
+                        ))
+                        .separator()
+                        .item({
+                            let bisect_target = rewrite_target.clone();
+                            PopupMenuItem::new(crate::t!("bisect.menu_start_good").to_string())
+                                .icon(Icon::new(IconName::Search))
+                                .disabled(disabled || mid_rebase)
+                                .on_click(move |_, _, cx| {
+                                    if can_use_action(&bisect_target, cx) {
+                                        (bisect_target.host.start_bisect_good)(
+                                            bisect_target.tab.clone(),
+                                            bisect_target.oid,
+                                            cx,
+                                        );
+                                    }
+                                })
+                        });
+                }
+                submenu
+            },
         );
     }
-    menu = menu.separator();
 
-    // Solo narrows the graph to the focused/commit branches and their directly
-    // linked local/remote counterparts without listing unrelated branches.
+    // Level-2: Compare & review
+    let primary_branch = facts.primary_branch_on_commit();
+    if commit.is_some() || primary_branch.is_some() {
+        let compare_target = target.clone();
+        let compare_commit = commit.clone();
+        let review_branch = primary_branch.clone();
+        menu = menu.submenu_with_icon(
+            Some(Icon::new(IconName::GitCompareArrows)),
+            crate::t!("commit_menu.submenu_compare_review").to_string(),
+            window,
+            cx,
+            move |submenu, window, cx| {
+                let mut submenu = submenu.min_w(rems(18.75).to_pixels(window.rem_size()));
+                if let Some(commit) = compare_commit.clone() {
+                    submenu = (compare_target.host.append_compare_menu)(
+                        &compare_target.tab,
+                        commit,
+                        submenu,
+                        cx,
+                    );
+                }
+                if let Some(review_branch) = review_branch.clone() {
+                    if compare_commit.is_some() {
+                        submenu = submenu.separator();
+                    }
+                    let on_incremental = compare_target.host.start_branch_review.clone();
+                    let incremental_branch = review_branch.clone();
+                    let on_base = compare_target.host.start_branch_review.clone();
+                    let base_branch = review_branch.clone();
+                    let on_clear = compare_target.host.clear_branch_bookmark.clone();
+                    let clear_branch = review_branch;
+                    submenu = submenu
+                        .item(
+                            PopupMenuItem::new(crate::t!("review.menu.incremental").to_string())
+                                .icon(Icon::new(IconName::MessageSquare))
+                                .disabled(custom_disabled)
+                                .on_click(move |_, _, cx| {
+                                    on_incremental(incremental_branch.clone(), false, cx);
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(crate::t!("review.menu.compare_base").to_string())
+                                .icon(Icon::new(IconName::GitBranch))
+                                .disabled(custom_disabled)
+                                .on_click(move |_, _, cx| {
+                                    on_base(base_branch.clone(), true, cx);
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(crate::t!("review.menu.clear_bookmark").to_string())
+                                .icon(Icon::new(IconName::X))
+                                .disabled(custom_disabled)
+                                .on_click(move |_, _, cx| {
+                                    on_clear(clear_branch.clone(), cx);
+                                }),
+                        );
+                }
+                if let Some(commit) = compare_commit.as_ref() {
+                    let author_email = commit.author_email().to_owned();
+                    let author_name = commit.author_name().to_owned();
+                    let open_activity = compare_target.host.open_author_activity.clone();
+                    submenu = submenu.separator().item(
+                        PopupMenuItem::new(
+                            crate::t!("commit_menu.view_author_activity").to_string(),
+                        )
+                        .icon(Icon::new(IconName::Activity))
+                        .on_click(move |_, window, cx| {
+                            open_activity(author_email.clone(), author_name.clone(), window, cx);
+                        }),
+                    );
+                }
+                submenu
+            },
+        );
+    }
+
+    // Level-2: Copy & patch
+    let clipboard_patch = cx.read_from_clipboard().and_then(|item| item.text());
+    let copy_target = target.clone();
+    let copy_commit = commit;
+    let copy_branch = primary_branch;
+    menu = menu.submenu_with_icon(
+        Some(Icon::new(IconName::Copy)),
+        crate::t!("commit_menu.submenu_copy_patch").to_string(),
+        window,
+        cx,
+        move |submenu, window, cx| {
+            let mut submenu = submenu.min_w(rems(18.75).to_pixels(window.rem_size()));
+            let mut has_copy_items = false;
+            if let Some(commit) = copy_commit.clone() {
+                submenu = (copy_target.host.append_copy_patch_menu)(
+                    &copy_target.tab,
+                    commit,
+                    copy_branch.clone(),
+                    submenu,
+                    cx,
+                );
+                has_copy_items = true;
+            } else if let Some(branch) = copy_branch.clone() {
+                submenu = submenu.item(
+                    PopupMenuItem::new(crate::t!("commit_menu.copy_branch").to_string())
+                        .icon(Icon::new(IconName::GitBranch))
+                        .disabled(!scope_active)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                branch.clone(),
+                            ));
+                        }),
+                );
+                has_copy_items = true;
+            }
+            if has_copy_items {
+                submenu = submenu.separator();
+            }
+            submenu.item(match clipboard_patch.clone() {
+                Some(patch) if !patch.trim().is_empty() => menu_branch_action(
+                    crate::t!("commit_menu.apply_patch").to_string(),
+                    IconName::FileDiff,
+                    &copy_target,
+                    CommitHistoryAction::ApplyPatch(patch.into_bytes()),
+                    custom_disabled,
+                ),
+                _ => PopupMenuItem::new(crate::t!("commit_menu.apply_patch").to_string())
+                    .icon(Icon::new(IconName::FileDiff))
+                    .disabled(true),
+            })
+        },
+    );
+
+    // Level-2: Create tag
+    let tag_target = target.clone();
+    menu = menu.submenu_with_icon(
+        Some(Icon::new(IconName::TagPlus)),
+        crate::t!("commit_menu.submenu_tag").to_string(),
+        window,
+        cx,
+        move |submenu, window, _| {
+            submenu
+                .min_w(rems(16.25).to_pixels(window.rem_size()))
+                .item(name_dialog_action(
+                    crate::t!("commit_menu.create_tag").to_string(),
+                    IconName::TagPlus,
+                    &tag_target,
+                    NameDialogKind::Tag,
+                    disabled,
+                ))
+                .item(name_dialog_action(
+                    crate::t!("commit_menu.create_annotated_tag").to_string(),
+                    IconName::Tag,
+                    &tag_target,
+                    NameDialogKind::AnnotatedTag,
+                    disabled,
+                ))
+        },
+    );
+
+    // Keep graph visibility (Solo / Hide) at Level 1 so multi-branch pickers
+    // remain at most 2 levels deep.
+    menu = menu.separator();
     menu = solo_submenu(menu, &target, &facts, custom_disabled, window, cx);
     menu = hide_menu_entry(menu, &target, &facts, custom_disabled, window, cx);
 
-    menu = menu
-        .separator()
-        .item(name_dialog_action(
-            crate::t!("commit_menu.create_tag").to_string(),
-            IconName::TagPlus,
-            &target,
-            NameDialogKind::Tag,
-            disabled,
-        ))
-        .item(name_dialog_action(
-            crate::t!("commit_menu.create_annotated_tag").to_string(),
-            IconName::Tag,
-            &target,
-            NameDialogKind::AnnotatedTag,
-            disabled,
-        ));
-
-    if let Some(review_branch) = facts.primary_branch_on_commit() {
-        let on_incremental = target.host.start_branch_review.clone();
-        let incremental_branch = review_branch.clone();
-        let on_base = target.host.start_branch_review.clone();
-        let base_branch = review_branch.clone();
-        let on_clear = target.host.clear_branch_bookmark.clone();
-        let clear_branch = review_branch;
-        menu = menu
-            .separator()
-            .item(
-                PopupMenuItem::new(crate::t!("review.menu.incremental").to_string())
-                    .icon(Icon::new(IconName::MessageSquare))
-                    .disabled(custom_disabled)
-                    .on_click(move |_, _, cx| {
-                        on_incremental(incremental_branch.clone(), false, cx);
-                    }),
-            )
-            .item(
-                PopupMenuItem::new(crate::t!("review.menu.compare_base").to_string())
-                    .icon(Icon::new(IconName::GitBranch))
-                    .disabled(custom_disabled)
-                    .on_click(move |_, _, cx| {
-                        on_base(base_branch.clone(), true, cx);
-                    }),
-            )
-            .item(
-                PopupMenuItem::new(crate::t!("review.menu.clear_bookmark").to_string())
-                    .icon(Icon::new(IconName::X))
-                    .disabled(custom_disabled)
-                    .on_click(move |_, _, cx| {
-                        on_clear(clear_branch.clone(), cx);
-                    }),
-            );
-    }
+    // Branch management & danger zone (rename + consolidated delete submenu)
+    menu = branch_section(menu, &target, &facts, &caps, custom_disabled, window, cx);
 
     if !custom_commands.is_empty() {
-        menu = menu
-            .separator()
-            .label(crate::t!("custom_command.section").to_string());
-        for command in custom_commands {
+        menu = menu.separator();
+        if custom_commands.len() == 1 {
+            let command = custom_commands.into_iter().next().expect("single command");
             let label = command.name.clone();
             let on_run = target.host.run_custom_command.clone();
             let tab = target.tab.clone();
@@ -858,13 +978,49 @@ pub(super) fn build(
                         }
                     }),
             );
+        } else {
+            let custom_target = target.clone();
+            menu = menu.submenu_with_icon(
+                Some(Icon::new(IconName::Terminal)),
+                crate::t!("custom_command.section").to_string(),
+                window,
+                cx,
+                move |mut submenu, window, _| {
+                    submenu = submenu.min_w(rems(16.25).to_pixels(window.rem_size()));
+                    for command in &custom_commands {
+                        let label = command.name.clone();
+                        let on_run = custom_target.host.run_custom_command.clone();
+                        let tab = custom_target.tab.clone();
+                        let cmd = command.clone();
+                        submenu = submenu.item(
+                            PopupMenuItem::new(label)
+                                .icon(Icon::new(IconName::Terminal))
+                                .disabled(custom_disabled)
+                                .on_click(move |_, window, cx| {
+                                    if cmd.confirm_before_run {
+                                        dialogs::confirm_custom_command(
+                                            tab.clone(),
+                                            cmd.clone(),
+                                            oid,
+                                            on_run.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    } else {
+                                        on_run(tab.clone(), cmd.clone(), oid, cx);
+                                    }
+                                }),
+                        );
+                    }
+                    submenu
+                },
+            );
         }
     }
     menu
 }
 
-/// Branch-scoped actions: patch, rename, delete local, delete remote, delete
-/// both. Kept together because they all name a branch instead of the commit.
+/// Branch-scoped management actions: rename + consolidated delete submenu.
 fn branch_section(
     mut menu: PopupMenu,
     target: &CommitMenuTarget,
@@ -874,19 +1030,21 @@ fn branch_section(
     window: &mut Window,
     cx: &mut gpui_kit::Context<PopupMenu>,
 ) -> PopupMenu {
-    let patch = cx.read_from_clipboard().and_then(|item| item.text());
-    menu = menu.item(match patch {
-        Some(patch) if !patch.trim().is_empty() => menu_branch_action(
-            crate::t!("commit_menu.apply_patch").to_string(),
-            IconName::FileDiff,
-            target,
-            CommitHistoryAction::ApplyPatch(patch.into_bytes()),
-            custom_disabled,
-        ),
-        _ => PopupMenuItem::new(crate::t!("commit_menu.apply_patch").to_string())
-            .icon(Icon::new(IconName::FileDiff))
-            .disabled(true),
-    });
+    let deletable_local = facts.deletable_local_branches();
+    let targeted_remote = facts.targeted_remote_branches();
+    let both: Vec<String> = deletable_local
+        .iter()
+        .filter(|branch| facts.tracking_of(branch).is_some())
+        .cloned()
+        .collect();
+    let has_any_delete =
+        !deletable_local.is_empty() || !targeted_remote.is_empty() || !both.is_empty();
+    let show_delete_section = has_any_delete || caps.show_delete_local_branch;
+
+    if !caps.show_rename_branch && !show_delete_section {
+        return menu;
+    }
+    menu = menu.separator();
 
     if caps.show_rename_branch {
         menu = branch_picker(
@@ -906,81 +1064,102 @@ fn branch_section(
         );
     }
 
-    if caps.show_delete_local_branch {
-        menu = branch_picker(
-            menu,
-            IconName::GitBranchMinus,
+    if !has_any_delete && caps.show_delete_local_branch {
+        menu = menu.item(
+            PopupMenuItem::new(delete_branch_reason(facts))
+                .icon(Icon::new(IconName::GitBranchMinus))
+                .disabled(true),
+        );
+        return menu;
+    }
+
+    if has_any_delete {
+        let delete_target = target.clone();
+        let delete_facts = facts.clone();
+        menu = menu.submenu_with_icon(
+            Some(Icon::new(IconName::Trash)),
             crate::t!("commit_menu.delete_branch").to_string(),
-            |branch| crate::t!("commit_menu.delete_branch_named", name = branch).to_string(),
-            facts.deletable_local_branches(),
-            delete_branch_reason(facts),
-            custom_disabled,
             window,
             cx,
-            {
-                let target = target.clone();
-                move |branch, window, cx| confirm_delete_branch(&target, branch, window, cx)
-            },
-        );
-    }
+            move |submenu, window, _| {
+                let mut submenu = submenu.min_w(rems(17.5).to_pixels(window.rem_size()));
+                let mut has_prev = false;
 
-    if caps.show_delete_remote_branch {
-        menu = branch_picker(
-            menu,
-            IconName::CloudOff,
-            crate::t!("commit_menu.delete_remote_branch").to_string(),
-            |name| crate::t!("commit_menu.delete_branch_named", name = name).to_string(),
-            facts.targeted_remote_branches(),
-            crate::t!("commit_menu.delete_remote_branch_unavailable").to_string(),
-            custom_disabled,
-            window,
-            cx,
-            {
-                let target = target.clone();
-                move |name, window, cx| {
-                    let (remote, branch) = split_remote(&name);
-                    confirm_delete_remote_branch(&target, remote, branch, window, cx)
+                for branch in &deletable_local {
+                    let target = delete_target.clone();
+                    let branch_name = branch.clone();
+                    submenu = submenu.item(
+                        PopupMenuItem::new(
+                            crate::t!("commit_menu.delete_branch_named", name = branch).to_string(),
+                        )
+                        .icon(Icon::new(IconName::GitBranchMinus))
+                        .disabled(custom_disabled)
+                        .on_click(move |_, window, cx| {
+                            confirm_delete_branch(&target, branch_name.clone(), window, cx);
+                        }),
+                    );
+                    has_prev = true;
                 }
-            },
-        );
-    }
 
-    if caps.show_delete_both_branches {
-        let both_facts = facts.clone();
-        let both = facts
-            .deletable_local_branches()
-            .into_iter()
-            .filter(|branch| both_facts.tracking_of(branch).is_some())
-            .collect::<Vec<_>>();
-        let label_facts = both_facts.clone();
-        menu = branch_picker(
-            menu,
-            IconName::Trash,
-            crate::t!("commit_menu.delete_both").to_string(),
-            move |branch| {
-                let tracking = label_facts.tracking_of(branch).unwrap_or_default();
-                crate::t!(
-                    "commit_menu.delete_both_named",
-                    name = branch,
-                    remote = tracking
-                )
-                .to_string()
-            },
-            both,
-            crate::t!("commit_menu.delete_both_unavailable").to_string(),
-            custom_disabled,
-            window,
-            cx,
-            {
-                let target = target.clone();
-                let facts = facts.clone();
-                move |branch, window, cx| {
-                    let Some(tracking) = facts.tracking_of(&branch) else {
-                        return;
-                    };
-                    let (remote, _) = split_remote(&tracking);
-                    confirm_delete_both(&target, remote, branch, window, cx);
+                if !targeted_remote.is_empty() {
+                    if has_prev {
+                        submenu = submenu.separator();
+                    }
+                    for name in &targeted_remote {
+                        let target = delete_target.clone();
+                        let remote_name = name.clone();
+                        submenu = submenu.item(
+                            PopupMenuItem::new(
+                                crate::t!("commit_menu.delete_branch_named", name = name)
+                                    .to_string(),
+                            )
+                            .icon(Icon::new(IconName::CloudOff))
+                            .disabled(custom_disabled)
+                            .on_click(move |_, window, cx| {
+                                let (remote, branch) = split_remote(&remote_name);
+                                confirm_delete_remote_branch(&target, remote, branch, window, cx);
+                            }),
+                        );
+                    }
+                    has_prev = true;
                 }
+
+                if !both.is_empty() {
+                    if has_prev {
+                        submenu = submenu.separator();
+                    }
+                    for branch in &both {
+                        let Some(tracking) = delete_facts.tracking_of(branch) else {
+                            continue;
+                        };
+                        let target = delete_target.clone();
+                        let branch_name = branch.clone();
+                        let tracking_name = tracking.clone();
+                        submenu = submenu.item(
+                            PopupMenuItem::new(
+                                crate::t!(
+                                    "commit_menu.delete_both_named",
+                                    name = branch,
+                                    remote = tracking
+                                )
+                                .to_string(),
+                            )
+                            .icon(Icon::new(IconName::Trash))
+                            .disabled(custom_disabled)
+                            .on_click(move |_, window, cx| {
+                                let (remote, _) = split_remote(&tracking_name);
+                                confirm_delete_both(
+                                    &target,
+                                    remote,
+                                    branch_name.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        );
+                    }
+                }
+                submenu
             },
         );
     }
