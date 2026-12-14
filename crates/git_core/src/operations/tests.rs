@@ -3105,3 +3105,39 @@ fn batch_pull_repository_fast_forwards_skips_dirty_and_preserves_diverged() {
         "keep me\n"
     );
 }
+
+#[test]
+fn delete_worktree_file_refuses_directory_containing_nested_git_repository() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+    let nested_repo = repo.0.join("vendor").join("embedded");
+    std::fs::create_dir_all(nested_repo.join(".git")).unwrap();
+    std::fs::write(nested_repo.join("keep.txt"), "precious\n").unwrap();
+
+    // Discarding either the nested repo directly or a parent folder containing it must fail.
+    let err = discard_file_changes(&cli, &context, Path::new("vendor"), true)
+        .expect_err("must refuse discarding directory containing nested .git");
+    assert!(
+        err.to_string().contains("nested Git repository"),
+        "unexpected error: {err}"
+    );
+    assert!(nested_repo.join("keep.txt").exists());
+
+    // A nested `.git` file (such as a linked worktree/submodule gitdir pointer) must also be protected.
+    let linked = repo.0.join("linked_wt");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join(".git"), "gitdir: /tmp/somewhere\n").unwrap();
+    let err = delete_worktree_file(&context, Path::new("linked_wt"))
+        .expect_err("must refuse discarding directory containing nested .git file");
+    assert!(err.to_string().contains("nested Git repository"));
+    assert!(linked.join(".git").exists());
+
+    // Plain untracked directory without `.git` is still removed normally.
+    let plain = repo.0.join("scratch_dir");
+    std::fs::create_dir_all(plain.join("sub")).unwrap();
+    std::fs::write(plain.join("sub").join("tmp.txt"), "temp\n").unwrap();
+    discard_file_changes(&cli, &context, Path::new("scratch_dir"), true)
+        .expect("plain untracked directory should be discarded cleanly");
+    assert!(!plain.exists());
+}

@@ -2612,6 +2612,27 @@ pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliErr
     })
 }
 
+/// Iteratively scans `dir` (without following symlinks) for any nested `.git`
+/// directory or gitdir file so discarding an untracked folder never silently
+/// destroys an embedded Git repository (matching `git clean -fd` safety).
+fn find_nested_git_metadata(dir: &Path) -> std::io::Result<Option<PathBuf>> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        for entry in std::fs::read_dir(&current)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.to_string_lossy().eq_ignore_ascii_case(".git") {
+                return Ok(Some(entry.path()));
+            }
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() && !file_type.is_symlink() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub fn delete_worktree_file(context: &RepoContext, path: &Path) -> Result<(), CliError> {
     let target =
         crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
@@ -2621,6 +2642,23 @@ pub fn delete_worktree_file(context: &RepoContext, path: &Path) -> Result<(), Cl
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) => {
             let res = if metadata.is_dir() {
+                if let Some(nested_git) =
+                    find_nested_git_metadata(&target).map_err(|err| CliError::Output {
+                        program: format!("scan {}", path.display()),
+                        source: err,
+                    })?
+                {
+                    return Err(CliError::Output {
+                        program: format!("remove {}", path.display()),
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            format!(
+                                "refusing to delete directory containing a nested Git repository: {}",
+                                nested_git.display()
+                            ),
+                        ),
+                    });
+                }
                 std::fs::remove_dir_all(&target)
             } else {
                 std::fs::remove_file(&target)
