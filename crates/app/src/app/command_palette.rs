@@ -338,6 +338,8 @@ impl GitHunk {
             CommandPaletteAction::OpenSettingsSection(section) => {
                 self.open_settings_section(section, cx);
             }
+            CommandPaletteAction::InstallCli => self.install_cli_command(cx),
+            CommandPaletteAction::UninstallCli => self.uninstall_cli_command(cx),
             CommandPaletteAction::OpenHub => self.open_hub(cx),
             CommandPaletteAction::OpenInExternalApp(app_id) => {
                 let target_id = open_in::resolve_selected_app(Some(app_id.as_str())).id;

@@ -970,6 +970,20 @@ command_palette.action.open_terminal: 打开终端
 command_palette.action.close_terminal: 关闭当前终端
 command_palette.action.open_settings_general: 打开通用设置
 command_palette.action.open_settings_activity: 打开活跃度设置
+command_palette.action.install_cli: "Shell 命令：在 PATH 中安装 'githunk' 命令"
+command_palette.action.uninstall_cli: "Shell 命令：从 PATH 中卸载 'githunk' 命令"
+settings.cli.title: "命令行工具 (githunk)"
+settings.cli.description: "将 'githunk' 命令安装到系统 PATH，便于在终端直接打开仓库（如 githunk .）"
+settings.cli.install: "安装 'githunk'"
+settings.cli.uninstall: "卸载 'githunk'"
+settings.cli.status_checking: "正在检查 CLI 状态…"
+settings.cli.status_installed: "已安装于 %{path}"
+settings.cli.status_not_installed: "未安装（目标路径：%{path}）"
+settings.cli.status_conflict: "%{path} 已被占用（当前指向 %{existing}）"
+settings.cli.installed_notice: "已将 'githunk' 命令安装到 %{path}"
+settings.cli.uninstalled_notice: "已从 %{path} 移除 'githunk' 命令"
+settings.cli.install_failed: "安装 CLI 失败：%{error}"
+settings.cli.uninstall_failed: "卸载 CLI 失败：%{error}"
 command_palette.action.theme: "主题：%{name}"
 command_palette.action.pet_wake: 唤出桌面宠物
 command_palette.action.pet_toggle_focus: 开始/结束专注（25 分钟）

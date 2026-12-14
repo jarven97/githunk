@@ -14,6 +14,7 @@ use tray_icon::menu::MenuEvent;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AppAction {
+    ActivateWindow,
     OpenRepository,
     OpenRecentRepository(PathBuf),
     OpenSettings,

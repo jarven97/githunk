@@ -2,7 +2,6 @@
 //! file/folder drop URL parsing.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{App, Menu, MenuItem};
@@ -232,22 +231,6 @@ pub(crate) fn parse_open_urls(urls: &[String]) -> Vec<PathBuf> {
     let raw_paths: Vec<PathBuf> = urls
         .iter()
         .filter_map(|url| file_url_to_path(url))
-        .collect();
-    normalize_drop_paths(&raw_paths)
-}
-
-/// Extracts repository/folder paths from CLI arguments, ignoring macOS `-psn_*`
-/// launch flags and other `-`-prefixed options.
-pub(crate) fn paths_from_cli_args<I: IntoIterator<Item = OsString>>(args: I) -> Vec<PathBuf> {
-    let raw_paths: Vec<PathBuf> = args
-        .into_iter()
-        .filter_map(|arg| {
-            let text = arg.to_str();
-            if text.is_some_and(|s| s.is_empty() || s.starts_with('-')) {
-                return None;
-            }
-            Some(PathBuf::from(arg))
-        })
         .collect();
     normalize_drop_paths(&raw_paths)
 }

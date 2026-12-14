@@ -413,16 +413,18 @@ impl GitHunk {
             self.settings_form.activity_cache_summary =
                 githunk_activity::cache::line_stats_cache_summary(&cache_dir);
             self.settings_form.log_storage_summary = githunk_git_core::oplog::storage_summary();
+            self.settings_form.cli_install_status = Some(crate::cli::cli_install_status());
         }
         #[cfg(not(test))]
         {
             cx.spawn(async move |app, cx| {
-                let (cache_summary, log_summary) = cx
+                let (cache_summary, log_summary, cli_status) = cx
                     .background_executor()
                     .spawn(async move {
                         (
                             githunk_activity::cache::line_stats_cache_summary(&cache_dir),
                             githunk_git_core::oplog::storage_summary(),
+                            crate::cli::cli_install_status(),
                         )
                     })
                     .await;
@@ -430,6 +432,7 @@ impl GitHunk {
                     if app.settings_form.storage_summary_generation == generation {
                         app.settings_form.activity_cache_summary = cache_summary;
                         app.settings_form.log_storage_summary = log_summary;
+                        app.settings_form.cli_install_status = Some(cli_status);
                         cx.notify();
                     }
                 })
@@ -437,6 +440,92 @@ impl GitHunk {
             })
             .detach();
         }
+    }
+
+    pub(crate) fn install_cli_command(&mut self, cx: &mut Context<Self>) {
+        if self.settings_form.cli_busy {
+            return;
+        }
+        self.settings_form.cli_busy = true;
+        self.settings_form.cli_feedback = None;
+        cx.notify();
+        cx.spawn(async move |app, cx| {
+            let (result, status) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = crate::cli::install_cli();
+                    let status = crate::cli::cli_install_status();
+                    (result, status)
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                app.settings_form.cli_busy = false;
+                app.settings_form.cli_install_status = Some(status);
+                match result {
+                    Ok(target) => {
+                        let msg = crate::t!(
+                            "settings.cli.installed_notice",
+                            path = target.display().to_string()
+                        )
+                        .to_string();
+                        crate::app_log::info("cli", "install", msg.clone());
+                        app.settings_form.cli_feedback = Some((false, msg));
+                    }
+                    Err(error) => {
+                        let msg = crate::t!("settings.cli.install_failed", error = error.clone())
+                            .to_string();
+                        crate::app_log::warn("cli", "install-failed", error);
+                        app.settings_form.cli_feedback = Some((true, msg));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn uninstall_cli_command(&mut self, cx: &mut Context<Self>) {
+        if self.settings_form.cli_busy {
+            return;
+        }
+        self.settings_form.cli_busy = true;
+        self.settings_form.cli_feedback = None;
+        cx.notify();
+        cx.spawn(async move |app, cx| {
+            let (result, status) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = crate::cli::uninstall_cli();
+                    let status = crate::cli::cli_install_status();
+                    (result, status)
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                app.settings_form.cli_busy = false;
+                app.settings_form.cli_install_status = Some(status);
+                match result {
+                    Ok(target) => {
+                        let msg = crate::t!(
+                            "settings.cli.uninstalled_notice",
+                            path = target.display().to_string()
+                        )
+                        .to_string();
+                        crate::app_log::info("cli", "uninstall", msg.clone());
+                        app.settings_form.cli_feedback = Some((false, msg));
+                    }
+                    Err(error) => {
+                        let msg = crate::t!("settings.cli.uninstall_failed", error = error.clone())
+                            .to_string();
+                        crate::app_log::warn("cli", "uninstall-failed", error);
+                        app.settings_form.cli_feedback = Some((true, msg));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn clear_activity_cache(&mut self, cx: &mut Context<Self>) {

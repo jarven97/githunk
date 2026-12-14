@@ -6,6 +6,7 @@ macro_rules! t {
 pub(crate) use t;
 
 pub(crate) use githunk_logger::app_log;
+mod cli;
 mod custom_commands;
 mod dock;
 mod drag_drop;
@@ -49,6 +50,10 @@ struct MainWindowState {
 }
 
 impl Global for MainWindowState {}
+
+struct IpcServerGlobal(#[allow(dead_code)] Option<cli::IpcServerGuard>);
+
+impl Global for IpcServerGlobal {}
 
 #[cfg(target_os = "macos")]
 fn register_system_fonts(cx: &mut App) {
@@ -285,6 +290,28 @@ fn refresh_in_main_window(cx: &mut App) {
 }
 
 fn main() {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cli_env_set = std::env::var_os(cli::CLI_ENV_FLAG).is_some();
+    let cli_paths = match cli::parse_cli_args(std::env::args_os().skip(1), &cwd, cli_env_set) {
+        cli::CliAction::PrintVersion => {
+            println!("{}", cli::version_text());
+            return;
+        }
+        cli::CliAction::PrintHelp => {
+            print!("{}", cli::help_text());
+            return;
+        }
+        cli::CliAction::Launch { paths, detach, .. } => {
+            if cli::try_forward_to_running_instance(&paths) {
+                return;
+            }
+            if detach && cli::spawn_detached_gui(&paths).is_ok() {
+                return;
+            }
+            paths
+        }
+    };
+
     // Raise the soft file-descriptor limit before worker pools or child Git
     // processes start so multi-repository sessions do not exhaust macOS's
     // default 256-FD soft limit.
@@ -299,9 +326,16 @@ fn main() {
     // Preload small JSON config files in parallel while Cocoa/GPUI bootstraps
     // so startup reads each file only once off the main thread.
     let preload_config = std::thread::spawn(StartupConfig::load);
-    let cli_paths = dock::paths_from_cli_args(std::env::args_os().skip(1));
     let (events, receiver) = events::install();
     let events_for_urls = events.clone();
+    let events_for_ipc = events.clone();
+    let ipc_guard = cli::start_ipc_server(move |request| {
+        if !request.paths.is_empty() {
+            events_for_ipc.send(events::AppEvent::OpenPaths(request.paths));
+        } else if request.activate {
+            events_for_ipc.send(events::AppEvent::Action(events::AppAction::ActivateWindow));
+        }
+    });
 
     let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     application.on_open_urls(move |urls| {
@@ -317,6 +351,7 @@ fn main() {
     application.run(move |cx| {
         let gpui_boot_ms = app_started.elapsed().as_millis() as u64;
         let _events = events;
+        cx.set_global(IpcServerGlobal(ipc_guard));
         let kit_init_started = Instant::now();
         gpui_kit::init(cx);
         #[cfg(target_os = "macos")]
@@ -381,6 +416,7 @@ fn main() {
         cx.on_action(|_: &QuitApp, cx| cx.quit());
 
         events::set_action_handler(cx, |action, cx| match action {
+            events::AppAction::ActivateWindow => ensure_main_window(cx),
             events::AppAction::OpenRepository => open_repository_picker_in_main_window(cx),
             events::AppAction::OpenRecentRepository(path) => {
                 open_paths_in_main_window(vec![path.clone()], cx);

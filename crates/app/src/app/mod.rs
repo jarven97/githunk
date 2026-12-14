@@ -1130,6 +1130,9 @@ pub(crate) struct SettingsFormState {
     pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
     pub(crate) storage_summary_generation: u64,
     pub(crate) storage_summary_loaded: bool,
+    pub(crate) cli_install_status: Option<crate::cli::CliInstallStatus>,
+    pub(crate) cli_busy: bool,
+    pub(crate) cli_feedback: Option<(bool, String)>,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
     pub(crate) _pet_nickname_subscription: Option<Subscription>,
 }
@@ -1152,6 +1155,9 @@ impl SettingsFormState {
             log_storage_summary: githunk_logger::LogStorageSummary::default(),
             storage_summary_generation: 0,
             storage_summary_loaded: false,
+            cli_install_status: None,
+            cli_busy: false,
+            cli_feedback: None,
             pet_nickname_input: None,
             _pet_nickname_subscription: None,
         }

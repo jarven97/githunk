@@ -109,6 +109,9 @@ impl GitHunk {
                 log_retention_days: self.settings_form.settings.log_retention_days,
                 log_storage_summary,
                 has_log_directory,
+                cli_install_status: self.settings_form.cli_install_status.clone(),
+                cli_busy: self.settings_form.cli_busy,
+                cli_feedback: self.settings_form.cli_feedback.clone(),
             },
             ui::SettingsCallbacks {
                 on_set_section: std::rc::Rc::new({
@@ -325,6 +328,18 @@ impl GitHunk {
                     let app = app_entity.clone();
                     move |cx| {
                         app.update(cx, |app, _| app.open_log_directory()).ok();
+                    }
+                }),
+                on_install_cli: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.install_cli_command(cx)).ok();
+                    }
+                }),
+                on_uninstall_cli: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.uninstall_cli_command(cx)).ok();
                     }
                 }),
                 on_reset_defaults: std::rc::Rc::new(move |window, cx| {

@@ -970,6 +970,20 @@ command_palette.action.open_terminal: Open Terminal
 command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.open_settings_general: Open General Settings
 command_palette.action.open_settings_activity: Open Activity Settings
+command_palette.action.install_cli: "Shell Command: Install 'githunk' command in PATH"
+command_palette.action.uninstall_cli: "Shell Command: Uninstall 'githunk' command from PATH"
+settings.cli.title: "Shell Command (githunk)"
+settings.cli.description: "Install the 'githunk' command into your PATH to open repositories from the terminal (e.g. githunk .)"
+settings.cli.install: "Install 'githunk'"
+settings.cli.uninstall: "Uninstall 'githunk'"
+settings.cli.status_checking: "Checking CLI status..."
+settings.cli.status_installed: "Installed at %{path}"
+settings.cli.status_not_installed: "Not installed (target: %{path})"
+settings.cli.status_conflict: "Conflict at %{path} (currently points to %{existing})"
+settings.cli.installed_notice: "Installed 'githunk' CLI at %{path}"
+settings.cli.uninstalled_notice: "Removed 'githunk' CLI from %{path}"
+settings.cli.install_failed: "Failed to install CLI: %{error}"
+settings.cli.uninstall_failed: "Failed to uninstall CLI: %{error}"
 command_palette.action.theme: "Theme: %{name}"
 command_palette.action.pet_wake: Show desktop pet
 command_palette.action.pet_toggle_focus: Toggle focus session (25m)

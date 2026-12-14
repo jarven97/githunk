@@ -67,6 +67,9 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) log_retention_days: Option<u32>,
     pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
     pub(crate) has_log_directory: bool,
+    pub(crate) cli_install_status: Option<crate::cli::CliInstallStatus>,
+    pub(crate) cli_busy: bool,
+    pub(crate) cli_feedback: Option<(bool, String)>,
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
@@ -126,6 +129,8 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_log_retention_days: SetLogRetentionCallback,
     pub(crate) on_clear_disk_logs: AppActionCallback,
     pub(crate) on_open_log_directory: AppActionCallback,
+    pub(crate) on_install_cli: AppActionCallback,
+    pub(crate) on_uninstall_cli: AppActionCallback,
     pub(crate) on_reset_defaults: WindowActionCallback,
 }
 
@@ -1269,12 +1274,131 @@ pub(crate) fn render(
             )
     };
 
+    let cli_group = {
+        let status = props.cli_install_status.clone();
+        let cli_busy = props.cli_busy;
+        let cli_feedback = props.cli_feedback.clone();
+        let on_install_cli = callbacks.on_install_cli.clone();
+        let on_uninstall_cli = callbacks.on_uninstall_cli.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.cli.title").to_string())
+            .description(crate::t!("settings.cli.description").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = cx.theme().colors;
+                    let on_install = on_install_cli.clone();
+                    let on_uninstall = on_uninstall_cli.clone();
+                    let (status_label, status_color, is_installed, can_install) = match &status {
+                        Some(crate::cli::CliInstallStatus::Installed { target }) => (
+                            crate::t!(
+                                "settings.cli.status_installed",
+                                path = target.display().to_string()
+                            )
+                            .to_string(),
+                            colors.success,
+                            true,
+                            false,
+                        ),
+                        Some(crate::cli::CliInstallStatus::NotInstalled { target }) => (
+                            crate::t!(
+                                "settings.cli.status_not_installed",
+                                path = target.display().to_string()
+                            )
+                            .to_string(),
+                            colors.muted_foreground,
+                            false,
+                            true,
+                        ),
+                        Some(crate::cli::CliInstallStatus::Conflict { target, existing }) => (
+                            crate::t!(
+                                "settings.cli.status_conflict",
+                                path = target.display().to_string(),
+                                existing = existing.display().to_string()
+                            )
+                            .to_string(),
+                            colors.warning,
+                            false,
+                            false,
+                        ),
+                        None => (
+                            crate::t!("settings.cli.status_checking").to_string(),
+                            colors.muted_foreground,
+                            false,
+                            false,
+                        ),
+                    };
+                    v_flex()
+                        .id("settings-cli-group")
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(div().text_xs().text_color(status_color).child(status_label))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .when(!is_installed, |row| {
+                                            row.child(
+                                                Button::new("settings-cli-install")
+                                                    .label(
+                                                        crate::t!("settings.cli.install")
+                                                            .to_string(),
+                                                    )
+                                                    .primary()
+                                                    .disabled(cli_busy || !can_install)
+                                                    .on_click(move |_, _, cx| on_install(cx)),
+                                            )
+                                        })
+                                        .when(is_installed, |row| {
+                                            row.child(
+                                                Button::new("settings-cli-uninstall")
+                                                    .label(
+                                                        crate::t!("settings.cli.uninstall")
+                                                            .to_string(),
+                                                    )
+                                                    .ghost()
+                                                    .disabled(cli_busy)
+                                                    .on_click(move |_, _, cx| on_uninstall(cx)),
+                                            )
+                                        }),
+                                ),
+                        )
+                        .when_some(cli_feedback.clone(), |col, (is_error, message)| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if is_error {
+                                        colors.danger
+                                    } else {
+                                        colors.muted_foreground
+                                    })
+                                    .child(message),
+                            )
+                        })
+                })
+                .keywords([
+                    crate::t!("settings.cli.title").to_string(),
+                    crate::t!("settings.cli.install").to_string(),
+                    crate::t!("settings.cli.uninstall").to_string(),
+                    "cli".to_owned(),
+                    "shell".to_owned(),
+                    "path".to_owned(),
+                    "githunk".to_owned(),
+                    "命令行".to_owned(),
+                    "终端".to_owned(),
+                ]),
+            )
+    };
+
     let general_page = SettingPage::new(crate::t!("settings.general").to_string())
         .icon(Icon::new(AssetIconName::Settings))
         .default_open(true)
         .resettable(false)
         .group(appearance_group)
         .group(language_group)
+        .group(cli_group)
         .group(desktop_pet_group)
         .group(branch_grouping_group)
         .group(custom_commands_group)
