@@ -1752,6 +1752,13 @@ impl GitHunk {
                     .ok();
             }
         });
+        let on_copy: ui::CopyAnnotationCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, _window, cx| {
+                app.update(cx, |app, cx| app.copy_review_comment_markdown(id, cx))
+                    .ok();
+            }
+        });
         let on_delete: ui::DeleteAnnotationCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |id, _window, cx| {
@@ -1793,6 +1800,7 @@ impl GitHunk {
             composer,
             on_toggle_popover,
             on_begin_line_comment,
+            on_copy,
             on_edit,
             on_toggle_resolved,
             on_delete,
@@ -1834,6 +1842,13 @@ impl GitHunk {
             let app = app_weak.clone();
             move |id, window, cx| {
                 app.update(cx, |app, cx| app.jump_to_review_comment(id, window, cx))
+                    .ok();
+            }
+        });
+        let on_copy_comment: ui::ReviewStringCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, cx| {
+                app.update(cx, |app, cx| app.copy_review_comment_markdown(id, cx))
                     .ok();
             }
         });
@@ -1942,6 +1957,7 @@ impl GitHunk {
                 on_set_filter,
                 on_set_verdict,
                 on_jump_comment,
+                on_copy_comment,
                 on_edit_comment,
                 on_toggle_resolved,
                 on_delete_comment,

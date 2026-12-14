@@ -2,7 +2,9 @@ pub mod markdown;
 pub mod model;
 pub mod store;
 
-pub use markdown::{format_review_markdown, suggested_review_markdown_filename};
+pub use markdown::{
+    format_review_markdown, format_single_comment_markdown, suggested_review_markdown_filename,
+};
 pub use model::{
     BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewComment,
     ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewQuery, ReviewRecord,
@@ -350,5 +352,44 @@ mod tests {
         let md = format_review_markdown(&record);
         assert!(md.contains("一二三四五六七"));
         assert!(md.contains("αβγδεζη"));
+    }
+
+    #[test]
+    fn formats_single_comment_markdown_for_agent_context() {
+        let record = sample_record("r-single", "githunk", 1_700_000_000);
+        let md =
+            format_single_comment_markdown(&record.repo_name, &record.target, &record.comments[0]);
+        assert!(md.contains("- File: `crates/pay/src/checkout.rs`"));
+        assert!(md.contains("- Context: `githunk` · `feat-pay` (`a1b2c3d..b8f12c9`)"));
+        assert!(md.contains("- Location: L42–L48 (new)"));
+        assert!(md.contains("- Tag: **[阻断][Bug]**"));
+        assert!(md.contains("> 扣款重试路径未做幂等键校验。"));
+        assert!(md.contains("```rust\nlet res = client.charge(order.id).await?;\n```"));
+
+        let old_side_diff = ReviewComment {
+            id: "c-old".to_owned(),
+            path: "src/lib.rs".to_owned(),
+            side: Some("original".to_owned()),
+            start_line: Some(10),
+            end_line: Some(10),
+            severity: ReviewSeverity::Major,
+            category: ReviewCategory::Security,
+            body: "Avoid unwrap here".to_owned(),
+            code_excerpt: Some("-let v = x.unwrap();\n+let v = x?;".to_owned()),
+            target_author: None,
+            resolved: true,
+            created_at: 1_700_000_000,
+        };
+        let md_old = format_single_comment_markdown(
+            "githunk",
+            &ReviewTarget::Commit {
+                oid: "1234567890abcdef".to_owned(),
+            },
+            &old_side_diff,
+        );
+        assert!(md_old.contains("- Context: `githunk` · `1234567`"));
+        assert!(md_old.contains("- Location: L10 (old)"));
+        assert!(md_old.contains("- Tag: **[一般][Security]** [已解决]"));
+        assert!(md_old.contains("```diff\n-let v = x.unwrap();\n+let v = x?;\n```"));
     }
 }

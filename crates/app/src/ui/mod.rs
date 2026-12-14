@@ -73,12 +73,12 @@ pub(crate) use diff_search::{
 };
 pub(crate) use diff_viewer::{
     BeginLineCommentCallback, BlameViewLayer, CancelReviewCommentCallback, CodePointerCallbacks,
-    ConflictViewLayer, DeleteAnnotationCallback, DiffCodeContextMenuCallback, DiffViewerCallbacks,
-    DiffViewerProps, EditAnnotationCallback, FileHistoryViewLayer, ReviewAnnotationData,
-    ReviewDiffLayer, ReviewPopoverComposerData, SaveReviewCommentCallback,
-    SetReviewCategoryCallback, SetReviewSeverityCallback, ToggleResolvedAnnotationCallback,
-    ToggleReviewPopoverCallback, clear_blame_render_cache, clear_diff_viewer_caches,
-    first_diff_change_position, render_diff,
+    ConflictViewLayer, CopyAnnotationCallback, DeleteAnnotationCallback,
+    DiffCodeContextMenuCallback, DiffViewerCallbacks, DiffViewerProps, EditAnnotationCallback,
+    FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData,
+    SaveReviewCommentCallback, SetReviewCategoryCallback, SetReviewSeverityCallback,
+    ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback, clear_blame_render_cache,
+    clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 #[cfg(test)]
 pub(crate) use diff_viewer::{

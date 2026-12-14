@@ -513,6 +513,7 @@ pub(crate) struct ReviewPopoverComposerData {
 pub(crate) type ToggleReviewPopoverCallback =
     Rc<dyn Fn(DiffLinePosition, bool, &mut Window, &mut App)>;
 pub(crate) type BeginLineCommentCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
+pub(crate) type CopyAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type EditAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type ToggleResolvedAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -529,6 +530,7 @@ pub(crate) struct ReviewDiffLayer {
     pub(crate) composer: Option<ReviewPopoverComposerData>,
     pub(crate) on_toggle_popover: ToggleReviewPopoverCallback,
     pub(crate) on_begin_line_comment: BeginLineCommentCallback,
+    pub(crate) on_copy: CopyAnnotationCallback,
     pub(crate) on_edit: EditAnnotationCallback,
     pub(crate) on_toggle_resolved: ToggleResolvedAnnotationCallback,
     pub(crate) on_delete: DeleteAnnotationCallback,
@@ -3954,9 +3956,11 @@ fn render_review_view_popover_body(
                     } else {
                         format!("L{}", item.line)
                     };
+                    let id_copy = item.id.clone();
                     let id_resolve = item.id.clone();
                     let id_edit = item.id.clone();
                     let id_delete = item.id.clone();
+                    let on_copy = layer.on_copy.clone();
                     let on_resolve = layer.on_toggle_resolved.clone();
                     let on_edit = layer.on_edit.clone();
                     let on_delete = layer.on_delete.clone();
@@ -4002,6 +4006,24 @@ fn render_review_view_popover_body(
                                         .child(range_label),
                                 )
                                 .child(div().flex_1())
+                                .child(
+                                    Button::new(ElementId::Name(
+                                        format!("review-popover-copy:{}", item.id).into(),
+                                    ))
+                                    .debug_selector({
+                                        let id = item.id.clone();
+                                        move || format!("review-popover-copy-{id}")
+                                    })
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Icon::new(AssetIconName::Copy).size_3())
+                                    .tooltip(crate::t!("review.comment_copy").to_string())
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            on_copy(id_copy.clone(), window, cx);
+                                        },
+                                    ),
+                                )
                                 .child(
                                     Button::new(ElementId::Name(
                                         format!("review-popover-resolve:{}", item.id).into(),

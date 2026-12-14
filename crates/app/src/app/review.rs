@@ -8,8 +8,8 @@ use githunk_git_core::{
 use githunk_review_ledger::{
     BranchReviewBookmark, LocalReviewStore, ReviewAuthorRef, ReviewCategory, ReviewComment,
     ReviewDraft, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
-    draft_key_for_commit, draft_key_for_range, format_review_markdown, new_ledger_id,
-    suggested_review_markdown_filename,
+    draft_key_for_commit, draft_key_for_range, format_review_markdown,
+    format_single_comment_markdown, new_ledger_id, suggested_review_markdown_filename,
 };
 use githunk_review_model::{DiffRow, LineKind};
 use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
@@ -1025,6 +1025,29 @@ impl GitHunk {
         let markdown = format_review_markdown(&record);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
         crate::app_log::info("review", "copy-markdown", record.repo_name);
+    }
+
+    pub(crate) fn copy_review_comment_markdown(
+        &mut self,
+        comment_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let Some(draft) = self.review.drafts.get(&context.key) else {
+            return;
+        };
+        let Some(comment) = draft.comments.iter().find(|c| c.id == comment_id) else {
+            return;
+        };
+        let markdown = format_single_comment_markdown(&context.repo_name, &context.target, comment);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
+        crate::app_log::info(
+            "review",
+            "copy-comment-markdown",
+            format!("{}:{}", context.repo_name, comment.path),
+        );
     }
 
     pub(crate) fn preview_review_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {

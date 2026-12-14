@@ -1090,6 +1090,7 @@ review.filter.blockers: Blocker
 review.filter.majors: Major
 review.comment_update: Update
 review.comment_edit: Edit comment
+review.comment_copy: Copy comment
 review.comment_resolve: Mark resolved
 review.comment_unresolve: Reopen comment
 review.comments_empty: "No comments yet. Right-click a line or selection in code to add one."

@@ -131,6 +131,79 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
     out
 }
 
+/// Formats a single review comment into concise, Agent-friendly structured
+/// Markdown containing file path, repository/branch/commit base, old/new line
+/// range, severity/category metadata, comment text, and optional code/hunk snippet.
+pub fn format_single_comment_markdown(
+    repo_name: &str,
+    target: &ReviewTarget,
+    comment: &ReviewComment,
+) -> String {
+    let mut out = String::new();
+    let target_label = match target {
+        ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
+        ReviewTarget::CommitRange {
+            base_oid,
+            target_oid,
+            branch_name,
+        } => match branch_name {
+            Some(branch) => format!(
+                "`{branch}` (`{}..{}`)",
+                short_oid(base_oid),
+                short_oid(target_oid)
+            ),
+            None => format!("`{}..{}`", short_oid(base_oid), short_oid(target_oid)),
+        },
+        ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
+    };
+
+    let line_range = format_line_range(comment.start_line, comment.end_line);
+    let side_label = match comment.side.as_deref() {
+        Some("original") => Some("old"),
+        Some("modified") => Some("new"),
+        Some(other) if !other.trim().is_empty() => Some(other.trim()),
+        _ => None,
+    };
+    let location = match (side_label, line_range.is_empty()) {
+        (Some(side), false) => format!("{line_range} ({side})"),
+        (None, false) => line_range,
+        (_, true) => "File level".to_owned(),
+    };
+
+    let sev = severity_label(comment.severity);
+    let cat = category_label(comment.category);
+    let resolved_suffix = if comment.resolved { " [已解决]" } else { "" };
+
+    let _ = writeln!(out, "- File: `{}`", comment.path);
+    let _ = writeln!(out, "- Context: `{repo_name}` · {target_label}");
+    let _ = writeln!(out, "- Location: {location}");
+    let _ = writeln!(out, "- Tag: **[{sev}][{cat}]**{resolved_suffix}");
+
+    let body = comment.body.trim();
+    if !body.is_empty() {
+        let _ = writeln!(out);
+        for line in body.lines() {
+            let _ = writeln!(out, "> {line}");
+        }
+    }
+
+    if let Some(excerpt) = comment.code_excerpt.as_deref()
+        && !excerpt.trim().is_empty()
+    {
+        let lang = fence_language(&comment.path);
+        let is_diff = looks_like_diff_excerpt(excerpt, lang);
+        let fence = if is_diff { "diff" } else { lang };
+        let _ = writeln!(out);
+        let _ = writeln!(out, "```{fence}");
+        for line in excerpt.lines() {
+            let _ = writeln!(out, "{line}");
+        }
+        let _ = writeln!(out, "```");
+    }
+
+    out
+}
+
 pub fn suggested_review_markdown_filename(record: &ReviewRecord) -> String {
     let repo = sanitize_filename_segment(&record.repo_name);
     let target = match &record.target {

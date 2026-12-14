@@ -1090,6 +1090,7 @@ review.filter.blockers: 阻断
 review.filter.majors: 一般
 review.comment_update: 更新批注
 review.comment_edit: 编辑批注
+review.comment_copy: 复制批注
 review.comment_resolve: 标记已解决
 review.comment_unresolve: 重新打开
 review.comments_empty: "暂无批注。在代码中右键单行或选区即可添加。"
