@@ -3875,3 +3875,85 @@ fn tree_expand_collapse_preserves_scroll_offset_without_re_revealing(
         );
     });
 }
+
+#[gpui_kit::test]
+fn closing_settings_tab_destroys_view_state_and_cancels_keymap_recording(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_settings(cx);
+            app.ensure_settings_form_initialized(window, cx);
+            app.start_recording_keymap_action("open_settings".to_owned(), window, cx);
+            if let Some(state) = &app.settings_form.settings_view_state {
+                state.update(cx, |state, cx| {
+                    state.set_selected_index(
+                        gpui_kit::component::setting::SelectIndex {
+                            page_ix: 2,
+                            group_ix: None,
+                        },
+                        cx,
+                    );
+                });
+            }
+        });
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(app.settings_form.settings_view_state.is_some());
+        assert_eq!(
+            app.settings_form.recording_keymap_action.as_deref(),
+            Some("open_settings")
+        );
+    });
+
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            if let Some(ix) = app.app_tab_index(AppTabId::Settings) {
+                app.close_tab(ix, cx);
+            }
+        });
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(
+            app.settings_form.settings_view_state.is_none(),
+            "closing Settings must destroy SettingsState so reopening starts on the default page"
+        );
+        assert!(
+            app.settings_form.recording_keymap_action.is_none(),
+            "closing Settings must cancel any active shortcut recording"
+        );
+        assert_eq!(
+            app.settings_form.active_section,
+            crate::app::SettingsSection::General
+        );
+    });
+
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.open_settings(cx);
+            app.ensure_settings_form_initialized(window, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let state = app
+            .settings_form
+            .settings_view_state
+            .as_ref()
+            .expect("fresh SettingsState after reopen");
+        assert_eq!(state.read(cx).selected_index().page_ix, 0);
+        assert!(app.settings_form.recording_keymap_action.is_none());
+    });
+}

@@ -539,6 +539,13 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn reset_settings_view_state(&mut self) {
+        self.settings_form.settings_view_state = None;
+        self.settings_form.active_section = SettingsSection::General;
+        self.settings_form.recording_keymap_action = None;
+        self.settings_form.cli_feedback = None;
+    }
+
     pub(crate) fn cancel_recording_keymap_action(&mut self, cx: &mut Context<Self>) {
         if self.settings_form.recording_keymap_action.take().is_some() {
             cx.notify();

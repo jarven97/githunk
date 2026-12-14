@@ -1008,6 +1008,9 @@ impl GitHunk {
         }
         self.graph_ui.pending_reveal = None;
         self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);
+        if self.tab_state.tabs[index].id != AppTabId::Settings {
+            self.settings_form.recording_keymap_action = None;
+        }
         match self.tab_state.tabs[index].id {
             AppTabId::Repository(_) => {
                 if let Some(tab) = self.active_tab() {
@@ -1396,6 +1399,8 @@ impl GitHunk {
         if closed.id == AppTabId::Activity {
             self.activity_view = None;
             self.activity_view_last_active_at = None;
+        } else if closed.id == AppTabId::Settings {
+            self.reset_settings_view_state();
         }
         let return_tab = self.tab_state.tool_return_tabs.get(&closed.id).copied();
         if let Some(ref repository) = closed.repository {
