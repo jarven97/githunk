@@ -115,10 +115,37 @@ pub(crate) fn repo_uses_clean_smudge_filters(repo: &gix::Repository) -> bool {
     if attributes_file_declares_filter(&info_attrs) {
         return true;
     }
-    if let Some(workdir) = repo.workdir()
-        && attributes_file_declares_filter(&workdir.join(".gitattributes"))
-    {
-        return true;
+    if let Some(raw_attrs) = config.string("core.attributesfile") {
+        let raw = String::from_utf8_lossy(raw_attrs.as_ref());
+        let trimmed = raw.trim();
+        let resolved = if let Some(rest) = trimmed.strip_prefix("~/") {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(rest))
+        } else if !trimmed.is_empty() {
+            Some(PathBuf::from(trimmed))
+        } else {
+            None
+        };
+        if let Some(path) = resolved
+            && attributes_file_declares_filter(&path)
+        {
+            return true;
+        }
+    }
+    if let Some(workdir) = repo.workdir() {
+        if attributes_file_declares_filter(&workdir.join(".gitattributes")) {
+            return true;
+        }
+        if let Ok(index) = repo.index_or_empty() {
+            for entry in index.entries() {
+                let rela = entry.path(&index);
+                if rela.ends_with(b"/.gitattributes")
+                    && let Ok(rel_str) = std::str::from_utf8(rela.as_ref())
+                    && attributes_file_declares_filter(&workdir.join(rel_str))
+                {
+                    return true;
+                }
+            }
+        }
     }
     false
 }
@@ -189,6 +216,32 @@ fn list_changes_porcelain_v2(
             ],
             None,
         )
+        .or_else(|_| {
+            // If `git-lfs` is not installed while `filter.lfs.required=true`,
+            // retry with LFS filters disabled so status still succeeds via Git
+            // CLI instead of falling back to `gix` (which inherits stderr and
+            // spams `sh: git-lfs: command not found`).
+            cli.output(
+                work_dir,
+                &[
+                    "--no-optional-locks",
+                    "-c",
+                    "filter.lfs.required=false",
+                    "-c",
+                    "filter.lfs.clean=",
+                    "-c",
+                    "filter.lfs.smudge=",
+                    "-c",
+                    "filter.lfs.process=",
+                    "status",
+                    "--porcelain=v2",
+                    "-z",
+                    "--untracked-files=all",
+                    "--renames",
+                ],
+                None,
+            )
+        })
         .ok()?;
     Some(parse_porcelain_v2_z(&output.stdout))
 }
@@ -748,6 +801,44 @@ mod tests {
         assert!(is_dirty_tracked(&reopened));
         let dirty_badge = crate::inspect_repo_badge_status(&repo.1);
         assert_eq!(dirty_badge.unstaged, 1);
+    }
+
+    #[test]
+    fn detects_nested_gitattributes_filter_and_tolerates_missing_git_lfs() {
+        let repo = TestRepo::new();
+        let sub = repo.1.join("assets");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+        std::fs::write(sub.join("blob.bin"), "raw-bytes\n").unwrap();
+        git(
+            &repo.1,
+            &["add", "assets/.gitattributes", "assets/blob.bin"],
+        );
+        git(&repo.1, &["commit", "-qm", "add nested lfs attrs"]);
+
+        let reopened = gix::open(&repo.1).unwrap();
+        assert!(
+            repo_uses_clean_smudge_filters(&reopened),
+            "nested tracked .gitattributes declaring filter= must be detected"
+        );
+
+        // Configure a required broken LFS filter simulating missing `git-lfs`.
+        git(&repo.1, &["config", "filter.lfs.required", "true"]);
+        git(
+            &repo.1,
+            &["config", "filter.lfs.clean", "nonexistent-git-lfs-binary"],
+        );
+        git(
+            &repo.1,
+            &["config", "filter.lfs.smudge", "nonexistent-git-lfs-binary"],
+        );
+        let reopened = gix::open(&repo.1).unwrap();
+        let cli = crate::cli_runner::GitCli::default();
+        let changes = list_changes_smart(&reopened, &cli, &repo.1).unwrap();
+        assert!(
+            changes.is_empty(),
+            "missing git-lfs should fall back cleanly without failing status: {changes:?}"
+        );
     }
 
     #[test]
