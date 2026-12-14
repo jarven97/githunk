@@ -1827,10 +1827,15 @@ pub(crate) fn render(
                                         .items_center()
                                         .gap_1p5()
                                         .child(
-                                            div()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_sm()
+                                            h_flex()
+                                                .id(ElementId::Name(
+                                                    format!("settings-keymap-input-box-{row_id}")
+                                                        .into(),
+                                                ))
+                                                .w(px(220.0))
+                                                .h(px(30.0))
+                                                .items_center()
+                                                .rounded_md()
                                                 .border_1()
                                                 .border_color(if is_recording {
                                                     colors.primary
@@ -1840,53 +1845,88 @@ pub(crate) fn render(
                                                     colors.border
                                                 })
                                                 .bg(if is_recording {
-                                                    colors.primary.opacity(0.12)
+                                                    colors.primary.opacity(0.08)
                                                 } else {
-                                                    colors.secondary
+                                                    colors.background
                                                 })
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(if is_recording {
-                                                    colors.primary
-                                                } else if is_unbound {
-                                                    colors.muted_foreground
-                                                } else {
-                                                    colors.foreground
+                                                .when(!is_recording, |el| {
+                                                    el.hover(|s| {
+                                                        s.border_color(colors.primary.opacity(0.6))
+                                                    })
                                                 })
-                                                .child(display_text.clone()),
-                                        )
-                                        .child(if is_recording {
-                                            Button::new(ElementId::Name(
-                                                format!("settings-keymap-cancel-{row_id}").into(),
-                                            ))
-                                            .small()
-                                            .secondary()
-                                            .label(crate::t!("common.cancel").to_string())
-                                            .on_click(move |_, _, cx| on_cancel(cx))
-                                        } else {
-                                            Button::new(ElementId::Name(
-                                                format!("settings-keymap-record-{row_id}").into(),
-                                            ))
-                                            .small()
-                                            .ghost()
-                                            .label(crate::t!("settings.keymap.record").to_string())
-                                            .on_click(
-                                                move |_, window, cx| {
-                                                    on_start(id_for_record.clone(), window, cx)
-                                                },
-                                            )
-                                        })
-                                        .child(
-                                            Button::new(ElementId::Name(
-                                                format!("settings-keymap-unbind-{row_id}").into(),
-                                            ))
-                                            .small()
-                                            .ghost()
-                                            .label(crate::t!("settings.keymap.unbind").to_string())
-                                            .disabled(is_unbound)
-                                            .on_click(move |_, _, cx| {
-                                                on_unbind(id_for_unbind.clone(), cx)
-                                            }),
+                                                .child(
+                                                    h_flex()
+                                                        .id(ElementId::Name(
+                                                            format!(
+                                                                "settings-keymap-record-{row_id}"
+                                                            )
+                                                            .into(),
+                                                        ))
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h_full()
+                                                        .px_2p5()
+                                                        .items_center()
+                                                        .cursor_pointer()
+                                                        .on_click(move |_, window, cx| {
+                                                            if !is_recording {
+                                                                on_start(
+                                                                    id_for_record.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        })
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .font_weight(if is_unbound {
+                                                                    FontWeight::NORMAL
+                                                                } else {
+                                                                    FontWeight::MEDIUM
+                                                                })
+                                                                .text_color(if is_recording {
+                                                                    colors.primary
+                                                                } else if is_unbound {
+                                                                    colors.muted_foreground
+                                                                } else {
+                                                                    colors.foreground
+                                                                })
+                                                                .child(display_text.clone()),
+                                                        ),
+                                                )
+                                                .when(is_recording || !is_unbound, |box_el| {
+                                                    box_el.child(
+                                                        Button::new(ElementId::Name(
+                                                            format!(
+                                                                "settings-keymap-clear-{row_id}"
+                                                            )
+                                                            .into(),
+                                                        ))
+                                                        .ghost()
+                                                        .xsmall()
+                                                        .compact()
+                                                        .mr_1()
+                                                        .icon(Icon::new(AssetIconName::X).size_3())
+                                                        .tooltip(if is_recording {
+                                                            crate::t!("common.cancel").to_string()
+                                                        } else {
+                                                            crate::t!("settings.keymap.unbind")
+                                                                .to_string()
+                                                        })
+                                                        .on_click(move |_, _, cx| {
+                                                            if is_recording {
+                                                                on_cancel(cx);
+                                                            } else {
+                                                                on_unbind(
+                                                                    id_for_unbind.clone(),
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        }),
+                                                    )
+                                                }),
                                         )
                                         .when(is_customized, |row| {
                                             row.child(
@@ -1896,7 +1936,11 @@ pub(crate) fn render(
                                                 ))
                                                 .small()
                                                 .ghost()
-                                                .label(
+                                                .compact()
+                                                .icon(
+                                                    Icon::new(AssetIconName::RotateCcw).size_3p5(),
+                                                )
+                                                .tooltip(
                                                     crate::t!("settings.keymap.reset").to_string(),
                                                 )
                                                 .on_click(move |_, _, cx| {
