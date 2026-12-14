@@ -159,6 +159,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     tab_bar_display_mode: TabBarDisplayMode::default(),
                     pet: PetSettings::default(),
                     ui_zoom: UI_ZOOM_DEFAULT,
+                    code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -260,6 +261,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
+        code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
     };
 
     save(&path, &settings).expect("save settings");
@@ -431,6 +433,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
+        code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -746,6 +749,51 @@ fn ui_zoom_steps_sanitization_and_round_trip() {
 
     fs::write(&path, r#"{"version":1,"ui_zoom":9.5}"#).expect("write out-of-range ui_zoom");
     assert_eq!(AppSettings::load(&path).ui_zoom, UI_ZOOM_MAX);
+}
+
+#[test]
+fn code_diff_font_size_sanitization_steps_and_round_trip() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    assert_eq!(
+        sanitize_code_diff_font_size(f32::NAN),
+        CODE_DIFF_FONT_SIZE_DEFAULT
+    );
+    assert_eq!(
+        sanitize_code_diff_font_size(f32::INFINITY),
+        CODE_DIFF_FONT_SIZE_DEFAULT
+    );
+    assert_eq!(sanitize_code_diff_font_size(4.0), CODE_DIFF_FONT_SIZE_MIN);
+    assert_eq!(sanitize_code_diff_font_size(40.0), CODE_DIFF_FONT_SIZE_MAX);
+    assert_eq!(sanitize_code_diff_font_size(15.6), 16.0);
+    assert!(is_default_code_diff_font_size(&CODE_DIFF_FONT_SIZE_DEFAULT));
+    assert!(!is_default_code_diff_font_size(&16.0));
+
+    assert_eq!(code_diff_font_size_step_in(14.0), 15.0);
+    assert_eq!(
+        code_diff_font_size_step_in(CODE_DIFF_FONT_SIZE_MAX),
+        CODE_DIFF_FONT_SIZE_MAX
+    );
+    assert_eq!(code_diff_font_size_step_out(14.0), 13.0);
+    assert_eq!(
+        code_diff_font_size_step_out(CODE_DIFF_FONT_SIZE_MIN),
+        CODE_DIFF_FONT_SIZE_MIN
+    );
+
+    let settings = AppSettings {
+        code_diff_font_size: 18.0,
+        ..AppSettings::default()
+    };
+    save(&path, &settings).expect("save code_diff_font_size");
+    assert_eq!(AppSettings::load(&path).code_diff_font_size, 18.0);
+
+    fs::write(&path, r#"{"version":1,"code_diff_font_size":99.0}"#)
+        .expect("write out-of-range code_diff_font_size");
+    assert_eq!(
+        AppSettings::load(&path).code_diff_font_size,
+        CODE_DIFF_FONT_SIZE_MAX
+    );
 }
 
 #[test]

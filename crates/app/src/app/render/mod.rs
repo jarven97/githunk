@@ -468,13 +468,25 @@ impl Render for GitHunk {
                 }
             }))
             .on_action(cx.listener(|app, _: &ZoomIn, window, cx| {
-                app.zoom_in(window, cx);
+                if app.is_code_diff_zoom_context(window, cx) {
+                    app.code_diff_font_size_in(window, cx);
+                } else {
+                    app.zoom_in(window, cx);
+                }
             }))
             .on_action(cx.listener(|app, _: &ZoomOut, window, cx| {
-                app.zoom_out(window, cx);
+                if app.is_code_diff_zoom_context(window, cx) {
+                    app.code_diff_font_size_out(window, cx);
+                } else {
+                    app.zoom_out(window, cx);
+                }
             }))
             .on_action(cx.listener(|app, _: &ZoomReset, window, cx| {
-                app.zoom_reset(window, cx);
+                if app.is_code_diff_zoom_context(window, cx) {
+                    app.code_diff_font_size_reset(window, cx);
+                } else {
+                    app.zoom_reset(window, cx);
+                }
             }))
             .child(titlebar)
             .when_some(command_toolbar, |this, bar| this.child(bar))

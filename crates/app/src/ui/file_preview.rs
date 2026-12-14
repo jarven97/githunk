@@ -155,7 +155,7 @@ pub(crate) fn render_file_preview(
                     )
                 } else if let Some(editor_state) = props.editor_state.as_ref() {
                     let theme = cx.theme();
-                    let font_size = (theme.font_size - gpui_kit::px(1.0)).max(gpui_kit::px(12.0));
+                    let font_size = crate::app::current_code_diff_font_size(cx);
                     let on_context_menu = callbacks.pointer.on_context_menu.clone();
                     let surface = div()
                         .id("file-preview-text")

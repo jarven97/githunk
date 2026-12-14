@@ -52,6 +52,7 @@ pub(crate) struct AuthorAliasGroupRowProps {
 pub(crate) struct SettingsProps<'a> {
     pub(crate) settings_state: &'a Entity<SettingsState>,
     pub(crate) current_theme: ThemePreference,
+    pub(crate) code_diff_font_size: f32,
     pub(crate) pet_settings: &'a PetSettings,
     pub(crate) pet_growth: &'a PetGrowthSnapshot,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
@@ -69,6 +70,7 @@ pub(crate) struct SettingsProps<'a> {
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
+pub(crate) type SetCodeDiffFontSizeCallback = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 pub(crate) type SetPetSpeciesCallback = Rc<dyn Fn(PetSpecies, &mut App)>;
 
 pub(crate) type SetPetHabitatCallback = Rc<dyn Fn(PetHabitatMode, &mut App)>;
@@ -94,6 +96,7 @@ pub(crate) struct SettingsCallbacks {
     #[allow(dead_code)]
     pub(crate) on_set_section: SetSettingsSectionCallback,
     pub(crate) on_set_theme: SetThemeCallback,
+    pub(crate) on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
     pub(crate) on_set_pet_species: SetPetSpeciesCallback,
 
     pub(crate) on_set_pet_habitat: SetPetHabitatCallback,
@@ -438,6 +441,132 @@ pub(crate) fn render(
                     "浅色".to_owned(),
                 ]),
             )
+            .item({
+                let current_size = crate::settings::sanitize_code_diff_font_size(props.code_diff_font_size);
+                let on_set_size = callbacks.on_set_code_diff_font_size.clone();
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let mono_font = cx.theme().mono_font_family.clone();
+                    let is_min = current_size <= crate::settings::CODE_DIFF_FONT_SIZE_MIN + 0.001;
+                    let is_max = current_size >= crate::settings::CODE_DIFF_FONT_SIZE_MAX - 0.001;
+                    let is_default = crate::settings::is_default_code_diff_font_size(&current_size);
+                    let on_dec = on_set_size.clone();
+                    let on_inc = on_set_size.clone();
+                    let on_reset = on_set_size.clone();
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    v_flex()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.foreground)
+                                                .child(crate::t!("settings.code_diff_font_size.label").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(crate::t!("settings.code_diff_font_size.description").to_string()),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Button::new("settings-code-font-size-out")
+                                                .debug_selector(|| "settings-code-font-size-out".into())
+                                                .ghost()
+                                                .small()
+                                                .label("-")
+                                                .disabled(is_min)
+                                                .on_click(move |_, window, cx| {
+                                                    on_dec(
+                                                        crate::settings::code_diff_font_size_step_out(current_size),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("settings-code-font-size-value")
+                                                .debug_selector(|| "settings-code-font-size-value".into())
+                                                .min_w(px(44.0))
+                                                .text_center()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.foreground)
+                                                .child(format!("{}px", current_size.round() as u32)),
+                                        )
+                                        .child(
+                                            Button::new("settings-code-font-size-in")
+                                                .debug_selector(|| "settings-code-font-size-in".into())
+                                                .ghost()
+                                                .small()
+                                                .label("+")
+                                                .disabled(is_max)
+                                                .on_click(move |_, window, cx| {
+                                                    on_inc(
+                                                        crate::settings::code_diff_font_size_step_in(current_size),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("settings-code-font-size-reset")
+                                                .debug_selector(|| "settings-code-font-size-reset".into())
+                                                .ghost()
+                                                .small()
+                                                .label(crate::t!("settings.code_diff_font_size.reset").to_string())
+                                                .disabled(is_default)
+                                                .on_click(move |_, window, cx| {
+                                                    on_reset(
+                                                        crate::settings::CODE_DIFF_FONT_SIZE_DEFAULT,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(colors.secondary)
+                                .border_1()
+                                .border_color(colors.border)
+                                .font_family(mono_font)
+                                .text_size(px(current_size))
+                                .text_color(colors.foreground)
+                                .child("let diff = \"hello\"; // 0123456789"),
+                        )
+                })
+                .keywords([
+                    crate::t!("settings.code_diff_font_size.label").to_string(),
+                    "font".to_owned(),
+                    "size".to_owned(),
+                    "code".to_owned(),
+                    "diff".to_owned(),
+                    "字号".to_owned(),
+                    "字体".to_owned(),
+                    "代码".to_owned(),
+                ])
+            })
     };
 
     let desktop_pet_group = {

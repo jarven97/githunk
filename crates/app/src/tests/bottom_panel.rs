@@ -715,10 +715,10 @@ fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(cx: &mut gpui_kit
     assert!((zoom_after_in - 1.1).abs() < 0.001);
     assert!((f32::from(rem_after_in) - 17.6).abs() < 0.05);
     assert!((f32::from(font_after_in) - 15.4).abs() < 0.05);
-    assert_eq!(
-        mono_after_in,
-        gpui_kit::px(14.0),
-        "mono_font_size stays unscaled so diff/blame scale exactly once via rem_size"
+    let effective_diff_font_after_in = f32::from(rem_after_in) * (f32::from(mono_after_in) / 16.0);
+    assert!(
+        (effective_diff_font_after_in - 14.0).abs() < 0.05,
+        "effective diff/blame font size stays decoupled from UI zoom (got {effective_diff_font_after_in})"
     );
     assert!(sidebar_after_in > initial_sidebar);
 

@@ -41,6 +41,9 @@ settings.appearance.description: 选择 GitHunk 的外观。
 settings.theme.system: 跟随系统
 settings.theme.light: 浅色
 settings.theme.dark: 深色
+settings.code_diff_font_size.label: 代码与 Diff 字号
+settings.code_diff_font_size.description: 独立控制 Diff、Blame、文件预览与冲突编辑器的字体大小（10–24px），不受全局界面缩放影响。
+settings.code_diff_font_size.reset: 重置
 settings.pet.title: 桌面宠物
 settings.pet.description: 由真实 Git 活跃度驱动的桌面伴侣，默认停靠在底部状态栏，也可脱离到全窗口自由漫游，并用动作响应 Git 忙碌与完成状态。
 settings.pet.species: 宠物形象

@@ -41,6 +41,9 @@ settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
+settings.code_diff_font_size.label: Code & diff font size
+settings.code_diff_font_size.description: Independent font size for diff, blame, file preview, and conflict editor (10–24px).
+settings.code_diff_font_size.reset: Reset
 settings.pet.title: Desktop pet
 settings.pet.description: An activity-driven companion that lives in the status bar or roams freely across the window and animates during Git operations.
 settings.pet.species: Companion

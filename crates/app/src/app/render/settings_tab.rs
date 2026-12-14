@@ -94,6 +94,7 @@ impl GitHunk {
                     .as_ref()
                     .expect("settings_view_state initialized"),
                 current_theme: self.settings_form.settings.theme,
+                code_diff_font_size: self.code_diff_font_size(),
                 pet_settings: &self.settings_form.settings.pet,
                 pet_growth: &self.pet_growth,
                 pet_nickname_input: self.settings_form.pet_nickname_input.clone(),
@@ -121,6 +122,13 @@ impl GitHunk {
                     let app = app_entity.clone();
                     move |pref, cx| {
                         app.update(cx, |app, cx| app.set_theme(pref, cx)).ok();
+                    }
+                }),
+                on_set_code_diff_font_size: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |size, window, cx| {
+                        app.update(cx, |app, cx| app.set_code_diff_font_size(size, window, cx))
+                            .ok();
                     }
                 }),
                 on_set_pet_species: std::rc::Rc::new({

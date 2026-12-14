@@ -772,6 +772,37 @@ fn is_default_ui_zoom(value: &f32) -> bool {
     (*value - UI_ZOOM_DEFAULT).abs() < 0.001
 }
 
+pub(crate) const CODE_DIFF_FONT_SIZE_MIN: f32 = 10.0;
+pub(crate) const CODE_DIFF_FONT_SIZE_MAX: f32 = 24.0;
+pub(crate) const CODE_DIFF_FONT_SIZE_DEFAULT: f32 = 14.0;
+pub(crate) const CODE_DIFF_FONT_SIZE_STEP: f32 = 1.0;
+
+pub(crate) fn default_code_diff_font_size() -> f32 {
+    CODE_DIFF_FONT_SIZE_DEFAULT
+}
+
+pub(crate) fn sanitize_code_diff_font_size(value: f32) -> f32 {
+    if value.is_finite() {
+        value
+            .round()
+            .clamp(CODE_DIFF_FONT_SIZE_MIN, CODE_DIFF_FONT_SIZE_MAX)
+    } else {
+        CODE_DIFF_FONT_SIZE_DEFAULT
+    }
+}
+
+pub(crate) fn code_diff_font_size_step_in(current: f32) -> f32 {
+    sanitize_code_diff_font_size(sanitize_code_diff_font_size(current) + CODE_DIFF_FONT_SIZE_STEP)
+}
+
+pub(crate) fn code_diff_font_size_step_out(current: f32) -> f32 {
+    sanitize_code_diff_font_size(sanitize_code_diff_font_size(current) - CODE_DIFF_FONT_SIZE_STEP)
+}
+
+pub(crate) fn is_default_code_diff_font_size(value: &f32) -> bool {
+    (*value - CODE_DIFF_FONT_SIZE_DEFAULT).abs() < 0.001
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) enum ConflictViewMode {
     #[default]
@@ -894,6 +925,11 @@ pub(crate) struct AppSettings {
         skip_serializing_if = "is_default_ui_zoom"
     )]
     pub(crate) ui_zoom: f32,
+    #[serde(
+        default = "default_code_diff_font_size",
+        skip_serializing_if = "is_default_code_diff_font_size"
+    )]
+    pub(crate) code_diff_font_size: f32,
 }
 
 #[derive(Deserialize)]
@@ -949,6 +985,8 @@ struct AppSettingsWire {
     pet: PetSettings,
     #[serde(default = "default_ui_zoom")]
     ui_zoom: f32,
+    #[serde(default = "default_code_diff_font_size")]
+    code_diff_font_size: f32,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -1001,6 +1039,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             tab_bar_display_mode: wire.tab_bar_display_mode,
             pet,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
+            code_diff_font_size: sanitize_code_diff_font_size(wire.code_diff_font_size),
         })
     }
 }
@@ -1033,6 +1072,7 @@ impl Default for AppSettings {
             tab_bar_display_mode: TabBarDisplayMode::default(),
             pet: PetSettings::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
+            code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
         }
     }
 }

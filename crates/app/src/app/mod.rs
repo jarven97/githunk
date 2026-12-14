@@ -1291,6 +1291,17 @@ impl Default for CurrentUiZoom {
 
 impl Global for CurrentUiZoom {}
 
+#[derive(Clone, Copy)]
+pub(crate) struct CurrentCodeDiffFontSize(pub(crate) f32);
+
+impl Default for CurrentCodeDiffFontSize {
+    fn default() -> Self {
+        Self(settings::CODE_DIFF_FONT_SIZE_DEFAULT)
+    }
+}
+
+impl Global for CurrentCodeDiffFontSize {}
+
 pub(crate) const DEFAULT_APP_FONT_SIZE: Pixels = px(14.0);
 pub(crate) const BASE_REM_SIZE: Pixels = px(16.0);
 
@@ -1300,16 +1311,30 @@ pub(crate) fn current_ui_zoom(cx: &App) -> f32 {
         .unwrap_or(settings::UI_ZOOM_DEFAULT)
 }
 
-fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme, zoom: f32) {
+pub(crate) fn current_code_diff_font_size_f32(cx: &App) -> f32 {
+    cx.try_global::<CurrentCodeDiffFontSize>()
+        .map(|size| settings::sanitize_code_diff_font_size(size.0))
+        .unwrap_or(settings::CODE_DIFF_FONT_SIZE_DEFAULT)
+}
+
+pub(crate) fn current_code_diff_font_size(cx: &App) -> Pixels {
+    px(current_code_diff_font_size_f32(cx))
+}
+
+fn apply_app_theme_defaults(
+    theme: &mut gpui_kit::component::Theme,
+    zoom: f32,
+    code_font_size: f32,
+) {
     #[cfg(target_os = "macos")]
     {
         theme.font_family = "Helvetica".into();
         theme.mono_font_family = "Menlo".into();
     }
     theme.font_size = DEFAULT_APP_FONT_SIZE * zoom;
-    // Keep mono_font_size at the unscaled base so diff/conflict viewers that
-    // compute `window.rem_size() * (mono_font_size / 16.0)` scale exactly once.
-    theme.mono_font_size = DEFAULT_APP_FONT_SIZE;
+    // Decouple diff/blame code font size from UI zoom: gpui-component Diff computes
+    // `window.rem_size() * (mono_font_size / 16.0)` where `window.rem_size() = 16.0 * zoom`.
+    theme.mono_font_size = px(code_font_size / zoom);
     theme.focus_ring = false;
     theme.cursor_blink = gpui_kit::base::input::CursorBlink::blinking(Duration::from_millis(500))
         .with_idle_timeout(Duration::from_secs(10));
@@ -1320,10 +1345,11 @@ fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme, zoom: f32) {
 
 pub(crate) fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
     let scale = settings::sanitize_ui_zoom(scale);
+    let code_font_size = current_code_diff_font_size_f32(cx);
     cx.set_global(CurrentUiZoom(scale));
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.font_size = DEFAULT_APP_FONT_SIZE * scale;
-        theme.mono_font_size = DEFAULT_APP_FONT_SIZE;
+        theme.mono_font_size = px(code_font_size / scale);
     });
     let target_rem = BASE_REM_SIZE * scale;
     window.set_rem_size(target_rem);
@@ -1339,9 +1365,28 @@ pub(crate) fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut 
     window.refresh();
 }
 
+pub(crate) fn apply_code_diff_font_size_to_window(size: f32, window: &mut Window, cx: &mut App) {
+    let size = settings::sanitize_code_diff_font_size(size);
+    let zoom = current_ui_zoom(cx);
+    cx.set_global(CurrentCodeDiffFontSize(size));
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.mono_font_size = px(size / zoom);
+    });
+    let current_id = window.window_handle().window_id();
+    for handle in cx.windows() {
+        if handle.window_id() != current_id {
+            let _ = handle.update(cx, |_, other_window, _| {
+                other_window.refresh();
+            });
+        }
+    }
+    window.refresh();
+}
+
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
     cx.set_global(CurrentThemePreference(preference));
     let zoom = current_ui_zoom(cx);
+    let code_font_size = current_code_diff_font_size_f32(cx);
     if let Some(spec) = crate::themes::builtin_theme_spec(preference) {
         let appearance = if spec.is_dark {
             WindowAppearance::Dark
@@ -1352,7 +1397,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
-            apply_app_theme_defaults(theme, zoom);
+            apply_app_theme_defaults(theme, zoom, code_font_size);
         });
         let _ = window;
         return;
@@ -1393,7 +1438,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
             &default_light
         };
         theme.apply_config(active);
-        apply_app_theme_defaults(theme, zoom);
+        apply_app_theme_defaults(theme, zoom, code_font_size);
     });
 }
 
@@ -1529,6 +1574,9 @@ impl GitHunk {
             settings,
             workspaces,
         } = startup;
+        let initial_code_font_size =
+            settings::sanitize_code_diff_font_size(settings.code_diff_font_size);
+        cx.set_global(CurrentCodeDiffFontSize(initial_code_font_size));
         let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
         apply_ui_zoom_to_window(initial_zoom, window, cx);
         let settings_form = SettingsFormState::new_with(settings);
@@ -1543,9 +1591,10 @@ impl GitHunk {
                 .is_some_and(|preference| preference.0 == ThemePreference::System)
             {
                 let zoom = current_ui_zoom(cx);
+                let code_font_size = current_code_diff_font_size_f32(cx);
                 gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
                 gpui_kit::component::Theme::update(cx, |theme| {
-                    apply_app_theme_defaults(theme, zoom);
+                    apply_app_theme_defaults(theme, zoom, code_font_size);
                 });
             }
         });
@@ -1804,5 +1853,63 @@ impl GitHunk {
 
     pub(crate) fn zoom_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_ui_zoom(settings::UI_ZOOM_DEFAULT, window, cx);
+    }
+
+    pub(crate) fn code_diff_font_size(&self) -> f32 {
+        settings::sanitize_code_diff_font_size(self.settings_form.settings.code_diff_font_size)
+    }
+
+    pub(crate) fn set_code_diff_font_size(
+        &mut self,
+        next: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.code_diff_font_size();
+        let next = settings::sanitize_code_diff_font_size(next);
+        if (next - prev).abs() < 0.001 {
+            apply_code_diff_font_size_to_window(next, window, cx);
+            return;
+        }
+        self.settings_form.settings.code_diff_font_size = next;
+        apply_code_diff_font_size_to_window(next, window, cx);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn code_diff_font_size_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = settings::code_diff_font_size_step_in(self.code_diff_font_size());
+        self.set_code_diff_font_size(next, window, cx);
+    }
+
+    pub(crate) fn code_diff_font_size_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = settings::code_diff_font_size_step_out(self.code_diff_font_size());
+        self.set_code_diff_font_size(next, window, cx);
+    }
+
+    pub(crate) fn code_diff_font_size_reset(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_code_diff_font_size(settings::CODE_DIFF_FONT_SIZE_DEFAULT, window, cx);
+    }
+
+    pub(crate) fn is_code_diff_zoom_context(&self, window: &mut Window, cx: &mut App) -> bool {
+        if self.bottom_panel.terminal_focused {
+            return false;
+        }
+        if window
+            .root::<gpui_kit::component::Root>()
+            .flatten()
+            .is_some()
+            && window.has_active_dialog(cx)
+        {
+            return false;
+        }
+        matches!(
+            self.active_tab().map(|tab| tab.read(cx).center_view()),
+            Some(CenterView::Diff | CenterView::FilePreview)
+        )
     }
 }

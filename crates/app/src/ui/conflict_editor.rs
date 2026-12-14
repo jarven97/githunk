@@ -1651,9 +1651,8 @@ fn render_side_pane(
             DiffSide::Modified,
         ),
     };
-    let theme = cx.theme();
     let zoom = crate::app::current_ui_zoom(cx);
-    let font_size = theme.mono_font_size * zoom;
+    let font_size = crate::app::current_code_diff_font_size(cx);
     let row_height = font_size * 1.6;
     let (highlighter, line_ranges, max_line_no) = side_highlighter_for(path, side, model);
     let (display_rows, max_line_chars, _, _) =
@@ -2205,9 +2204,7 @@ fn render_inline_pane(
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let zoom = crate::app::current_ui_zoom(cx);
-    let font_size = theme.mono_font_size * zoom;
+    let font_size = crate::app::current_code_diff_font_size(cx);
     let row_height = px((f32::from(font_size) * 1.65).round().max(20.0));
 
     let (current_hl, current_ranges, max_curr_line) =
@@ -2752,7 +2749,7 @@ fn render_result_pane(
         )
         .child({
             let theme = cx.theme();
-            let font_size = theme.mono_font_size * crate::app::current_ui_zoom(cx);
+            let font_size = crate::app::current_code_diff_font_size(cx);
             div()
                 .relative()
                 .flex_1()

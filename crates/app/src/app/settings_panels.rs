@@ -773,6 +773,7 @@ impl GitHunk {
         self.recompute_pet_growth(cx);
         self.restart_auto_refresh_timer(cx);
 
+        apply_code_diff_font_size_to_window(defaults.code_diff_font_size, window, cx);
         apply_ui_zoom_to_window(defaults.ui_zoom, window, cx);
         apply_theme(defaults.theme, Some(window), cx);
         self.set_language(defaults.language, window, cx);

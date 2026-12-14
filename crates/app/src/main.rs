@@ -332,6 +332,9 @@ fn main() {
         let startup_theme = startup_config.settings.theme;
         let startup_zoom = settings::sanitize_ui_zoom(startup_config.settings.ui_zoom);
         cx.set_global(CurrentUiZoom(startup_zoom));
+        let startup_code_font_size =
+            settings::sanitize_code_diff_font_size(startup_config.settings.code_diff_font_size);
+        cx.set_global(app::CurrentCodeDiffFontSize(startup_code_font_size));
         let startup_recent_paths = startup_config.workspaces.repository_paths();
         i18n::apply(startup_config.settings.language);
         if let Some(directory) = settings::default_path().parent() {

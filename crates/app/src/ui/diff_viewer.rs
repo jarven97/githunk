@@ -135,9 +135,7 @@ fn bottom_spacer_fractional_rows_for(key: &'static str, cx: &App) -> f32 {
             return f32::from(compute_bottom_spacer_height(m.height, m.row_height))
                 / f32::from(m.row_height);
         }
-        let rem = f32::from(cx.theme().font_size);
-        let mono = f32::from(cx.theme().mono_font_size);
-        let row_height = (rem * (mono / 16.0) * 1.6).max(1.0);
+        let row_height = (crate::app::current_code_diff_font_size_f32(cx) * 1.6).max(1.0);
         (DIFF_BOTTOM_SCROLL_SPACE_FALLBACK / row_height).max(0.0)
     })
 }
@@ -3109,7 +3107,7 @@ pub(crate) fn render_idea_blame_view(
     let cursor_line_no = blame.cursor_line;
     let scroll_handle = blame.scroll_handle.clone();
     let on_row_context_menu = blame.on_row_context_menu.clone();
-    let blame_gutter_width = cx.theme().mono_font_size * 19.5 * crate::app::current_ui_zoom(cx);
+    let blame_gutter_width = crate::app::current_code_diff_font_size(cx) * 19.5;
     let review_layer_for_rows = review_layer_arc.clone();
     let review_groups_for_rows = review_groups.clone();
 
