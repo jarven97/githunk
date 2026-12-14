@@ -66,6 +66,8 @@ pub(super) struct CommitTextCache {
     pub(super) ghost_refs: LruCache<usize, Rc<PreparedRefSlot>>,
     pub(super) wip_label: Option<CachedWipLabel>,
     pub(super) author_initials: LruCache<AuthorInitialKey, gpui_kit::ShapedLine>,
+    pub(super) related_chain_key: Option<(usize, usize, [u8; 20])>,
+    pub(super) related_chain: Option<Rc<RelatedCommitChain>>,
 }
 
 impl Default for CommitTextCache {
@@ -84,6 +86,8 @@ impl Default for CommitTextCache {
             author_initials: LruCache::new(
                 NonZeroUsize::new(128).expect("nonzero author initials cache capacity"),
             ),
+            related_chain_key: None,
+            related_chain: None,
         }
     }
 }
@@ -98,6 +102,30 @@ impl CommitTextCache {
         self.ghost_refs.clear();
         self.wip_label = None;
         self.author_initials.clear();
+        self.related_chain_key = None;
+        self.related_chain = None;
+    }
+
+    pub(super) fn get_or_compute_related_chain(
+        &mut self,
+        commits: &Arc<githunk_git_core::CommitHistory>,
+        layout: &Arc<GraphLayout>,
+        selected_oid: [u8; 20],
+    ) -> Rc<RelatedCommitChain> {
+        let key = (
+            Arc::as_ptr(commits) as usize,
+            Arc::as_ptr(layout) as usize,
+            selected_oid,
+        );
+        if self.related_chain_key == Some(key)
+            && let Some(chain) = &self.related_chain
+        {
+            return Rc::clone(chain);
+        }
+        let chain = Rc::new(RelatedCommitChain::compute(commits, layout, selected_oid));
+        self.related_chain_key = Some(key);
+        self.related_chain = Some(Rc::clone(&chain));
+        chain
     }
 
     #[allow(clippy::too_many_arguments)]

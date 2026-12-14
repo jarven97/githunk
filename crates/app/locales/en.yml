@@ -55,6 +55,8 @@ settings.theme.dark: Dark
 settings.code_diff_font_size.label: Code & diff font size
 settings.code_diff_font_size.description: Independent font size for diff, blame, file preview, and conflict editor (10–24px).
 settings.code_diff_font_size.reset: Reset
+settings.highlight_commit_chain.label: Highlight related commits in graph
+settings.highlight_commit_chain.description: Dim unrelated commits and graph lines when selecting a commit in the commit graph.
 settings.pet.title: Desktop pet
 settings.pet.description: An activity-driven companion that lives in the status bar or roams freely across the window and animates during Git operations.
 settings.pet.species: Companion

@@ -200,6 +200,7 @@ pub(super) struct CommitGraphBodyState {
     pub(super) search_options: githunk_git_core::SearchOptions,
     pub(super) author_filter_active: bool,
     pub(super) author_filter_matches: Arc<HashSet<[u8; 20]>>,
+    pub(super) highlight_commit_chain: bool,
     pub(super) ref_metadata: Arc<RefSlotMetadata>,
     pub(super) working_tree_change_count: usize,
     pub(super) merge_head: Option<[u8; 20]>,
@@ -222,6 +223,7 @@ impl CommitGraphBodyState {
             && self.search_options == other.search_options
             && self.author_filter_active == other.author_filter_active
             && Arc::ptr_eq(&self.author_filter_matches, &other.author_filter_matches)
+            && self.highlight_commit_chain == other.highlight_commit_chain
             && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
             && self.working_tree_change_count == other.working_tree_change_count
             && self.merge_head == other.merge_head
@@ -628,6 +630,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let search_options = state.search_options;
         let author_filter_active = state.author_filter_active;
         let author_filter_matches = state.author_filter_matches;
+        let highlight_commit_chain = state.highlight_commit_chain;
         let visible_columns = state.visible_columns;
         let raw_column_widths = state.raw_column_widths;
         let column_widths = state.column_widths;
@@ -816,6 +819,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     paint_search_options,
                                     author_filter_active,
                                     &paint_author_filter_matches,
+                                    highlight_commit_chain,
                                     &paint_ref_metadata,
                                     colors,
                                     paint_offset_y,

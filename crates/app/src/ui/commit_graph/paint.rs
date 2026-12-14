@@ -1,4 +1,137 @@
+use std::collections::HashMap;
 use super::*;
+
+pub(super) const CHAIN_DIMMED_OPACITY: f32 = 0.28;
+
+#[derive(Debug, Clone)]
+pub(super) struct RelatedCommitChain {
+    related_rows: Vec<bool>,
+    related_lane_spans: Vec<Vec<(usize, usize)>>,
+}
+
+impl RelatedCommitChain {
+    pub(super) fn compute(
+        commits: &githunk_git_core::CommitHistory,
+        layout: &GraphLayout,
+        selected_oid: [u8; 20],
+    ) -> Self {
+        let n = commits.commits.len();
+        let mut oid_to_idx = HashMap::with_capacity(n);
+        for (idx, commit) in commits.commits.iter().enumerate() {
+            oid_to_idx.insert(commit.oid, idx);
+        }
+
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (idx, commit) in commits.commits.iter().enumerate() {
+            for parent_oid in &commit.parents {
+                if let Some(&parent_idx) = oid_to_idx.get(parent_oid) {
+                    children[parent_idx].push(idx);
+                }
+            }
+        }
+
+        let mut is_ancestor_or_selected = vec![false; n];
+        let mut related_rows = vec![false; n];
+        if let Some(&start_idx) = oid_to_idx.get(&selected_oid) {
+            let mut stack = vec![start_idx];
+            is_ancestor_or_selected[start_idx] = true;
+            related_rows[start_idx] = true;
+            while let Some(idx) = stack.pop() {
+                for parent_oid in &commits.commits[idx].parents {
+                    if let Some(&parent_idx) = oid_to_idx.get(parent_oid)
+                        && !is_ancestor_or_selected[parent_idx]
+                    {
+                        is_ancestor_or_selected[parent_idx] = true;
+                        related_rows[parent_idx] = true;
+                        stack.push(parent_idx);
+                    }
+                }
+            }
+
+            let mut desc_visited = vec![false; n];
+            desc_visited[start_idx] = true;
+            stack.push(start_idx);
+            while let Some(idx) = stack.pop() {
+                for &child_idx in &children[idx] {
+                    if !desc_visited[child_idx] {
+                        desc_visited[child_idx] = true;
+                        related_rows[child_idx] = true;
+                        stack.push(child_idx);
+                    }
+                }
+            }
+        }
+
+        let mut lane_child: Vec<Option<usize>> = vec![None; layout.lane_count];
+        let mut related_lane_spans: Vec<Vec<(usize, usize)>> = vec![Vec::new(); layout.lane_count];
+        for (row_idx, row) in layout.rows.iter().enumerate().take(n) {
+            for &lane in &row.incoming_lanes {
+                let l = usize::from(lane);
+                if let Some(child_idx) = lane_child.get_mut(l).and_then(Option::take)
+                    && related_rows[child_idx]
+                    && related_rows[row_idx]
+                {
+                    related_lane_spans[l].push((child_idx, row_idx));
+                }
+            }
+            for &lane in &row.outgoing_lanes {
+                let l = usize::from(lane);
+                if let Some(slot) = lane_child.get_mut(l) {
+                    *slot = Some(row_idx);
+                }
+            }
+        }
+        for (l, slot) in lane_child.into_iter().enumerate() {
+            if let Some(child_idx) = slot
+                && is_ancestor_or_selected[child_idx]
+            {
+                related_lane_spans[l].push((child_idx, n));
+            }
+        }
+
+        Self {
+            related_rows,
+            related_lane_spans,
+        }
+    }
+
+    pub(super) fn is_row_related(&self, index: usize) -> bool {
+        self.related_rows.get(index).copied().unwrap_or(false)
+    }
+
+    pub(super) fn is_through_lane_related(&self, index: usize, lane: LaneIndex) -> bool {
+        self.related_lane_spans
+            .get(usize::from(lane))
+            .is_some_and(|spans| {
+                let pos = spans.partition_point(|&(_, end)| end <= index);
+                spans
+                    .get(pos)
+                    .is_some_and(|&(start, end)| start < index && index < end)
+            })
+    }
+
+    pub(super) fn is_incoming_lane_related(&self, index: usize, lane: LaneIndex) -> bool {
+        self.is_row_related(index)
+            && self
+                .related_lane_spans
+                .get(usize::from(lane))
+                .is_some_and(|spans| {
+                    let pos = spans.partition_point(|&(_, end)| end < index);
+                    spans.get(pos).is_some_and(|&(_, end)| end == index)
+                })
+    }
+
+    pub(super) fn is_outgoing_lane_related(&self, index: usize, lane: LaneIndex) -> bool {
+        self.is_row_related(index)
+            && self
+                .related_lane_spans
+                .get(usize::from(lane))
+                .is_some_and(|spans| {
+                    let pos = spans.partition_point(|&(start, _)| start < index);
+                    spans.get(pos).is_some_and(|&(start, _)| start == index)
+                })
+    }
+}
 
 pub(super) fn blend_head_tint(
     background: gpui_kit::Hsla,
@@ -248,6 +381,7 @@ pub(super) fn paint_history(
     search_options: githunk_git_core::SearchOptions,
     author_filter_active: bool,
     author_filter_matches: &HashSet<[u8; 20]>,
+    highlight_commit_chain: bool,
     ref_metadata: &RefSlotMetadata,
     colors: ThemeColor,
     offset_y: f32,
@@ -330,6 +464,16 @@ pub(super) fn paint_history(
     let scale_factor = window.scale_factor();
     let lane_step = px(snap_physical_pixels(f32::from(lane_step), scale_factor));
     let head_oid = commits.head;
+    let related_chain = if highlight_commit_chain && comparison_pair.is_none() {
+        selected.single_oid().map(|oid| {
+            text_cache
+                .0
+                .borrow_mut()
+                .get_or_compute_related_chain(commits, layout, oid)
+        })
+    } else {
+        None
+    };
     let has_active_selection = !selected.is_empty()
         || comparison_pair.is_some()
         || (wip_row.is_some() && working_tree_selected);
@@ -349,11 +493,18 @@ pub(super) fn paint_history(
             None
         };
         let is_search_match = search_match == Some(commit.oid);
-        let is_dimmed = author_filter_active
-            && !author_filter_matches.contains(&commit.oid)
+        let is_chain_dimmed = related_chain
+            .as_deref()
+            .is_some_and(|chain| !chain.is_row_related(index));
+        let is_dimmed = ((author_filter_active && !author_filter_matches.contains(&commit.oid))
+            || is_chain_dimmed)
             && highlight.is_none()
             && !is_search_match;
-        let opacity = if is_dimmed { 0.28 } else { 1.0 };
+        let opacity = if is_dimmed {
+            CHAIN_DIMMED_OPACITY
+        } else {
+            1.0
+        };
         let head_tint = lane_color(usize::from(layout.rows[index].color), &lane_palette)
             .opacity(if is_hovered { 0.16 } else { 0.11 });
         RowVisuals {
@@ -724,16 +875,27 @@ pub(super) fn paint_history(
                             let (top, center, bottom) =
                                 graph_row_geometry(row_bounds, graph_metrics, scale_factor);
                             let opacity = visuals(index).opacity;
-                            let palette_color =
-                                |color: usize| lane_color(color, &lane_palette).opacity(opacity);
+                            let palette_color = |color: usize, lane_opacity: f32| {
+                                lane_color(color, &lane_palette).opacity(lane_opacity)
+                            };
                             for &(lane, color) in through_lanes {
                                 if lane_in_interior(lane) {
+                                    let lane_opacity = if let Some(chain) = related_chain.as_deref()
+                                    {
+                                        if chain.is_through_lane_related(index, lane) {
+                                            1.0
+                                        } else {
+                                            CHAIN_DIMMED_OPACITY
+                                        }
+                                    } else {
+                                        opacity
+                                    };
                                     runs.push(
                                         &mut out,
                                         visual_row,
                                         lane,
                                         lane_x(lane),
-                                        palette_color(usize::from(color)),
+                                        palette_color(usize::from(color), lane_opacity),
                                         top,
                                         bottom,
                                         row.dashed_lanes().contains(&lane),
@@ -742,12 +904,25 @@ pub(super) fn paint_history(
                             }
                             for &lane in &row.incoming_lanes {
                                 if lane == row.lane && lane_in_interior(lane) {
+                                    let lane_opacity = if let Some(chain) = related_chain.as_deref()
+                                    {
+                                        if chain.is_incoming_lane_related(index, lane) {
+                                            1.0
+                                        } else {
+                                            CHAIN_DIMMED_OPACITY
+                                        }
+                                    } else {
+                                        opacity
+                                    };
                                     runs.push(
                                         &mut out,
                                         visual_row,
                                         lane,
                                         lane_x(lane),
-                                        palette_color(layout.incoming_lane_color(row, lane)),
+                                        palette_color(
+                                            layout.incoming_lane_color(row, lane),
+                                            lane_opacity,
+                                        ),
                                         top,
                                         center,
                                         row.dashed_incoming_lanes().contains(&lane),
@@ -756,12 +931,25 @@ pub(super) fn paint_history(
                             }
                             for &lane in &row.outgoing_lanes {
                                 if lane == row.lane && lane_in_interior(lane) {
+                                    let lane_opacity = if let Some(chain) = related_chain.as_deref()
+                                    {
+                                        if chain.is_outgoing_lane_related(index, lane) {
+                                            1.0
+                                        } else {
+                                            CHAIN_DIMMED_OPACITY
+                                        }
+                                    } else {
+                                        opacity
+                                    };
                                     runs.push(
                                         &mut out,
                                         visual_row,
                                         lane,
                                         lane_x(lane),
-                                        palette_color(layout.outgoing_lane_color(row, lane)),
+                                        palette_color(
+                                            layout.outgoing_lane_color(row, lane),
+                                            lane_opacity,
+                                        ),
                                         center,
                                         bottom,
                                         row.dashed_outgoing_lanes().contains(&lane),
@@ -853,12 +1041,21 @@ pub(super) fn paint_history(
                         if lane == row.lane {
                             continue;
                         }
+                        let lane_opacity = if let Some(chain) = related_chain.as_deref() {
+                            if chain.is_incoming_lane_related(index, lane) {
+                                1.0
+                            } else {
+                                CHAIN_DIMMED_OPACITY
+                            }
+                        } else {
+                            opacity
+                        };
                         let color = layout.incoming_lane_color(row, lane);
                         let dashed = row.dashed_incoming_lanes().contains(&lane);
                         let from = point(clamped_lane_x(lane), row_top);
                         let to = point(to_row_x, center_y);
                         let touches_edge = row_clamped || !lane_in_interior(lane);
-                        let curves = match (touches_edge, opacity < 1.0) {
+                        let curves = match (touches_edge, lane_opacity < 1.0) {
                             (true, true) => &mut edge_curves_dimmed,
                             (true, false) => &mut edge_curves_normal,
                             (false, true) => &mut curves_dimmed,
@@ -868,7 +1065,7 @@ pub(super) fn paint_history(
                             BendDraw::Skip => {}
                             BendDraw::HorizontalBridge { left, right, y } => {
                                 let bridge_color =
-                                    lane_color(color, &lane_palette).opacity(opacity);
+                                    lane_color(color, &lane_palette).opacity(lane_opacity);
                                 if dashed {
                                     paint_dashed_horizontal_line(
                                         window,
@@ -907,12 +1104,21 @@ pub(super) fn paint_history(
                         if lane == row.lane {
                             continue;
                         }
+                        let lane_opacity = if let Some(chain) = related_chain.as_deref() {
+                            if chain.is_outgoing_lane_related(index, lane) {
+                                1.0
+                            } else {
+                                CHAIN_DIMMED_OPACITY
+                            }
+                        } else {
+                            opacity
+                        };
                         let color = layout.outgoing_lane_color(row, lane);
                         let dashed = row.dashed_outgoing_lanes().contains(&lane);
                         let from = point(to_row_x, center_y);
                         let to = point(clamped_lane_x(lane), bottom_y);
                         let touches_edge = row_clamped || !lane_in_interior(lane);
-                        let curves = match (touches_edge, opacity < 1.0) {
+                        let curves = match (touches_edge, lane_opacity < 1.0) {
                             (true, true) => &mut edge_curves_dimmed,
                             (true, false) => &mut edge_curves_normal,
                             (false, true) => &mut curves_dimmed,
@@ -922,7 +1128,7 @@ pub(super) fn paint_history(
                             BendDraw::Skip => {}
                             BendDraw::HorizontalBridge { left, right, y } => {
                                 let bridge_color =
-                                    lane_color(color, &lane_palette).opacity(opacity);
+                                    lane_color(color, &lane_palette).opacity(lane_opacity);
                                 if dashed {
                                     paint_dashed_horizontal_line(
                                         window,
@@ -958,7 +1164,11 @@ pub(super) fn paint_history(
                         }
                     }
                 }
-                let dimmed_curve_opacity = if author_filter_active { 0.28 } else { 0.56 };
+                let dimmed_curve_opacity = if author_filter_active || related_chain.is_some() {
+                    CHAIN_DIMMED_OPACITY
+                } else {
+                    0.56
+                };
                 curves_normal.paint(|color| lane_color(color, &lane_palette), window);
                 curves_dimmed.paint(
                     |color| lane_color(color, &lane_palette).opacity(dimmed_curve_opacity),
@@ -1450,5 +1660,121 @@ pub(super) fn paint_graph_node(
             window,
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod related_chain_tests {
+    use super::*;
+    use githunk_git_core::{CommitHistory, CommitInfo};
+    use githunk_review_model::layout_graph;
+
+    fn oid(byte: u8) -> [u8; 20] {
+        [byte; 20]
+    }
+
+    fn commit(id: u8, parents: &[u8]) -> CommitInfo {
+        CommitInfo {
+            oid: oid(id),
+            parents: parents.iter().copied().map(oid).collect(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
+            authored_at: "2026-12-12T00:00:00Z".into(),
+            subject: format!("commit {id}").into(),
+            body: Default::default(),
+            refs: Default::default(),
+        }
+    }
+
+    fn build_layout(history: &CommitHistory) -> GraphLayout {
+        layout_graph(history.commits.iter().map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())))
+    }
+
+    #[test]
+    fn highlights_ancestors_and_descendants_while_dimming_unrelated_sibling() {
+        let history = CommitHistory {
+            commits: vec![
+                commit(4, &[3]), // idx 0: tip (descendant of 3)
+                commit(5, &[2]), // idx 1: side (unrelated to 3)
+                commit(3, &[2]), // idx 2: feat (selected)
+                commit(2, &[1]), // idx 3: base (ancestor of 3)
+                commit(1, &[]),  // idx 4: root (ancestor of 3)
+            ],
+            head: Some(oid(4)),
+            truncated: false,
+        };
+        let layout = build_layout(&history);
+        let chain = RelatedCommitChain::compute(&history, &layout, oid(3));
+
+        assert!(chain.is_row_related(0), "descendant tip must be related");
+        assert!(!chain.is_row_related(1), "unrelated sibling branch must be dimmed");
+        assert!(chain.is_row_related(2), "selected commit must be related");
+        assert!(chain.is_row_related(3), "ancestor base must be related");
+        assert!(chain.is_row_related(4), "ancestor root must be related");
+
+        let side_lane = layout.rows[1].lane;
+        assert!(
+            !chain.is_outgoing_lane_related(1, side_lane),
+            "unrelated sibling outgoing edge must be dimmed"
+        );
+        if side_lane != layout.rows[3].lane {
+            assert!(
+                !chain.is_incoming_lane_related(3, side_lane),
+                "incoming edge from unrelated sibling into shared ancestor must be dimmed"
+            );
+        }
+    }
+
+    #[test]
+    fn merge_descendant_dims_unrelated_second_parent_edge() {
+        let history = CommitHistory {
+            commits: vec![
+                commit(4, &[2, 3]), // idx 0: merge
+                commit(3, &[1]),    // idx 1: b (unrelated)
+                commit(2, &[1]),    // idx 2: a (selected)
+                commit(1, &[]),     // idx 3: root
+            ],
+            head: Some(oid(4)),
+            truncated: false,
+        };
+        let layout = build_layout(&history);
+        let chain = RelatedCommitChain::compute(&history, &layout, oid(2));
+
+        assert!(chain.is_row_related(0));
+        assert!(!chain.is_row_related(1));
+        assert!(chain.is_row_related(2));
+        assert!(chain.is_row_related(3));
+
+        let b_lane = layout.rows[1].lane;
+        assert!(
+            !chain.is_incoming_lane_related(1, b_lane),
+            "edge into unrelated commit b must be dimmed"
+        );
+        assert!(
+            !chain.is_outgoing_lane_related(0, b_lane),
+            "merge's outgoing edge toward unrelated commit b must be dimmed"
+        );
+    }
+
+    #[test]
+    fn open_ended_ancestor_lane_stays_highlighted() {
+        let history = CommitHistory {
+            commits: vec![
+                commit(3, &[2]), // idx 0: selected
+                commit(2, &[9]), // idx 1: ancestor with unloaded parent 9
+            ],
+            head: Some(oid(3)),
+            truncated: true,
+        };
+        let layout = build_layout(&history);
+        let chain = RelatedCommitChain::compute(&history, &layout, oid(3));
+
+        assert!(chain.is_row_related(0));
+        assert!(chain.is_row_related(1));
+        for &lane in &layout.rows[1].outgoing_lanes {
+            assert!(
+                chain.is_outgoing_lane_related(1, lane),
+                "open-ended ancestor outgoing lane must remain highlighted"
+            );
+        }
     }
 }

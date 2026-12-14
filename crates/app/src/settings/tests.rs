@@ -155,6 +155,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     activity: ActivitySettings::default(),
                     command_palette_mru: Vec::new(),
                     log_retention_days: None,
+                    highlight_commit_chain: false,
                     auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
                     tab_bar_display_mode: TabBarDisplayMode::default(),
                     pet: PetSettings::default(),
@@ -258,6 +259,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
         log_retention_days: None,
+        highlight_commit_chain: false,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
@@ -431,6 +433,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
         log_retention_days: None,
+        highlight_commit_chain: false,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
@@ -845,4 +848,20 @@ fn saved_window_bounds_round_trips_and_rejects_invalid_geometry() {
     )
     .expect("write too-small window_bounds");
     assert_eq!(AppSettings::load(&path).window_bounds, None);
+}
+
+#[test]
+fn highlight_commit_chain_defaults_off_and_round_trips() {
+    let dir = TestDirectory::new();
+    let path = dir.0.join("settings.json");
+
+    let defaults = AppSettings::default();
+    assert!(!defaults.highlight_commit_chain);
+
+    let mut enabled = AppSettings::default();
+    enabled.highlight_commit_chain = true;
+    save(&path, &enabled).expect("save settings");
+
+    let loaded = AppSettings::load(&path);
+    assert!(loaded.highlight_commit_chain);
 }

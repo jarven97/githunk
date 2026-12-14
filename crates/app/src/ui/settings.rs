@@ -53,6 +53,7 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) settings_state: &'a Entity<SettingsState>,
     pub(crate) current_theme: ThemePreference,
     pub(crate) code_diff_font_size: f32,
+    pub(crate) highlight_commit_chain: bool,
     pub(crate) pet_settings: &'a PetSettings,
     pub(crate) pet_growth: &'a PetGrowthSnapshot,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
@@ -103,6 +104,7 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_section: SetSettingsSectionCallback,
     pub(crate) on_set_theme: SetThemeCallback,
     pub(crate) on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
+    pub(crate) on_set_highlight_commit_chain: SetActivityBoolCallback,
     pub(crate) on_set_pet_species: SetPetSpeciesCallback,
 
     pub(crate) on_set_pet_habitat: SetPetHabitatCallback,
@@ -578,6 +580,61 @@ pub(crate) fn render(
                     "字号".to_owned(),
                     "字体".to_owned(),
                     "代码".to_owned(),
+                ])
+            })
+            .item({
+                let highlight_commit_chain = props.highlight_commit_chain;
+                let on_set_highlight = callbacks.on_set_highlight_commit_chain.clone();
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let on_set = on_set_highlight.clone();
+                    h_flex()
+                        .id("settings-highlight-commit-chain-row")
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(
+                                            crate::t!("settings.highlight_commit_chain.label")
+                                                .to_string(),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(
+                                            crate::t!(
+                                                "settings.highlight_commit_chain.description"
+                                            )
+                                            .to_string(),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            Switch::new("settings-highlight-commit-chain")
+                                .checked(highlight_commit_chain)
+                                .on_click(move |checked, _, cx| on_set(*checked, cx)),
+                        )
+                })
+                .keywords([
+                    crate::t!("settings.highlight_commit_chain.label").to_string(),
+                    "graph".to_owned(),
+                    "commit".to_owned(),
+                    "chain".to_owned(),
+                    "highlight".to_owned(),
+                    "dim".to_owned(),
+                    "关联".to_owned(),
+                    "高亮".to_owned(),
+                    "提交链".to_owned(),
                 ])
             })
     };

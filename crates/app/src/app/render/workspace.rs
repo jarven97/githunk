@@ -151,6 +151,7 @@ impl GitHunk {
                         offset_y: &mut self.graph_ui.commit_graph_offset_y,
                         commit_search_input: &commit_search_input,
                         commit_search_open,
+                        highlight_commit_chain: self.settings_form.settings.highlight_commit_chain,
                         author_filter,
                         bisect_banner,
                     },

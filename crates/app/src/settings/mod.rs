@@ -941,6 +941,8 @@ pub(crate) struct AppSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) commit_graph_hidden_columns: Vec<crate::CommitGraphColumn>,
     #[serde(default)]
+    pub(crate) highlight_commit_chain: bool,
+    #[serde(default)]
     pub(crate) activity: ActivitySettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) command_palette_mru: Vec<String>,
@@ -1006,6 +1008,8 @@ struct AppSettingsWire {
     #[serde(default)]
     commit_graph_hidden_columns: Vec<String>,
     #[serde(default)]
+    highlight_commit_chain: bool,
+    #[serde(default)]
     activity: ActivitySettings,
     #[serde(default)]
     command_palette_mru: Vec<String>,
@@ -1063,6 +1067,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
             commit_graph_column_order: sanitize_column_order(wire.commit_graph_column_order),
             commit_graph_hidden_columns: sanitize_hidden_columns(wire.commit_graph_hidden_columns),
+            highlight_commit_chain: wire.highlight_commit_chain,
             activity: wire.activity.sanitized(),
             command_palette_mru: wire
                 .command_palette_mru
@@ -1102,6 +1107,7 @@ impl Default for AppSettings {
             commit_graph_column_widths: None,
             commit_graph_column_order: None,
             commit_graph_hidden_columns: Vec::new(),
+            highlight_commit_chain: false,
             activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
             log_retention_days: None,

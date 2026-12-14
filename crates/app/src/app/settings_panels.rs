@@ -985,6 +985,14 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_highlight_commit_chain(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.highlight_commit_chain != enabled {
+            self.settings_form.settings.highlight_commit_chain = enabled;
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
     pub(crate) fn set_auto_refresh_interval_secs(
         &mut self,
         interval_secs: Option<u32>,

@@ -83,6 +83,7 @@ pub(crate) struct CommitGraphProps<'a> {
     pub(crate) offset_y: &'a mut f32,
     pub(crate) commit_search_input: &'a Entity<InputState>,
     pub(crate) commit_search_open: bool,
+    pub(crate) highlight_commit_chain: bool,
     pub(crate) author_filter: AnyElement,
     pub(crate) bisect_banner: Option<AnyElement>,
 }
@@ -361,6 +362,17 @@ impl SelectedCommits {
     fn is_empty(&self) -> bool {
         self.active.is_none() && self.len == 0
     }
+
+    fn single_oid(&self) -> Option<[u8; 20]> {
+        if self.len > 1 {
+            return None;
+        }
+        if self.len == 1 {
+            Some(self.selected[0])
+        } else {
+            self.active
+        }
+    }
 }
 
 use body::*;
@@ -472,6 +484,7 @@ pub(crate) fn render(
                     search_options,
                     author_filter_active,
                     author_filter_matches,
+                    highlight_commit_chain: props.highlight_commit_chain,
                     ref_metadata,
                     working_tree_change_count,
                     merge_head,
