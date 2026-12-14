@@ -251,7 +251,9 @@ impl GitHunk {
                         .remove(&request_key);
                     if let Some(current) = app.repository_tab(id, cx) {
                         current.update(cx, |tab, _| {
-                            tab.finish_comparison_files_load(&worktree, target)
+                            if tab.generation == generation && tab.active_worktree == worktree {
+                                tab.finish_comparison_files_load(&worktree, target);
+                            }
                         });
                     }
                 });
@@ -264,14 +266,6 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                if matches!(target, Comparison::Worktree { .. }) && result.is_ok() {
-                    retain_cached(&mut app.file_tree_diff.comparison_diff_states, |key| {
-                        key.0 != id || key.1 != worktree || key.3 != target
-                    });
-                    retain_cached(&mut app.file_tree_diff.comparison_diffs, |key| {
-                        key.0 != id || key.1 != worktree || key.3 != target
-                    });
-                }
                 app.finish_comparison_files_load(current, worktree, target, generation, result, cx);
             });
         })
@@ -287,6 +281,8 @@ impl GitHunk {
         result: Result<Vec<githunk_git_core::FileChange>, githunk_git_core::HistoryError>,
         cx: &mut Context<Self>,
     ) {
+        let worktree_refresh = matches!(target, Comparison::Worktree { .. }) && result.is_ok();
+        let tab_id = current.read(cx).id;
         let accepted = current.update(cx, |tab, cx| {
             tab.finish_comparison_files_load(&worktree, target);
             let accepted = tab.generation == generation && tab.active_worktree == worktree;
@@ -299,6 +295,14 @@ impl GitHunk {
             }
             accepted
         });
+        if accepted && worktree_refresh {
+            retain_cached(&mut self.file_tree_diff.comparison_diff_states, |key| {
+                key.0 != tab_id || key.1 != worktree || key.3 != target
+            });
+            retain_cached(&mut self.file_tree_diff.comparison_diffs, |key| {
+                key.0 != tab_id || key.1 != worktree || key.3 != target
+            });
+        }
         self.sync_commit_file_tree(cx);
         if current.read(cx).comparison_target() == Some(target) {
             if !accepted {
@@ -622,7 +626,7 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                current.update(cx, |tab, cx| {
+                let accepted = current.update(cx, |tab, cx| {
                     if tab.generation == generation && tab.active_worktree == worktree {
                         match result {
                             Ok(files) => tab.apply_commit_files(oid, files),
@@ -632,9 +636,14 @@ impl GitHunk {
                             }
                         }
                         cx.notify();
+                        true
+                    } else {
+                        false
                     }
                 });
-                app.sync_commit_file_tree(cx);
+                if accepted {
+                    app.sync_commit_file_tree(cx);
+                }
             });
         })
         .detach();

@@ -155,30 +155,61 @@ impl GitHunk {
         if self.file_tree_diff.blame_cache.contains(&key) {
             return;
         }
-        let Some(context) = self
-            .active_tab()
-            .and_then(|tab| tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()))
-        else {
+        let Some((tab_id, worktree, generation, context)) = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            let context = tab.snapshot.as_ref()?.context.clone();
+            Some((tab.id, tab.active_worktree.clone(), tab.generation, context))
+        }) else {
             return;
         };
+        let cancel_token = self.tab_cancel_token(tab_id);
         self.file_tree_diff
             .blame_cache
             .put(key.clone(), BlameCacheEntry::Loading);
         let cli = self.cli.clone();
         let path = key.2.clone();
         let rev = key.3.clone();
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
-                move || githunk_git_core::load_file_blame(&context, &cli, rev.as_deref(), &path),
+                move || {
+                    if cancel_token.is_cancelled() {
+                        return Err(githunk_git_core::CliError::Cancelled {
+                            program: "git blame".to_owned(),
+                        });
+                    }
+                    githunk_git_core::load_file_blame(&context, &cli, rev.as_deref(), &path)
+                },
             )
             .await
             else {
+                let _ = app.update(cx, |app, cx| {
+                    if matches!(
+                        app.file_tree_diff.blame_cache.peek(&key),
+                        Some(BlameCacheEntry::Loading)
+                    ) {
+                        app.file_tree_diff.blame_cache.pop(&key);
+                        cx.notify();
+                    }
+                });
                 return;
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
+                let still_current = app.repository_tab(tab_id, cx).is_some_and(|tab| {
+                    let tab = tab.read(cx);
+                    tab.active_worktree == worktree && tab.generation == generation
+                });
+                if !still_current {
+                    if matches!(
+                        app.file_tree_diff.blame_cache.peek(&key),
+                        Some(BlameCacheEntry::Loading)
+                    ) {
+                        app.file_tree_diff.blame_cache.pop(&key);
+                    }
+                    return;
+                }
                 let entry = match result {
                     Ok(blame) => BlameCacheEntry::Loaded(Arc::new(blame)),
                     Err(err) => BlameCacheEntry::Failed(err.to_string()),
@@ -380,35 +411,66 @@ impl GitHunk {
         if self.file_tree_diff.file_history_cache.contains(&key) {
             return;
         }
-        let Some(context) = self
-            .active_tab()
-            .and_then(|tab| tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()))
-        else {
+        let Some((tab_id, worktree, generation, context)) = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            let context = tab.snapshot.as_ref()?.context.clone();
+            Some((tab.id, tab.active_worktree.clone(), tab.generation, context))
+        }) else {
             return;
         };
+        let cancel_token = self.tab_cancel_token(tab_id);
         self.file_tree_diff
             .file_history_cache
             .put(key.clone(), FileHistoryCacheEntry::Loading);
         let cli = self.cli.clone();
         let path = key.2.clone();
         let range = key.3;
-        let app = cx.entity();
+        let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
-                move || match range {
-                    Some((lo, hi)) => {
-                        githunk_git_core::load_line_history(&context, &cli, &path, lo, hi, 100)
+                move || {
+                    if cancel_token.is_cancelled() {
+                        return Err(githunk_git_core::CliError::Cancelled {
+                            program: "git log".to_owned(),
+                        });
                     }
-                    None => githunk_git_core::load_file_history(&context, &cli, &path, 200),
+                    match range {
+                        Some((lo, hi)) => {
+                            githunk_git_core::load_line_history(&context, &cli, &path, lo, hi, 100)
+                        }
+                        None => githunk_git_core::load_file_history(&context, &cli, &path, 200),
+                    }
                 },
             )
             .await
             else {
+                let _ = app.update(cx, |app, cx| {
+                    if matches!(
+                        app.file_tree_diff.file_history_cache.peek(&key),
+                        Some(FileHistoryCacheEntry::Loading)
+                    ) {
+                        app.file_tree_diff.file_history_cache.pop(&key);
+                        cx.notify();
+                    }
+                });
                 return;
             };
-            app.update(cx, |app, cx| {
+            let _ = app.update(cx, |app, cx| {
+                let still_current = app.repository_tab(tab_id, cx).is_some_and(|tab| {
+                    let tab = tab.read(cx);
+                    tab.active_worktree == worktree && tab.generation == generation
+                });
+                if !still_current {
+                    if matches!(
+                        app.file_tree_diff.file_history_cache.peek(&key),
+                        Some(FileHistoryCacheEntry::Loading)
+                    ) {
+                        app.file_tree_diff.file_history_cache.pop(&key);
+                    }
+                    return;
+                }
                 let entry = match result {
                     Ok(entries) => FileHistoryCacheEntry::Loaded(Arc::new(entries)),
                     Err(err) => FileHistoryCacheEntry::Failed(err.to_string()),

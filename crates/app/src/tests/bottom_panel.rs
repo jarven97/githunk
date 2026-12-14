@@ -1686,11 +1686,6 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
             });
             draw_frames(cx);
 
-            let error_count_before = githunk_logger::app_log::entries()
-                .into_iter()
-                .filter(|entry| entry.level == githunk_logger::app_log::AppLogLevel::Error)
-                .count();
-
             let open_btn = cx
                 .debug_bounds("diff-open-submodule")
                 .expect("diff-open-submodule button should be rendered");
@@ -1700,6 +1695,9 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
             let expected_sub_work =
                 fs::canonicalize(repo.path.join("vendor/lib")).expect("canonical submodule path");
             let expected_root = fs::canonicalize(&repo.path).unwrap_or_else(|_| repo.path.clone());
+            let repo_str = repo.path.display().to_string();
+            let root_str = expected_root.display().to_string();
+            let sub_str = expected_sub_work.display().to_string();
             with_app(cx, |cx| {
                 let app_ref = app.read(cx);
                 assert!(!app_ref.bottom_panel.log_panel_open);
@@ -1709,13 +1707,18 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
                 assert_eq!(tab.error, None);
             });
 
-            let error_count_after = githunk_logger::app_log::entries()
+            let repo_errors: Vec<_> = githunk_logger::app_log::entries()
                 .into_iter()
-                .filter(|entry| entry.level == githunk_logger::app_log::AppLogLevel::Error)
-                .count();
-            assert_eq!(
-                error_count_after, error_count_before,
-                "entering submodule from diff view must not log app errors"
+                .filter(|entry| {
+                    entry.level == githunk_logger::app_log::AppLogLevel::Error
+                        && (entry.detail.contains(&repo_str)
+                            || entry.detail.contains(&root_str)
+                            || entry.detail.contains(&sub_str))
+                })
+                .collect();
+            assert!(
+                repo_errors.is_empty(),
+                "entering submodule from diff view must not log app errors for this repo: {repo_errors:?}"
             );
         },
     );

@@ -86,30 +86,44 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, cx| {
+                            if tab.active_worktree == worktree && tab.generation == generation {
+                                tab.set_repo_files_loading(false);
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
                 return;
             };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                current.update(cx, |tab, cx| {
+                let accepted = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree || tab.generation != generation {
                         tab.set_repo_files_loading(false);
-                        return;
+                        return false;
                     }
                     match result {
                         Ok(files) => {
                             tab.set_repo_files(files);
                             cx.notify();
+                            true
                         }
                         Err(error) => {
                             tab.set_repo_files_loading(false);
                             tab.error = Some(error.to_string());
                             cx.notify();
+                            false
                         }
                     }
                 });
-                app.sync_repo_file_tree(cx);
+                if accepted {
+                    app.sync_repo_file_tree(cx);
+                }
             });
         })
         .detach();
@@ -392,10 +406,11 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         let window_handle = window.window_handle();
-        tab.update(cx, |tab, cx| {
+        let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(t!("rebase.loading_plan").to_string());
             tab.error = None;
             cx.notify();
+            tab.begin_operation()
         });
         cx.spawn(async move |_, cx| {
             let base_for_load = base_hex.clone();
@@ -406,52 +421,66 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
-            let _ = window_handle.update(cx, |_, window, cx| {
-                app.update(cx, |app, cx| {
-                    let Some(current) = app.repository_tab(id, cx) else {
-                        return;
-                    };
-                    if current.read(cx).active_worktree != worktree {
-                        return;
-                    }
-                    current.update(cx, |tab, cx| {
-                        tab.busy = None;
-                        cx.notify();
+            if window_handle
+                .update(cx, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        let Some(current) = app.repository_tab(id, cx) else {
+                            return;
+                        };
+                        let accepted = current.update(cx, |tab, _cx| {
+                            if tab.active_worktree != worktree
+                                || !tab.accepts_operation(operation_generation)
+                            {
+                                return false;
+                            }
+                            tab.finish_operation(operation_generation)
+                        });
+                        if !accepted {
+                            return;
+                        }
+                        match result {
+                            Ok(items) => {
+                                let app_weak = cx.weak_entity();
+                                let tab_for_submit = current.clone();
+                                ui::open_interactive_rebase_dialog(
+                                    base_hex,
+                                    items,
+                                    std::rc::Rc::new(move |base, plan, cx| {
+                                        app_weak
+                                            .update(cx, |app, cx| {
+                                                app.execute_interactive_rebase_plan(
+                                                    tab_for_submit.clone(),
+                                                    base,
+                                                    plan,
+                                                    cx,
+                                                );
+                                            })
+                                            .ok();
+                                    }),
+                                    window,
+                                    cx,
+                                );
+                            }
+                            Err(err) => {
+                                current.update(cx, |tab, cx| {
+                                    tab.error = Some(err.to_string());
+                                    cx.notify();
+                                });
+                            }
+                        }
                     });
-                    match result {
-                        Ok(items) => {
-                            let app_weak = cx.weak_entity();
-                            let tab_for_submit = current.clone();
-                            ui::open_interactive_rebase_dialog(
-                                base_hex,
-                                items,
-                                std::rc::Rc::new(move |base, plan, cx| {
-                                    app_weak
-                                        .update(cx, |app, cx| {
-                                            app.execute_interactive_rebase_plan(
-                                                tab_for_submit.clone(),
-                                                base,
-                                                plan,
-                                                cx,
-                                            );
-                                        })
-                                        .ok();
-                                }),
-                                window,
-                                cx,
-                            );
-                        }
-                        Err(err) => {
-                            current.update(cx, |tab, cx| {
-                                tab.error = Some(err.to_string());
-                                cx.notify();
-                            });
-                        }
-                    }
+                })
+                .is_err()
+            {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
                 });
-            });
+            }
         })
         .detach();
     }
@@ -502,17 +531,20 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let succeeded = current.update(cx, |tab, cx| {
+                let (accepted, succeeded) = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
                     {
-                        return false;
+                        return (false, false);
                     }
                     match result {
                         Ok(()) => {
@@ -523,7 +555,8 @@ impl GitHunk {
                                 started,
                             );
                             tab.notice = Some(t!("rebase.completed").to_string());
-                            tab.finish_operation(operation_generation)
+                            let finished = tab.finish_operation(operation_generation);
+                            (finished, finished)
                         }
                         Err(err) => {
                             app_log::timed_level(
@@ -534,18 +567,18 @@ impl GitHunk {
                                 started,
                             );
                             if !tab.finish_operation(operation_generation) {
-                                return false;
+                                return (false, false);
                             }
                             tab.error = Some(err.to_string());
                             cx.notify();
-                            false
+                            (true, false)
                         }
                     }
                 });
-                if succeeded {
-                    app.suppress_watcher_after_internal_op();
-                    app.refresh_tab(current, cx);
-                } else {
+                if accepted {
+                    if succeeded {
+                        app.suppress_watcher_after_internal_op();
+                    }
                     app.refresh_tab(current, cx);
                 }
             });
@@ -614,37 +647,42 @@ impl GitHunk {
             )
             .await
             else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, operation_generation, cx);
+                });
                 return;
             };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let succeeded = current.update(cx, |tab, cx| {
+                let (accepted, succeeded) = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
                     {
-                        return false;
+                        return (false, false);
                     }
                     let _ = tab.finish_operation(operation_generation);
                     match result {
                         Ok(()) => {
                             tab.notice = Some(done_label);
                             cx.notify();
-                            true
+                            (true, true)
                         }
                         Err(err) => {
                             tab.error = Some(err.to_string());
                             cx.notify();
-                            false
+                            (true, false)
                         }
                     }
                 });
-                if succeeded {
-                    app.pet_git_event(githunk_pet::PetGitEvent::RebaseSuccess, cx);
+                if accepted {
+                    if succeeded {
+                        app.pet_git_event(githunk_pet::PetGitEvent::RebaseSuccess, cx);
+                        app.suppress_watcher_after_internal_op();
+                    }
+                    app.refresh_tab(current, cx);
                 }
-                app.suppress_watcher_after_internal_op();
-                app.refresh_tab(current, cx);
             });
         })
         .detach();
