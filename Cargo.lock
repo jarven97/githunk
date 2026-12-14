@@ -2492,15 +2492,12 @@ dependencies = [
  "chrono",
  "futures",
  "githunk-git-core",
- "githunk-logger",
  "githunk-pet",
  "githunk-review-ledger",
  "gpui-kit",
  "jiff 1.1.0",
  "log",
- "parking_lot 0.13.0",
  "rust-i18n",
- "serde",
  "sha2 0.11.3",
 ]
 

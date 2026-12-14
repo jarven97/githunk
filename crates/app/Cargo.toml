@@ -17,7 +17,7 @@ githunk-review-ledger = { path = "../review_ledger" }
 githunk-review-model = { path = "../review_model" }
 githunk-terminal = { path = "../terminal" }
 githunk-updater = { path = "../updater" }
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 lru.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
@@ -48,7 +48,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["N
 embed-resource = "3"
 
 [dev-dependencies]
-gpui-kit = { workspace = true, features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
 githunk-terminal = { path = "../terminal", features = ["test-support"] }
 githunk-updater = { path = "../updater", features = ["test-support"] }
 
