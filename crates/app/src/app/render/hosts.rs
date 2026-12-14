@@ -337,6 +337,15 @@ impl GitHunk {
                         .ok();
                 }
             }),
+            on_set_history_scope: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, mode, clear_visibility, cx| {
+                    app.update(cx, |app, cx| {
+                        app.set_history_scope_mode(tab, mode, clear_visibility, cx);
+                    })
+                    .ok();
+                }
+            }),
             commit_menu_host,
         }
     }

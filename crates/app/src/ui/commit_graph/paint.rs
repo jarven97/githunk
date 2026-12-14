@@ -248,6 +248,8 @@ pub(super) fn paint_history(
     search_options: githunk_git_core::SearchOptions,
     author_filter_active: bool,
     author_filter_matches: &HashSet<[u8; 20]>,
+    dim_non_current_branch: bool,
+    current_branch_commits: &HashSet<[u8; 20]>,
     ref_metadata: &RefSlotMetadata,
     colors: ThemeColor,
     offset_y: f32,
@@ -349,10 +351,22 @@ pub(super) fn paint_history(
             None
         };
         let is_search_match = search_match == Some(commit.oid);
-        let is_dimmed = author_filter_active
+        let is_author_dimmed = author_filter_active
             && !author_filter_matches.contains(&commit.oid)
             && highlight.is_none()
             && !is_search_match;
+        let is_branch_dimmed = !is_author_dimmed
+            && dim_non_current_branch
+            && !current_branch_commits.contains(&commit.oid)
+            && highlight.is_none()
+            && !is_search_match;
+        let opacity = if is_author_dimmed {
+            0.28
+        } else if is_branch_dimmed {
+            0.56
+        } else {
+            1.0
+        };
         let head_tint = lane_color(usize::from(layout.rows[index].color), &lane_palette)
             .opacity(if is_hovered { 0.16 } else { 0.11 });
         RowVisuals {
@@ -360,7 +374,7 @@ pub(super) fn paint_history(
             is_selected,
             is_head,
             is_hovered,
-            opacity: if is_dimmed { 0.28 } else { 1.0 },
+            opacity,
             background: blend_head_tint(
                 history_row_background(index, highlight, is_search_match, is_hovered, colors),
                 is_head,
@@ -433,6 +447,7 @@ pub(super) fn paint_history(
 
     let rem_size = window.rem_size();
     let mut text_cache = text_cache.0.borrow_mut();
+    let dimming_active = author_filter_active || dim_non_current_branch;
     text_cache.sync_epoch(
         commits,
         layout,
@@ -440,7 +455,7 @@ pub(super) fn paint_history(
         column_widths,
         rem_size,
         colors,
-        author_filter_active,
+        dimming_active,
         search_query,
         search_options,
     );
@@ -497,7 +512,7 @@ pub(super) fn paint_history(
                 visuals.is_selected,
                 visuals.is_search_match,
                 visuals.opacity,
-                author_filter_active,
+                dimming_active,
                 visuals.opacity < 1.0,
                 search_query.as_ref(),
                 search_options,
@@ -957,9 +972,10 @@ pub(super) fn paint_history(
                         }
                     }
                 }
+                let dimmed_curve_opacity = if author_filter_active { 0.28 } else { 0.56 };
                 curves_normal.paint(|color| lane_color(color, &lane_palette), window);
                 curves_dimmed.paint(
-                    |color| lane_color(color, &lane_palette).opacity(0.28),
+                    |color| lane_color(color, &lane_palette).opacity(dimmed_curve_opacity),
                     window,
                 );
 
@@ -1098,7 +1114,7 @@ pub(super) fn paint_history(
                 }
                 edge_curves_normal.paint(|color| lane_color(color, &lane_palette), window);
                 edge_curves_dimmed.paint(
-                    |color| lane_color(color, &lane_palette).opacity(0.28),
+                    |color| lane_color(color, &lane_palette).opacity(dimmed_curve_opacity),
                     window,
                 );
                 if !layout_has_wip_row
@@ -1252,7 +1268,7 @@ pub(super) fn paint_history(
             visuals.is_selected,
             visuals.is_search_match,
             visuals.opacity,
-            author_filter_active,
+            dimming_active,
             visuals.opacity < 1.0,
             search_query.as_ref(),
             search_options,

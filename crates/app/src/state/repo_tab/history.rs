@@ -1,10 +1,39 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use githunk_git_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
 use githunk_review_model::GraphLayout;
 
+use crate::workspaces::HistoryScopeMode;
+
 use super::*;
+
+pub(crate) fn compute_current_branch_commits(history: &CommitHistory) -> HashSet<[u8; 20]> {
+    let Some(head) = history.head else {
+        return HashSet::new();
+    };
+    let index: HashMap<[u8; 20], usize> = history
+        .commits
+        .iter()
+        .enumerate()
+        .map(|(idx, commit)| (commit.oid, idx))
+        .collect();
+    let mut reachable = HashSet::new();
+    let mut stack = vec![head];
+    while let Some(oid) = stack.pop() {
+        if !reachable.insert(oid) {
+            continue;
+        }
+        if let Some(&idx) = index.get(&oid) {
+            for &parent in &history.commits[idx].parents {
+                if !reachable.contains(&parent) {
+                    stack.push(parent);
+                }
+            }
+        }
+    }
+    reachable
+}
 
 impl RepoTab {
     pub(crate) fn history(&self) -> Option<&Arc<CommitHistory>> {
@@ -13,6 +42,122 @@ impl RepoTab {
 
     pub(crate) fn history_visibility(&self) -> &HistoryVisibility {
         &self.review().history_visibility
+    }
+
+    pub(crate) fn history_scope_mode(&self) -> HistoryScopeMode {
+        self.review().history_scope_mode
+    }
+
+    pub(crate) fn set_history_scope_mode(
+        &mut self,
+        mode: HistoryScopeMode,
+        clear_visibility: bool,
+    ) -> bool {
+        let current_mode = self.review().history_scope_mode;
+        let vis_empty = self.review().history_visibility.is_empty();
+        if current_mode == mode && (!clear_visibility || vis_empty) {
+            return false;
+        }
+        if mode != HistoryScopeMode::AllBranches && vis_empty {
+            self.ensure_base_commit_colors_captured();
+        }
+        let review = self.review_mut();
+        review.history_scope_mode = mode;
+        if clear_visibility {
+            review.history_visibility.clear();
+        }
+        if review.history_scope_mode == HistoryScopeMode::AllBranches
+            && review.history_visibility.is_empty()
+        {
+            review.base_commit_colors = Arc::new(HashMap::new());
+        }
+        self.retire_history_load_for_visibility();
+        true
+    }
+
+    /// Computes the effective `HistoryVisibility` passed to `githunk-git-core`.
+    /// Explicit per-branch Solo/Hide filters take precedence; otherwise the
+    /// repository's persisted `HistoryScopeMode` scopes the walk.
+    pub(crate) fn effective_history_visibility(&self) -> HistoryVisibility {
+        let review = self.review();
+        if !review.history_visibility.is_empty() {
+            return review.history_visibility.clone();
+        }
+        match review.history_scope_mode {
+            HistoryScopeMode::AllBranches => HistoryVisibility::default(),
+            HistoryScopeMode::CurrentBranch => {
+                let Some(snapshot) = self.snapshot.as_ref() else {
+                    return HistoryVisibility::default();
+                };
+                if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
+                    return HistoryVisibility::default();
+                }
+                HistoryVisibility::single_solo(VisibilityTarget::LocalBranch(
+                    snapshot.branch.clone(),
+                ))
+            }
+            HistoryScopeMode::CurrentBranchWithRemote => {
+                let Some(snapshot) = self.snapshot.as_ref() else {
+                    return HistoryVisibility::default();
+                };
+                if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
+                    return HistoryVisibility::default();
+                }
+                let mut solo = vec![VisibilityTarget::LocalBranch(snapshot.branch.clone())];
+                if let Some((_, upstream)) = snapshot
+                    .branch_upstreams
+                    .iter()
+                    .find(|(local, _)| local.as_ref() == snapshot.branch.as_str())
+                {
+                    solo.push(VisibilityTarget::RemoteBranch(upstream.to_string()));
+                } else {
+                    let suffix = format!("/{}", snapshot.branch);
+                    let origin_match = format!("origin/{}", snapshot.branch);
+                    if let Some(remote) = snapshot
+                        .remote_branches
+                        .iter()
+                        .find(|rb| rb.as_ref() == origin_match.as_str())
+                        .or_else(|| {
+                            snapshot
+                                .remote_branches
+                                .iter()
+                                .find(|rb| rb.as_ref().ends_with(&suffix))
+                        })
+                    {
+                        solo.push(VisibilityTarget::RemoteBranch(remote.to_string()));
+                    }
+                }
+                solo.sort();
+                solo.dedup();
+                HistoryVisibility {
+                    solo,
+                    hidden: Vec::new(),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn should_dim_non_current_branch_commits(&self) -> bool {
+        let review = self.review();
+        review.history_scope_mode == HistoryScopeMode::AllBranches
+            && review.history_visibility.is_empty()
+            && review
+                .history
+                .as_ref()
+                .is_some_and(|history| history.head.is_some())
+    }
+
+    pub(crate) fn current_branch_commit_oids(&self) -> Arc<HashSet<[u8; 20]>> {
+        let review = self.review();
+        review
+            .current_branch_commits
+            .get_or_init(|| {
+                let Some(history) = review.history.as_ref() else {
+                    return Arc::default();
+                };
+                Arc::new(compute_current_branch_commits(history))
+            })
+            .clone()
     }
 
     /// The single branch the graph is narrowed to, when exactly one solo
@@ -303,17 +448,21 @@ impl RepoTab {
     pub(crate) fn history_needs_load(&self) -> bool {
         let review = self.review();
         let snapshot = self.snapshot.as_ref();
+        let effective_vis = self.effective_history_visibility();
         !review.history_loading
             && (!review.history_loaded
                 || review.history_head != snapshot.and_then(|snapshot| snapshot.head)
                 || review.history_refs != snapshot.map(|snapshot| snapshot.refs_fingerprint)
-                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
+                || review.loaded_history_visibility.as_ref() != Some(&effective_vis)
+                || review.loaded_history_scope_mode != Some(review.history_scope_mode)
                 || self.history_needs_expansion())
     }
 
     pub(crate) fn is_visibility_change_pending(&self) -> bool {
         let review = self.review();
-        review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
+        let effective_vis = self.effective_history_visibility();
+        review.loaded_history_visibility.as_ref() != Some(&effective_vis)
+            || review.loaded_history_scope_mode != Some(review.history_scope_mode)
     }
 
     pub(crate) fn history_loading(&self) -> bool {
@@ -429,11 +578,13 @@ impl RepoTab {
         next_branch: &str,
         refs_fingerprint: u64,
     ) -> bool {
+        let effective_vis = self.effective_history_visibility();
         let (old_idx, new_idx) = {
             let review = self.review();
             if !review.history_loaded
+                || review.history_scope_mode != HistoryScopeMode::AllBranches
                 || review.history_refs != Some(refs_fingerprint)
-                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
+                || review.loaded_history_visibility.as_ref() != Some(&effective_vis)
             {
                 return false;
             }
@@ -514,6 +665,7 @@ impl RepoTab {
         review.history_head = next_head;
         review.history_generation += 1;
         review.branch_owners_cache.clear();
+        review.current_branch_commits = OnceLock::new();
         true
     }
 
@@ -627,12 +779,15 @@ impl RepoTab {
             self.diff_generation += 1;
         }
         let history_is_complete = history.is_complete();
+        let effective_vis = self.effective_history_visibility();
         let review = self.review_mut();
         review.history_loaded = true;
         review.pending_wip_transition = None;
         review.history_head = history.head;
         review.history_refs = refs_fingerprint;
-        review.loaded_history_visibility = Some(review.history_visibility.clone());
+        review.loaded_history_visibility = Some(effective_vis);
+        review.loaded_history_scope_mode = Some(review.history_scope_mode);
+        review.current_branch_commits = OnceLock::new();
         review.loaded_history_limit = if history_is_complete {
             None
         } else {
@@ -818,5 +973,114 @@ impl RepoTab {
         if diff_invalidated {
             self.clear_active_diff();
         }
+    }
+}
+
+#[cfg(test)]
+mod history_scope_tests {
+    use super::*;
+    use githunk_git_core::{CompactAuthor, RepoContext, RepoSnapshot};
+
+    fn make_commit(oid_byte: u8, parents: &[[u8; 20]]) -> CommitInfo {
+        CommitInfo {
+            oid: [oid_byte; 20],
+            parents: parents.iter().copied().collect(),
+            author: CompactAuthor::new("Dev", "dev@example.invalid"),
+            authored_at: "2026-12-14T00:00:00Z".into(),
+            subject: format!("commit {oid_byte}").into(),
+            body: Default::default(),
+            refs: Default::default(),
+        }
+    }
+
+    #[test]
+    fn compute_current_branch_commits_walks_head_ancestry_and_excludes_side_branches() {
+        // Graph:
+        //   base (1) <- main_1 (2) <- main_head (4, merge of 2 and 3)
+        //   base (1) <- merged_side (3)
+        //   base (1) <- unmerged_side (5) <- unmerged_tip (6)
+        let history = CommitHistory {
+            head: Some([4; 20]),
+            commits: vec![
+                make_commit(6, &[[5; 20]]),
+                make_commit(5, &[[1; 20]]),
+                make_commit(4, &[[2; 20], [3; 20]]),
+                make_commit(3, &[[1; 20]]),
+                make_commit(2, &[[1; 20]]),
+                make_commit(1, &[]),
+            ],
+            truncated: false,
+        };
+
+        let on_head = compute_current_branch_commits(&history);
+        assert!(on_head.contains(&[4; 20]));
+        assert!(on_head.contains(&[3; 20]));
+        assert!(on_head.contains(&[2; 20]));
+        assert!(on_head.contains(&[1; 20]));
+        assert!(!on_head.contains(&[5; 20]));
+        assert!(!on_head.contains(&[6; 20]));
+
+        let detached_none = CommitHistory {
+            head: None,
+            ..history
+        };
+        assert!(compute_current_branch_commits(&detached_none).is_empty());
+    }
+
+    #[test]
+    fn effective_history_visibility_respects_scope_mode_and_explicit_solo_override() {
+        let mut tab = RepoTab::new(1, PathBuf::from("/tmp/repo"));
+        tab.apply_snapshot(RepoSnapshot {
+            context: RepoContext {
+                work_dir: PathBuf::from("/tmp/repo"),
+                git_dir: PathBuf::from("/tmp/repo/.git"),
+                common_dir: PathBuf::from("/tmp/repo/.git"),
+                parent_stack: Vec::new(),
+            },
+            branch: "feature/scope".into(),
+            head: Some([1; 20]),
+            merge_head: None,
+            rebase_in_progress: false,
+            bisect_in_progress: false,
+            branches: vec!["main".into(), "feature/scope".into()],
+            remote_branches: vec!["origin/main".into(), "upstream/feature/scope".into()],
+            tags: Vec::new(),
+            branch_tips: Vec::new(),
+            tag_tips: Vec::new(),
+            branch_upstreams: vec![("feature/scope".into(), "upstream/feature/scope".into())],
+            remotes: Vec::new(),
+            remote_url: None,
+            refs_fingerprint: 1,
+            sidebar_fingerprint: 1,
+            remote_and_tag_refs_stamp: None,
+            stashes: Vec::new(),
+            worktrees: Vec::new(),
+            submodules: Vec::new(),
+            changes: Vec::new(),
+        });
+
+        assert_eq!(tab.history_scope_mode(), HistoryScopeMode::AllBranches);
+        assert!(tab.effective_history_visibility().is_empty());
+
+        tab.set_history_scope_mode(HistoryScopeMode::CurrentBranch, true);
+        assert_eq!(
+            tab.effective_history_visibility().solo,
+            vec![VisibilityTarget::LocalBranch("feature/scope".into())]
+        );
+
+        tab.set_history_scope_mode(HistoryScopeMode::CurrentBranchWithRemote, true);
+        let mut expected = vec![
+            VisibilityTarget::LocalBranch("feature/scope".into()),
+            VisibilityTarget::RemoteBranch("upstream/feature/scope".into()),
+        ];
+        expected.sort();
+        assert_eq!(tab.effective_history_visibility().solo, expected);
+
+        // Explicit per-branch Solo overrides the persisted scope mode.
+        tab.toggle_solo(VisibilityTarget::LocalBranch("main".into()));
+        assert_eq!(
+            tab.effective_history_visibility().solo,
+            vec![VisibilityTarget::LocalBranch("main".into())]
+        );
     }
 }
