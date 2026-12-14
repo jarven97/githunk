@@ -472,6 +472,7 @@ fn classify_change(path: &Path, work_roots: &[PathBuf], metadata_paths: &[PathBu
     classify_change_with_ignores(path, work_roots, metadata_paths, &[])
 }
 
+#[cfg(test)]
 fn classify_change_with_ignores(
     path: &Path,
     work_roots: &[PathBuf],

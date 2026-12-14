@@ -86,7 +86,6 @@ pub(crate) use diff_trees::{
     combine_change_diffs, next_diff_cursor_position, resolve_code_selection_range,
     step_sorted_line_numbers,
 };
-#[cfg(test)]
 pub(crate) use githunk_git_core::{stage_all_changes, unstage_all_changes};
 #[cfg(test)]
 pub(crate) use settings_panels::is_conflict_error_message;
