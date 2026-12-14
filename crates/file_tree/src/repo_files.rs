@@ -8,11 +8,11 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Hsla, div};
+use gpui_kit::{App, Entity, Hsla, Window, div};
 
 use crate::language_icons::file_icon_for_path;
 use crate::tree_builder::{FileTreeView, file_path_from_tree_id, folder_path_from_tree_id};
@@ -21,6 +21,8 @@ pub type RepoFilesActionCallback = Rc<dyn Fn(&mut App)>;
 pub type RepoFilesViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub type RepoFilesBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type RepoFilesPathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
+pub type RepoFilesOpenWithMenuCallback =
+    Rc<dyn Fn(PopupMenu, PathBuf, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu>;
 pub type RepoFilesSearchOptionsCallback = Rc<dyn Fn(SearchOptions, &mut App)>;
 
 pub struct RepoFilesProps<'a> {
@@ -42,8 +44,7 @@ pub struct RepoFilesCallbacks {
     pub on_set_all_expanded: RepoFilesBoolCallback,
     pub on_set_search_options: RepoFilesSearchOptionsCallback,
     pub on_select_file: RepoFilesPathCallback,
-    pub on_open_default: RepoFilesPathCallback,
-    pub on_show_in_finder: RepoFilesPathCallback,
+    pub on_append_open_with: RepoFilesOpenWithMenuCallback,
     pub on_copy_path: RepoFilesPathCallback,
 }
 
@@ -150,8 +151,7 @@ pub fn render_repo_files(
     let on_set_view = callbacks.on_set_view;
     let on_set_all_expanded = callbacks.on_set_all_expanded;
     let on_select_file = callbacks.on_select_file;
-    let on_open_default = callbacks.on_open_default;
-    let on_show_in_finder = callbacks.on_show_in_finder;
+    let on_append_open_with = callbacks.on_append_open_with;
     let on_copy_path = callbacks.on_copy_path;
     let tree_state = props.tree;
 
@@ -444,10 +444,9 @@ pub fn render_repo_files(
                             .child(contents)
                     })
                     .context_menu({
-                        let on_open = on_open_default.clone();
-                        let on_finder = on_show_in_finder.clone();
+                        let on_open_with = on_append_open_with.clone();
                         let on_copy = on_copy_path.clone();
-                        move |_, entry, menu, _, _| {
+                        move |_, entry, menu, window, cx| {
                             let id = &entry.item().id;
                             let target_path = if entry.is_folder() {
                                 folder_path_from_tree_id(id)
@@ -457,33 +456,18 @@ pub fn render_repo_files(
                             let Some(menu_path) = target_path else {
                                 return menu;
                             };
-                            menu.item(
-                                PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string())
-                                    .on_click({
-                                        let on_open = on_open.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_open(path.clone(), cx)
-                                    }),
-                            )
-                            .item(
-                                PopupMenuItem::new(
-                                    rust_i18n::t!("files.show_in_finder").to_string(),
-                                )
-                                .on_click({
-                                    let on_finder = on_finder.clone();
-                                    let path = menu_path.clone();
-                                    move |_, _, cx| on_finder(path.clone(), cx)
-                                }),
-                            )
-                            .separator()
-                            .item(
-                                PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string())
+                            on_open_with(menu, menu_path.clone(), window, cx)
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(
+                                        rust_i18n::t!("files.copy_path").to_string(),
+                                    )
                                     .on_click({
                                         let on_copy = on_copy.clone();
                                         let path = menu_path.clone();
                                         move |_, _, cx| on_copy(path.clone(), cx)
                                     }),
-                            )
+                                )
                         }
                     })
                     .size_full(),

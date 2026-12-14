@@ -28,6 +28,8 @@ pub type FileTreePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
 pub type FileTreeWindowPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type FileTreePathFlagCallback = Rc<dyn Fn(PathBuf, bool, &mut App)>;
 pub type FileTreeStringCallback = Rc<dyn Fn(String, &mut App)>;
+pub type FileTreeOpenWithMenuCallback =
+    Rc<dyn Fn(PopupMenu, PathBuf, &mut Window, &mut gpui_kit::Context<PopupMenu>) -> PopupMenu>;
 pub type FileTreeSubmoduleConflictCallback =
     Rc<dyn Fn(PathBuf, SubmoduleConflictResolution, &mut App)>;
 
@@ -62,8 +64,7 @@ pub struct FileTreeCallbacks {
     pub on_stash_path: FileTreePathCallback,
     pub on_stash_dir: FileTreePathCallback,
     pub on_ignore_pattern: FileTreeStringCallback,
-    pub on_open_default: FileTreePathCallback,
-    pub on_show_in_finder: FileTreePathCallback,
+    pub on_append_open_with: FileTreeOpenWithMenuCallback,
     pub on_copy_path: FileTreePathCallback,
     pub on_create_patch: FileTreePathFlagCallback,
     pub on_delete_path: FileTreeWindowPathCallback,
@@ -125,8 +126,7 @@ pub fn render_changed_files(
     let on_stash_path = callbacks.on_stash_path;
     let on_stash_dir = callbacks.on_stash_dir;
     let on_ignore_pattern = callbacks.on_ignore_pattern;
-    let on_open_default = callbacks.on_open_default;
-    let on_show_in_finder = callbacks.on_show_in_finder;
+    let on_append_open_with = callbacks.on_append_open_with;
     let on_copy_path = callbacks.on_copy_path;
     let on_create_patch = callbacks.on_create_patch;
     let on_delete_path = callbacks.on_delete_path;
@@ -517,8 +517,7 @@ pub fn render_changed_files(
                             let on_discard_menu = on_discard_path.clone();
                             let on_stash_menu = on_stash_path.clone();
                             let on_ignore_menu = on_ignore_pattern.clone();
-                            let on_open_menu = on_open_default.clone();
-                            let on_finder_menu = on_show_in_finder.clone();
+                            let on_open_with_menu = on_append_open_with.clone();
                             let on_copy_menu = on_copy_path.clone();
                             let on_patch_menu = on_create_patch.clone();
                             let on_delete_menu = on_delete_path.clone();
@@ -573,7 +572,7 @@ pub fn render_changed_files(
                                         "{}/",
                                         menu_path.to_string_lossy().trim_end_matches('/')
                                     );
-                                    return menu
+                                    let menu = menu
                                         .item(PopupMenuItem::new(stage_dir_label).on_click({
                                             let on_stage_dir = on_stage_dir_menu.clone();
                                             let path = menu_path.clone();
@@ -607,44 +606,19 @@ pub fn render_changed_files(
                                                 },
                                             ),
                                         )
-                                        .separator()
-                                        .item(
-                                            PopupMenuItem::new(
-                                                rust_i18n::t!("files.open_default").to_string(),
-                                            )
-                                            .on_click(
-                                                {
-                                                    let on_open = on_open_menu.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_open(path.clone(), cx)
-                                                },
-                                            ),
+                                        .separator();
+                                    let menu =
+                                        on_open_with_menu(menu, menu_path.clone(), window, cx);
+                                    return menu.separator().item(
+                                        PopupMenuItem::new(
+                                            rust_i18n::t!("files.copy_path").to_string(),
                                         )
-                                        .item(
-                                            PopupMenuItem::new(
-                                                rust_i18n::t!("files.show_in_finder").to_string(),
-                                            )
-                                            .on_click(
-                                                {
-                                                    let on_finder = on_finder_menu.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_finder(path.clone(), cx)
-                                                },
-                                            ),
-                                        )
-                                        .separator()
-                                        .item(
-                                            PopupMenuItem::new(
-                                                rust_i18n::t!("files.copy_path").to_string(),
-                                            )
-                                            .on_click(
-                                                {
-                                                    let on_copy = on_copy_menu.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_copy(path.clone(), cx)
-                                                },
-                                            ),
-                                        );
+                                        .on_click({
+                                            let on_copy = on_copy_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| on_copy(path.clone(), cx)
+                                        }),
+                                    );
                                 }
                                 let selection_staged =
                                     section_from_path_id(id) == Some(ChangeSection::Staged);
@@ -671,129 +645,129 @@ pub fn render_changed_files(
                                 } else {
                                     menu
                                 };
-                                menu.item(PopupMenuItem::new(stage_label).on_click({
-                                    let on_stage = on_stage_menu.clone();
-                                    let path = menu_path.clone();
-                                    move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
-                                }))
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.discard_changes").to_string(),
-                                    )
-                                    .on_click({
-                                        let on_discard = on_discard_menu.clone();
+                                let menu = menu
+                                    .item(PopupMenuItem::new(stage_label).on_click({
+                                        let on_stage = on_stage_menu.clone();
                                         let path = menu_path.clone();
-                                        move |_, window, cx| on_discard(path.clone(), window, cx)
-                                    }),
-                                )
-                                .submenu(rust_i18n::t!("files.ignore").to_string(), window, cx, {
-                                    let on_ignore_sub = on_ignore_menu.clone();
-                                    move |sub: PopupMenu, _, _| {
-                                        let mut sub =
-                                            sub.item(
-                                                PopupMenuItem::new(
-                                                    rust_i18n::t!(
-                                                        "files.ignore_file",
-                                                        name = &file_name
+                                        move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
+                                    }))
+                                    .item(
+                                        PopupMenuItem::new(
+                                            rust_i18n::t!("files.discard_changes").to_string(),
+                                        )
+                                        .on_click({
+                                            let on_discard = on_discard_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, window, cx| {
+                                                on_discard(path.clone(), window, cx)
+                                            }
+                                        }),
+                                    )
+                                    .submenu(
+                                        rust_i18n::t!("files.ignore").to_string(),
+                                        window,
+                                        cx,
+                                        {
+                                            let on_ignore_sub = on_ignore_menu.clone();
+                                            move |sub: PopupMenu, _, _| {
+                                                let mut sub = sub.item(
+                                                    PopupMenuItem::new(
+                                                        rust_i18n::t!(
+                                                            "files.ignore_file",
+                                                            name = &file_name
+                                                        )
+                                                        .to_string(),
                                                     )
-                                                    .to_string(),
-                                                )
-                                                .on_click({
-                                                    let on_ignore = on_ignore_sub.clone();
-                                                    let pat = exact_pat.clone();
-                                                    move |_, _, cx| on_ignore(pat.clone(), cx)
-                                                }),
-                                            );
-                                        if let Some(ext) = ext_pat.clone() {
-                                            sub = sub.item(
-                                                PopupMenuItem::new(
-                                                    rust_i18n::t!("files.ignore_ext", ext = &ext)
-                                                        .to_string(),
-                                                )
-                                                .on_click({
-                                                    let on_ignore = on_ignore_sub.clone();
-                                                    move |_, _, cx| on_ignore(ext.clone(), cx)
-                                                }),
-                                            );
-                                        }
-                                        if let Some(dir) = dir_pat.clone() {
-                                            sub = sub.item(
-                                                PopupMenuItem::new(
-                                                    rust_i18n::t!("files.ignore_dir", dir = &dir)
-                                                        .to_string(),
-                                                )
-                                                .on_click({
-                                                    let on_ignore = on_ignore_sub.clone();
-                                                    move |_, _, cx| on_ignore(dir.clone(), cx)
-                                                }),
-                                            );
-                                        }
-                                        sub
-                                    }
-                                })
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.stash_file").to_string(),
+                                                    .on_click({
+                                                        let on_ignore = on_ignore_sub.clone();
+                                                        let pat = exact_pat.clone();
+                                                        move |_, _, cx| on_ignore(pat.clone(), cx)
+                                                    }),
+                                                );
+                                                if let Some(ext) = ext_pat.clone() {
+                                                    sub = sub.item(
+                                                        PopupMenuItem::new(
+                                                            rust_i18n::t!(
+                                                                "files.ignore_ext",
+                                                                ext = &ext
+                                                            )
+                                                            .to_string(),
+                                                        )
+                                                        .on_click({
+                                                            let on_ignore = on_ignore_sub.clone();
+                                                            move |_, _, cx| {
+                                                                on_ignore(ext.clone(), cx)
+                                                            }
+                                                        }),
+                                                    );
+                                                }
+                                                if let Some(dir) = dir_pat.clone() {
+                                                    sub = sub.item(
+                                                        PopupMenuItem::new(
+                                                            rust_i18n::t!(
+                                                                "files.ignore_dir",
+                                                                dir = &dir
+                                                            )
+                                                            .to_string(),
+                                                        )
+                                                        .on_click({
+                                                            let on_ignore = on_ignore_sub.clone();
+                                                            move |_, _, cx| {
+                                                                on_ignore(dir.clone(), cx)
+                                                            }
+                                                        }),
+                                                    );
+                                                }
+                                                sub
+                                            }
+                                        },
                                     )
-                                    .on_click({
-                                        let on_stash = on_stash_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_stash(path.clone(), cx)
-                                    }),
-                                )
-                                .separator()
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.open_default").to_string(),
+                                    .item(
+                                        PopupMenuItem::new(
+                                            rust_i18n::t!("files.stash_file").to_string(),
+                                        )
+                                        .on_click({
+                                            let on_stash = on_stash_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| on_stash(path.clone(), cx)
+                                        }),
                                     )
-                                    .on_click({
-                                        let on_open = on_open_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_open(path.clone(), cx)
-                                    }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.show_in_finder").to_string(),
+                                    .separator();
+                                let menu = on_open_with_menu(menu, menu_path.clone(), window, cx);
+                                menu.separator()
+                                    .item(
+                                        PopupMenuItem::new(
+                                            rust_i18n::t!("files.copy_path").to_string(),
+                                        )
+                                        .on_click({
+                                            let on_copy = on_copy_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| on_copy(path.clone(), cx)
+                                        }),
                                     )
-                                    .on_click({
-                                        let on_finder = on_finder_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_finder(path.clone(), cx)
-                                    }),
-                                )
-                                .separator()
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.copy_path").to_string(),
+                                    .item(
+                                        PopupMenuItem::new(
+                                            rust_i18n::t!("files.create_patch").to_string(),
+                                        )
+                                        .on_click({
+                                            let on_patch = on_patch_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| {
+                                                on_patch(path.clone(), selection_staged, cx)
+                                            }
+                                        }),
                                     )
-                                    .on_click({
-                                        let on_copy = on_copy_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_copy(path.clone(), cx)
-                                    }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.create_patch").to_string(),
+                                    .separator()
+                                    .item(
+                                        PopupMenuItem::new(
+                                            rust_i18n::t!("files.delete_file").to_string(),
+                                        )
+                                        .on_click({
+                                            let on_delete = on_delete_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, window, cx| on_delete(path.clone(), window, cx)
+                                        }),
                                     )
-                                    .on_click({
-                                        let on_patch = on_patch_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
-                                    }),
-                                )
-                                .separator()
-                                .item(
-                                    PopupMenuItem::new(
-                                        rust_i18n::t!("files.delete_file").to_string(),
-                                    )
-                                    .on_click({
-                                        let on_delete = on_delete_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, window, cx| on_delete(path.clone(), window, cx)
-                                    }),
-                                )
                             }
                         })
                         .size_full(),
@@ -1116,8 +1090,7 @@ pub fn render_change_section_body(
         let on_discard_menu = callbacks.on_discard_path.clone();
         let on_stash_menu = callbacks.on_stash_path.clone();
         let on_ignore_menu = callbacks.on_ignore_pattern.clone();
-        let on_open_menu = callbacks.on_open_default.clone();
-        let on_finder_menu = callbacks.on_show_in_finder.clone();
+        let on_open_with_menu = callbacks.on_append_open_with.clone();
         let on_copy_menu = callbacks.on_copy_path.clone();
         let on_patch_menu = callbacks.on_create_patch.clone();
         let on_delete_menu = callbacks.on_delete_path.clone();
@@ -1325,7 +1298,7 @@ pub fn render_change_section_body(
                     .iter()
                     .any(|p| p.starts_with(&menu_path));
                 let dir_pat = format!("{}/", menu_path.to_string_lossy().trim_end_matches('/'));
-                return menu
+                let menu = menu
                     .item(PopupMenuItem::new(stage_dir_label).on_click({
                         let on_stage_dir = on_stage_dir_menu.clone();
                         let path = menu_path.clone();
@@ -1350,33 +1323,15 @@ pub fn render_change_section_body(
                             move |_, _, cx| on_ignore(dir_pat.clone(), cx)
                         }),
                     )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string())
-                            .on_click({
-                                let on_open = on_open_menu.clone();
-                                let path = menu_path.clone();
-                                move |_, _, cx| on_open(path.clone(), cx)
-                            }),
-                    )
-                    .item(
-                        PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string())
-                            .on_click({
-                                let on_finder = on_finder_menu.clone();
-                                let path = menu_path.clone();
-                                move |_, _, cx| on_finder(path.clone(), cx)
-                            }),
-                    )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click(
-                            {
-                                let on_copy = on_copy_menu.clone();
-                                let path = menu_path.clone();
-                                move |_, _, cx| on_copy(path.clone(), cx)
-                            },
-                        ),
-                    );
+                    .separator();
+                let menu = on_open_with_menu(menu, menu_path.clone(), window, cx);
+                return menu.separator().item(
+                    PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click({
+                        let on_copy = on_copy_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, _, cx| on_copy(path.clone(), cx)
+                    }),
+                );
             }
             let selection_staged = section == ChangeSection::Staged;
             let (exact_pat, ext_pat, dir_pat) = ignore_patterns_for_path(&menu_path);
@@ -1397,101 +1352,90 @@ pub fn render_change_section_body(
             } else {
                 menu
             };
-            menu.item(PopupMenuItem::new(stage_label).on_click({
-                let on_stage = on_stage_menu.clone();
-                let path = menu_path.clone();
-                move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
-            }))
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.discard_changes").to_string()).on_click({
-                    let on_discard = on_discard_menu.clone();
+            let menu = menu
+                .item(PopupMenuItem::new(stage_label).on_click({
+                    let on_stage = on_stage_menu.clone();
                     let path = menu_path.clone();
-                    move |_, window, cx| on_discard(path.clone(), window, cx)
-                }),
-            )
-            .submenu(rust_i18n::t!("files.ignore").to_string(), window, cx, {
-                let on_ignore_sub = on_ignore_menu.clone();
-                move |sub: PopupMenu, _, _| {
-                    let mut sub = sub.item(
-                        PopupMenuItem::new(
-                            rust_i18n::t!("files.ignore_file", name = &file_name).to_string(),
-                        )
+                    move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
+                }))
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("files.discard_changes").to_string())
                         .on_click({
-                            let on_ignore = on_ignore_sub.clone();
-                            let pat = exact_pat.clone();
-                            move |_, _, cx| on_ignore(pat.clone(), cx)
+                            let on_discard = on_discard_menu.clone();
+                            let path = menu_path.clone();
+                            move |_, window, cx| on_discard(path.clone(), window, cx)
                         }),
-                    );
-                    if let Some(ext) = ext_pat.clone() {
-                        sub = sub.item(
+                )
+                .submenu(rust_i18n::t!("files.ignore").to_string(), window, cx, {
+                    let on_ignore_sub = on_ignore_menu.clone();
+                    move |sub: PopupMenu, _, _| {
+                        let mut sub = sub.item(
                             PopupMenuItem::new(
-                                rust_i18n::t!("files.ignore_ext", ext = &ext).to_string(),
+                                rust_i18n::t!("files.ignore_file", name = &file_name).to_string(),
                             )
                             .on_click({
                                 let on_ignore = on_ignore_sub.clone();
-                                move |_, _, cx| on_ignore(ext.clone(), cx)
+                                let pat = exact_pat.clone();
+                                move |_, _, cx| on_ignore(pat.clone(), cx)
                             }),
                         );
+                        if let Some(ext) = ext_pat.clone() {
+                            sub = sub.item(
+                                PopupMenuItem::new(
+                                    rust_i18n::t!("files.ignore_ext", ext = &ext).to_string(),
+                                )
+                                .on_click({
+                                    let on_ignore = on_ignore_sub.clone();
+                                    move |_, _, cx| on_ignore(ext.clone(), cx)
+                                }),
+                            );
+                        }
+                        if let Some(dir) = dir_pat.clone() {
+                            sub = sub.item(
+                                PopupMenuItem::new(
+                                    rust_i18n::t!("files.ignore_dir", dir = &dir).to_string(),
+                                )
+                                .on_click({
+                                    let on_ignore = on_ignore_sub.clone();
+                                    move |_, _, cx| on_ignore(dir.clone(), cx)
+                                }),
+                            );
+                        }
+                        sub
                     }
-                    if let Some(dir) = dir_pat.clone() {
-                        sub = sub.item(
-                            PopupMenuItem::new(
-                                rust_i18n::t!("files.ignore_dir", dir = &dir).to_string(),
-                            )
-                            .on_click({
-                                let on_ignore = on_ignore_sub.clone();
-                                move |_, _, cx| on_ignore(dir.clone(), cx)
-                            }),
-                        );
-                    }
-                    sub
-                }
-            })
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.stash_file").to_string()).on_click({
-                    let on_stash = on_stash_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, _, cx| on_stash(path.clone(), cx)
-                }),
-            )
-            .separator()
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.open_default").to_string()).on_click({
-                    let on_open = on_open_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, _, cx| on_open(path.clone(), cx)
-                }),
-            )
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.show_in_finder").to_string()).on_click({
-                    let on_finder = on_finder_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, _, cx| on_finder(path.clone(), cx)
-                }),
-            )
-            .separator()
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click({
-                    let on_copy = on_copy_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, _, cx| on_copy(path.clone(), cx)
-                }),
-            )
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.create_patch").to_string()).on_click({
-                    let on_patch = on_patch_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
-                }),
-            )
-            .separator()
-            .item(
-                PopupMenuItem::new(rust_i18n::t!("files.delete_file").to_string()).on_click({
-                    let on_delete = on_delete_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, window, cx| on_delete(path.clone(), window, cx)
-                }),
-            )
+                })
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("files.stash_file").to_string()).on_click({
+                        let on_stash = on_stash_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, _, cx| on_stash(path.clone(), cx)
+                    }),
+                )
+                .separator();
+            let menu = on_open_with_menu(menu, menu_path.clone(), window, cx);
+            menu.separator()
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("files.copy_path").to_string()).on_click({
+                        let on_copy = on_copy_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, _, cx| on_copy(path.clone(), cx)
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("files.create_patch").to_string()).on_click({
+                        let on_patch = on_patch_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
+                    }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("files.delete_file").to_string()).on_click({
+                        let on_delete = on_delete_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, window, cx| on_delete(path.clone(), window, cx)
+                    }),
+                )
         })
         .size_full()
         .into_any_element()

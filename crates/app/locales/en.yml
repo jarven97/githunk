@@ -571,6 +571,7 @@ toolbar.open: Open
 open_in.finder: Finder
 open_in.terminal: Terminal
 open_in.tooltip: Open in %{app}
+open_in.open_with: Open With
 open_in.menu_label: Choose app to open repository
 footer.changed: "%{count} changed"
 graph.filter_by_author: Filter by author name or email

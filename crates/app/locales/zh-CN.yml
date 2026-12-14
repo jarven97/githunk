@@ -571,6 +571,7 @@ toolbar.open: 打开
 open_in.finder: 访达
 open_in.terminal: 终端
 open_in.tooltip: 在 %{app} 中打开
+open_in.open_with: 打开方式
 open_in.menu_label: 选择打开仓库的应用
 footer.changed: "%{count} 个改动"
 graph.filter_by_author: 按作者姓名或邮箱筛选

@@ -538,9 +538,18 @@ impl GitHunk {
                             let Some(app) = app.upgrade() else {
                                 return menu;
                             };
-                            app.update(cx, |app, cx| {
-                                app.build_preview_context_menu(menu, window, cx)
-                            })
+                            let Some(snap) = app
+                                .update(cx, |app, cx| app.prepare_preview_context_menu(window, cx))
+                            else {
+                                return menu;
+                            };
+                            GitHunk::populate_preview_context_menu(
+                                app.downgrade(),
+                                menu,
+                                &snap,
+                                window,
+                                cx,
+                            )
                         }
                     })),
                 ),
@@ -591,20 +600,17 @@ impl GitHunk {
                         .ok();
                 }
             }),
-            on_open_default: std::rc::Rc::new({
+            on_append_open_with: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |path, cx| {
-                    app.update(cx, |app, cx| {
-                        app.open_worktree_path_default(path, false, cx)
-                    })
-                    .ok();
-                }
-            }),
-            on_show_in_finder: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |path, cx| {
-                    app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
-                        .ok();
+                move |menu, path, window, cx| {
+                    GitHunk::append_open_with_menu_for_path(
+                        app.clone(),
+                        menu,
+                        path,
+                        true,
+                        window,
+                        cx,
+                    )
                 }
             }),
             on_copy_path: std::rc::Rc::new({
@@ -1414,21 +1420,28 @@ impl GitHunk {
                         let Some(app) = app.upgrade() else {
                             return menu;
                         };
-                        let ds = diff_state.clone();
-                        app.update(cx, |app, cx| {
-                            app.build_conflict_context_menu(
-                                ds,
+                        let Some(snap) = app.update(cx, |app, cx| {
+                            app.prepare_conflict_context_menu(
                                 super::code_context_menu::ConflictLineMenuTarget {
                                     side,
                                     line_no: line,
                                     line_text,
                                     hunk_index,
                                 },
-                                menu,
                                 window,
                                 cx,
                             )
-                        })
+                        }) else {
+                            return menu;
+                        };
+                        GitHunk::populate_conflict_context_menu(
+                            app.downgrade(),
+                            diff_state.clone(),
+                            menu,
+                            &snap,
+                            window,
+                            cx,
+                        )
                     }
                 })),
             }
@@ -1539,7 +1552,18 @@ impl GitHunk {
                             let Some(app) = app.upgrade() else {
                                 return menu;
                             };
-                            app.update(cx, |app, cx| app.build_diff_context_menu(menu, window, cx))
+                            let Some(snap) =
+                                app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
+                            else {
+                                return menu;
+                            };
+                            GitHunk::populate_diff_context_menu(
+                                app.downgrade(),
+                                menu,
+                                &snap,
+                                window,
+                                cx,
+                            )
                         }
                     })),
                 ),

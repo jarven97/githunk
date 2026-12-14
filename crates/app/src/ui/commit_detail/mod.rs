@@ -27,6 +27,14 @@ use githunk_file_tree::FileTreeView;
 
 pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type CommitFilePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
+pub(crate) type CommitOpenWithMenuCallback = Rc<
+    dyn Fn(
+        gpui_kit::component::menu::PopupMenu,
+        PathBuf,
+        &mut Window,
+        &mut gpui_kit::Context<gpui_kit::component::menu::PopupMenu>,
+    ) -> gpui_kit::component::menu::PopupMenu,
+>;
 pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub(crate) type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
@@ -49,8 +57,7 @@ pub(crate) struct CommitDetailProps {
 pub(crate) struct CommitDetailCallbacks {
     pub(crate) on_select_commit_path: CommitPathCallback,
     pub(crate) on_select_comparison_path: CommitPathCallback,
-    pub(crate) on_open_default: CommitFilePathCallback,
-    pub(crate) on_show_in_finder: CommitFilePathCallback,
+    pub(crate) on_append_open_with: CommitOpenWithMenuCallback,
     pub(crate) on_copy_path: CommitFilePathCallback,
     pub(crate) on_swap_comparison: CommitActionCallback,
     pub(crate) on_set_file_tree_view: CommitFileTreeViewCallback,
@@ -181,8 +188,7 @@ pub(crate) fn render_files_body(
             files,
             file_statuses,
             loading,
-            callbacks.on_open_default.clone(),
-            callbacks.on_show_in_finder.clone(),
+            callbacks.on_append_open_with.clone(),
             callbacks.on_copy_path.clone(),
             colors,
             callbacks.on_select_comparison_path.clone(),
@@ -195,8 +201,7 @@ pub(crate) fn render_files_body(
             files,
             file_statuses,
             loading,
-            callbacks.on_open_default.clone(),
-            callbacks.on_show_in_finder.clone(),
+            callbacks.on_append_open_with.clone(),
             callbacks.on_copy_path.clone(),
             colors,
             callbacks.on_select_commit_path.clone(),
@@ -264,8 +269,7 @@ fn render_single_commit_panes(
             on_toggle_collapsed: callbacks.on_toggle_files_collapsed.clone(),
             on_set_view: callbacks.on_set_file_tree_view.clone(),
             on_set_all_expanded: callbacks.on_set_all_expanded.clone(),
-            on_open_default: callbacks.on_open_default.clone(),
-            on_show_in_finder: callbacks.on_show_in_finder.clone(),
+            on_append_open_with: callbacks.on_append_open_with.clone(),
             on_copy_path: callbacks.on_copy_path.clone(),
         },
         files_body_override,

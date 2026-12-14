@@ -148,20 +148,17 @@ impl GitHunk {
                         .ok();
                 }
             }),
-            on_open_default: std::rc::Rc::new({
+            on_append_open_with: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |path, cx| {
-                    app.update(cx, |app, cx| {
-                        app.open_worktree_path_default(path, false, cx)
-                    })
-                    .ok();
-                }
-            }),
-            on_show_in_finder: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |path, cx| {
-                    app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
-                        .ok();
+                move |menu, path, window, cx| {
+                    GitHunk::append_open_with_menu_for_path(
+                        app.clone(),
+                        menu,
+                        path,
+                        true,
+                        window,
+                        cx,
+                    )
                 }
             }),
             on_copy_path: std::rc::Rc::new({

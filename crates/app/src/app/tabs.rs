@@ -2539,49 +2539,87 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn open_path_in_app(&mut self, worktree: &Path, app_id: &'static str) {
+    pub(crate) fn open_path_in_app(&mut self, target: &Path, app_id: &'static str) {
         let target_app = open_in::resolve_selected_app(Some(app_id));
         app_log::info(
             "app",
             "open-in",
-            format!("{} {}", target_app.id, worktree.display()),
+            format!("{} {}", target_app.id, target.display()),
         );
-        if let Err(error) = open_in::open_directory_in_app(&target_app, worktree) {
+        if let Err(error) = open_in::open_path_in_app(&target_app, target) {
             log::warn!(
                 "Could not open {} in {}: {error}",
-                worktree.display(),
+                target.display(),
                 target_app.id
             );
             app_log::warn(
                 "app",
                 "open-in-failed",
-                format!("{} {}: {error}", target_app.id, worktree.display()),
+                format!("{} {}: {error}", target_app.id, target.display()),
             );
         }
     }
 
-    pub(crate) fn reveal_path_in_file_manager(&self, path: &Path) {
-        #[cfg(target_os = "macos")]
-        let mut cmd = {
-            let mut c = std::process::Command::new("open");
-            c.arg("-R").arg("--").arg(path);
-            c
-        };
-        #[cfg(target_os = "windows")]
-        let mut cmd = {
-            let mut c = std::process::Command::new("explorer");
-            c.arg(format!("/select,{}", path.display()));
-            c
-        };
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let mut cmd = {
-            let mut c = std::process::Command::new("xdg-open");
-            c.arg(path);
-            c
-        };
-        if let Err(error) = cmd.spawn() {
-            log::warn!("Could not reveal {}: {error}", path.display());
+    pub(crate) fn select_and_open_path_in_app(
+        &mut self,
+        target: &Path,
+        app_id: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.settings.open_in_app.as_deref() != Some(app_id) {
+            self.settings_form.settings.open_in_app = Some(app_id.to_owned());
+            self.save_settings();
+            cx.notify();
         }
+        self.open_path_in_app(target, app_id);
+    }
+
+    pub(crate) fn select_and_open_repo_relative_path_in_app(
+        &mut self,
+        relative: &Path,
+        app_id: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let worktree = tab.read(cx).active_worktree.clone();
+        let target = if relative.is_absolute() {
+            relative.to_path_buf()
+        } else {
+            worktree.join(relative)
+        };
+        self.select_and_open_path_in_app(&target, app_id, cx);
+    }
+
+    pub(crate) fn append_open_with_menu_for_path(
+        app_weak: WeakEntity<GitHunk>,
+        menu: gpui_kit::component::menu::PopupMenu,
+        target: PathBuf,
+        is_repo_relative: bool,
+        window: &mut Window,
+        cx: &mut Context<gpui_kit::component::menu::PopupMenu>,
+    ) -> gpui_kit::component::menu::PopupMenu {
+        let preferred_app_id = app_weak
+            .upgrade()
+            .and_then(|app| app.read(cx).settings_form.settings.open_in_app.clone());
+        open_in::append_open_with_menu_items(
+            menu,
+            preferred_app_id.as_deref(),
+            window,
+            cx,
+            std::rc::Rc::new(move |app_id, _, cx| {
+                app_weak
+                    .update(cx, |app, cx| {
+                        if is_repo_relative {
+                            app.select_and_open_repo_relative_path_in_app(&target, app_id, cx);
+                        } else {
+                            app.select_and_open_path_in_app(&target, app_id, cx);
+                        }
+                    })
+                    .ok();
+            }),
+        )
     }
 
     pub(crate) fn open_active_repo_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {

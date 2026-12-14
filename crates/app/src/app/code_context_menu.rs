@@ -328,22 +328,12 @@ impl GitHunk {
         })
     }
 
-    pub(crate) fn build_diff_context_menu(
-        &mut self,
-        menu: PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PopupMenu {
-        let Some(snap) = self.prepare_diff_context_menu(window, cx) else {
-            return menu;
-        };
-        Self::populate_diff_context_menu(cx.weak_entity(), menu, &snap)
-    }
-
     pub(crate) fn populate_diff_context_menu(
         app_weak: gpui_kit::WeakEntity<Self>,
         mut menu: PopupMenu,
         snap: &DiffContextMenuSnapshot,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let mut needs_sep = false;
         if snap.can_review
@@ -459,16 +449,13 @@ impl GitHunk {
             if snap.can_open_default
                 && let Some(path) = snap.path.clone()
             {
-                let path_buf = PathBuf::from(&path);
-                let app = app_weak.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(crate::t!("files.open_default").to_string()).on_click(
-                        move |_, _, cx| {
-                            let p = path_buf.clone();
-                            app.update(cx, |app, cx| app.open_worktree_path_default(p, false, cx))
-                                .ok();
-                        },
-                    ),
+                menu = GitHunk::append_open_with_menu_for_path(
+                    app_weak.clone(),
+                    menu,
+                    PathBuf::from(&path),
+                    true,
+                    window,
+                    cx,
                 );
                 needs_sep = true;
             }
@@ -681,22 +668,12 @@ pub(crate) fn byte_range_to_line_range(text: &str, start: usize, end: usize) -> 
 }
 
 impl GitHunk {
-    pub(crate) fn build_preview_context_menu(
-        &mut self,
-        menu: PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PopupMenu {
-        let Some(snap) = self.prepare_preview_context_menu(window, cx) else {
-            return menu;
-        };
-        Self::populate_preview_context_menu(cx.weak_entity(), menu, &snap)
-    }
-
     pub(crate) fn populate_preview_context_menu(
         app_weak: gpui_kit::WeakEntity<Self>,
         mut menu: PopupMenu,
         snap: &PreviewContextMenuSnapshot,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let mut needs_sep = false;
         if let Some(copy_text) = snap.copy_text.clone() {
@@ -778,16 +755,13 @@ impl GitHunk {
         if snap.can_open_default
             && let Some(path) = snap.path.clone()
         {
-            let path_buf = PathBuf::from(&path);
-            let app = app_weak;
-            menu = menu.item(
-                PopupMenuItem::new(crate::t!("files.open_default").to_string()).on_click(
-                    move |_, _, cx| {
-                        let p = path_buf.clone();
-                        app.update(cx, |app, cx| app.open_worktree_path_default(p, false, cx))
-                            .ok();
-                    },
-                ),
+            menu = GitHunk::append_open_with_menu_for_path(
+                app_weak,
+                menu,
+                PathBuf::from(&path),
+                true,
+                window,
+                cx,
             );
         }
         menu
@@ -998,25 +972,13 @@ impl GitHunk {
         })
     }
 
-    pub(crate) fn build_conflict_context_menu(
-        &mut self,
-        diff_state: gpui_kit::Entity<gpui_kit::component::diff::DiffState>,
-        target: ConflictLineMenuTarget,
-        menu: PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PopupMenu {
-        let Some(snap) = self.prepare_conflict_context_menu(target, window, cx) else {
-            return menu;
-        };
-        Self::populate_conflict_context_menu(cx.weak_entity(), diff_state, menu, &snap)
-    }
-
     pub(crate) fn populate_conflict_context_menu(
         app_weak: gpui_kit::WeakEntity<Self>,
         diff_state: gpui_kit::Entity<gpui_kit::component::diff::DiffState>,
         mut menu: PopupMenu,
         snap: &ConflictContextMenuSnapshot,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         if let Some(hunk_ix) = snap.hunk_index
             && !snap.busy
@@ -1101,16 +1063,13 @@ impl GitHunk {
             );
         }
         {
-            let path = PathBuf::from(&snap.path);
-            let app = app_weak;
-            menu = menu.item(
-                PopupMenuItem::new(crate::t!("files.open_default").to_string()).on_click(
-                    move |_, _, cx| {
-                        let p = path.clone();
-                        app.update(cx, |app, cx| app.open_worktree_path_default(p, false, cx))
-                            .ok();
-                    },
-                ),
+            menu = GitHunk::append_open_with_menu_for_path(
+                app_weak,
+                menu,
+                PathBuf::from(&snap.path),
+                true,
+                window,
+                cx,
             );
         }
 

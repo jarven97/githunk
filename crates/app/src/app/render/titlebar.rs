@@ -184,15 +184,10 @@ impl GitHunk {
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_hub(cx))),
             )
             .child(div().h_4().w_px().ml_1().flex_shrink_0().bg(colors.border));
-        let selected_open_in_app = open_in::resolve_selected_app_nonblocking(
-            self.settings_form.settings.open_in_app.as_deref(),
-        );
         let total_tabs = scrollable_tabs.len();
         let tab_drag_indicator = self.tab_state.tab_drag_indicator;
         let tab_min_w = rems(8.).to_pixels(window.rem_size());
         let tab_max_w = rems(16.).to_pixels(window.rem_size());
-        let open_in_app_id = selected_open_in_app.id;
-        let open_in_app_label = open_in::display_label(&selected_open_in_app);
         let menu_app = cx.weak_entity();
         let ws_list_for_tabs: std::rc::Rc<[(String, String)]> = if workspaces_slice.is_empty() {
             std::rc::Rc::from([])
@@ -550,7 +545,6 @@ impl GitHunk {
                     .map(|(_, side)| side);
                 let menu_app = menu_app.clone();
                 let menu_path = path.clone();
-                let menu_open_in_label = open_in_app_label.clone();
                 let menu_ws_list = std::rc::Rc::clone(&ws_list_for_tabs);
                 let current_repo_ws_id = path.as_deref().and_then(|p| {
                     self.tab_state
@@ -642,7 +636,7 @@ impl GitHunk {
                         };
                         tab.child(bar)
                     })
-                    .context_menu(move |menu, _, _| {
+                    .context_menu(move |menu, window, cx| {
                         let app_close = menu_app.clone();
                         let app_others = menu_app.clone();
                         let app_right = menu_app.clone();
@@ -714,11 +708,8 @@ impl GitHunk {
                         if let Some(repo_path) = menu_path.clone() {
                             let rename_path = repo_path.clone();
                             let copy_path = repo_path.clone();
-                            let reveal_path = repo_path.clone();
                             let open_path = repo_path;
                             let app_rename = menu_app.clone();
-                            let app_reveal = menu_app.clone();
-                            let app_open = menu_app.clone();
                             menu = menu
                                 .separator()
                                 .item(
@@ -746,36 +737,15 @@ impl GitHunk {
                                                 ),
                                             );
                                         }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(t!("files.show_in_finder").to_string())
-                                        .icon(AssetIconName::FolderOpen)
-                                        .on_click(move |_, _, cx| {
-                                            app_reveal
-                                                .update(cx, |app, _| {
-                                                    app.reveal_path_in_file_manager(&reveal_path);
-                                                })
-                                                .ok();
-                                        }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(
-                                        t!("open_in.tooltip", app = menu_open_in_label).to_string(),
-                                    )
-                                    .icon(AssetIconName::ExternalLink)
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            app_open
-                                                .update(cx, |app, _| {
-                                                    app.open_path_in_app(
-                                                        &open_path,
-                                                        open_in_app_id,
-                                                    );
-                                                })
-                                                .ok();
-                                        },
-                                    ),
                                 );
+                            menu = GitHunk::append_open_with_menu_for_path(
+                                menu_app.clone(),
+                                menu,
+                                open_path,
+                                false,
+                                window,
+                                cx,
+                            );
                             if !menu_ws_list.is_empty()
                                 && let Some(ws_repo_path) = menu_path.clone()
                             {

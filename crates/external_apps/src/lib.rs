@@ -589,6 +589,70 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
     }
 }
 
+/// Resolves the effective filesystem path to pass to an external app.
+///
+/// Terminals always receive a directory (the parent directory when `target` is a file),
+/// while editors and file managers receive `target` directly.
+pub fn effective_open_target(kind: ExternalAppKind, target: &Path, is_dir: bool) -> PathBuf {
+    if !is_dir && kind == ExternalAppKind::Terminal {
+        target
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(target)
+            .to_path_buf()
+    } else {
+        target.to_path_buf()
+    }
+}
+
+/// Opens either a directory or a file in the selected external application.
+///
+/// - Directories delegate to [`open_directory_in_app`].
+/// - Files opened in the system file manager are revealed (`open -R` on macOS, `explorer /select,` on Windows).
+/// - Files opened in a terminal open their parent directory.
+/// - Files opened in an editor are passed directly to that editor.
+pub fn open_path_in_app(app: &DetectedExternalApp, target: &Path) -> std::io::Result<()> {
+    let is_dir = target.is_dir();
+    if is_dir {
+        return open_directory_in_app(app, target);
+    }
+    if app.kind == ExternalAppKind::Terminal {
+        let dir = effective_open_target(app.kind, target, false);
+        return open_directory_in_app(app, &dir);
+    }
+    if app.kind == ExternalAppKind::FileManager {
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open")
+                .arg("-R")
+                .arg("--")
+                .arg(target)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            return Ok(());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Command::new("explorer")
+                .arg(format!("/select,{}", target.display()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            return Ok(());
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let dir = target.parent().unwrap_or(target);
+            return open_directory_in_app(app, dir);
+        }
+    }
+    // Editor opening a file directly.
+    open_directory_in_app(app, target)
+}
+
 fn detect_installed_apps() -> Vec<DetectedExternalApp> {
     let mut detected = Vec::new();
 
@@ -909,6 +973,28 @@ mod tests {
         );
         assert!(
             format_windows_cmd_launch_arg(Path::new("code.cmd"), Path::new("bad\"path"),).is_err()
+        );
+    }
+
+    #[test]
+    fn effective_open_target_uses_parent_dir_for_terminals_on_files() {
+        let file = Path::new("/tmp/repo/src/main.rs");
+        assert_eq!(
+            effective_open_target(ExternalAppKind::Terminal, file, false),
+            PathBuf::from("/tmp/repo/src")
+        );
+        assert_eq!(
+            effective_open_target(ExternalAppKind::Editor, file, false),
+            PathBuf::from("/tmp/repo/src/main.rs")
+        );
+        assert_eq!(
+            effective_open_target(ExternalAppKind::FileManager, file, false),
+            PathBuf::from("/tmp/repo/src/main.rs")
+        );
+        let dir = Path::new("/tmp/repo/src");
+        assert_eq!(
+            effective_open_target(ExternalAppKind::Terminal, dir, true),
+            PathBuf::from("/tmp/repo/src")
         );
     }
 }

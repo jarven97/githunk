@@ -13,8 +13,7 @@ pub(super) struct CommitFilesSection<'a> {
     pub(super) on_toggle_collapsed: CommitActionCallback,
     pub(super) on_set_view: CommitFileTreeViewCallback,
     pub(super) on_set_all_expanded: CommitBoolCallback,
-    pub(super) on_open_default: CommitFilePathCallback,
-    pub(super) on_show_in_finder: CommitFilePathCallback,
+    pub(super) on_append_open_with: CommitOpenWithMenuCallback,
     pub(super) on_copy_path: CommitFilePathCallback,
 }
 
@@ -35,8 +34,7 @@ pub(super) fn file_tree_section(
         on_toggle_collapsed,
         on_set_view,
         on_set_all_expanded,
-        on_open_default,
-        on_show_in_finder,
+        on_append_open_with,
         on_copy_path,
     } = section;
     let (view_icon, view_label) = match view {
@@ -150,8 +148,7 @@ pub(super) fn file_tree_section(
             files,
             statuses,
             loading,
-            on_open_default,
-            on_show_in_finder,
+            on_append_open_with,
             on_copy_path,
             colors,
             on_file_click,
@@ -167,8 +164,7 @@ pub(super) fn file_tree_section_body(
     files: &[githunk_git_core::FileChange],
     statuses: std::sync::Arc<HashMap<PathBuf, ChangeKind>>,
     loading: bool,
-    on_open_default: CommitFilePathCallback,
-    on_show_in_finder: CommitFilePathCallback,
+    on_append_open_with: CommitOpenWithMenuCallback,
     on_copy_path: CommitFilePathCallback,
     colors: ThemeColor,
     on_file_click: CommitPathCallback,
@@ -277,36 +273,22 @@ pub(super) fn file_tree_section_body(
             }
         })
         .context_menu({
-            let on_open = on_open_default.clone();
-            let on_finder = on_show_in_finder.clone();
+            let on_open_with = on_append_open_with.clone();
             let on_copy = on_copy_path.clone();
-            move |_, entry, menu, _, _| {
+            move |_, entry, menu, window, cx| {
                 let Some(menu_path) = githunk_file_tree::path_from_file_tree_id(&entry.item().id)
                 else {
                     return menu;
                 };
-                menu.item(
-                    PopupMenuItem::new(crate::t!("files.open_default").to_string()).on_click({
-                        let on_open = on_open.clone();
-                        let path = menu_path.clone();
-                        move |_, _, cx| on_open(path.clone(), cx)
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(crate::t!("files.show_in_finder").to_string()).on_click({
-                        let on_finder = on_finder.clone();
-                        let path = menu_path.clone();
-                        move |_, _, cx| on_finder(path.clone(), cx)
-                    }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new(crate::t!("files.copy_path").to_string()).on_click({
-                        let on_copy = on_copy.clone();
-                        let path = menu_path.clone();
-                        move |_, _, cx| on_copy(path.clone(), cx)
-                    }),
-                )
+                on_open_with(menu, menu_path.clone(), window, cx)
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(crate::t!("files.copy_path").to_string()).on_click({
+                            let on_copy = on_copy.clone();
+                            let path = menu_path.clone();
+                            move |_, _, cx| on_copy(path.clone(), cx)
+                        }),
+                    )
             }
         })
         .size_full()
