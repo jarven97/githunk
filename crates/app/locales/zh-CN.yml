@@ -484,6 +484,21 @@ workspace.new: 新建工作区
 workspace.edit: 编辑工作区
 workspace.delete: 删除工作区
 workspace.open_all: 全部打开
+workspace.pull_all: 批量拉取
+workspace.pull_all_ff_tooltip: "以 --ff-only 安全拉取所有干净仓库"
+workspace.pull_all_rebase: Rebase 拉取
+workspace.pull_all_rebase_tooltip: "使用 --rebase --autostash 批量拉取工作区仓库"
+workspace.pulling_all: 拉取中…
+hub.pull_queued: 排队中
+hub.pull_pulling: 拉取中…
+hub.pull_updated: 已更新
+hub.pull_up_to_date: 已是最新
+hub.pull_skipped_dirty: 已跳过（有改动）
+hub.pull_skipped_busy: 已跳过（操作中）
+hub.pull_skipped_detached: 已跳过（游离）
+hub.pull_skipped_no_upstream: 无上游
+hub.pull_diverged: 已分叉 · 点击打开
+hub.pull_failed: 拉取失败
 workspace.ungrouped: 未分组仓库
 workspace.empty_group: 该工作区暂无仓库
 workspace.repo_count: "%{count} 个仓库"

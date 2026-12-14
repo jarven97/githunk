@@ -1218,6 +1218,143 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
     Ok(())
 }
 
+/// Strategy used when batch-pulling repositories inside a Workbench workspace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BatchPullStrategy {
+    /// Safe default: only fast-forward clean branches (`git pull --ff-only`).
+    #[default]
+    FastForwardOnly,
+    /// Rebase local commits on top of upstream with `--autostash`.
+    RebaseAutostash,
+}
+
+/// Per-repository outcome reported by [`batch_pull_repository`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BatchPullOutcome {
+    Updated,
+    UpToDate,
+    SkippedDirty,
+    SkippedOperationInProgress,
+    SkippedDetachedOrUnborn,
+    SkippedNoUpstream,
+    Diverged(String),
+    Failed(String),
+}
+
+/// Safely pulls a single repository as part of a Workspace batch-pull sweep.
+///
+/// Inspects repository state first so missing paths, active merge/rebase/bisect
+/// operations, detached/unborn HEADs, missing upstreams, and (in `--ff-only`
+/// mode) dirty tracked changes are skipped without mutating the working tree.
+/// Always returns a fresh [`crate::RepoBadgeStatus`] captured after the attempt.
+pub fn batch_pull_repository(
+    cli: &GitCli,
+    path: &Path,
+    strategy: BatchPullStrategy,
+) -> (BatchPullOutcome, crate::RepoBadgeStatus) {
+    let before = crate::inspect_repo_badge_status(path);
+    if before.missing {
+        return (
+            BatchPullOutcome::Failed("Repository path not found".to_owned()),
+            before,
+        );
+    }
+    if before.operation.is_some() {
+        return (BatchPullOutcome::SkippedOperationInProgress, before);
+    }
+    if before.branch.is_none() || before.is_unborn {
+        return (BatchPullOutcome::SkippedDetachedOrUnborn, before);
+    }
+    if !before.has_upstream {
+        return (BatchPullOutcome::SkippedNoUpstream, before);
+    }
+    if before.conflicted > 0 {
+        return (BatchPullOutcome::SkippedDirty, before);
+    }
+    if strategy == BatchPullStrategy::FastForwardOnly && (before.staged > 0 || before.unstaged > 0)
+    {
+        return (BatchPullOutcome::SkippedDirty, before);
+    }
+
+    let context = match RepoContext::open(path) {
+        Ok(ctx) => ctx,
+        Err(err) => return (BatchPullOutcome::Failed(err.to_string()), before),
+    };
+    let before_head = head_oid_hex(&context);
+
+    let pull_result = match strategy {
+        BatchPullStrategy::FastForwardOnly => {
+            pull_with_mode(cli, &context, PullMode::FastForwardOnly)
+        }
+        BatchPullStrategy::RebaseAutostash => {
+            let old_head = if repo_has_submodules(&context) {
+                before_head.clone()
+            } else {
+                None
+            };
+            let res = if let Some((remote, remote_branch)) =
+                current_branch_upstream_remote_and_branch(&context)
+            {
+                run_merge_ort_command(
+                    cli,
+                    &context,
+                    &[
+                        "pull",
+                        "--rebase",
+                        "--autostash",
+                        "--progress",
+                        "--",
+                        &remote,
+                        &remote_branch,
+                    ],
+                )
+            } else {
+                run_merge_ort_command(
+                    cli,
+                    &context,
+                    &["pull", "--rebase", "--autostash", "--progress"],
+                )
+            };
+            if res.is_ok() {
+                update_submodules_after_pull(cli, &context, old_head.as_deref());
+            }
+            res
+        }
+    };
+
+    let after = crate::inspect_repo_badge_status(path);
+    match pull_result {
+        Ok(()) => {
+            let after_head = head_oid_hex(&context);
+            if before_head != after_head {
+                (BatchPullOutcome::Updated, after)
+            } else {
+                (BatchPullOutcome::UpToDate, after)
+            }
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            let lower = msg.to_ascii_lowercase();
+            let outcome = if lower.contains("not possible to fast-forward")
+                || lower.contains("diverging branches")
+                || lower.contains("need to specify how to reconcile")
+                || lower.contains("cannot fast-forward")
+            {
+                BatchPullOutcome::Diverged(msg)
+            } else if lower.contains("uncommitted changes")
+                || lower.contains("unstaged changes")
+                || lower.contains("overwritten by merge")
+                || lower.contains("overwritten by checkout")
+            {
+                BatchPullOutcome::SkippedDirty
+            } else {
+                BatchPullOutcome::Failed(msg)
+            };
+            (outcome, after)
+        }
+    }
+}
+
 /// Fast-forward if possible, matching GitKraken's default Pull behavior
 /// (`git pull --ff`): fast-forwards when linear and creates a merge commit only
 /// when the branch has diverged.

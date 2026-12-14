@@ -544,6 +544,7 @@ impl GitHunk {
             let app_open_repo = app_handle.clone();
             let app_toggle_ws = app_handle.clone();
             let app_open_ws_all = app_handle.clone();
+            let app_batch_pull_ws = app_handle.clone();
             let app_edit_ws = app_handle.clone();
             let app_delete_ws = app_handle.clone();
             let app_assign_repo = app_handle.clone();
@@ -558,6 +559,13 @@ impl GitHunk {
                 .iter()
                 .map(|(path, (state, _))| (path.clone(), state.clone()))
                 .collect();
+            let batch_pull_states = self.tab_state.hub_batch_pull_states.clone();
+            let pulling_workspaces: HashSet<String> = self
+                .tab_state
+                .hub_batch_pull_tasks
+                .keys()
+                .cloned()
+                .collect();
             let refreshing_statuses = self.tab_state.hub_status_scan_task.is_some();
             ui::render_hub(
                 ui::HubProps {
@@ -565,6 +573,8 @@ impl GitHunk {
                     recent,
                     display_names,
                     repo_statuses,
+                    batch_pull_states,
+                    pulling_workspaces,
                     refreshing_statuses,
                     workspaces: workspaces_list,
                     should_group,
@@ -626,6 +636,11 @@ impl GitHunk {
                     on_open_workspace_all: std::rc::Rc::new(move |ws_id, _, cx| {
                         app_open_ws_all
                             .update(cx, |app, cx| app.open_workspace_repositories(&ws_id, cx))
+                            .ok();
+                    }),
+                    on_batch_pull_workspace: std::rc::Rc::new(move |ws_id, strategy, _, cx| {
+                        app_batch_pull_ws
+                            .update(cx, |app, cx| app.batch_pull_workspace(&ws_id, strategy, cx))
                             .ok();
                     }),
                     on_edit_workspace: std::rc::Rc::new(move |ws_id, window, cx| {

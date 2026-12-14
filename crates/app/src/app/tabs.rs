@@ -2355,6 +2355,98 @@ impl GitHunk {
         }));
     }
 
+    pub(crate) fn batch_pull_workspace(
+        &mut self,
+        workspace_id: &str,
+        strategy: githunk_git_core::BatchPullStrategy,
+        cx: &mut Context<Self>,
+    ) {
+        const BATCH_PULL_CONCURRENCY: usize = 3;
+
+        if self
+            .tab_state
+            .hub_batch_pull_tasks
+            .contains_key(workspace_id)
+        {
+            return;
+        }
+        let Some(repos) = self
+            .tab_state
+            .workspaces
+            .get(workspace_id)
+            .map(|ws| self.tab_state.workspaces.workspace_repo_paths(ws))
+        else {
+            return;
+        };
+        if repos.is_empty() {
+            return;
+        }
+
+        for path in &repos {
+            self.tab_state
+                .hub_batch_pull_states
+                .insert(path.clone(), ui::HubBatchPullState::Queued);
+        }
+        cx.notify();
+
+        let ws_id = workspace_id.to_owned();
+        let ws_id_for_task = ws_id.clone();
+        let cli = self.cli.clone();
+
+        let task = cx.spawn(async move |this, cx| {
+            for chunk in repos.chunks(BATCH_PULL_CONCURRENCY) {
+                let chunk_paths: Vec<PathBuf> = chunk.to_vec();
+                let _ = this.update(cx, |app, cx| {
+                    for path in &chunk_paths {
+                        app.tab_state
+                            .hub_batch_pull_states
+                            .insert(path.clone(), ui::HubBatchPullState::Pulling);
+                    }
+                    cx.notify();
+                });
+
+                let futures = chunk_paths.into_iter().map(|path| {
+                    let cx_ref = &cx;
+                    let cli = cli.clone();
+                    async move {
+                        let pull_path = path.clone();
+                        let res = run_git_task(
+                            cx_ref,
+                            githunk_executor::GitExecutorPool::Interactive,
+                            move || {
+                                githunk_git_core::batch_pull_repository(&cli, &pull_path, strategy)
+                            },
+                        )
+                        .await;
+                        (path, res)
+                    }
+                });
+                let results = futures::future::join_all(futures).await;
+                let completed_at = Instant::now();
+                let _ = this.update(cx, |app, cx| {
+                    for (path, res) in results {
+                        if let Some((outcome, badge_status)) = res {
+                            app.tab_state
+                                .hub_batch_pull_states
+                                .insert(path.clone(), ui::HubBatchPullState::Done(outcome));
+                            app.tab_state.hub_repo_statuses.insert(
+                                path,
+                                (ui::HubRepoBadgeState::Loaded(badge_status), completed_at),
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            let _ = this.update(cx, |app, cx| {
+                app.tab_state.hub_batch_pull_tasks.remove(&ws_id_for_task);
+                cx.notify();
+            });
+        });
+
+        self.tab_state.hub_batch_pull_tasks.insert(ws_id, task);
+    }
+
     pub(crate) fn toggle_workspace_home_collapsed(
         &mut self,
         workspace_id: &str,

@@ -3009,3 +3009,99 @@ fn directory_stage_unstage_and_partial_stash_scope_to_target_directory() {
     let stash_list = stdout_str(&["stash", "list"]);
     assert!(stash_list.contains("stash src only"));
 }
+
+#[test]
+fn batch_pull_repository_fast_forwards_skips_dirty_and_preserves_diverged() {
+    let dir = TestRepo::new(false);
+    let origin = dir.0.join("origin.git");
+    let local = dir.0.join("local");
+    let peer = dir.0.join("peer");
+    std::fs::create_dir_all(&origin).unwrap();
+    std::fs::create_dir_all(&local).unwrap();
+    let cli = GitCli::default();
+
+    cli.run(&origin, &["init", "--bare", "-b", "main"]).unwrap();
+    cli.run(&local, &["init", "-b", "main"]).unwrap();
+    cli.run(&local, &["config", "user.name", "Tester"]).unwrap();
+    cli.run(&local, &["config", "user.email", "tester@example.com"])
+        .unwrap();
+    std::fs::write(local.join("README.md"), "v1\n").unwrap();
+    cli.run(&local, &["add", "README.md"]).unwrap();
+    cli.run(&local, &["commit", "-qm", "initial"]).unwrap();
+
+    // No upstream yet -> SkippedNoUpstream
+    let (outcome, _) = batch_pull_repository(&cli, &local, BatchPullStrategy::FastForwardOnly);
+    assert_eq!(outcome, BatchPullOutcome::SkippedNoUpstream);
+
+    cli.run(
+        &local,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    )
+    .unwrap();
+    cli.run(&local, &["push", "-u", "origin", "main"]).unwrap();
+
+    // Already up to date -> UpToDate
+    let (outcome, _) = batch_pull_repository(&cli, &local, BatchPullStrategy::FastForwardOnly);
+    assert_eq!(outcome, BatchPullOutcome::UpToDate);
+
+    // Clone peer and push a remote commit
+    cli.run(
+        &dir.0,
+        &["clone", origin.to_str().unwrap(), peer.to_str().unwrap()],
+    )
+    .unwrap();
+    cli.run(&peer, &["config", "user.name", "Peer"]).unwrap();
+    cli.run(&peer, &["config", "user.email", "peer@example.com"])
+        .unwrap();
+    std::fs::write(peer.join("remote.txt"), "remote1\n").unwrap();
+    cli.run(&peer, &["add", "remote.txt"]).unwrap();
+    cli.run(&peer, &["commit", "-qm", "remote 1"]).unwrap();
+    cli.run(&peer, &["push", "origin", "main"]).unwrap();
+
+    // Dirty local working tree -> FastForwardOnly skips without losing edits
+    std::fs::write(local.join("README.md"), "dirty edit\n").unwrap();
+    let (outcome, _) = batch_pull_repository(&cli, &local, BatchPullStrategy::FastForwardOnly);
+    assert_eq!(outcome, BatchPullOutcome::SkippedDirty);
+    assert_eq!(
+        std::fs::read_to_string(local.join("README.md")).unwrap(),
+        "dirty edit\n"
+    );
+
+    // Clean local -> FastForwardOnly updates cleanly
+    std::fs::write(local.join("README.md"), "v1\n").unwrap();
+    let (outcome, after) = batch_pull_repository(&cli, &local, BatchPullStrategy::FastForwardOnly);
+    assert_eq!(outcome, BatchPullOutcome::Updated);
+    assert_eq!(after.behind, 0);
+    assert!(local.join("remote.txt").exists());
+
+    // Diverge local and remote
+    std::fs::write(local.join("local_only.txt"), "local\n").unwrap();
+    cli.run(&local, &["add", "local_only.txt"]).unwrap();
+    cli.run(&local, &["commit", "-qm", "local diverge"])
+        .unwrap();
+
+    std::fs::write(peer.join("remote2.txt"), "remote2\n").unwrap();
+    cli.run(&peer, &["add", "remote2.txt"]).unwrap();
+    cli.run(&peer, &["commit", "-qm", "remote 2"]).unwrap();
+    cli.run(&peer, &["push", "origin", "main"]).unwrap();
+
+    // FastForwardOnly detects divergence without mutating local commits
+    let (outcome, _) = batch_pull_repository(&cli, &local, BatchPullStrategy::FastForwardOnly);
+    assert!(
+        matches!(outcome, BatchPullOutcome::Diverged(_)),
+        "expected Diverged, got {outcome:?}"
+    );
+    assert!(local.join("local_only.txt").exists());
+
+    // RebaseAutostash rebases diverged branch while preserving dirty edits
+    std::fs::write(local.join("README.md"), "keep me\n").unwrap();
+    let (outcome, after) = batch_pull_repository(&cli, &local, BatchPullStrategy::RebaseAutostash);
+    assert_eq!(outcome, BatchPullOutcome::Updated);
+    assert_eq!(after.behind, 0);
+    assert!(local.join("local_only.txt").exists());
+    assert!(local.join("remote2.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(local.join("README.md")).unwrap(),
+        "keep me\n"
+    );
+}

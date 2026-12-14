@@ -50,9 +50,9 @@ impl Render for DraggedHubRepoPreview {
     }
 }
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use githunk_git_core::{RepoBadgeStatus, RepoOperationBadge};
+use githunk_git_core::{BatchPullOutcome, BatchPullStrategy, RepoBadgeStatus, RepoOperationBadge};
 
 use crate::open_in;
 use crate::workspaces::{GroupedRepositories, Workspace};
@@ -63,11 +63,20 @@ pub(crate) enum HubRepoBadgeState {
     Loaded(RepoBadgeStatus),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HubBatchPullState {
+    Queued,
+    Pulling,
+    Done(BatchPullOutcome),
+}
+
 pub(crate) struct HubProps<'a> {
     pub(crate) navigation_rail: AnyElement,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) display_names: HashMap<PathBuf, String>,
     pub(crate) repo_statuses: HashMap<PathBuf, HubRepoBadgeState>,
+    pub(crate) batch_pull_states: HashMap<PathBuf, HubBatchPullState>,
+    pub(crate) pulling_workspaces: HashSet<String>,
     pub(crate) refreshing_statuses: bool,
     pub(crate) workspaces: Vec<Workspace>,
     pub(crate) should_group: bool,
@@ -81,6 +90,7 @@ type HubClickFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type HubPathWindowFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 type HubOpenInAppFn = Rc<dyn Fn(PathBuf, &'static str, &mut App)>;
 type HubStringWindowFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type HubBatchPullFn = Rc<dyn Fn(String, BatchPullStrategy, &mut Window, &mut App)>;
 type HubAssignRepoFn = Rc<dyn Fn(PathBuf, Option<String>, &mut App)>;
 type HubPathAppFn = Rc<dyn Fn(PathBuf, &mut App)>;
 
@@ -95,6 +105,7 @@ pub(crate) struct HubCallbacks {
     pub(crate) on_open_in_app: HubOpenInAppFn,
     pub(crate) on_toggle_workspace: HubStringWindowFn,
     pub(crate) on_open_workspace_all: HubStringWindowFn,
+    pub(crate) on_batch_pull_workspace: HubBatchPullFn,
     pub(crate) on_edit_workspace: HubStringWindowFn,
     pub(crate) on_delete_workspace: HubStringWindowFn,
     pub(crate) on_assign_repo: HubAssignRepoFn,
@@ -289,12 +300,69 @@ fn render_repo_status_badges(state: Option<&HubRepoBadgeState>, cx: &App) -> Any
     }
 }
 
+fn render_batch_pull_pill(pull_state: &HubBatchPullState, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors;
+    match pull_state {
+        HubBatchPullState::Queued => render_badge_pill(
+            colors.muted.opacity(0.8),
+            colors.muted_foreground,
+            crate::t!("hub.pull_queued").to_string(),
+        ),
+        HubBatchPullState::Pulling => render_badge_pill(
+            colors.primary.opacity(0.16),
+            colors.primary,
+            crate::t!("hub.pull_pulling").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::Updated) => render_badge_pill(
+            colors.success.opacity(0.16),
+            colors.success,
+            crate::t!("hub.pull_updated").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::UpToDate) => render_badge_pill(
+            colors.muted.opacity(0.75),
+            colors.muted_foreground,
+            crate::t!("hub.pull_up_to_date").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::SkippedDirty) => render_badge_pill(
+            colors.warning.opacity(0.18),
+            colors.warning,
+            crate::t!("hub.pull_skipped_dirty").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::SkippedOperationInProgress) => render_badge_pill(
+            colors.warning.opacity(0.18),
+            colors.warning,
+            crate::t!("hub.pull_skipped_busy").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::SkippedDetachedOrUnborn) => render_badge_pill(
+            colors.muted.opacity(0.8),
+            colors.muted_foreground,
+            crate::t!("hub.pull_skipped_detached").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::SkippedNoUpstream) => render_badge_pill(
+            colors.muted.opacity(0.8),
+            colors.muted_foreground,
+            crate::t!("hub.pull_skipped_no_upstream").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::Diverged(_)) => render_badge_pill(
+            colors.danger.opacity(0.16),
+            colors.danger,
+            crate::t!("hub.pull_diverged").to_string(),
+        ),
+        HubBatchPullState::Done(BatchPullOutcome::Failed(_)) => render_badge_pill(
+            colors.danger.opacity(0.16),
+            colors.danger,
+            crate::t!("hub.pull_failed").to_string(),
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_repo_row(
     id_prefix: &str,
     path: PathBuf,
     custom_alias: Option<&str>,
     badge_state: Option<&HubRepoBadgeState>,
+    pull_state: Option<&HubBatchPullState>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
     on_open_repo: HubPathWindowFn,
@@ -473,7 +541,16 @@ fn render_repo_row(
                         .truncate()
                         .child(tooltip),
                 )
-                .child(render_repo_status_badges(badge_state, cx)),
+                .child(
+                    h_flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_1()
+                        .child(render_repo_status_badges(badge_state, cx))
+                        .when_some(pull_state, |row, state| {
+                            row.child(render_batch_pull_pill(state, cx))
+                        }),
+                ),
         )
         .child(
             h_flex()
@@ -525,6 +602,7 @@ fn render_repo_grid(
     repos: Vec<PathBuf>,
     display_names: &HashMap<PathBuf, String>,
     repo_statuses: &HashMap<PathBuf, HubRepoBadgeState>,
+    batch_pull_states: &HashMap<PathBuf, HubBatchPullState>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
     on_open_repo: HubPathWindowFn,
@@ -542,11 +620,13 @@ fn render_repo_grid(
         .children(repos.into_iter().map(|path| {
             let alias = display_names.get(&path).map(String::as_str);
             let badge_state = repo_statuses.get(&path);
+            let pull_state = batch_pull_states.get(&path);
             render_repo_row(
                 id_prefix,
                 path,
                 alias,
                 badge_state,
+                pull_state,
                 accent,
                 preferred_app,
                 on_open_repo.clone(),
@@ -643,12 +723,61 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                             crate::t!("workspace.repo_count", count = repo_count).to_string(),
                         )),
                 )
-                .child(
+                .child({
+                    let is_pulling = props.pulling_workspaces.contains(&ws_id);
+                    let pull_ff_id = ws_id.clone();
+                    let on_pull_ff = callbacks.on_batch_pull_workspace.clone();
+                    let pull_rebase_id = ws_id.clone();
+                    let on_pull_rebase = callbacks.on_batch_pull_workspace.clone();
                     h_flex()
                         .items_center()
                         .gap_1()
                         .when(repo_count > 0, |row| {
                             row.child(
+                                Button::new(SharedString::from(format!("hub-ws-pull-all:{ws_id}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(IconName::CloudDownload))
+                                    .label(
+                                        if is_pulling {
+                                            crate::t!("workspace.pulling_all")
+                                        } else {
+                                            crate::t!("workspace.pull_all")
+                                        }
+                                        .to_string(),
+                                    )
+                                    .tooltip(crate::t!("workspace.pull_all_ff_tooltip").to_string())
+                                    .disabled(is_pulling)
+                                    .on_click(move |_, window, cx| {
+                                        on_pull_ff(
+                                            pull_ff_id.clone(),
+                                            BatchPullStrategy::FastForwardOnly,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "hub-ws-pull-rebase:{ws_id}"
+                                )))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(IconName::GitBranch))
+                                .tooltip(crate::t!("workspace.pull_all_rebase_tooltip").to_string())
+                                .disabled(is_pulling)
+                                .on_click(
+                                    move |_, window, cx| {
+                                        on_pull_rebase(
+                                            pull_rebase_id.clone(),
+                                            BatchPullStrategy::RebaseAutostash,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
+                            .child(
                                 Button::new(SharedString::from(format!("hub-ws-open-all:{ws_id}")))
                                     .ghost()
                                     .xsmall()
@@ -677,8 +806,8 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                                 .on_click(move |_, window, cx| {
                                     on_delete(delete_id.clone(), window, cx);
                                 }),
-                        ),
-                );
+                        )
+                });
 
             let drop_ws_id = ws_id.clone();
             let on_drop_assign = callbacks.on_assign_repo.clone();
@@ -717,6 +846,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                             group.repositories,
                             &props.display_names,
                             &props.repo_statuses,
+                            &props.batch_pull_states,
                             Some(accent),
                             &preferred_app,
                             callbacks.on_open_repo.clone(),
@@ -778,6 +908,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                     ungrouped,
                     &props.display_names,
                     &props.repo_statuses,
+                    &props.batch_pull_states,
                     None,
                     &preferred_app,
                     callbacks.on_open_repo.clone(),
@@ -813,6 +944,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                     recent,
                     &props.display_names,
                     &props.repo_statuses,
+                    &props.batch_pull_states,
                     None,
                     &preferred_app,
                     callbacks.on_open_repo.clone(),
@@ -828,27 +960,59 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
     let single_workspace_chip = (props.workspaces.len() == 1).then(|| {
         let ws = props.workspaces[0].clone();
         let ws_id = ws.id.clone();
+        let pull_ws_id = ws_id.clone();
+        let is_pulling = props.pulling_workspaces.contains(&ws_id);
         let accent = ws.color.accent(is_dark);
         let pill_fg = ws.color.pill_fg(is_dark);
         let on_edit = callbacks.on_edit_workspace.clone();
-        Button::new("hub-single-workspace-chip")
-            .ghost()
-            .xsmall()
-            .tooltip(crate::t!("workspace.edit").to_string())
+        let on_pull = callbacks.on_batch_pull_workspace.clone();
+        h_flex()
+            .items_center()
+            .gap_1()
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_1p5()
-                    .px_2()
-                    .py(px(2.0))
-                    .rounded_md()
-                    .bg(accent)
-                    .text_color(pill_fg)
-                    .text_xs()
-                    .font_semibold()
-                    .child(ws.name),
+                Button::new("hub-single-workspace-chip")
+                    .ghost()
+                    .xsmall()
+                    .tooltip(crate::t!("workspace.edit").to_string())
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_2()
+                            .py(px(2.0))
+                            .rounded_md()
+                            .bg(accent)
+                            .text_color(pill_fg)
+                            .text_xs()
+                            .font_semibold()
+                            .child(ws.name),
+                    )
+                    .on_click(move |_, window, cx| on_edit(ws_id.clone(), window, cx)),
             )
-            .on_click(move |_, window, cx| on_edit(ws_id.clone(), window, cx))
+            .child(
+                Button::new("hub-single-workspace-pull-all")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::CloudDownload))
+                    .label(
+                        if is_pulling {
+                            crate::t!("workspace.pulling_all")
+                        } else {
+                            crate::t!("workspace.pull_all")
+                        }
+                        .to_string(),
+                    )
+                    .tooltip(crate::t!("workspace.pull_all_ff_tooltip").to_string())
+                    .disabled(is_pulling)
+                    .on_click(move |_, window, cx| {
+                        on_pull(
+                            pull_ws_id.clone(),
+                            BatchPullStrategy::FastForwardOnly,
+                            window,
+                            cx,
+                        );
+                    }),
+            )
     });
 
     let on_create_ws_header = callbacks.on_create_workspace.clone();

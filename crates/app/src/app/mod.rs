@@ -163,6 +163,10 @@ pub(crate) struct TabState {
     pub(crate) hub_status_scan_generation: u64,
     /// Active background sweep scanning Hub repository status badges.
     pub(crate) hub_status_scan_task: Option<Task<()>>,
+    /// Per-repository batch pull status pills shown in the Hub.
+    pub(crate) hub_batch_pull_states: HashMap<PathBuf, ui::HubBatchPullState>,
+    /// Active batch pull tasks keyed by workspace id.
+    pub(crate) hub_batch_pull_tasks: HashMap<String, Task<()>>,
 }
 
 pub(crate) struct StartupConfig {
@@ -215,6 +219,8 @@ impl TabState {
             hub_repo_statuses: HashMap::new(),
             hub_status_scan_generation: 0,
             hub_status_scan_task: None,
+            hub_batch_pull_states: HashMap::new(),
+            hub_batch_pull_tasks: HashMap::new(),
         }
     }
 }

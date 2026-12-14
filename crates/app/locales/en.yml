@@ -484,6 +484,21 @@ workspace.new: New workspace
 workspace.edit: Edit workspace
 workspace.delete: Delete workspace
 workspace.open_all: Open all
+workspace.pull_all: Pull all
+workspace.pull_all_ff_tooltip: "Fast-forward pull clean repositories (--ff-only)"
+workspace.pull_all_rebase: Rebase pull
+workspace.pull_all_rebase_tooltip: "Pull repositories with --rebase --autostash"
+workspace.pulling_all: Pulling…
+hub.pull_queued: Queued
+hub.pull_pulling: Pulling…
+hub.pull_updated: Updated
+hub.pull_up_to_date: Up to date
+hub.pull_skipped_dirty: Skipped (dirty)
+hub.pull_skipped_busy: Skipped (busy)
+hub.pull_skipped_detached: Skipped (detached)
+hub.pull_skipped_no_upstream: No upstream
+hub.pull_diverged: Diverged · Open
+hub.pull_failed: Pull failed
 workspace.ungrouped: Ungrouped
 workspace.empty_group: No repositories in this workspace
 workspace.repo_count: "%{count} repos"
