@@ -113,23 +113,50 @@ fn load_check(path: &Path) -> Option<i64> {
 }
 
 fn save_check(path: &Path, last_check: i64) {
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
     let result = (|| -> Result<()> {
+        use std::io::Write as _;
+
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let temporary = with_suffix(path, &format!(".{}.tmp", std::process::id()));
-        fs::write(
-            &temporary,
-            serde_json::to_vec(&CheckRecord {
-                last_check: Some(last_check),
-            })?,
-        )?;
-        if let Err(error) = fs::rename(&temporary, path) {
-            if path.exists() {
-                fs::remove_file(path)?;
-                fs::rename(&temporary, path)?
-            } else {
+        let seq = NEXT_TEMP_ID.fetch_add(1, AtomicOrdering::Relaxed);
+        let temporary = with_suffix(path, &format!(".{}.{}.tmp", std::process::id(), seq));
+        let payload = serde_json::to_vec(&CheckRecord {
+            last_check: Some(last_check),
+        })?;
+        {
+            let mut file = fs::File::create(&temporary)?;
+            file.write_all(&payload)?;
+            file.sync_all()?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if let Err(error) = fs::rename(&temporary, path) {
+                let _ = fs::remove_file(&temporary);
                 return Err(error.into());
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(error) = fs::rename(&temporary, path) {
+                if !path.exists() {
+                    let _ = fs::remove_file(&temporary);
+                    return Err(error.into());
+                }
+                let backup = with_suffix(path, &format!(".{}.{}.bak", std::process::id(), seq));
+                let _ = fs::remove_file(&backup);
+                fs::rename(path, &backup)?;
+                match fs::rename(&temporary, path) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&backup);
+                    }
+                    Err(replace_err) => {
+                        let _ = fs::rename(&backup, path);
+                        let _ = fs::remove_file(&temporary);
+                        return Err(replace_err.into());
+                    }
+                }
             }
         }
         Ok(())

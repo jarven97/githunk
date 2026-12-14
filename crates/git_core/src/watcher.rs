@@ -96,10 +96,12 @@ const IGNORED_BUILD_DIRS: &[&str] = &[
     ".nyc_output",
 ];
 
-pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Receiver<WatchEvent>) {
+pub fn spawn_watcher(
+    paths: Vec<PathBuf>,
+) -> Result<(Box<dyn Watcher + Send>, mpsc::Receiver<WatchEvent>), notify::Error> {
     let (event_tx, event_rx) = mpsc::channel();
-    let watcher = spawn_watcher_with_callback(paths, move |event| event_tx.send(event).is_ok());
-    (watcher, event_rx)
+    let watcher = spawn_watcher_with_callback(paths, move |event| event_tx.send(event).is_ok())?;
+    Ok((watcher, event_rx))
 }
 
 /// Spawns a recursive repository watcher and invokes `emit` whenever a
@@ -108,7 +110,7 @@ pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Rec
 pub fn spawn_watcher_with_callback(
     paths: Vec<PathBuf>,
     emit: impl Fn(WatchEvent) -> bool + Send + Sync + 'static,
-) -> Box<dyn Watcher + Send> {
+) -> Result<Box<dyn Watcher + Send>, notify::Error> {
     let emit = std::sync::Arc::new(emit);
     let mut work_roots = Vec::new();
     let mut watch_paths = Vec::new();
@@ -161,8 +163,13 @@ pub fn spawn_watcher_with_callback(
             let _ = handler_emit(WatchEvent::Failed(error.to_string()));
         }
     };
-    let mut watcher = RecommendedWatcher::new(handler, notify::Config::default())
-        .expect("failed to create watcher");
+    let mut watcher = match RecommendedWatcher::new(handler, notify::Config::default()) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            let _ = emit(WatchEvent::Failed(error.to_string()));
+            return Err(error);
+        }
+    };
     for path in watch_paths {
         if let Err(error) = watcher.watch(&path, RecursiveMode::Recursive) {
             let _ = emit(WatchEvent::Failed(error.to_string()));
@@ -178,7 +185,7 @@ pub fn spawn_watcher_with_callback(
             }
         }
     });
-    Box::new(watcher)
+    Ok(Box::new(watcher))
 }
 
 fn is_ignored_build_path(path: &Path, work_roots: &[PathBuf]) -> bool {
@@ -327,7 +334,8 @@ mod tests {
             ],
         );
 
-        let (_watcher, receiver) = spawn_watcher(vec![main.0.clone(), linked.0.clone()]);
+        let (_watcher, receiver) =
+            spawn_watcher(vec![main.0.clone(), linked.0.clone()]).expect("spawn test watcher");
         git(
             &main.0,
             &["update-ref", "refs/remotes/origin/external", "HEAD"],
@@ -522,7 +530,7 @@ mod tests {
         assert!(!merge_status.success());
         std::fs::write(repo.0.join("file.txt"), "resolved\n").unwrap();
 
-        let (_watcher, receiver) = spawn_watcher(vec![repo.0.clone()]);
+        let (_watcher, receiver) = spawn_watcher(vec![repo.0.clone()]).expect("spawn test watcher");
         while receiver.try_recv().is_ok() {}
 
         // Only `.git/index` changes when an external tool stages an already-edited file.

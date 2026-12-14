@@ -50,15 +50,14 @@ impl GitHunk {
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    let result = githunk_git_core::load_snapshot_head_only(&fast_path).map_err(
-                        |error| {
+                    let result =
+                        githunk_git_core::load_snapshot_head_only(&fast_path).map_err(|error| {
                             let missing = matches!(
                                 std::fs::metadata(&fast_path),
                                 Err(err) if err.kind() == std::io::ErrorKind::NotFound
                             );
                             (error, missing)
-                        },
-                    );
+                        });
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
@@ -386,7 +385,8 @@ impl GitHunk {
                 let Some(tab) = app.repository_tab(id, cx) else {
                     return;
                 };
-                if tab.read(cx).generation != generation || tab.read(cx).active_worktree != work_dir {
+                if tab.read(cx).generation != generation || tab.read(cx).active_worktree != work_dir
+                {
                     return;
                 }
                 match result {
@@ -471,7 +471,8 @@ impl GitHunk {
                 let Some(tab) = app.repository_tab(id, cx) else {
                     return;
                 };
-                if tab.read(cx).generation != generation || tab.read(cx).active_worktree != work_dir {
+                if tab.read(cx).generation != generation || tab.read(cx).active_worktree != work_dir
+                {
                     return;
                 }
                 match result {
@@ -1442,7 +1443,7 @@ impl GitHunk {
         let app = cx.entity();
         self.watcher.watch_task = Some(cx.spawn(async move |_, cx| {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<WatchEvent>();
-            let Some(watcher) =
+            let Some(watcher_result) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     drop(old_watcher);
                     spawn_watcher_with_callback(vec![path], move |event| {
@@ -1452,6 +1453,13 @@ impl GitHunk {
                 .await
             else {
                 return;
+            };
+            let watcher = match watcher_result {
+                Ok(watcher) => watcher,
+                Err(error) => {
+                    app_log::warn("repo", "watcher-init", error.to_string());
+                    return;
+                }
             };
             let attached = app.update(cx, |app_cx, _| {
                 if app_cx.watcher.watch_generation != generation {

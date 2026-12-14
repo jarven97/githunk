@@ -274,9 +274,8 @@ mod tests {
     #[test]
     fn strips_legacy_diff_prefixes_from_code_excerpt_in_markdown_preview() {
         let mut record = sample_record("r3", "githunk", 1_700_000_000);
-        record.comments[0].code_excerpt = Some(
-            " fn pay() {\n-    charge();\n+    charge_idempotent(key);\n }".to_owned(),
-        );
+        record.comments[0].code_excerpt =
+            Some(" fn pay() {\n-    charge();\n+    charge_idempotent(key);\n }".to_owned());
         let md = format_review_markdown(&record);
         assert!(md.contains("   ```rust\n"));
         assert!(md.contains("   fn pay() {\n"));
@@ -296,5 +295,60 @@ mod tests {
         record.comments[0].code_excerpt = Some("- item one\n- item two".to_owned());
         let markdown_md = format_review_markdown(&record);
         assert!(markdown_md.contains("   - item one\n   - item two\n"));
+    }
+
+    #[test]
+    fn corrupt_shard_refuses_overwrite_and_preserves_original_bytes() {
+        let dir = TempDir::new("corrupt-shard");
+        let store = LocalReviewStore::new(&dir.0);
+        let ts = Local
+            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        let shard = dir.0.join("records-2027-01.json");
+        let corrupt = "{not valid json";
+        std::fs::write(&shard, corrupt).unwrap();
+
+        let rec = sample_record("r-new", "githunk", ts);
+        assert!(matches!(
+            store.save_record(&rec),
+            Err(ReviewLedgerError::Json(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&shard).unwrap(), corrupt);
+    }
+
+    #[test]
+    fn concurrent_saves_preserve_all_records() {
+        let dir = TempDir::new("concurrent-records");
+        let store = LocalReviewStore::new(&dir.0);
+        let ts = Local
+            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let store = store.clone();
+                scope.spawn(move || {
+                    let rec = sample_record(&format!("r-{i}"), "githunk", ts);
+                    store.save_record(&rec).unwrap();
+                });
+            }
+        });
+        assert_eq!(store.load_all_records().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn short_oid_handles_multibyte_utf8_without_panicking() {
+        let mut record = sample_record("r-utf8", "githunk", 1_700_000_000);
+        record.target = ReviewTarget::CommitRange {
+            base_oid: "一二三四五六七八".to_owned(),
+            target_oid: "αβγδεζηθ".to_owned(),
+            branch_name: None,
+        };
+        let md = format_review_markdown(&record);
+        assert!(md.contains("一二三四五六七"));
+        assert!(md.contains("αβγδεζη"));
     }
 }

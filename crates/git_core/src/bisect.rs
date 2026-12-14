@@ -52,6 +52,19 @@ pub fn bisect_status(context: &RepoContext, cli: &GitCli) -> BisectStatus {
     }
 }
 
+fn validate_rev_arg(rev: &str) -> Result<(), CliError> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Err(CliError::Output {
+            program: "git".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid git revision argument: {rev}"),
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Starts a `git bisect` session with a known bad revision and good revision.
 pub fn bisect_start(
     cli: &GitCli,
@@ -59,9 +72,11 @@ pub fn bisect_start(
     bad_rev: &str,
     good_rev: &str,
 ) -> Result<String, CliError> {
+    validate_rev_arg(bad_rev)?;
+    validate_rev_arg(good_rev)?;
     let output = cli.output(
         &context.work_dir,
-        &["bisect", "start", bad_rev, good_rev],
+        &["bisect", "start", bad_rev, good_rev, "--"],
         None,
     )?;
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
@@ -167,5 +182,19 @@ mod tests {
 
         bisect_reset(&cli, &ctx).unwrap();
         assert!(!bisect_status(&ctx, &cli).active);
+    }
+
+    #[test]
+    fn bisect_start_rejects_flag_like_revisions() {
+        let dir = TempDir::new("githunk-bisect-flag");
+        let ctx = RepoContext {
+            work_dir: dir.path().to_path_buf(),
+            git_dir: dir.path().join(".git"),
+            common_dir: dir.path().join(".git"),
+            parent_stack: Vec::new(),
+        };
+        let cli = GitCli::default();
+        assert!(bisect_start(&cli, &ctx, "--no-checkout", "HEAD").is_err());
+        assert!(bisect_start(&cli, &ctx, "HEAD", "--first-parent").is_err());
     }
 }

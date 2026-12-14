@@ -64,6 +64,15 @@ pub fn load_file_blame(
 ) -> Result<FileBlame, CliError> {
     let mut args: Vec<OsString> = vec![OsString::from("blame"), OsString::from("--line-porcelain")];
     if let Some(rev) = rev {
+        if rev.is_empty() || rev.starts_with('-') {
+            return Err(CliError::Output {
+                program: "git".to_owned(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("invalid git revision argument: {rev}"),
+                ),
+            });
+        }
         args.push(OsString::from(rev));
     }
     args.push(OsString::from("--"));
@@ -300,6 +309,8 @@ filename demo.rs
             load_file_blame(&context, &cli, Some(&rev1), Path::new("file.txt")).unwrap();
         assert_eq!(rev_blame.lines.len(), 2);
         assert!(rev_blame.line(2).unwrap().oid.is_some());
+
+        assert!(load_file_blame(&context, &cli, Some("-L1,1"), Path::new("file.txt")).is_err());
 
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -65,6 +65,7 @@ pub fn load_rebase_plan(
     context: &RepoContext,
     base_oid: &str,
 ) -> Result<Vec<RebasePlanItem>, RewriteError> {
+    validate_rev_arg(base_oid)?;
     let resolved_base = resolve(cli, context, base_oid)?;
     let range = format!("{resolved_base}..HEAD");
     if has_merges(cli, context, Some(&range))? {
@@ -300,7 +301,26 @@ fn todo_for(commits: &[String], oid: &str, operation: Rewrite) -> Vec<String> {
     lines
 }
 
+fn validate_rev_arg(reference: &str) -> Result<(), RewriteError> {
+    if reference.is_empty() || reference.starts_with('-') {
+        return Err(RewriteError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("invalid git revision argument: {reference}"),
+        )));
+    }
+    Ok(())
+}
+
 fn is_merge_free(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<bool, CliError> {
+    if oid.is_empty() || oid.starts_with('-') {
+        return Err(CliError::Output {
+            program: "git".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid git revision argument: {oid}"),
+            ),
+        });
+    }
     if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
         && let Ok(spec) = repo.rev_parse_single(oid)
         && let Ok(commit) = spec.object().and_then(|obj| obj.peel_to_commit())
@@ -309,7 +329,7 @@ fn is_merge_free(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<bool,
     }
     let output = cli.output(
         &context.work_dir,
-        &["rev-list", "--parents", "-n", "1", oid],
+        &["rev-list", "--parents", "-n", "1", oid, "--"],
         None,
     )?;
     Ok(String::from_utf8_lossy(&output.stdout)
@@ -324,6 +344,15 @@ fn first_parent(
     context: &RepoContext,
     oid: &str,
 ) -> Result<Option<String>, CliError> {
+    if oid.is_empty() || oid.starts_with('-') {
+        return Err(CliError::Output {
+            program: "git".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid git revision argument: {oid}"),
+            ),
+        });
+    }
     if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
         && let Ok(spec) = repo.rev_parse_single(oid)
         && let Ok(commit) = spec.object().and_then(|obj| obj.peel_to_commit())
@@ -332,7 +361,7 @@ fn first_parent(
     }
     let output = cli.output(
         &context.work_dir,
-        &["rev-list", "--parents", "-n", "1", oid],
+        &["rev-list", "--parents", "-n", "1", oid, "--"],
         None,
     )?;
     Ok(String::from_utf8_lossy(&output.stdout)
@@ -342,6 +371,15 @@ fn first_parent(
 }
 
 fn resolve(cli: &GitCli, context: &RepoContext, reference: &str) -> Result<String, CliError> {
+    if reference.is_empty() || reference.starts_with('-') {
+        return Err(CliError::Output {
+            program: "git".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid git revision argument: {reference}"),
+            ),
+        });
+    }
     if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
         && let Ok(spec) = repo.rev_parse_single(reference)
     {
@@ -702,5 +740,16 @@ mod tests {
         assert!(repo.0.join("b.txt").exists());
         assert!(!repo.0.join("c.txt").exists());
         assert!(repo.0.join("d.txt").exists());
+    }
+
+    #[test]
+    fn rewrite_rejects_flag_like_revisions() {
+        let repo = TestRepo::new();
+        let ctx = repo.context();
+        let cli = GitCli::default();
+        assert!(load_rebase_plan(&cli, &ctx, "--all").is_err());
+        assert!(resolve(&cli, &ctx, "-n").is_err());
+        assert!(is_merge_free(&cli, &ctx, "--branches").is_err());
+        assert!(first_parent(&cli, &ctx, "--tags").is_err());
     }
 }

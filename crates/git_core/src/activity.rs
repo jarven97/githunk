@@ -1119,6 +1119,7 @@ pub fn load_range_author_summary(
         "core.quotePath=false",
         "log",
         "--no-merges",
+        "--no-renames",
         "--no-color",
         "--no-show-signature",
         "--numstat",
@@ -1641,5 +1642,49 @@ mod tests {
         assert_eq!(after_reset.commits.len(), 1);
         assert_eq!(after_reset.commits[0].oid, c1);
         assert_eq!(after_reset.tip_oids, vec![c1]);
+    }
+
+    #[test]
+    fn range_author_summary_does_not_emit_rename_arrow_paths() {
+        let repo = TestRepo::new("rename-no-arrow");
+        let ctx = RepoContext::open(&repo.0).unwrap();
+        let cli = GitCli::default();
+        std::fs::create_dir_all(repo.0.join("src")).unwrap();
+        let base = repo.commit_as(
+            "Alice",
+            "alice@example.com",
+            "2026-01-01T10:00:00Z",
+            "init",
+            "src/old_name.rs",
+            "fn a() {}\nfn b() {}\n",
+        );
+        repo.git(&["mv", "src/old_name.rs", "src/new_name.rs"]);
+        std::fs::write(
+            repo.0.join("src/new_name.rs"),
+            "fn a() {}\nfn b() {}\nfn c() {}\n",
+        )
+        .unwrap();
+        repo.git(&["add", "src/new_name.rs"]);
+        repo.git(&[
+            "-c",
+            "user.name=Alice",
+            "-c",
+            "user.email=alice@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "rename file",
+        ]);
+        let head = crate::head_oid(&ctx, &cli).unwrap().unwrap();
+        let summary = load_range_author_summary(&ctx, &cli, base, head, false).unwrap();
+        assert!(!summary.file_authors.is_empty());
+        for path in summary.file_authors.keys() {
+            assert!(
+                !path.to_string_lossy().contains("=>"),
+                "unexpected rename arrow in file_authors key: {}",
+                path.display()
+            );
+        }
     }
 }

@@ -201,8 +201,9 @@ fn format_date_compact(ts: i64) -> Option<String> {
 }
 
 fn short_oid(oid: &str) -> &str {
-    let end = oid.len().min(7);
-    &oid[..end]
+    oid.char_indices()
+        .nth(7)
+        .map_or(oid, |(idx, _)| &oid[..idx])
 }
 
 fn format_line_range(start: Option<u32>, end: Option<u32>) -> String {

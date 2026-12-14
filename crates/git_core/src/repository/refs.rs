@@ -48,28 +48,55 @@ pub fn load_local_refs(
     load_local_refs_cli(context, cli)
 }
 
+fn drain_complete_lines(pending: &mut Vec<u8>, chunk: &[u8], mut on_line: impl FnMut(&str)) {
+    pending.extend_from_slice(chunk);
+    let mut start = 0usize;
+    for (idx, &byte) in pending.iter().enumerate() {
+        if byte == b'\n' {
+            let line_bytes = pending[start..idx]
+                .strip_suffix(b"\r")
+                .unwrap_or(&pending[start..idx]);
+            let line = String::from_utf8_lossy(line_bytes);
+            on_line(&line);
+            start = idx + 1;
+        }
+    }
+    if start > 0 {
+        pending.drain(..start);
+    }
+}
+
+fn flush_remaining_line(pending: &[u8], on_line: impl FnMut(&str)) {
+    if pending.is_empty() {
+        return;
+    }
+    let line_bytes = pending.strip_suffix(b"\r").unwrap_or(pending);
+    let line = String::from_utf8_lossy(line_bytes);
+    if !line.trim().is_empty() {
+        let mut f = on_line;
+        f(&line);
+    }
+}
+
 pub(super) fn load_local_refs_cli(
     context: &crate::context::RepoContext,
     cli: &GitCli,
 ) -> Result<LocalRefsSnapshot, SnapshotError> {
     let mut snapshot = LocalRefsSnapshot::default();
-    let mut pending = String::new();
+    let mut pending = Vec::new();
     let args = [
         "for-each-ref",
         "--format=%(refname)%09%(objectname)%09%(upstream:short)",
         "refs/heads",
     ];
     cli.stream_stdout(&context.work_dir, &args, |chunk| {
-        pending.push_str(&String::from_utf8_lossy(chunk));
-        while let Some(newline) = pending.find('\n') {
-            let line = pending[..newline].trim_end_matches('\r');
+        drain_complete_lines(&mut pending, chunk, |line| {
             parse_local_ref_line(line, &mut snapshot);
-            pending.drain(..=newline);
-        }
+        });
     })?;
-    if !pending.trim().is_empty() {
-        parse_local_ref_line(pending.trim_end_matches('\r'), &mut snapshot);
-    }
+    flush_remaining_line(&pending, |line| {
+        parse_local_ref_line(line, &mut snapshot);
+    });
     snapshot.branches.sort_unstable();
     snapshot.branches.dedup();
     snapshot.branch_tips.sort_unstable();
@@ -126,7 +153,7 @@ pub(super) fn load_remote_and_tag_refs_cli(
     cli: &GitCli,
 ) -> Result<RemoteAndTagRefsSnapshot, SnapshotError> {
     let mut snapshot = RemoteAndTagRefsSnapshot::default();
-    let mut pending = String::new();
+    let mut pending = Vec::new();
     let args = [
         "for-each-ref",
         "--format=%(refname)%09%(objectname)%09%(*objectname)",
@@ -134,16 +161,13 @@ pub(super) fn load_remote_and_tag_refs_cli(
         "refs/tags",
     ];
     cli.stream_stdout(&context.work_dir, &args, |chunk| {
-        pending.push_str(&String::from_utf8_lossy(chunk));
-        while let Some(newline) = pending.find('\n') {
-            let line = pending[..newline].trim_end_matches('\r');
+        drain_complete_lines(&mut pending, chunk, |line| {
             parse_remote_or_tag_ref_line(line, &mut snapshot);
-            pending.drain(..=newline);
-        }
+        });
     })?;
-    if !pending.trim().is_empty() {
-        parse_remote_or_tag_ref_line(pending.trim_end_matches('\r'), &mut snapshot);
-    }
+    flush_remaining_line(&pending, |line| {
+        parse_remote_or_tag_ref_line(line, &mut snapshot);
+    });
     snapshot.remote_branches.sort_unstable();
     snapshot.remote_branches.dedup();
     snapshot.remote_branch_tips.sort_unstable();
@@ -710,4 +734,29 @@ fn hash_loose_refs_dir(
         hash_path_metadata(&path, hasher);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunked_utf8_ref_names_do_not_corrupt_across_chunk_boundaries() {
+        let payload =
+            "refs/heads/功能-αβγ\t0123456789abcdef0123456789abcdef01234567\t\n".as_bytes();
+        // Split right in the middle of multi-byte UTF-8 sequence for `功`
+        let split = "refs/heads/".len() + 1;
+        let mut pending = Vec::new();
+        let mut snapshot = LocalRefsSnapshot::default();
+        drain_complete_lines(&mut pending, &payload[..split], |line| {
+            parse_local_ref_line(line, &mut snapshot);
+        });
+        assert!(snapshot.branches.is_empty());
+        drain_complete_lines(&mut pending, &payload[split..], |line| {
+            parse_local_ref_line(line, &mut snapshot);
+        });
+        assert_eq!(snapshot.branches.len(), 1);
+        assert_eq!(snapshot.branches[0].as_ref(), "功能-αβγ");
+        assert!(!snapshot.branches[0].contains('\u{FFFD}'));
+    }
 }

@@ -918,7 +918,10 @@ fn format_command_disk_line(
     let escaped_program = escape_single_line(program);
     let escaped_arguments = escape_single_line(arguments);
     let mut line = if escaped_arguments.is_empty() {
-        format!("[git] {outcome} {elapsed}ms {} {escaped_program}", display(directory))
+        format!(
+            "[git] {outcome} {elapsed}ms {} {escaped_program}",
+            display(directory)
+        )
     } else {
         format!(
             "[git] {outcome} {elapsed}ms {} {escaped_program} {escaped_arguments}",
@@ -1180,24 +1183,23 @@ fn sync_disk_cache<'a>(
             }
         }
         let mut pending_record: Option<(u64, String)> = None;
-        let flush_pending = |pending: &mut Option<(u64, String)>,
-                             file_idx: usize,
-                             cache: &mut DiskLogCache| {
-            let Some((start_line, raw)) = pending.take() else {
-                return;
-            };
-            let Some((timestamp, rest)) = split_timestamp_prefix(&raw) else {
-                return;
-            };
-            let id = ((file_idx as u64 + 1) << 32) | start_line;
-            if rest.starts_with("[app][") {
-                if let Some(entry) = crate::app_log::parse_disk_line(id, timestamp, rest) {
-                    push_bounded(&mut cache.app_entries, entry, DISK_CACHE_MAX_ENTRIES);
+        let flush_pending =
+            |pending: &mut Option<(u64, String)>, file_idx: usize, cache: &mut DiskLogCache| {
+                let Some((start_line, raw)) = pending.take() else {
+                    return;
+                };
+                let Some((timestamp, rest)) = split_timestamp_prefix(&raw) else {
+                    return;
+                };
+                let id = ((file_idx as u64 + 1) << 32) | start_line;
+                if rest.starts_with("[app][") {
+                    if let Some(entry) = crate::app_log::parse_disk_line(id, timestamp, rest) {
+                        push_bounded(&mut cache.app_entries, entry, DISK_CACHE_MAX_ENTRIES);
+                    }
+                } else if let Some(entry) = parse_repo_disk_line(id, timestamp, rest) {
+                    push_bounded(&mut cache.repo_entries, entry, DISK_CACHE_MAX_ENTRIES);
                 }
-            } else if let Some(entry) = parse_repo_disk_line(id, timestamp, rest) {
-                push_bounded(&mut cache.repo_entries, entry, DISK_CACHE_MAX_ENTRIES);
-            }
-        };
+            };
         loop {
             line_buf.clear();
             let Ok(read) = reader.read_line(&mut line_buf) else {
@@ -1287,11 +1289,43 @@ pub(crate) fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
     None
 }
 
+fn parse_dir_field(after_dir: &str) -> Option<(PathBuf, &str)> {
+    if let Some(rest) = after_dir.strip_prefix('"') {
+        let mut dir = String::new();
+        let mut chars = rest.char_indices();
+        while let Some((idx, ch)) = chars.next() {
+            match ch {
+                '\\' => {
+                    let (_, escaped) = chars.next()?;
+                    match escaped {
+                        '\\' => dir.push('\\'),
+                        '"' => dir.push('"'),
+                        'n' => dir.push('\n'),
+                        other => {
+                            dir.push('\\');
+                            dir.push(other);
+                        }
+                    }
+                }
+                '"' => {
+                    let after_quote = rest[idx + 1..].strip_prefix(' ')?;
+                    return Some((PathBuf::from(dir), after_quote));
+                }
+                other => dir.push(other),
+            }
+        }
+        None
+    } else {
+        let (dir_str, rest) = after_dir.split_once(' ')?;
+        Some((PathBuf::from(dir_str), rest))
+    }
+}
+
 fn parse_repo_disk_line(id: u64, timestamp: String, rest: &str) -> Option<OpLogEntry> {
     if let Some(after_action) = rest.strip_prefix("[action] ") {
         let (directory, body) = if let Some(after_dir) = after_action.strip_prefix("dir=") {
-            match after_dir.split_once(' ') {
-                Some((dir_str, b)) => (Some(PathBuf::from(dir_str)), b),
+            match parse_dir_field(after_dir) {
+                Some((dir, b)) => (Some(dir), b),
                 None => (None, after_action),
             }
         } else {
@@ -1337,8 +1371,7 @@ fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
     let duration_ms = elapsed_str.parse::<u128>().ok()?;
 
     let after_dir = after_elapsed.strip_prefix("dir=")?;
-    let (dir_str, mut cmd_and_tail) = after_dir.split_once(' ')?;
-    let directory = PathBuf::from(dir_str);
+    let (directory, mut cmd_and_tail) = parse_dir_field(after_dir)?;
 
     // Strip optional trailing ` stderr=...`, ` out=...`, ` stdout=<N>B`
     let mut stderr = String::new();
@@ -1424,7 +1457,13 @@ fn today() -> String {
 }
 
 fn display(path: &Path) -> String {
-    format!("dir={}", escape_single_line(&path.to_string_lossy()))
+    let escaped = escape_single_line(&path.to_string_lossy());
+    if escaped.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\') {
+        let quoted = escaped.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("dir=\"{quoted}\"")
+    } else {
+        format!("dir={escaped}")
+    }
 }
 
 /// Escapes newlines so every log record stays on a single streamable line
@@ -1692,7 +1731,10 @@ mod tests {
             &escape_single_line(out),
             &escape_single_line(err),
         );
-        assert!(!disk_line.contains('\n'), "disk record must stay single-line");
+        assert!(
+            !disk_line.contains('\n'),
+            "disk record must stay single-line"
+        );
         let record = format!("2026-12-12 14:09:45.153 +0800 {disk_line}\n");
         std::fs::write(&log_file, record).unwrap();
 
@@ -1761,5 +1803,39 @@ mod tests {
 
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(repo_dir).unwrap();
+    }
+
+    #[test]
+    fn disk_records_round_trip_repository_paths_with_spaces() {
+        let root = temp_dir("space-path-root");
+        let repo_dir = root.join("my repo with spaces");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let log_file = root.join(format!("githunk-{}.log", today()));
+
+        let action_line = format!(
+            "2026-12-12 14:09:45.153 +0800 [action] {} stage-file src/main.rs\n",
+            display(&repo_dir)
+        );
+        let git_line = format!(
+            "2026-12-12 14:09:46.000 +0800 [git] ok 12ms {} git status\n",
+            display(&repo_dir)
+        );
+        std::fs::write(&log_file, format!("{action_line}{git_line}")).unwrap();
+
+        let targets = normalized_targets(std::slice::from_ref(&repo_dir));
+        let entries = stream_entries_from_disk(&root, &targets);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].directory.as_deref(), Some(repo_dir.as_path()));
+        assert_eq!(entries[1].directory.as_deref(), Some(repo_dir.as_path()));
+        assert!(matches!(
+            &entries[0].kind,
+            OpLogKind::Action { name, detail } if name == "stage-file" && detail == "src/main.rs"
+        ));
+        assert!(matches!(
+            &entries[1].kind,
+            OpLogKind::Command { program, arguments, .. } if program == "git" && arguments == "status"
+        ));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

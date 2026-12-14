@@ -1,8 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chrono::{Datelike, Duration, Local, TimeZone, Utc};
 use serde::{Serialize, de::DeserializeOwned};
@@ -13,6 +14,16 @@ use crate::model::{
 };
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+fn store_lock_for(root: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = registry
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
 
 const DRAFTS_FILE: &str = "drafts.json";
 const BOOKMARKS_FILE: &str = "bookmarks.json";
@@ -58,9 +69,11 @@ impl LocalReviewStore {
     }
 
     pub fn save_record(&self, record: &ReviewRecord) -> Result<(), ReviewLedgerError> {
+        let lock = store_lock_for(&self.root);
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (year, month) = month_for_timestamp(record.created_at);
         let path = self.month_shard_path(year, month);
-        let mut records = self.load_records_for_month(year, month)?;
+        let mut records: Vec<ReviewRecord> = load_json_list_strict(&path)?;
         if let Some(existing) = records.iter_mut().find(|item| item.id == record.id) {
             *existing = record.clone();
         } else {
@@ -77,12 +90,14 @@ impl LocalReviewStore {
     }
 
     pub fn delete_record(&self, id: &str, created_at: i64) -> Result<bool, ReviewLedgerError> {
+        let lock = store_lock_for(&self.root);
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (year, month) = month_for_timestamp(created_at);
         let path = self.month_shard_path(year, month);
         if !path.exists() {
             return Ok(false);
         }
-        let mut records = self.load_records_for_month(year, month)?;
+        let mut records: Vec<ReviewRecord> = load_json_list_strict(&path)?;
         let before = records.len();
         records.retain(|item| item.id != id);
         if records.len() == before {
@@ -97,7 +112,7 @@ impl LocalReviewStore {
         year: i32,
         month: u32,
     ) -> Result<Vec<ReviewRecord>, ReviewLedgerError> {
-        load_json_list(&self.month_shard_path(year, month))
+        load_json_list_lenient(&self.month_shard_path(year, month))
     }
 
     pub fn load_all_records(&self) -> Result<Vec<ReviewRecord>, ReviewLedgerError> {
@@ -126,13 +141,15 @@ impl LocalReviewStore {
     }
 
     pub fn load_draft(&self, key: &str) -> Result<Option<ReviewDraft>, ReviewLedgerError> {
-        let drafts: Vec<ReviewDraft> = load_json_list(&self.root.join(DRAFTS_FILE))?;
+        let drafts: Vec<ReviewDraft> = load_json_list_lenient(&self.root.join(DRAFTS_FILE))?;
         Ok(drafts.into_iter().find(|draft| draft.key == key))
     }
 
     pub fn save_draft(&self, draft: &ReviewDraft) -> Result<(), ReviewLedgerError> {
+        let lock = store_lock_for(&self.root);
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.root.join(DRAFTS_FILE);
-        let mut drafts: Vec<ReviewDraft> = load_json_list(&path)?;
+        let mut drafts: Vec<ReviewDraft> = load_json_list_strict(&path)?;
         if let Some(existing) = drafts.iter_mut().find(|item| item.key == draft.key) {
             *existing = draft.clone();
         } else {
@@ -143,11 +160,13 @@ impl LocalReviewStore {
     }
 
     pub fn remove_draft(&self, key: &str) -> Result<bool, ReviewLedgerError> {
+        let lock = store_lock_for(&self.root);
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.root.join(DRAFTS_FILE);
         if !path.exists() {
             return Ok(false);
         }
-        let mut drafts: Vec<ReviewDraft> = load_json_list(&path)?;
+        let mut drafts: Vec<ReviewDraft> = load_json_list_strict(&path)?;
         let before = drafts.len();
         drafts.retain(|item| item.key != key);
         if drafts.len() == before {
@@ -158,7 +177,7 @@ impl LocalReviewStore {
     }
 
     pub fn load_bookmarks(&self) -> Result<Vec<BranchReviewBookmark>, ReviewLedgerError> {
-        load_json_list(&self.root.join(BOOKMARKS_FILE))
+        load_json_list_lenient(&self.root.join(BOOKMARKS_FILE))
     }
 
     pub fn bookmark_for(
@@ -173,8 +192,10 @@ impl LocalReviewStore {
     }
 
     pub fn upsert_bookmark(&self, bookmark: BranchReviewBookmark) -> Result<(), ReviewLedgerError> {
+        let lock = store_lock_for(&self.root);
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.root.join(BOOKMARKS_FILE);
-        let mut bookmarks = self.load_bookmarks()?;
+        let mut bookmarks: Vec<BranchReviewBookmark> = load_json_list_strict(&path)?;
         if let Some(existing) = bookmarks.iter_mut().find(|item| {
             item.repo_common_dir == bookmark.repo_common_dir
                 && item.branch_ref == bookmark.branch_ref
@@ -192,11 +213,13 @@ impl LocalReviewStore {
         common_dir: &Path,
         branch_ref: &str,
     ) -> Result<bool, ReviewLedgerError> {
+        let lock = store_lock_for(&self.root);
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.root.join(BOOKMARKS_FILE);
         if !path.exists() {
             return Ok(false);
         }
-        let mut bookmarks = self.load_bookmarks()?;
+        let mut bookmarks: Vec<BranchReviewBookmark> = load_json_list_strict(&path)?;
         let before = bookmarks.len();
         bookmarks
             .retain(|item| !(item.repo_common_dir == common_dir && item.branch_ref == branch_ref));
@@ -210,7 +233,7 @@ impl LocalReviewStore {
     pub fn stats(&self) -> ReviewStoreStats {
         let total_records = self.load_all_records().map(|list| list.len()).unwrap_or(0);
         let total_bookmarks = self.load_bookmarks().map(|list| list.len()).unwrap_or(0);
-        let total_drafts = load_json_list::<ReviewDraft>(&self.root.join(DRAFTS_FILE))
+        let total_drafts = load_json_list_lenient::<ReviewDraft>(&self.root.join(DRAFTS_FILE))
             .map(|list| list.len())
             .unwrap_or(0);
         ReviewStoreStats {
@@ -363,18 +386,23 @@ fn parse_month_shard_name(name: &str) -> Option<(i32, u32)> {
     (1..=12).contains(&month).then_some((year, month))
 }
 
-fn load_json_list<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, ReviewLedgerError> {
+fn load_json_list_strict<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, ReviewLedgerError> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
-    match serde_json::from_str::<Vec<T>>(&text) {
+    Ok(serde_json::from_str::<Vec<T>>(&text)?)
+}
+
+fn load_json_list_lenient<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, ReviewLedgerError> {
+    match load_json_list_strict(path) {
         Ok(list) => Ok(list),
-        Err(error) => {
+        Err(ReviewLedgerError::Json(error)) => {
             log::warn!("Could not parse {}: {error}", path.display());
             Ok(Vec::new())
         }
+        Err(error) => Err(error),
     }
 }
 

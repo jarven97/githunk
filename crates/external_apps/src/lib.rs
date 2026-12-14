@@ -6,9 +6,50 @@
 //! icon extraction + `Command` launching), and Linux (`xdg-open` + `PATH` discovery).
 
 use std::collections::HashSet;
+#[cfg(any(target_os = "windows", test))]
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+static NEXT_ICON_TMP_ID: AtomicU64 = AtomicU64::new(0);
+
+fn unique_icon_tmp_path(dest_png: &Path) -> PathBuf {
+    let id = NEXT_ICON_TMP_ID.fetch_add(1, Ordering::Relaxed);
+    let stem = dest_png
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("icon");
+    dest_png.with_file_name(format!(".{stem}.{}.{id}.png.tmp", std::process::id()))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn format_windows_cmd_launch_arg(program: &Path, dir: &Path) -> std::io::Result<OsString> {
+    let program_str = program.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "program path is not valid UTF-8",
+        )
+    })?;
+    let dir_str = dir.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "directory path is not valid UTF-8",
+        )
+    })?;
+    for value in [program_str, dir_str] {
+        if value.contains(['\r', '\n', '\0', '"']) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "path contains characters unsupported by cmd.exe quoting",
+            ));
+        }
+    }
+    Ok(OsString::from(format!(
+        "\"\"{program_str}\" \"{dir_str}\"\""
+    )))
+}
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -488,8 +529,9 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
             .to_ascii_lowercase();
 
         let mut cmd = if file_name.ends_with(".cmd") || file_name.ends_with(".bat") {
+            let launch_arg = format_windows_cmd_launch_arg(&program, dir)?;
             let mut c = Command::new("cmd");
-            c.args(["/C"]).arg(&program).arg(dir);
+            c.args(["/D", "/S", "/C"]).raw_arg(launch_arg);
             c.creation_flags(CREATE_NO_WINDOW);
             c
         } else if file_name == "wt.exe" {
@@ -700,7 +742,7 @@ fn extract_macos_app_icon_png(bundle: &Path, dest_png: &Path) -> bool {
     {
         return false;
     }
-    let tmp_path = dest_png.with_extension("png.tmp");
+    let tmp_path = unique_icon_tmp_path(dest_png);
     let status = Command::new("/usr/bin/sips")
         .args(["-s", "format", "png", "-z", "64", "64"])
         .arg(&icns_path)
@@ -777,7 +819,7 @@ fn extract_windows_app_icon_png(exe_path: &Path, dest_png: &Path) -> bool {
     {
         return false;
     }
-    let tmp_path = dest_png.with_extension("png.tmp");
+    let tmp_path = unique_icon_tmp_path(dest_png);
     let script = r#"
 param([string]$ExePath, [string]$OutPath)
 Add-Type -AssemblyName System.Drawing
@@ -849,6 +891,24 @@ mod tests {
         assert_eq!(
             path.file_name().and_then(|n| n.to_str()),
             Some("finder.png")
+        );
+    }
+
+    #[test]
+    fn windows_cmd_launch_arg_wraps_both_paths_in_outer_quotes() {
+        let arg = format_windows_cmd_launch_arg(
+            Path::new(r"C:\Program Files\VS Code\bin\code.cmd"),
+            Path::new(r"C:\Users\My User\repo & test"),
+        )
+        .unwrap();
+        assert_eq!(
+            arg,
+            OsString::from(
+                r#"""C:\Program Files\VS Code\bin\code.cmd" "C:\Users\My User\repo & test"""#
+            )
+        );
+        assert!(
+            format_windows_cmd_launch_arg(Path::new("code.cmd"), Path::new("bad\"path"),).is_err()
         );
     }
 }
