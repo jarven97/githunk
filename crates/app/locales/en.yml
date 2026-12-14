@@ -744,33 +744,6 @@ commit_menu.tag_created: "Tag %{name} created"
 commit_menu.cherry_picked: Commit cherry picked
 commit_menu.reset_complete: Reset complete
 commit_menu.reverted: Revert commit created
-custom_command.settings_title: Custom commands
-custom_command.settings_description: Commands added here appear in the commit right-click menu.
-custom_command.section: Custom commands
-custom_command.add: Add command
-custom_command.remove: Remove
-custom_command.empty: No custom commands configured.
-custom_command.name_label: Name
-custom_command.program_label: Program
-custom_command.args_label: Arguments
-custom_command.name_placeholder: Open in editor
-custom_command.program_placeholder: /usr/bin/true
-custom_command.args_placeholder: "\"{file}\" {short_commit}"
-custom_command.confirm_before_run_label: Confirm before running
-custom_command.confirm_title: "Run \"%{name}\"?"
-custom_command.confirm_body: "Command: %{command}"
-custom_command.confirm_run: Run
-custom_command.help: "Placeholders: {commit}, {short_commit}, {repo}, {worktree}, {branch}, {file}. Use {{ and }} for literal braces."
-custom_command.running: "Running %{name}…"
-custom_command.completed: "%{name} finished"
-custom_command.error.unterminated_quote: "Unterminated %{quote} quote in arguments."
-custom_command.error.dangling_escape: "Trailing backslash in arguments."
-custom_command.error.unclosed_placeholder: "Unclosed placeholder in arguments."
-custom_command.error.unexpected_brace: "Unexpected } in arguments; use }} for a literal brace."
-custom_command.error.unknown_placeholder: "Unknown placeholder {%{name}}."
-custom_command.error.file_unavailable: "{file} is unavailable: right-click the selected commit and select a file first."
-custom_command.error.empty_program: "Enter a program to run."
-custom_command.error.failed: "%{name} failed: %{error}"
 commit_menu.no_commit: No commit at this position
 commit_menu.copy_branch: Copy branch name to clipboard
 commit_menu.copy_branch_unavailable: Copy branch name (no branch ref)
@@ -830,6 +803,7 @@ terminal.close: Close terminal
 terminal.restart: Restart
 terminal.clear: Clear
 common.dismiss: Dismiss
+common.remove: Remove
 worktree.main: Main worktree
 worktree.linked: Linked worktree
 worktree.breadcrumb_main: "Main worktree"

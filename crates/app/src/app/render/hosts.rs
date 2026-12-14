@@ -23,14 +23,6 @@ impl GitHunk {
                     .unwrap_or(false)
                 }
             }),
-            custom_menu_commands: std::rc::Rc::new({
-                let app = app.clone();
-                move |cx| {
-                    app.upgrade()
-                        .map(|app| app.read(cx).custom_menu_commands())
-                        .unwrap_or_default()
-                }
-            }),
             run_commit_operation: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab, oid, action, cx| {
@@ -138,13 +130,6 @@ impl GitHunk {
                         app.open_activity(Some(target), window, cx);
                     })
                     .ok();
-                }
-            }),
-            run_custom_command: std::rc::Rc::new({
-                let app = app.clone();
-                move |tab, command, oid, cx| {
-                    app.update(cx, |app, cx| app.run_custom_command(tab, command, oid, cx))
-                        .ok();
                 }
             }),
             add_solo_targets: std::rc::Rc::new({

@@ -744,33 +744,6 @@ commit_menu.tag_created: "已创建标签 %{name}"
 commit_menu.cherry_picked: 已完成 Cherry pick
 commit_menu.reset_complete: 重置完成
 commit_menu.reverted: 已创建还原提交
-custom_command.settings_title: 自定义命令
-custom_command.settings_description: 此处添加的命令会显示在提交右键菜单中。
-custom_command.section: 自定义命令
-custom_command.add: 添加命令
-custom_command.remove: 移除
-custom_command.empty: 尚未配置自定义命令。
-custom_command.name_label: 名称
-custom_command.program_label: 程序
-custom_command.args_label: 参数
-custom_command.name_placeholder: 在编辑器中打开
-custom_command.program_placeholder: /usr/bin/true
-custom_command.args_placeholder: "\"{file}\" {short_commit}"
-custom_command.confirm_before_run_label: 运行前确认
-custom_command.confirm_title: "确定运行“%{name}”？"
-custom_command.confirm_body: "将执行命令：%{command}"
-custom_command.confirm_run: 运行
-custom_command.help: "占位符：{commit}、{short_commit}、{repo}、{worktree}、{branch}、{file}。使用 {{ 和 }} 表示字面大括号。"
-custom_command.running: "正在运行 %{name}…"
-custom_command.completed: "%{name} 已完成"
-custom_command.error.unterminated_quote: "参数中的 %{quote} 引号未闭合。"
-custom_command.error.dangling_escape: "参数以反斜杠结尾。"
-custom_command.error.unclosed_placeholder: "参数中的占位符未闭合。"
-custom_command.error.unexpected_brace: "参数中出现多余的 }，字面大括号请使用 }}。"
-custom_command.error.unknown_placeholder: "未知占位符 {%{name}}。"
-custom_command.error.file_unavailable: "{file} 不可用：请右键当前选中的提交并先选中文件。"
-custom_command.error.empty_program: "请填写要运行的程序。"
-custom_command.error.failed: "%{name} 失败：%{error}"
 commit_menu.no_commit: 此位置没有提交
 commit_menu.copy_branch: 复制分支名
 commit_menu.copy_branch_unavailable: 复制分支名（无分支引用）
@@ -830,6 +803,7 @@ terminal.close: 关闭终端
 terminal.restart: 重启
 terminal.clear: 清屏
 common.dismiss: 关闭
+common.remove: 删除
 worktree.main: 主工作树
 worktree.linked: 关联工作树
 worktree.breadcrumb_main: "主工作树"

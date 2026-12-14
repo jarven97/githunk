@@ -477,35 +477,6 @@ impl AppTab {
     }
 }
 
-pub(crate) struct CustomCommandInput {
-    pub(crate) id: String,
-    pub(crate) name: Entity<InputState>,
-    pub(crate) program: Entity<InputState>,
-    pub(crate) args: Entity<InputState>,
-    pub(crate) confirm_before_run: bool,
-}
-
-impl CustomCommandInput {
-    pub(crate) fn id(&self) -> &str {
-        &self.id
-    }
-
-    pub(crate) fn name(&self) -> &Entity<InputState> {
-        &self.name
-    }
-
-    pub(crate) fn program(&self) -> &Entity<InputState> {
-        &self.program
-    }
-
-    pub(crate) fn args(&self) -> &Entity<InputState> {
-        &self.args
-    }
-
-    pub(crate) fn confirm_before_run(&self) -> bool {
-        self.confirm_before_run
-    }
-}
 
 pub(crate) struct BranchGroupingRuleInput {
     pub(crate) id: String,

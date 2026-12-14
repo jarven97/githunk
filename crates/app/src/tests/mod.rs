@@ -14,10 +14,9 @@ use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
 
 use super::{
     ActiveDiff, AppTab, AppTabId, CommitGraphColumn, GitHunk, RepoTab, combine_change_diffs,
-    custom_command_result_is_stale, layout_history_graph, rems, repository_tab_label,
+    layout_history_graph, rems, repository_tab_label,
     stage_all_changes, unstage_all_changes,
 };
-use crate::custom_commands::CustomCommand;
 use crate::state::repo_tab::CenterView;
 use crate::state::repo_tab::Comparison;
 use crate::state::repo_tab::SidebarGroup;

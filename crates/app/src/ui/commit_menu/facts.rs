@@ -2,7 +2,6 @@ use super::*;
 
 pub(crate) type CommitScopeActiveFn = Rc<dyn Fn(u64, &Path, &App) -> bool>;
 pub(crate) type CommitCurrentFn = Rc<dyn Fn(u64, &Path, [u8; 20], &mut App) -> bool>;
-pub(crate) type CommitCustomCommandsFn = Rc<dyn Fn(&App) -> Vec<CustomCommand>>;
 pub(crate) type CommitRunOpFn =
     Rc<dyn Fn(Entity<RepoTab>, [u8; 20], CommitHistoryAction, &mut App) -> bool>;
 pub(crate) type CommitAbortRebaseFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
@@ -23,8 +22,6 @@ pub(crate) type CommitCopyPatchMenuFn = Rc<
 pub(crate) type CommitCompareMenuFn =
     Rc<dyn Fn(&Entity<RepoTab>, githunk_git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
 pub(crate) type CommitOpenAuthorActivityFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
-pub(crate) type CommitRunCustomCmdFn =
-    Rc<dyn Fn(Entity<RepoTab>, CustomCommand, [u8; 20], &mut App)>;
 pub(crate) type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
 pub(crate) type CommitClearVisFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
 pub(crate) type CommitToggleVisFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
@@ -35,7 +32,6 @@ pub(crate) type CommitClearBookmarkFn = Rc<dyn Fn(String, &mut App)>;
 pub(crate) struct CommitMenuHost {
     pub(crate) is_scope_active: CommitScopeActiveFn,
     pub(crate) commit_action_is_current: CommitCurrentFn,
-    pub(crate) custom_menu_commands: CommitCustomCommandsFn,
     pub(crate) run_commit_operation: CommitRunOpFn,
     pub(crate) abort_rebase: CommitAbortRebaseFn,
     pub(crate) continue_rebase: CommitAbortRebaseFn,
@@ -48,7 +44,6 @@ pub(crate) struct CommitMenuHost {
     pub(crate) append_copy_patch_menu: CommitCopyPatchMenuFn,
     pub(crate) append_compare_menu: CommitCompareMenuFn,
     pub(crate) open_author_activity: CommitOpenAuthorActivityFn,
-    pub(crate) run_custom_command: CommitRunCustomCmdFn,
     pub(crate) add_solo_targets: CommitAddSoloFn,
     pub(crate) clear_history_visibility: CommitClearVisFn,
     pub(crate) toggle_solo: CommitToggleVisFn,

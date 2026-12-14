@@ -138,7 +138,6 @@ fn three_theme_and_language_preferences_round_trip() {
                             ""
                         },
                     ),
-                    custom_commands: Vec::new(),
                     diff_mode: DiffMode::Split,
                     diff_split_ratio: None,
                     diff_full_context: false,
@@ -242,7 +241,6 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         theme: ThemePreference::Dark,
         language: LanguagePreference::SimplifiedChinese,
         branch_grouping_separator: BranchGroupingRules::literal("::"),
-        custom_commands: Vec::new(),
         diff_mode: DiffMode::Unified,
         diff_split_ratio: None,
         diff_full_context: false,
@@ -389,70 +387,6 @@ fn diff_mode_round_trips_and_unknown_values_fall_back() {
     assert_eq!(loaded.theme, ThemePreference::Dark);
 }
 
-#[test]
-fn custom_commands_round_trip_and_legacy_json_are_compatible() {
-    let directory = TestDirectory::new();
-    let path = directory.path("settings.json");
-    fs::write(&path, br#"{"theme":"dark"}"#).expect("write legacy settings");
-    assert!(AppSettings::load(&path).custom_commands.is_empty());
-
-    let expected = AppSettings {
-        version: SETTINGS_VERSION,
-        theme: ThemePreference::Light,
-        language: LanguagePreference::English,
-        branch_grouping_separator: BranchGroupingRules::default(),
-        custom_commands: vec![
-            CustomCommand {
-                id: "first".into(),
-                name: "Open file".into(),
-                program: "/usr/bin/true".into(),
-                args: "\"{file}\" {short_commit}".into(),
-                confirm_before_run: false,
-            },
-            CustomCommand {
-                id: "second".into(),
-                name: "Log commit".into(),
-                program: "/usr/bin/echo".into(),
-                args: "{commit} {{literal}}".into(),
-                confirm_before_run: true,
-            },
-        ],
-        diff_mode: DiffMode::Split,
-        diff_split_ratio: None,
-        diff_full_context: false,
-        diff_inline_mode: DiffInlineMode::Words,
-        diff_markdown_preview: false,
-        conflict_view_mode: ConflictViewMode::default(),
-        conflict_show_base: false,
-        pull_action: PullAction::default(),
-        open_in_app: None,
-        dock: DockSettings::default(),
-        commit_graph_column_widths: None,
-        commit_graph_column_order: None,
-        commit_graph_hidden_columns: Vec::new(),
-        activity: ActivitySettings::default(),
-        command_palette_mru: Vec::new(),
-        log_retention_days: None,
-        highlight_commit_chain: false,
-        auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
-        tab_bar_display_mode: TabBarDisplayMode::default(),
-        pet: PetSettings::default(),
-        ui_zoom: UI_ZOOM_DEFAULT,
-        code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
-        window_bounds: None,
-    };
-    save(&path, &expected).expect("save custom commands");
-    let loaded = AppSettings::load(&path);
-    assert_eq!(loaded, expected);
-    assert_eq!(
-        loaded
-            .custom_commands
-            .iter()
-            .map(|command| command.id.as_str())
-            .collect::<Vec<_>>(),
-        ["first", "second"]
-    );
-}
 
 #[test]
 fn dock_settings_round_trip_and_sanitize_invalid_values() {

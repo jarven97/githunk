@@ -14,7 +14,6 @@ use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::BottomPanelTab;
-use crate::custom_commands::CustomCommand;
 
 const FILE_NAME: &str = "settings.json";
 const SETTINGS_VERSION: u8 = 1;
@@ -910,8 +909,6 @@ pub(crate) struct AppSettings {
         serialize_with = "serialize_branch_grouping_rules"
     )]
     pub(crate) branch_grouping_separator: BranchGroupingRules,
-    #[serde(default)]
-    pub(crate) custom_commands: Vec<CustomCommand>,
     /// How the diff viewer lays out its two sides. Saved so the choice outlives
     /// the window and the file the reader happened to toggle it on.
     #[serde(default, serialize_with = "serialize_diff_mode")]
@@ -977,8 +974,6 @@ struct AppSettingsWire {
     #[serde(default, deserialize_with = "deserialize_language")]
     language: LanguagePreference,
     branch_grouping_rules: Option<Vec<BranchGroupingRule>>,
-    #[serde(default)]
-    custom_commands: Vec<CustomCommand>,
     #[serde(default)]
     diff_mode: Option<String>,
     #[serde(default)]
@@ -1046,7 +1041,6 @@ impl<'de> Deserialize<'de> for AppSettings {
             theme: wire.theme,
             language: wire.language,
             branch_grouping_separator,
-            custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
             conflict_view_mode: ConflictViewMode::from_wire(wire.conflict_view_mode.as_deref()),
             conflict_show_base: wire.conflict_show_base,
@@ -1093,7 +1087,6 @@ impl Default for AppSettings {
             theme: ThemePreference::System,
             language: LanguagePreference::Auto,
             branch_grouping_separator: BranchGroupingRules::default(),
-            custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
             conflict_view_mode: ConflictViewMode::Inline,
             conflict_show_base: false,

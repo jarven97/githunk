@@ -24,18 +24,6 @@ impl GitHunk {
                     .map(str::to_owned),
             })
             .collect();
-        let custom_commands = self
-            .settings_form
-            .custom_command_inputs
-            .iter()
-            .map(|row| ui::CustomCommandRowProps {
-                id: row.id().to_owned(),
-                name: row.name().clone(),
-                program: row.program().clone(),
-                args: row.args().clone(),
-                confirm_before_run: row.confirm_before_run(),
-            })
-            .collect();
         let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
             .settings_form
             .settings
@@ -102,7 +90,6 @@ impl GitHunk {
                 pet_preview_stage: self.pet_preview_stage_view.clone(),
                 current_language: self.settings_form.settings.language,
                 branch_grouping_rules,
-                custom_commands,
                 activity_settings: &self.settings_form.settings.activity,
                 author_alias_groups,
                 cache_summary,
@@ -224,29 +211,6 @@ impl GitHunk {
                     let app = app_entity.clone();
                     move |id, cx| {
                         app.update(cx, |app, cx| app.remove_branch_grouping_rule(&id, cx))
-                            .ok();
-                    }
-                }),
-                on_add_custom_command: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |window, cx| {
-                        app.update(cx, |app, cx| app.add_custom_command(window, cx))
-                            .ok();
-                    }
-                }),
-                on_set_custom_command_confirm: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |id, confirm, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_custom_command_confirm(&id, confirm, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_remove_custom_command: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |id, cx| {
-                        app.update(cx, |app, cx| app.remove_custom_command(&id, cx))
                             .ok();
                     }
                 }),

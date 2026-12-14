@@ -910,35 +910,3 @@ pub(super) fn confirm_hard_reset(
     });
 }
 
-pub(super) fn confirm_custom_command(
-    tab: Entity<RepoTab>,
-    command: crate::custom_commands::CustomCommand,
-    oid: [u8; 20],
-    on_run: super::facts::CommitRunCustomCmdFn,
-    window: &mut Window,
-    cx: &mut gpui_kit::App,
-) {
-    window.defer(cx, move |window, cx| {
-        let warning = cx.theme().warning;
-        let preview = command.command_preview();
-        let name = command.name.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let tab = tab.clone();
-            let command = command.clone();
-            let on_run = on_run.clone();
-            alert
-                .title(crate::t!("custom_command.confirm_title", name = name.clone()).to_string())
-                .description(
-                    crate::t!("custom_command.confirm_body", command = preview.clone()).to_string(),
-                )
-                .icon(Icon::new(IconName::TriangleAlert).text_color(warning))
-                .confirm()
-                .ok_text(crate::t!("custom_command.confirm_run").to_string())
-                .cancel_text(crate::t!("common.cancel").to_string())
-                .on_ok(move |_, _, cx| {
-                    on_run(tab.clone(), command.clone(), oid, cx);
-                    true
-                })
-        });
-    });
-}

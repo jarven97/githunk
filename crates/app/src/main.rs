@@ -7,7 +7,6 @@ pub(crate) use t;
 
 pub(crate) use githunk_logger::app_log;
 mod cli;
-mod custom_commands;
 mod dock;
 mod drag_drop;
 mod events;

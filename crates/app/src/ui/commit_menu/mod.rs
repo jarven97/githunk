@@ -17,7 +17,6 @@ use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Focusable, Window, div, rems};
 
-use crate::custom_commands::CustomCommand;
 use crate::{CommitHistoryAction, state::RepoTab};
 
 use dialogs::*;
@@ -235,7 +234,6 @@ pub(super) fn build(
     let scope_active = target.scope.is_active(&target.host, cx);
     let tab_busy = target.tab.read(cx).busy.is_some();
     let disabled = tab_busy || !scope_active || !current;
-    let custom_commands = (target.host.custom_menu_commands)(cx);
     let custom_disabled = tab_busy || !scope_active;
     let rem_size = window.rem_size();
     let max_height = (window.viewport_size().height - rems(7.5).to_pixels(rem_size))
@@ -952,71 +950,6 @@ pub(super) fn build(
     // Branch management & danger zone (rename + consolidated delete submenu)
     menu = branch_section(menu, &target, &facts, &caps, custom_disabled, window, cx);
 
-    if !custom_commands.is_empty() {
-        menu = menu.separator();
-        if custom_commands.len() == 1 {
-            let command = custom_commands.into_iter().next().expect("single command");
-            let label = command.name.clone();
-            let on_run = target.host.run_custom_command.clone();
-            let tab = target.tab.clone();
-            menu = menu.item(
-                PopupMenuItem::new(label)
-                    .icon(Icon::new(IconName::Terminal))
-                    .disabled(custom_disabled)
-                    .on_click(move |_, window, cx| {
-                        if command.confirm_before_run {
-                            dialogs::confirm_custom_command(
-                                tab.clone(),
-                                command.clone(),
-                                oid,
-                                on_run.clone(),
-                                window,
-                                cx,
-                            );
-                        } else {
-                            on_run(tab.clone(), command.clone(), oid, cx);
-                        }
-                    }),
-            );
-        } else {
-            let custom_target = target.clone();
-            menu = menu.submenu_with_icon(
-                Some(Icon::new(IconName::Terminal)),
-                crate::t!("custom_command.section").to_string(),
-                window,
-                cx,
-                move |mut submenu, window, _| {
-                    submenu = submenu.min_w(rems(16.25).to_pixels(window.rem_size()));
-                    for command in &custom_commands {
-                        let label = command.name.clone();
-                        let on_run = custom_target.host.run_custom_command.clone();
-                        let tab = custom_target.tab.clone();
-                        let cmd = command.clone();
-                        submenu = submenu.item(
-                            PopupMenuItem::new(label)
-                                .icon(Icon::new(IconName::Terminal))
-                                .disabled(custom_disabled)
-                                .on_click(move |_, window, cx| {
-                                    if cmd.confirm_before_run {
-                                        dialogs::confirm_custom_command(
-                                            tab.clone(),
-                                            cmd.clone(),
-                                            oid,
-                                            on_run.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    } else {
-                                        on_run(tab.clone(), cmd.clone(), oid, cx);
-                                    }
-                                }),
-                        );
-                    }
-                    submenu
-                },
-            );
-        }
-    }
     menu
 }
 

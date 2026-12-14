@@ -25,15 +25,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, px, rems};
 
 #[derive(Clone)]
-pub(crate) struct CustomCommandRowProps {
-    pub(crate) id: String,
-    pub(crate) name: Entity<InputState>,
-    pub(crate) program: Entity<InputState>,
-    pub(crate) args: Entity<InputState>,
-    pub(crate) confirm_before_run: bool,
-}
-
-#[derive(Clone)]
 pub(crate) struct BranchGroupingRuleRowProps {
     pub(crate) id: String,
     pub(crate) pattern: Entity<InputState>,
@@ -60,7 +51,6 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) pet_preview_stage: Entity<githunk_pet::PetPreviewStageView>,
     pub(crate) current_language: LanguagePreference,
     pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps>,
-    pub(crate) custom_commands: Vec<CustomCommandRowProps>,
     pub(crate) activity_settings: &'a ActivitySettings,
     pub(crate) author_alias_groups: Vec<AuthorAliasGroupRowProps>,
     pub(crate) cache_summary: DiskCacheSummary,
@@ -96,7 +86,6 @@ pub(crate) type SetLogRetentionCallback = Rc<dyn Fn(Option<u32>, &mut App)>;
 pub(crate) type AppActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
-pub(crate) type SetItemBoolCallback = Rc<dyn Fn(String, bool, &mut App)>;
 pub(crate) type StartRecordKeymapCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 pub(crate) struct SettingsCallbacks {
@@ -118,9 +107,6 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_language: SetLanguageCallback,
     pub(crate) on_add_branch_rule: WindowActionCallback,
     pub(crate) on_remove_branch_rule: RemoveItemCallback,
-    pub(crate) on_add_custom_command: WindowActionCallback,
-    pub(crate) on_set_custom_command_confirm: SetItemBoolCallback,
-    pub(crate) on_remove_custom_command: RemoveItemCallback,
     pub(crate) on_set_activity_branch_scope: SetActivityBranchScopeCallback,
     pub(crate) on_set_activity_include_merges: SetActivityBoolCallback,
     pub(crate) on_set_activity_use_mailmap: SetActivityBoolCallback,
@@ -142,67 +128,6 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_reset_keymap_action: RemoveItemCallback,
     pub(crate) on_reset_all_keymaps: AppActionCallback,
     pub(crate) on_reset_defaults: WindowActionCallback,
-}
-
-fn custom_command_row(
-    row: &CustomCommandRowProps,
-    on_set_confirm: SetItemBoolCallback,
-    on_remove: RemoveItemCallback,
-) -> impl IntoElement {
-    let id = row.id.clone();
-    let confirm_id = id.clone();
-    let remove_id = id.clone();
-    let confirm_before_run = row.confirm_before_run;
-    let field = |label: String, state: &Entity<InputState>, key: &str| {
-        let input_id = ElementId::Name(format!("custom-command-{key}-{id}").into());
-        v_flex()
-            .gap_1()
-            .child(div().text_xs().child(label.clone()))
-            .child(Input::new(state).id(input_id).aria_label(label).w_full())
-    };
-
-    v_flex()
-        .id(ElementId::Name(format!("custom-command-{id}").into()))
-        .gap_2()
-        .child(field(
-            crate::t!("custom_command.name_label").to_string(),
-            &row.name,
-            "name",
-        ))
-        .child(field(
-            crate::t!("custom_command.program_label").to_string(),
-            &row.program,
-            "program",
-        ))
-        .child(field(
-            crate::t!("custom_command.args_label").to_string(),
-            &row.args,
-            "args",
-        ))
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    Switch::new(ElementId::Name(
-                        format!("custom-command-confirm-{id}").into(),
-                    ))
-                    .checked(confirm_before_run)
-                    .label(crate::t!("custom_command.confirm_before_run_label").to_string())
-                    .on_click(move |checked, _, cx| {
-                        on_set_confirm(confirm_id.clone(), *checked, cx)
-                    }),
-                )
-                .child(
-                    Button::new(ElementId::Name(
-                        format!("custom-command-remove-{id}").into(),
-                    ))
-                    .ghost()
-                    .label(crate::t!("custom_command.remove").to_string())
-                    .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
-                ),
-        )
 }
 
 fn branch_grouping_rule_row(
@@ -290,7 +215,7 @@ fn author_alias_group_row(
                     ))
                     .ghost()
                     .small()
-                    .label(crate::t!("custom_command.remove").to_string())
+                    .label(crate::t!("common.remove").to_string())
                     .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
                 ),
         )
@@ -1040,62 +965,6 @@ pub(crate) fn render(
             )
     };
 
-    let custom_commands_group = {
-        let commands = props.custom_commands;
-        let on_set_confirm = callbacks.on_set_custom_command_confirm.clone();
-        let on_remove = callbacks.on_remove_custom_command.clone();
-        let on_add = callbacks.on_add_custom_command.clone();
-        SettingGroup::new()
-            .title(crate::t!("custom_command.settings_title").to_string())
-            .description(crate::t!("custom_command.settings_description").to_string())
-            .item(
-                SettingItem::render(move |_, _, cx| {
-                    let colors = cx.theme().colors;
-                    let has_commands = !commands.is_empty();
-                    v_flex()
-                        .id("settings-custom-commands")
-                        .gap_3()
-                        .when(has_commands, |content| {
-                            content.child(v_flex().gap_3().children(commands.iter().map(|row| {
-                                custom_command_row(row, on_set_confirm.clone(), on_remove.clone())
-                            })))
-                        })
-                        .when(!has_commands, |content| {
-                            content.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(colors.muted_foreground)
-                                    .child(crate::t!("custom_command.empty").to_string()),
-                            )
-                        })
-                        .child(
-                            h_flex().gap_3().child(
-                                Button::new("custom-command-add")
-                                    .label(crate::t!("custom_command.add").to_string())
-                                    .on_click({
-                                        let on_add = on_add.clone();
-                                        move |_, window, cx| on_add(window, cx)
-                                    }),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(crate::t!("custom_command.help").to_string()),
-                        )
-                })
-                .keywords([
-                    crate::t!("custom_command.settings_title").to_string(),
-                    "custom".to_owned(),
-                    "command".to_owned(),
-                    "script".to_owned(),
-                    "自定义".to_owned(),
-                    "命令".to_owned(),
-                ]),
-            )
-    };
-
     let auto_refresh_group = {
         let interval = props.auto_refresh_interval_secs;
         let on_set_interval = callbacks.on_set_auto_refresh_interval.clone();
@@ -1466,7 +1335,6 @@ pub(crate) fn render(
         .group(cli_group)
         .group(desktop_pet_group)
         .group(branch_grouping_group)
-        .group(custom_commands_group)
         .group(auto_refresh_group)
         .group(logs_group)
         .group(reset_group);

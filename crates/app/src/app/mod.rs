@@ -62,7 +62,6 @@ use githunk_git_core::{
     stash_pop, stash_push, unstage_file, update_submodule,
 };
 
-use crate::custom_commands::{CommandPlaceholders, CustomCommand};
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
     AppSettings, AuthorAliasGroup, LanguagePreference, TabBarDisplayMode, ThemePreference,
@@ -79,7 +78,7 @@ use crate::{
     FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity,
     OpenCommandPalette, OpenFilePalette, OpenRepository, PreviousCommitSearchMatch,
     PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,
-    custom_commands, i18n, open_in, settings, state, tray, ui,
+    i18n, open_in, settings, state, tray, ui,
 };
 
 #[cfg(test)]
@@ -88,7 +87,6 @@ pub(crate) use diff_trees::{
     step_sorted_line_numbers,
 };
 #[cfg(test)]
-pub(crate) use git_ops::custom_command_result_is_stale;
 pub(crate) use githunk_git_core::{stage_all_changes, unstage_all_changes};
 #[cfg(test)]
 pub(crate) use settings_panels::is_conflict_error_message;
@@ -1136,8 +1134,6 @@ pub(crate) struct SettingsFormState {
     pub(crate) author_alias_group_subscriptions: Vec<(String, Subscription)>,
     pub(crate) settings: AppSettings,
     pub(crate) settings_path: Option<PathBuf>,
-    pub(crate) custom_command_inputs: Vec<CustomCommandInput>,
-    pub(crate) custom_command_subscriptions: Vec<(String, Subscription)>,
     pub(crate) activity_cache_summary: githunk_activity::cache::DiskCacheSummary,
     pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
     pub(crate) storage_summary_generation: u64,
@@ -1164,8 +1160,6 @@ impl SettingsFormState {
             author_alias_group_subscriptions: Vec::new(),
             settings,
             settings_path: (!cfg!(test)).then(settings::default_path),
-            custom_command_inputs: Vec::new(),
-            custom_command_subscriptions: Vec::new(),
             activity_cache_summary: githunk_activity::cache::DiskCacheSummary::default(),
             log_storage_summary: githunk_logger::LogStorageSummary::default(),
             storage_summary_generation: 0,

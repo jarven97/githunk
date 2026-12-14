@@ -78,14 +78,6 @@ impl GitHunk {
                 .author_alias_group_subscriptions
                 .extend(subscriptions);
         }
-        let commands = self.settings_form.settings.custom_commands.clone();
-        for command in &commands {
-            let (input, subscriptions) = Self::new_custom_command_input(command, window, cx);
-            self.settings_form.custom_command_inputs.push(input);
-            self.settings_form
-                .custom_command_subscriptions
-                .extend(subscriptions);
-        }
         let initial_nickname = self.settings_form.settings.pet.nickname.clone();
         let pet_nickname_input = cx.new(|cx| {
             let mut input = InputState::new(window, cx)
@@ -701,117 +693,6 @@ impl GitHunk {
         )
     }
 
-    pub(crate) fn new_custom_command_input(
-        command: &CustomCommand,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (CustomCommandInput, Vec<(String, Subscription)>) {
-        let name = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(t!("custom_command.name_placeholder").to_string());
-            input.set_value(command.name.clone(), window, cx);
-            input
-        });
-        let program = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(t!("custom_command.program_placeholder").to_string());
-            input.set_value(command.program.clone(), window, cx);
-            input
-        });
-        let args = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(t!("custom_command.args_placeholder").to_string());
-            input.set_value(command.args.clone(), window, cx);
-            input
-        });
-        let subscribe = |input: &Entity<InputState>, cx: &mut Context<Self>| {
-            cx.subscribe(input, |app, _, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    app.sync_custom_commands(cx);
-                }
-            })
-        };
-        let subscriptions = [&name, &program, &args]
-            .into_iter()
-            .map(|input| (command.id.clone(), subscribe(input, cx)))
-            .collect();
-        (
-            CustomCommandInput {
-                id: command.id.clone(),
-                name,
-                program,
-                args,
-                confirm_before_run: command.confirm_before_run,
-            },
-            subscriptions,
-        )
-    }
-
-    pub(crate) fn sync_custom_commands(&mut self, cx: &mut Context<Self>) {
-        let commands = self
-            .settings_form
-            .custom_command_inputs
-            .iter()
-            .map(|row| CustomCommand {
-                id: row.id.clone(),
-                name: row.name.read(cx).value().to_string(),
-                program: row.program.read(cx).value().to_string(),
-                args: row.args.read(cx).value().to_string(),
-                confirm_before_run: row.confirm_before_run,
-            })
-            .collect();
-        self.settings_form.settings.custom_commands = commands;
-        self.save_settings();
-        cx.notify();
-    }
-
-    pub(crate) fn add_custom_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_settings_form_initialized(window, cx);
-        let (input, subscriptions) =
-            Self::new_custom_command_input(&CustomCommand::empty(), window, cx);
-        self.settings_form.custom_command_inputs.push(input);
-        self.settings_form
-            .custom_command_subscriptions
-            .extend(subscriptions);
-        self.sync_custom_commands(cx);
-    }
-
-    pub(crate) fn set_custom_command_confirm(
-        &mut self,
-        id: &str,
-        confirm_before_run: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(row) = self
-            .settings_form
-            .custom_command_inputs
-            .iter_mut()
-            .find(|row| row.id == id)
-        {
-            row.confirm_before_run = confirm_before_run;
-            self.sync_custom_commands(cx);
-        }
-    }
-
-    pub(crate) fn remove_custom_command(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.settings_form
-            .custom_command_inputs
-            .retain(|row| row.id != id);
-        self.settings_form
-            .custom_command_subscriptions
-            .retain(|(row_id, _)| row_id != id);
-        self.sync_custom_commands(cx);
-    }
-
-    pub(crate) fn custom_menu_commands(&self) -> Vec<CustomCommand> {
-        self.settings_form
-            .settings
-            .custom_commands
-            .iter()
-            .filter(|command| !command.name.trim().is_empty() && !command.program.trim().is_empty())
-            .cloned()
-            .collect()
-    }
 
     pub(crate) fn apply_dock_layout_snapshot(
         &mut self,
@@ -939,8 +820,6 @@ impl GitHunk {
         }
         self.settings_form.author_alias_group_inputs.clear();
         self.settings_form.author_alias_group_subscriptions.clear();
-        self.settings_form.custom_command_inputs.clear();
-        self.settings_form.custom_command_subscriptions.clear();
         if let Some(input) = &self.settings_form.pet_nickname_input {
             input.update(cx, |input, cx| {
                 input.set_value(String::new(), window, cx);

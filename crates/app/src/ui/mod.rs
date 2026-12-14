@@ -117,7 +117,7 @@ pub(crate) use pane_stack::{
 pub(crate) use rebase_dialog::open_interactive_rebase_dialog;
 pub(crate) use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
 pub(crate) use settings::{
-    AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,
+    AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, SettingsCallbacks,
     SettingsProps, render as render_settings,
 };
 pub(crate) use workspace_dialog::open_workspace_dialog;
