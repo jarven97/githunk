@@ -2540,6 +2540,140 @@ fn solo_resets_commit_graph_horizontal_scroll_to_left() {
 }
 
 #[test]
+fn sidebar_branch_search_select_auto_exits_solo_and_reveals_target() {
+    with_test_context(
+        "sidebar_branch_search_select_auto_exits_solo_and_reveals_target",
+        |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            let main_oid = repo.history.commits[0].oid;
+            let parent_oid = repo.history.commits[1].oid;
+            cli.run(
+                &repo.path,
+                &[
+                    "branch",
+                    "feature/solo-target",
+                    &githunk_git_core::oid_hex(&parent_oid),
+                ],
+            )
+            .expect("create feature/solo-target branch");
+            cli.run(
+                &repo.path,
+                &[
+                    "branch",
+                    "feature/hidden-branch",
+                    &githunk_git_core::oid_hex(&parent_oid),
+                ],
+            )
+            .expect("create feature/hidden-branch");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(800.)));
+            cx.run_until_parked();
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+            let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+            // Enter Solo on `feature/solo-target` and also hide `feature/hidden-branch`
+            // so we verify only Solo is cleared while hidden filters remain intact.
+            app.update(cx, |app, cx| {
+                app.toggle_solo(
+                    &tab,
+                    githunk_git_core::VisibilityTarget::LocalBranch("feature/solo-target".into()),
+                    cx,
+                );
+                app.toggle_hide(
+                    &tab,
+                    githunk_git_core::VisibilityTarget::LocalBranch("feature/hidden-branch".into()),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                assert_eq!(tab_ref.history_visibility().solo.len(), 1);
+                assert_eq!(tab_ref.history_visibility().hidden.len(), 1);
+                assert!(
+                    tab_ref
+                        .history()
+                        .unwrap()
+                        .commits
+                        .iter()
+                        .all(|c| c.oid != main_oid),
+                    "main tip commit is filtered out while soloing feature/solo-target"
+                );
+            });
+
+            // Search for `main` in the left sidebar and click the matched `main` branch entry.
+            app.update(cx, |app, cx| {
+                app.set_sidebar_search_query("main".to_owned(), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.update(|window, cx| {
+                window.click(sidebar_entry(tab_id, "Local", "main"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                assert!(
+                    tab_ref.history_visibility().solo.is_empty(),
+                    "selecting a searched branch must exit Solo mode"
+                );
+                assert_eq!(
+                    tab_ref.history_visibility().hidden,
+                    vec![githunk_git_core::VisibilityTarget::LocalBranch(
+                        "feature/hidden-branch".into()
+                    )],
+                    "auto-exiting Solo must preserve existing hidden branch filters"
+                );
+                assert_eq!(
+                    tab_ref.notice.as_deref(),
+                    Some(
+                        crate::t!("graph.solo_auto_exited", branch = "main")
+                            .to_string()
+                            .as_str()
+                    )
+                );
+                assert!(
+                    tab_ref
+                        .history()
+                        .unwrap()
+                        .commits
+                        .iter()
+                        .any(|c| c.oid == main_oid),
+                    "full history including main tip must be restored"
+                );
+                assert_eq!(
+                    tab_ref.selected_commit(),
+                    Some(main_oid),
+                    "target branch tip commit must be selected"
+                );
+            });
+
+            // Parking and unparking preserves the cleared Solo state.
+            tab.update(cx, |tab, _| tab.park());
+            with_app(cx, |cx| {
+                assert!(tab.read(cx).history_visibility().solo.is_empty());
+            });
+        },
+    );
+}
+
+#[test]
 fn ctrl_click_commit_expands_collapsed_inspector() {
     with_test_context("ctrl_click_commit_expands_collapsed_inspector", |cx| {
         let repo = author_filter_repo();

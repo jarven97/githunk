@@ -189,6 +189,61 @@ impl GitHunk {
         self.reveal_sidebar_commit_inner(tab_id, oid, None, cx);
     }
 
+    /// Selects a branch chosen from sidebar search results. When Solo mode is
+    /// active for other branches, automatically exits Solo mode so the target
+    /// branch commit becomes visible and can be scrolled into view.
+    pub(crate) fn reveal_sidebar_searched_branch(
+        &mut self,
+        tab_id: u64,
+        oid: [u8; 20],
+        target: VisibilityTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (current_id, center_view, should_exit_solo) = {
+            let tab_ref = tab.read(cx);
+            let vis = tab_ref.history_visibility();
+            let should_exit = !vis.solo.is_empty() && !vis.is_soloed(&target);
+            (tab_ref.id, tab_ref.center_view(), should_exit)
+        };
+        if current_id != tab_id {
+            return;
+        }
+        if !should_exit_solo {
+            self.reveal_sidebar_commit_inner(tab_id, oid, None, cx);
+            return;
+        }
+        let branch_label = target.label().to_owned();
+        let cleared = tab.update(cx, |tab, cx| {
+            let changed = tab.clear_solo();
+            if changed {
+                tab.error = None;
+                tab.notice = Some(
+                    crate::t!("graph.solo_auto_exited", branch = branch_label.as_str()).to_string(),
+                );
+                cx.notify();
+            }
+            changed
+        });
+        if cleared {
+            app_log::info(
+                "history",
+                "visibility",
+                format!("auto-exit-solo:{branch_label}"),
+            );
+            if center_view == CenterView::Diff {
+                self.show_graph(cx);
+            }
+            self.select_commit(oid, cx);
+            self.graph_ui.pending_reveal = Some((tab_id, oid));
+            self.load_history(tab, cx);
+        } else {
+            self.reveal_sidebar_commit_inner(tab_id, oid, None, cx);
+        }
+    }
+
     pub(crate) fn toggle_sidebar_commit(
         &mut self,
         tab_id: u64,
@@ -370,6 +425,19 @@ impl GitHunk {
                 Some(tab) => {
                     if self.reveal_commit_row(oid, cx) {
                         self.graph_ui.pending_reveal = None;
+                        let needs_select = {
+                            let tab_ref = tab.read(cx);
+                            tab_ref.comparison_target().is_none()
+                                && tab_ref.selected_commit() != Some(oid)
+                        };
+                        if needs_select {
+                            tab.update(cx, |tab, cx| {
+                                tab.select_commit_single(oid);
+                                cx.notify();
+                            });
+                            self.load_commit_files(tab, oid, cx);
+                            self.sync_commit_file_tree(cx);
+                        }
                     } else {
                         let need_full = {
                             let tab_ref = tab.read(cx);

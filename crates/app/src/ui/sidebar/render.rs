@@ -1594,12 +1594,25 @@ pub(super) fn render_entry<V: Render>(
                             SidebarTarget::Stash(reference) => snapshot.stash_tip(reference)?,
                             _ => return None,
                         };
-                        Some((tab.id, oid))
+                        let searched_branch = search_active
+                            .then(|| match target {
+                                SidebarTarget::Branch(name) if group == SidebarGroup::Local => {
+                                    Some(VisibilityTarget::LocalBranch(name.clone()))
+                                }
+                                SidebarTarget::Branch(name) if group == SidebarGroup::Remote => {
+                                    Some(VisibilityTarget::RemoteBranch(name.clone()))
+                                }
+                                _ => None,
+                            })
+                            .flatten();
+                        Some((tab.id, oid, searched_branch))
                     });
-                    if let Some((tab_id, oid)) = jump {
+                    if let Some((tab_id, oid, searched_branch)) = jump {
                         let modifiers = event.modifiers();
                         if modifiers.secondary(cx) || modifiers.control {
                             (click_host.on_toggle_commit)(tab_id, oid, window, cx);
+                        } else if let Some(target) = searched_branch {
+                            (click_host.on_reveal_searched_branch)(tab_id, oid, target, cx);
                         } else {
                             (click_host.on_reveal_commit)(tab_id, oid, cx);
                         }

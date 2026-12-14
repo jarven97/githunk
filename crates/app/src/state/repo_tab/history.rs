@@ -109,6 +109,17 @@ impl RepoTab {
         changed
     }
 
+    pub(crate) fn clear_solo(&mut self) -> bool {
+        let changed = self.review_mut().history_visibility.clear_solo();
+        if changed {
+            if self.review().history_visibility.is_empty() {
+                self.review_mut().base_commit_colors = Arc::new(HashMap::new());
+            }
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
     pub(crate) fn rename_remote_visibility(&mut self, old: &str, new: &str) {
         if self.review_mut().history_visibility.rename_remote(old, new) {
             self.retire_history_load_for_visibility();

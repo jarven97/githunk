@@ -407,6 +407,7 @@ graph.author_one_commit_detail: "%{name} · %{email} · 1 commit"
 graph.author_detail: "%{name} · %{email} · %{count} commits"
 graph.clear_author_filter: Clear author filter
 graph.solo_banner: "Soloing: %{name}"
+graph.solo_auto_exited: "Exited Solo mode and jumped to %{branch}"
 graph.hidden_banner: "Hidden: %{name}"
 graph.visibility_more: "%{names} +%{count}"
 graph.column_refs: Refs

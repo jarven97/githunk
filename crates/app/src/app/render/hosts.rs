@@ -260,6 +260,15 @@ impl GitHunk {
                         .ok();
                 }
             }),
+            on_reveal_searched_branch: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, oid, target, cx| {
+                    app.update(cx, |app, cx| {
+                        app.reveal_sidebar_searched_branch(tab_id, oid, target, cx);
+                    })
+                    .ok();
+                }
+            }),
             on_toggle_commit: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab_id, oid, window, cx| {

@@ -407,6 +407,7 @@ graph.author_one_commit_detail: "%{name} · %{email} · 1 次提交"
 graph.author_detail: "%{name} · %{email} · %{count} 次提交"
 graph.clear_author_filter: 清除作者筛选
 graph.solo_banner: "Solo：%{name}"
+graph.solo_auto_exited: "已自动退出 Solo 并定位至 %{branch}"
 graph.hidden_banner: "已隐藏：%{name}"
 graph.visibility_more: "%{names} 等 +%{count}"
 graph.column_refs: 引用

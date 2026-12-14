@@ -135,6 +135,14 @@ impl HistoryVisibility {
         true
     }
 
+    pub fn clear_solo(&mut self) -> bool {
+        if self.solo.is_empty() {
+            return false;
+        }
+        self.solo.clear();
+        true
+    }
+
     pub fn prune<S: AsRef<str>>(
         &mut self,
         branches: &[S],
