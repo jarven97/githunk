@@ -3439,6 +3439,7 @@ fn ref_slot_badges_pair_local_branches_with_linked_and_matching_remotes() {
         .into_iter()
         .collect(),
         remote_names_longest_first: vec!["upstream".into(), "origin".into()],
+        worktrees: std::collections::HashMap::new(),
         fingerprint: 1,
     };
     let badges = build_ref_slot_badges(
@@ -3612,6 +3613,7 @@ fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branche
             .into_iter()
             .collect(),
             remote_names_longest_first: vec!["upstream".into(), "origin".into()],
+            worktrees: std::collections::HashMap::new(),
             fingerprint: 1,
         };
 
@@ -3622,6 +3624,7 @@ fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branche
             &metadata,
             px(300.0),
             ThemeColor::default().foreground,
+            ThemeColor::default().warning,
             "",
             githunk_git_core::SearchOptions::default(),
             None,
@@ -3643,6 +3646,7 @@ fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branche
             &metadata,
             px(300.0),
             ThemeColor::default().foreground,
+            ThemeColor::default().warning,
             "",
             githunk_git_core::SearchOptions::default(),
             None,
@@ -4218,4 +4222,189 @@ fn wip_row_stays_hidden_when_head_is_filtered_out_of_complete_history() {
     let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
     assert!(layout.wip_row.is_none());
     assert_eq!(wip_row_for(&history, &layout, 1, None), None);
+}
+
+#[test]
+fn ref_slot_badges_mark_worktree_branches_and_uncommitted_changes() {
+    let main_path = std::path::PathBuf::from("/tmp/repo-main");
+    let linked_path = std::path::PathBuf::from("/tmp/repo-wt");
+    let mut snapshot = githunk_git_core::RepoSnapshot {
+        context: githunk_git_core::RepoContext {
+            work_dir: linked_path.clone(),
+            git_dir: linked_path.join(".git"),
+            common_dir: main_path.join(".git"),
+            parent_stack: Vec::new(),
+        },
+        branch: "feat/wt".into(),
+        head: None,
+        merge_head: None,
+        cherry_pick_head: None,
+        revert_head: None,
+        rebase_in_progress: false,
+        bisect_in_progress: false,
+        branches: vec!["main".into(), "feat/wt".into(), "other".into()],
+        remote_branches: Vec::new(),
+        tags: Vec::new(),
+        branch_tips: Vec::new(),
+        tag_tips: Vec::new(),
+        branch_upstreams: Vec::new(),
+        remotes: Vec::new(),
+        remote_url: None,
+        refs_fingerprint: 1,
+        sidebar_fingerprint: 1,
+        remote_and_tag_refs_stamp: None,
+        stashes: Vec::new(),
+        worktrees: vec![
+            githunk_git_core::WorktreeInfo {
+                path: main_path.clone(),
+                branch: Some("main".into()),
+                is_current: false,
+                is_main: true,
+                uncommitted_changes: 3,
+                ahead: 0,
+                behind: 0,
+            },
+            githunk_git_core::WorktreeInfo {
+                path: linked_path.clone(),
+                branch: Some("feat/wt".into()),
+                is_current: true,
+                is_main: false,
+                uncommitted_changes: 120,
+                ahead: 0,
+                behind: 0,
+            },
+        ],
+        submodules: Vec::new(),
+        changes: Vec::new(),
+    };
+
+    let meta = RefSlotMetadata::from_snapshot(Some(&snapshot));
+
+    // Current HEAD on linked worktree: Check leading icon + FolderGit2 worktree icon + 120 uncommitted.
+    let head_badges = build_ref_slot_badges(&["HEAD -> feat/wt".into()], &meta);
+    assert_eq!(head_badges.len(), 1);
+    assert_eq!(head_badges[0].leading_icon, Some(AssetIconName::Check));
+    assert_eq!(
+        head_badges[0].worktree_icon,
+        Some(AssetIconName::FolderGit2)
+    );
+    assert_eq!(head_badges[0].uncommitted_changes, 120);
+    assert!(
+        head_badges[0]
+            .tooltip_lines
+            .iter()
+            .any(|line| line.contains(&linked_path.display().to_string()))
+    );
+    assert!(
+        head_badges[0]
+            .tooltip_lines
+            .iter()
+            .any(|line| line.contains("120"))
+    );
+
+    // Non-HEAD branch on main worktree: House leading icon + 3 uncommitted.
+    let main_badges = build_ref_slot_badges(&["main".into()], &meta);
+    assert_eq!(main_badges.len(), 1);
+    assert_eq!(main_badges[0].leading_icon, Some(AssetIconName::House));
+    assert_eq!(main_badges[0].worktree_icon, None);
+    assert_eq!(main_badges[0].uncommitted_changes, 3);
+    assert!(
+        main_badges[0]
+            .tooltip_lines
+            .iter()
+            .any(|line| line.contains(&main_path.display().to_string()))
+    );
+
+    // Non-worktree local branch has no worktree icon or uncommitted changes.
+    let other_badges = build_ref_slot_badges(&["other".into()], &meta);
+    assert_eq!(other_badges.len(), 1);
+    assert_eq!(other_badges[0].leading_icon, None);
+    assert_eq!(other_badges[0].worktree_icon, None);
+    assert_eq!(other_badges[0].uncommitted_changes, 0);
+
+    // Changing uncommitted_changes updates fingerprint so CommitTextCache invalidates.
+    snapshot.worktrees[0].uncommitted_changes = 4;
+    let meta_updated = RefSlotMetadata::from_snapshot(Some(&snapshot));
+    assert_ne!(meta.fingerprint, meta_updated.fingerprint);
+}
+
+#[gpui_kit::test]
+fn prepare_ref_slot_renders_worktree_icon_and_capped_uncommitted_count(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let main_path = std::path::PathBuf::from("/tmp/repo-main");
+    let linked_path = std::path::PathBuf::from("/tmp/repo-wt");
+    let metadata = RefSlotMetadata {
+        branch_upstreams: std::collections::HashMap::new(),
+        remote_names_longest_first: Vec::new(),
+        worktrees: [
+            (
+                "main".to_owned(),
+                WorktreeBranchMeta {
+                    is_main: true,
+                    is_current: false,
+                    uncommitted_changes: 3,
+                    path: main_path,
+                },
+            ),
+            (
+                "feat/wt".to_owned(),
+                WorktreeBranchMeta {
+                    is_main: false,
+                    is_current: true,
+                    uncommitted_changes: 120,
+                    path: linked_path,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        fingerprint: 1,
+    };
+
+    with_shaping_window(cx, |window| {
+        let head_slot = prepare_ref_slot(
+            &["HEAD -> feat/wt".into()],
+            &metadata,
+            px(300.0),
+            ThemeColor::default().foreground,
+            ThemeColor::default().warning,
+            "",
+            githunk_git_core::SearchOptions::default(),
+            None,
+            window,
+        )
+        .expect("HEAD linked worktree slot");
+        assert_eq!(head_slot.leading_icon, Some(AssetIconName::Check));
+        assert_eq!(head_slot.worktree_icon, Some(AssetIconName::FolderGit2));
+        assert_eq!(
+            head_slot
+                .uncommitted_label
+                .as_ref()
+                .map(|label| label.text.as_str()),
+            Some("99+")
+        );
+
+        let main_slot = prepare_ref_slot(
+            &["main".into()],
+            &metadata,
+            px(300.0),
+            ThemeColor::default().foreground,
+            ThemeColor::default().warning,
+            "",
+            githunk_git_core::SearchOptions::default(),
+            None,
+            window,
+        )
+        .expect("main worktree slot");
+        assert_eq!(main_slot.leading_icon, Some(AssetIconName::House));
+        assert_eq!(main_slot.worktree_icon, None);
+        assert_eq!(
+            main_slot
+                .uncommitted_label
+                .as_ref()
+                .map(|label| label.text.as_str()),
+            Some("3")
+        );
+    });
 }

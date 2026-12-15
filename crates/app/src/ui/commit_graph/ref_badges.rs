@@ -1,9 +1,18 @@
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorktreeBranchMeta {
+    pub(super) is_main: bool,
+    pub(super) is_current: bool,
+    pub(super) uncommitted_changes: usize,
+    pub(super) path: std::path::PathBuf,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RefSlotMetadata {
     pub(super) branch_upstreams: std::collections::HashMap<String, String>,
     pub(super) remote_names_longest_first: Vec<String>,
+    pub(super) worktrees: std::collections::HashMap<String, WorktreeBranchMeta>,
     pub(crate) fingerprint: u64,
 }
 
@@ -29,9 +38,45 @@ impl RefSlotMetadata {
             }
         }
         remote_names_longest_first.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        let mut worktrees: std::collections::HashMap<String, WorktreeBranchMeta> =
+            std::collections::HashMap::new();
+        for wt in &snapshot.worktrees {
+            let Some(branch) = wt.branch.as_deref() else {
+                continue;
+            };
+            let replace = worktrees.get(branch).is_none_or(|existing| {
+                (wt.is_current && !existing.is_current)
+                    || (!existing.is_current && wt.is_main && !existing.is_main)
+            });
+            if replace {
+                worktrees.insert(
+                    branch.to_owned(),
+                    WorktreeBranchMeta {
+                        is_main: wt.is_main,
+                        is_current: wt.is_current,
+                        uncommitted_changes: wt.uncommitted_changes,
+                        path: wt.path.clone(),
+                    },
+                );
+            }
+        }
+        let mut worktree_entries: Vec<_> = worktrees
+            .iter()
+            .map(|(branch, meta)| {
+                (
+                    branch.as_str(),
+                    meta.is_main,
+                    meta.is_current,
+                    meta.uncommitted_changes,
+                    &meta.path,
+                )
+            })
+            .collect();
+        worktree_entries.sort_by(|a, b| a.0.cmp(b.0));
         let mut hasher = DefaultHasher::new();
         snapshot.branch_upstreams.hash(&mut hasher);
         remote_names_longest_first.hash(&mut hasher);
+        worktree_entries.hash(&mut hasher);
         let branch_upstreams = snapshot
             .branch_upstreams
             .iter()
@@ -40,6 +85,7 @@ impl RefSlotMetadata {
         Self {
             branch_upstreams,
             remote_names_longest_first,
+            worktrees,
             fingerprint: hasher.finish(),
         }
     }
@@ -207,6 +253,20 @@ pub(super) fn paint_ref_slot_with_style(
             .ok();
         cursor_x += icon_size + px(REF_ICON_GAP);
     }
+    if let Some(worktree) = slot.worktree_icon {
+        let icon_bounds = Bounds::new(point(cursor_x, icon_y), size(icon_size, icon_size));
+        window
+            .paint_svg(
+                icon_bounds,
+                worktree.path(),
+                None,
+                gpui_kit::TransformationMatrix::unit(),
+                icon_color,
+                cx,
+            )
+            .ok();
+        cursor_x += icon_size + px(REF_ICON_GAP);
+    }
     paint_line(
         &slot.label,
         point(cursor_x, tag_bounds.origin.y),
@@ -251,6 +311,31 @@ pub(super) fn paint_ref_slot_with_style(
             cursor_x += icon_size;
         }
     }
+    if let Some(uncommitted) = &slot.uncommitted_label {
+        cursor_x += px(REF_ICON_GAP);
+        let icon_bounds = Bounds::new(point(cursor_x, icon_y), size(icon_size, icon_size));
+        window
+            .paint_svg(
+                icon_bounds,
+                AssetIconName::FilePenLine.path(),
+                None,
+                gpui_kit::TransformationMatrix::unit(),
+                slot.warning_color,
+                cx,
+            )
+            .ok();
+        cursor_x += icon_size + px(REF_PAIR_GAP);
+        paint_line(
+            uncommitted,
+            point(cursor_x, tag_bounds.origin.y),
+            height,
+            None,
+            clip_top,
+            window,
+            cx,
+        );
+        cursor_x += uncommitted.line.width;
+    }
     if let Some(extra) = &slot.extra_count_label {
         cursor_x += px(REF_ICON_GAP);
         paint_line(
@@ -276,6 +361,8 @@ pub(crate) struct RefSlotBadge {
     pub(crate) label: String,
     pub(crate) is_head: bool,
     pub(crate) leading_icon: Option<AssetIconName>,
+    pub(crate) worktree_icon: Option<AssetIconName>,
+    pub(crate) uncommitted_changes: usize,
     pub(crate) has_local: bool,
     pub(crate) has_remote: bool,
     pub(super) raw_refs: Vec<String>,
@@ -454,10 +541,43 @@ pub(crate) fn build_ref_slot_badges(
                 }
             }
         }
+        let wt_meta = metadata.worktrees.get(&local_name);
+        let wt_icon = wt_meta.map(|wt| {
+            if wt.is_main {
+                AssetIconName::House
+            } else {
+                AssetIconName::FolderGit2
+            }
+        });
+        let (leading_icon, worktree_icon) = if is_head {
+            (Some(AssetIconName::Check), wt_icon)
+        } else {
+            (wt_icon, None)
+        };
+        let uncommitted_changes = wt_meta.map_or(0, |wt| wt.uncommitted_changes);
+        if let Some(wt) = wt_meta {
+            let wt_kind = if wt.is_main {
+                crate::t!("worktree.main")
+            } else {
+                crate::t!("worktree.linked")
+            };
+            tooltip_lines.push(format!("{wt_kind}: {}", wt.path.display()));
+            if wt.uncommitted_changes > 0 {
+                tooltip_lines.push(
+                    crate::t!(
+                        "worktree.status_uncommitted",
+                        count = wt.uncommitted_changes
+                    )
+                    .to_string(),
+                );
+            }
+        }
         let badge = RefSlotBadge {
             label: local_name.clone(),
             is_head,
-            leading_icon: is_head.then_some(AssetIconName::Check),
+            leading_icon,
+            worktree_icon,
+            uncommitted_changes,
             has_local: true,
             has_remote,
             raw_refs,
@@ -491,6 +611,8 @@ pub(crate) fn build_ref_slot_badges(
             },
             is_head: false,
             leading_icon: None,
+            worktree_icon: None,
+            uncommitted_changes: 0,
             has_local: false,
             has_remote: true,
             raw_refs: vec![raw.clone()],
@@ -507,6 +629,8 @@ pub(crate) fn build_ref_slot_badges(
             label: name.clone(),
             is_head: false,
             leading_icon: Some(AssetIconName::Tag),
+            worktree_icon: None,
+            uncommitted_changes: 0,
             has_local: false,
             has_remote: false,
             raw_refs: vec![raw.clone()],
@@ -521,6 +645,8 @@ pub(crate) fn build_ref_slot_badges(
             label: "HEAD".to_owned(),
             is_head: true,
             leading_icon: Some(AssetIconName::Check),
+            worktree_icon: None,
+            uncommitted_changes: 0,
             has_local: false,
             has_remote: false,
             raw_refs: vec![raw.clone()],
@@ -540,6 +666,8 @@ pub(crate) fn build_ref_slot_badges(
             label,
             is_head: false,
             leading_icon: None,
+            worktree_icon: None,
+            uncommitted_changes: 0,
             has_local: false,
             has_remote: false,
             raw_refs: vec![first.clone()],
@@ -556,8 +684,11 @@ pub(super) struct PreparedRefSlot {
     pub(super) label: FittedText,
     pub(super) is_head: bool,
     pub(super) leading_icon: Option<AssetIconName>,
+    pub(super) worktree_icon: Option<AssetIconName>,
     pub(super) show_local_icon: bool,
     pub(super) show_remote_icon: bool,
+    pub(super) uncommitted_label: Option<FittedText>,
+    pub(super) warning_color: gpui_kit::Hsla,
     pub(super) extra_count_label: Option<FittedText>,
     pub(super) tooltip_text: String,
     pub(super) show_tooltip: bool,
@@ -577,6 +708,7 @@ pub(super) fn prepare_ref_slot(
     metadata: &RefSlotMetadata,
     max_width: gpui_kit::Pixels,
     ref_color: gpui_kit::Hsla,
+    warning_color: gpui_kit::Hsla,
     search_query: &str,
     search_options: githunk_git_core::SearchOptions,
     ref_highlight: Option<SearchHighlightStyle>,
@@ -587,6 +719,7 @@ pub(super) fn prepare_ref_slot(
         metadata,
         max_width,
         ref_color,
+        warning_color,
         search_query,
         search_options,
         ref_highlight,
@@ -601,6 +734,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     metadata: &RefSlotMetadata,
     max_width: gpui_kit::Pixels,
     ref_color: gpui_kit::Hsla,
+    warning_color: gpui_kit::Hsla,
     search_query: &str,
     search_options: githunk_git_core::SearchOptions,
     ref_highlight: Option<SearchHighlightStyle>,
@@ -614,8 +748,26 @@ pub(super) fn prepare_ref_slot_with_mode(
     } else {
         primary.leading_icon
     };
+    let mut worktree_icon = if ghost { None } else { primary.worktree_icon };
     let mut show_local_icon = primary.has_local;
     let mut show_remote_icon = primary.has_remote;
+    let mut uncommitted_label = (!ghost && primary.uncommitted_changes > 0).then(|| {
+        let count_text = if primary.uncommitted_changes > 99 {
+            "99+".to_owned()
+        } else {
+            primary.uncommitted_changes.to_string()
+        };
+        fit_text_highlighted(
+            &count_text,
+            max_width,
+            px(REF_COUNT_FONT_SIZE),
+            warning_color,
+            gpui_kit::FontWeight::MEDIUM,
+            &[],
+            None,
+            window,
+        )
+    });
     let extra_badges = badges.len().saturating_sub(1);
     let extra_text = (extra_badges > 0).then(|| format!("+{extra_badges}"));
     let mut extra_count_label = extra_text.as_deref().map(|label| {
@@ -631,55 +783,93 @@ pub(super) fn prepare_ref_slot_with_mode(
         )
     });
 
-    let decoration_width =
-        |lead: Option<AssetIconName>, local: bool, remote: bool, extra: Option<&FittedText>| {
-            let mut width = px(0.0);
-            if lead.is_some() {
-                width += px(REF_ICON_SIZE + REF_ICON_GAP);
-            }
-            if local || remote {
-                width += px(REF_ICON_GAP);
-                if local {
-                    width += px(REF_ICON_SIZE);
-                    if remote {
-                        width += px(REF_PAIR_GAP);
-                    }
-                }
+    let decoration_width = |lead: Option<AssetIconName>,
+                            wt_icon: Option<AssetIconName>,
+                            local: bool,
+                            remote: bool,
+                            uncommitted: Option<&FittedText>,
+                            extra: Option<&FittedText>| {
+        let mut width = px(0.0);
+        if lead.is_some() {
+            width += px(REF_ICON_SIZE + REF_ICON_GAP);
+        }
+        if wt_icon.is_some() {
+            width += px(REF_ICON_SIZE + REF_ICON_GAP);
+        }
+        if local || remote {
+            width += px(REF_ICON_GAP);
+            if local {
+                width += px(REF_ICON_SIZE);
                 if remote {
-                    width += px(REF_ICON_SIZE);
+                    width += px(REF_PAIR_GAP);
                 }
             }
-            if let Some(extra) = extra {
-                width += px(REF_ICON_GAP) + extra.line.width;
+            if remote {
+                width += px(REF_ICON_SIZE);
             }
-            width
-        };
+        }
+        if let Some(uncommitted) = uncommitted {
+            width += px(REF_ICON_GAP + REF_ICON_SIZE + REF_PAIR_GAP) + uncommitted.line.width;
+        }
+        if let Some(extra) = extra {
+            width += px(REF_ICON_GAP) + extra.line.width;
+        }
+        width
+    };
 
     let min_text_width = px(14.0);
     if max_width
         < decoration_width(
             leading_icon,
+            worktree_icon,
             show_local_icon,
             show_remote_icon,
+            uncommitted_label.as_ref(),
             extra_count_label.as_ref(),
         ) + min_text_width
     {
         extra_count_label = None;
     }
     if max_width
-        < decoration_width(leading_icon, show_local_icon, show_remote_icon, None) + min_text_width
+        < decoration_width(
+            leading_icon,
+            worktree_icon,
+            show_local_icon,
+            show_remote_icon,
+            uncommitted_label.as_ref(),
+            None,
+        ) + min_text_width
+    {
+        uncommitted_label = None;
+    }
+    if max_width
+        < decoration_width(
+            leading_icon,
+            worktree_icon,
+            show_local_icon,
+            show_remote_icon,
+            None,
+            None,
+        ) + min_text_width
     {
         show_local_icon = false;
         show_remote_icon = false;
     }
-    if max_width < decoration_width(leading_icon, false, false, None) + px(10.0) {
+    if max_width
+        < decoration_width(leading_icon, worktree_icon, false, false, None, None) + px(10.0)
+    {
+        worktree_icon = None;
+    }
+    if max_width < decoration_width(leading_icon, None, false, false, None, None) + px(10.0) {
         leading_icon = None;
     }
 
     let used_decor = decoration_width(
         leading_icon,
+        worktree_icon,
         show_local_icon,
         show_remote_icon,
+        uncommitted_label.as_ref(),
         extra_count_label.as_ref(),
     );
     let text_budget = (max_width - used_decor).max(px(0.0));
@@ -721,8 +911,11 @@ pub(super) fn prepare_ref_slot_with_mode(
         label,
         is_head: !ghost && primary.is_head,
         leading_icon,
+        worktree_icon,
         show_local_icon,
         show_remote_icon,
+        uncommitted_label,
+        warning_color,
         extra_count_label,
         tooltip_text,
         show_tooltip,
