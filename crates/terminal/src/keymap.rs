@@ -282,3 +282,24 @@ pub(super) fn encode_terminal_keystroke(keystroke: &Keystroke, mode: TermMode) -
     // so IME composition works and ASCII keystrokes are never injected twice.
     None
 }
+
+pub(super) fn alternate_screen_scroll_bytes(lines: i32, mode: TermMode) -> Option<Vec<u8>> {
+    if lines == 0
+        || !mode.contains(TermMode::ALT_SCREEN)
+        || !mode.contains(TermMode::ALTERNATE_SCROLL)
+    {
+        return None;
+    }
+    let seq: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
+        (true, true) => b"\x1bOA",
+        (true, false) => b"\x1b[A",
+        (false, true) => b"\x1bOB",
+        (false, false) => b"\x1b[B",
+    };
+    let count = lines.unsigned_abs().min(32) as usize;
+    let mut out = Vec::with_capacity(seq.len() * count);
+    for _ in 0..count {
+        out.extend_from_slice(seq);
+    }
+    Some(out)
+}

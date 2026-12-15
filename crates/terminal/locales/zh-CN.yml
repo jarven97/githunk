@@ -1,4 +1,9 @@
 terminal.restart: 重启
+terminal.clear: 清空
+terminal.copy: 复制
+terminal.paste: 粘贴
+terminal.select_all: 全选
+terminal.scroll_to_bottom: 回到底部
 terminal.exited: "终端已退出（状态码 %{code}）"
 terminal.exited_unknown: 终端已退出
 terminal.spawn_failed: "无法启动终端：%{error}"

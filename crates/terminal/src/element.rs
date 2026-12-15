@@ -29,12 +29,20 @@ pub(super) struct MarkedTextPaint {
     pub(super) bg_color: Hsla,
 }
 
+pub(super) struct ScrollbarPaint {
+    pub(super) track_bounds: Bounds<Pixels>,
+    pub(super) thumb_bounds: Bounds<Pixels>,
+    pub(super) track_color: Option<Hsla>,
+    pub(super) thumb_color: Hsla,
+}
+
 pub(super) struct TerminalPrepaint {
     pub(super) bg_color: Hsla,
     pub(super) bg_quads: Vec<BgQuad>,
     pub(super) text_chunks: Vec<TextChunkPaint>,
     pub(super) cursor: Option<CursorPaint>,
     pub(super) marked: Option<MarkedTextPaint>,
+    pub(super) scrollbar: Option<ScrollbarPaint>,
     pub(super) line_height: Pixels,
 }
 
@@ -93,7 +101,7 @@ impl Element for TerminalElement {
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
-        let (session_term, marked_text, focused) = self.view.update(cx, |view, _| {
+        let (session_term, marked_text, focused, scrollbar_active) = self.view.update(cx, |view, _| {
             view.last_bounds = Some(bounds);
             view.last_cell_size = Some(cell_size);
             if view.last_grid_size != (cols, rows) {
@@ -106,6 +114,7 @@ impl Element for TerminalElement {
                 view.session.as_ref().map(|session| session.term.clone()),
                 view.marked_text.clone(),
                 view.focus_handle.is_focused(window),
+                view.scrollbar_drag.is_some() || view.scrollbar_hovered,
             )
         });
 
@@ -116,15 +125,17 @@ impl Element for TerminalElement {
                 text_chunks: Vec::new(),
                 cursor: None,
                 marked: None,
+                scrollbar: None,
                 line_height,
             };
         };
 
-        let (screen_lines, screen_cols, grid_rows, cursor_info, display_offset) = {
+        let (screen_lines, screen_cols, history_size, grid_rows, cursor_info, display_offset) = {
             let term = term_arc.lock();
             let content = term.renderable_content();
             let screen_lines = term.screen_lines();
             let screen_cols = term.columns();
+            let history_size = term.grid().history_size();
             let default_cell = RenderedCell {
                 c: ' ',
                 fg: colors.foreground,
@@ -193,6 +204,7 @@ impl Element for TerminalElement {
             (
                 screen_lines,
                 screen_cols,
+                history_size,
                 grid_rows,
                 content.cursor,
                 content.display_offset,
@@ -359,12 +371,25 @@ impl Element for TerminalElement {
                 }
             });
 
+        let scrollbar = compute_scrollbar_geometry(bounds, history_size, screen_lines, display_offset)
+            .map(|geom| ScrollbarPaint {
+                track_bounds: geom.track_bounds,
+                thumb_bounds: geom.thumb_bounds,
+                track_color: scrollbar_active.then_some(colors.border.opacity(0.25)),
+                thumb_color: if scrollbar_active {
+                    colors.muted_foreground.opacity(0.72)
+                } else {
+                    colors.muted_foreground.opacity(0.35)
+                },
+            });
+
         TerminalPrepaint {
             bg_color: colors.background,
             bg_quads,
             text_chunks,
             cursor,
             marked,
+            scrollbar,
             line_height,
         }
     }
@@ -439,6 +464,20 @@ impl Element for TerminalElement {
                 window,
                 cx,
             );
+        }
+
+        if let Some(scrollbar) = &prepaint.scrollbar {
+            if let Some(track_color) = scrollbar.track_color {
+                window.paint_quad(fill(scrollbar.track_bounds, track_color));
+            }
+            window.paint_quad(quad(
+                scrollbar.thumb_bounds,
+                Corners::all(px(SCROLLBAR_THUMB_WIDTH * 0.5)),
+                scrollbar.thumb_color,
+                Edges::default(),
+                scrollbar.thumb_color,
+                gpui_kit::BorderStyle::default(),
+            ));
         }
     }
 }

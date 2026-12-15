@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::event::{Event as AlacEvent, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, State as EventLoopState};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Point as TermPoint, Side};
+use alacritty_terminal::index::{Column, Line, Point as TermPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
@@ -29,11 +29,11 @@ use alacritty_terminal::vte::ansi::{ClearMode, Color, CursorShape, Handler as _,
 use futures::StreamExt as _;
 #[cfg(not(any(test, feature = "test-support")))]
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-#[cfg(not(any(test, feature = "test-support")))]
 use gpui_kit::Task;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, Edges, Element, ElementId, ElementInputHandler,
@@ -47,13 +47,105 @@ use gpui_kit::{
 
 const DEFAULT_COLUMNS: usize = 80;
 const DEFAULT_ROWS: usize = 24;
-const DEFAULT_SCROLLBACK_LINES: usize = 3_000;
+const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 const TERMINAL_FRAME_PACE: Duration = Duration::from_millis(16);
+const DRAG_AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(40);
 const MIN_COLUMNS: u16 = 20;
 const MIN_ROWS: u16 = 2;
 const TERMINAL_PADDING_X: f32 = 8.0;
 const TERMINAL_PADDING_Y: f32 = 4.0;
+const SCROLLBAR_TRACK_WIDTH: f32 = 12.0;
+const SCROLLBAR_THUMB_WIDTH: f32 = 6.0;
+const SCROLLBAR_THUMB_MIN_HEIGHT: f32 = 24.0;
+const SCROLLBAR_MARGIN_RIGHT: f32 = 2.0;
 const LINE_HEIGHT_RATIO: f32 = 1.35;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ScrollbarGeometry {
+    track_bounds: Bounds<Pixels>,
+    thumb_bounds: Bounds<Pixels>,
+    history_size: usize,
+    screen_lines: usize,
+    display_offset: usize,
+}
+
+fn compute_scrollbar_geometry(
+    bounds: Bounds<Pixels>,
+    history_size: usize,
+    screen_lines: usize,
+    display_offset: usize,
+) -> Option<ScrollbarGeometry> {
+    if history_size == 0 || screen_lines == 0 {
+        return None;
+    }
+    let track_top = f32::from(bounds.top()) + TERMINAL_PADDING_Y;
+    let track_height = (f32::from(bounds.size.height) - TERMINAL_PADDING_Y * 2.0).max(0.0);
+    if track_height < 12.0 {
+        return None;
+    }
+    let total_lines = (history_size + screen_lines) as f32;
+    let thumb_height = (track_height * (screen_lines as f32 / total_lines))
+        .clamp(SCROLLBAR_THUMB_MIN_HEIGHT.min(track_height), track_height);
+    let clamped_offset = display_offset.min(history_size);
+    let scroll_ratio = 1.0 - (clamped_offset as f32 / history_size as f32);
+    let travel = (track_height - thumb_height).max(0.0);
+    let thumb_top = track_top + scroll_ratio * travel;
+    let track_left = (f32::from(bounds.right()) - SCROLLBAR_TRACK_WIDTH).max(f32::from(bounds.left()));
+    let thumb_left =
+        (f32::from(bounds.right()) - SCROLLBAR_MARGIN_RIGHT - SCROLLBAR_THUMB_WIDTH).max(track_left);
+    Some(ScrollbarGeometry {
+        track_bounds: Bounds::new(
+            point(px(track_left), px(track_top)),
+            size(px(SCROLLBAR_TRACK_WIDTH), px(track_height)),
+        ),
+        thumb_bounds: Bounds::new(
+            point(px(thumb_left), px(thumb_top)),
+            size(px(SCROLLBAR_THUMB_WIDTH), px(thumb_height)),
+        ),
+        history_size,
+        screen_lines,
+        display_offset: clamped_offset,
+    })
+}
+
+fn display_offset_for_thumb_top(geom: ScrollbarGeometry, thumb_top: f32) -> usize {
+    let track_top = f32::from(geom.track_bounds.top());
+    let travel =
+        (f32::from(geom.track_bounds.size.height) - f32::from(geom.thumb_bounds.size.height))
+            .max(0.0);
+    if travel <= f32::EPSILON {
+        return 0;
+    }
+    let ratio = ((thumb_top - track_top) / travel).clamp(0.0, 1.0);
+    ((1.0 - ratio) * geom.history_size as f32).round() as usize
+}
+
+fn drag_autoscroll_delta(mouse_y: f32, top: f32, bottom: f32, cell_height: f32) -> i32 {
+    let cell_h = cell_height.max(1.0);
+    if mouse_y < top {
+        let overflow = top - mouse_y;
+        ((overflow / cell_h).ceil() as i32).clamp(1, 6)
+    } else if mouse_y > bottom {
+        let overflow = mouse_y - bottom;
+        -(((overflow / cell_h).ceil() as i32).clamp(1, 6))
+    } else {
+        0
+    }
+}
+
+fn accumulate_scroll_lines(accumulator: &mut f32, delta_y: f32, line_height: f32) -> i32 {
+    if delta_y == 0.0 {
+        return 0;
+    }
+    let step = delta_y / line_height.max(1.0);
+    if *accumulator != 0.0 && accumulator.signum() != step.signum() {
+        *accumulator = 0.0;
+    }
+    *accumulator += step;
+    let lines = accumulator.trunc() as i32;
+    *accumulator -= lines as f32;
+    lines
+}
 
 /// Computes how long the PTY event loop should wait before flushing the next
 /// batch of terminal events to GPUI. Interactive typing after idle flushes
@@ -93,6 +185,12 @@ pub struct TerminalView {
     last_bounds: Option<Bounds<Pixels>>,
     last_grid_size: (u16, u16),
     selecting: bool,
+    selection_anchor: Option<(TermPoint, Side)>,
+    last_drag_position: Option<Point<Pixels>>,
+    drag_scroll_task: Option<Task<()>>,
+    scrollbar_drag: Option<f32>,
+    scrollbar_hovered: bool,
+    scroll_accumulator: f32,
     visible: bool,
     dirty_while_hidden: bool,
     #[cfg(not(any(test, feature = "test-support")))]
@@ -119,6 +217,12 @@ impl TerminalView {
             last_bounds: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
             selecting: false,
+            selection_anchor: None,
+            last_drag_position: None,
+            drag_scroll_task: None,
+            scrollbar_drag: None,
+            scrollbar_hovered: false,
+            scroll_accumulator: 0.0,
             visible: true,
             dirty_while_hidden: false,
             #[cfg(not(any(test, feature = "test-support")))]
@@ -211,7 +315,9 @@ impl TerminalView {
         self.exited = None;
         self.marked_text = None;
         self.marked_selected_range = None;
-        self.selecting = false;
+        self.stop_selection_drag();
+        self.scrollbar_drag = None;
+        self.scroll_accumulator = 0.0;
         githunk_logger::app_log::info(
             "terminal",
             "restart",
@@ -230,6 +336,9 @@ impl TerminalView {
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
         }
+        self.stop_selection_drag();
+        self.scrollbar_drag = None;
+        self.scroll_accumulator = 0.0;
         githunk_logger::app_log::info("terminal", "clear", self.working_dir.display().to_string());
         cx.notify();
     }
@@ -238,6 +347,40 @@ impl TerminalView {
         if let Some(session) = &self.session {
             session.write_bytes(bytes);
         }
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.session
+            .as_ref()
+            .and_then(|session| session.term.lock().selection_to_string())
+            .is_some_and(|text| !text.is_empty())
+    }
+
+    pub fn is_scrolled_back(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.term.lock().grid().display_offset() > 0)
+    }
+
+    pub fn select_all(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let mut term = session.term.lock();
+        let history_size = term.grid().history_size();
+        let screen_lines = term.screen_lines();
+        let cols = term.columns();
+        if screen_lines == 0 || cols == 0 {
+            return false;
+        }
+        let start = TermPoint::new(Line(-(history_size as i32)), Column(0));
+        let end = TermPoint::new(Line((screen_lines - 1) as i32), Column(cols - 1));
+        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+        selection.update(end, Side::Right);
+        term.selection = Some(selection);
+        drop(term);
+        cx.notify();
+        true
     }
 
     pub fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
@@ -462,6 +605,133 @@ impl TerminalView {
         Some((point, side))
     }
 
+    fn current_scrollbar_geometry(&self) -> Option<ScrollbarGeometry> {
+        let bounds = self.last_bounds?;
+        let session = self.session.as_ref()?;
+        let term = session.term.lock();
+        compute_scrollbar_geometry(
+            bounds,
+            term.grid().history_size(),
+            term.screen_lines(),
+            term.grid().display_offset(),
+        )
+    }
+
+    fn scroll_to_display_offset(&self, target_offset: usize) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let mut term = session.term.lock();
+        let history_size = term.grid().history_size();
+        let clamped = target_offset.min(history_size);
+        let current = term.grid().display_offset();
+        if clamped == current {
+            return false;
+        }
+        let delta = clamped as i32 - current as i32;
+        term.scroll_display(Scroll::Delta(delta));
+        true
+    }
+
+    fn update_selection_at(&mut self, position: Point<Pixels>) -> bool {
+        let Some((point, side)) = self.term_point_from_position(position) else {
+            return false;
+        };
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let mut term = session.term.lock();
+        if let Some(selection) = &mut term.selection {
+            selection.update(point, side);
+            return true;
+        }
+        if let Some((anchor_point, anchor_side)) = self.selection_anchor
+            && (anchor_point != point || anchor_side != side)
+        {
+            let mut selection = Selection::new(SelectionType::Simple, anchor_point, anchor_side);
+            selection.update(point, side);
+            term.selection = Some(selection);
+            return true;
+        }
+        false
+    }
+
+    fn drag_autoscroll_delta_for(&self, position: Point<Pixels>) -> i32 {
+        let Some(bounds) = self.last_bounds else {
+            return 0;
+        };
+        let cell_h = self
+            .last_cell_size
+            .map(|c| f32::from(c.height).max(1.0))
+            .unwrap_or(18.0);
+        let top = f32::from(bounds.top()) + TERMINAL_PADDING_Y;
+        let bottom = f32::from(bounds.bottom()) - TERMINAL_PADDING_Y;
+        drag_autoscroll_delta(f32::from(position.y), top, bottom, cell_h)
+    }
+
+    fn step_drag_autoscroll(&mut self) -> bool {
+        if !self.selecting {
+            return false;
+        }
+        let Some(position) = self.last_drag_position else {
+            return false;
+        };
+        let delta = self.drag_autoscroll_delta_for(position);
+        if delta == 0 {
+            return false;
+        }
+        let scrolled = if let Some(session) = &self.session {
+            let mut term = session.term.lock();
+            let before = term.grid().display_offset();
+            term.scroll_display(Scroll::Delta(delta));
+            term.grid().display_offset() != before
+        } else {
+            false
+        };
+        let updated = self.update_selection_at(position);
+        scrolled || updated
+    }
+
+    fn ensure_drag_autoscroll_task(&mut self, cx: &mut Context<Self>) {
+        if self.drag_scroll_task.is_some() {
+            return;
+        }
+        self.drag_scroll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DRAG_AUTOSCROLL_INTERVAL).await;
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if !view.selecting {
+                            view.drag_scroll_task = None;
+                            return false;
+                        }
+                        let active = view
+                            .last_drag_position
+                            .is_some_and(|pos| view.drag_autoscroll_delta_for(pos) != 0);
+                        if !active {
+                            view.drag_scroll_task = None;
+                            return false;
+                        }
+                        if view.step_drag_autoscroll() {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn stop_selection_drag(&mut self) {
+        self.selecting = false;
+        self.selection_anchor = None;
+        self.last_drag_position = None;
+        self.drag_scroll_task = None;
+    }
+
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -508,6 +778,23 @@ impl TerminalView {
             return;
         }
 
+        let is_select_all = (cfg!(target_os = "macos")
+            && modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.shift
+            && key == "a")
+            || (!cfg!(target_os = "macos")
+                && modifiers.control
+                && modifiers.shift
+                && !modifiers.alt
+                && !modifiers.platform
+                && key == "a");
+        if is_select_all && self.select_all(cx) {
+            cx.stop_propagation();
+            return;
+        }
+
         if cfg!(target_os = "macos")
             && modifiers.platform
             && !modifiers.control
@@ -527,6 +814,40 @@ impl TerminalView {
         else {
             return;
         };
+
+        if !mode.contains(TermMode::ALT_SCREEN) {
+            let scroll_cmd = if modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform {
+                match key {
+                    "pageup" => Some(Scroll::PageUp),
+                    "pagedown" => Some(Scroll::PageDown),
+                    "home" => Some(Scroll::Top),
+                    "end" => Some(Scroll::Bottom),
+                    _ => None,
+                }
+            } else if cfg!(target_os = "macos")
+                && modifiers.platform
+                && !modifiers.control
+                && !modifiers.alt
+                && !modifiers.shift
+            {
+                match key {
+                    "home" => Some(Scroll::Top),
+                    "end" => Some(Scroll::Bottom),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(scroll) = scroll_cmd {
+                if let Some(session) = &self.session {
+                    session.term.lock().scroll_display(scroll);
+                }
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+
         if let Some(bytes) = encode_terminal_keystroke(&event.keystroke, mode) {
             self.write_bytes(bytes);
             self.scroll_to_bottom();
@@ -542,19 +863,47 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        if let Some(geom) = self.current_scrollbar_geometry()
+            && geom.track_bounds.contains(&event.position)
+        {
+            if geom.thumb_bounds.contains(&event.position) {
+                let grab_offset = f32::from(event.position.y) - f32::from(geom.thumb_bounds.top());
+                self.scrollbar_drag = Some(grab_offset);
+            } else {
+                let half_thumb = f32::from(geom.thumb_bounds.size.height) * 0.5;
+                let thumb_top = f32::from(event.position.y) - half_thumb;
+                let target = display_offset_for_thumb_top(geom, thumb_top);
+                self.scroll_to_display_offset(target);
+                self.scrollbar_drag = Some(half_thumb);
+            }
+            self.stop_selection_drag();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let Some((point, side)) = self.term_point_from_position(event.position) else {
             return;
         };
-        let ty = match event.click_count {
-            2 => SelectionType::Semantic,
-            3 => SelectionType::Lines,
-            _ => SelectionType::Simple,
-        };
         if let Some(session) = &self.session {
             let mut term = session.term.lock();
-            term.selection = Some(Selection::new(ty, point, side));
+            match event.click_count {
+                2 => {
+                    term.selection = Some(Selection::new(SelectionType::Semantic, point, side));
+                    self.selection_anchor = None;
+                }
+                3 => {
+                    term.selection = Some(Selection::new(SelectionType::Lines, point, side));
+                    self.selection_anchor = None;
+                }
+                _ => {
+                    term.selection = None;
+                    self.selection_anchor = Some((point, side));
+                }
+            }
         }
         self.selecting = true;
+        self.last_drag_position = Some(event.position);
+        self.drag_scroll_task = None;
         cx.notify();
     }
 
@@ -564,16 +913,47 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
+        if let Some(grab_offset) = self.scrollbar_drag {
+            if event.pressed_button != Some(MouseButton::Left) {
+                self.scrollbar_drag = None;
+                cx.notify();
+                return;
+            }
+            if let Some(geom) = self.current_scrollbar_geometry() {
+                let thumb_top = f32::from(event.position.y) - grab_offset;
+                let target = display_offset_for_thumb_top(geom, thumb_top);
+                if self.scroll_to_display_offset(target) {
+                    cx.notify();
+                }
+            }
             return;
         }
-        let Some((point, side)) = self.term_point_from_position(event.position) else {
+
+        let hovered = self
+            .current_scrollbar_geometry()
+            .is_some_and(|geom| geom.track_bounds.contains(&event.position));
+        if hovered != self.scrollbar_hovered {
+            self.scrollbar_hovered = hovered;
+            cx.notify();
+        }
+
+        if !self.selecting {
             return;
-        };
-        if let Some(session) = &self.session {
-            let mut term = session.term.lock();
-            if let Some(selection) = &mut term.selection {
-                selection.update(point, side);
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.stop_selection_drag();
+            cx.notify();
+            return;
+        }
+        self.last_drag_position = Some(event.position);
+        let delta = self.drag_autoscroll_delta_for(event.position);
+        if delta != 0 {
+            self.step_drag_autoscroll();
+            self.ensure_drag_autoscroll_task(cx);
+            cx.notify();
+        } else {
+            self.drag_scroll_task = None;
+            if self.update_selection_at(event.position) {
                 cx.notify();
             }
         }
@@ -585,8 +965,10 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selecting {
-            self.selecting = false;
+        let changed = self.selecting || self.scrollbar_drag.is_some();
+        self.scrollbar_drag = None;
+        self.stop_selection_drag();
+        if changed {
             cx.notify();
         }
     }
@@ -605,11 +987,16 @@ impl TerminalView {
             .map(|cell| f32::from(cell.height).max(1.0))
             .unwrap_or(18.0);
         let delta_y = f32::from(event.delta.pixel_delta(px(line_height)).y);
-        let lines = (delta_y / line_height).round() as i32;
+        let lines = accumulate_scroll_lines(&mut self.scroll_accumulator, delta_y, line_height);
         if lines == 0 {
             return;
         }
-        session.term.lock().scroll_display(Scroll::Delta(lines));
+        let mode = *session.term.lock().mode();
+        if let Some(bytes) = alternate_screen_scroll_bytes(lines, mode) {
+            self.write_bytes(bytes);
+        } else {
+            session.term.lock().scroll_display(Scroll::Delta(lines));
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -849,6 +1236,12 @@ impl Render for TerminalView {
             })
         };
         let restart_label = rust_i18n::t!("terminal.restart").to_string();
+        let scroll_to_bottom_label = rust_i18n::t!("terminal.scroll_to_bottom").to_string();
+        let scrolled_back = self.is_scrolled_back();
+        let has_banner = banner.is_some();
+        let view_entity = cx.entity();
+        let menu_view = view_entity.clone();
+        let scroll_bottom_view = view_entity.clone();
 
         div()
             .id(("terminal-view", cx.entity_id().as_u64()))
@@ -863,10 +1256,93 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::handle_mouse_down))
             .on_mouse_move(cx.listener(Self::handle_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::handle_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::handle_mouse_up))
             .on_scroll(cx.listener(Self::handle_scroll_wheel))
+            .context_menu(move |menu, _window, cx| {
+                let has_selection = menu_view.read(cx).has_selection();
+                let copy_view = menu_view.clone();
+                let paste_view = menu_view.clone();
+                let select_all_view = menu_view.clone();
+                let clear_view = menu_view.clone();
+                let restart_view = menu_view.clone();
+                menu.item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.copy").to_string())
+                        .icon(Icon::new(AssetIconName::Copy))
+                        .disabled(!has_selection)
+                        .on_click(move |_, _, cx| {
+                            copy_view.update(cx, |view, cx| {
+                                view.copy_selection(cx);
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.paste").to_string())
+                        .icon(Icon::new(AssetIconName::ClipboardPaste))
+                        .on_click(move |_, _, cx| {
+                            paste_view.update(cx, |view, cx| {
+                                view.paste_clipboard(cx);
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.select_all").to_string())
+                        .icon(Icon::new(AssetIconName::Check))
+                        .on_click(move |_, _, cx| {
+                            select_all_view.update(cx, |view, cx| {
+                                view.select_all(cx);
+                            });
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.clear").to_string())
+                        .icon(Icon::new(AssetIconName::Trash))
+                        .on_click(move |_, _, cx| {
+                            clear_view.update(cx, |view, cx| {
+                                view.clear(cx);
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(rust_i18n::t!("terminal.restart").to_string())
+                        .icon(Icon::new(AssetIconName::RefreshCw))
+                        .on_click(move |_, _, cx| {
+                            restart_view.update(cx, |view, cx| {
+                                view.restart(cx);
+                            });
+                        }),
+                )
+            })
             .child(TerminalElement {
-                view: cx.entity(),
+                view: view_entity,
                 focus_handle,
+            })
+            .when(scrolled_back, |this| {
+                let bottom_offset = if has_banner { px(42.0) } else { px(10.0) };
+                this.child(
+                    div()
+                        .debug_selector(|| "terminal-scroll-to-bottom".into())
+                        .absolute()
+                        .right(px(SCROLLBAR_TRACK_WIDTH + 6.0))
+                        .bottom(bottom_offset)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            Button::new(("terminal-scroll-to-bottom", cx.entity_id().as_u64()))
+                                .icon(Icon::new(AssetIconName::ArrowDown).size_3p5())
+                                .secondary()
+                                .small()
+                                .tooltip(scroll_to_bottom_label.clone())
+                                .accessibility_label(scroll_to_bottom_label)
+                                .on_click(move |_, _, cx| {
+                                    scroll_bottom_view.update(cx, |view, cx| {
+                                        view.scroll_to_bottom();
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
+                )
             })
             .when_some(banner, |this, message| {
                 this.child(

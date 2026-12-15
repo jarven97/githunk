@@ -1,4 +1,9 @@
 terminal.restart: Restart
+terminal.clear: Clear
+terminal.copy: Copy
+terminal.paste: Paste
+terminal.select_all: Select All
+terminal.scroll_to_bottom: Scroll to bottom
 terminal.exited: "Shell exited with status %{code}"
 terminal.exited_unknown: Shell exited
 terminal.spawn_failed: "Failed to start shell: %{error}"
