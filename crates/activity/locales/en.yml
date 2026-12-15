@@ -122,7 +122,7 @@ activity.monthly.large_commits_title: Large Commits
 activity.monthly.empty: No commits or review records in this date range.
 activity.monthly.no_reviews: No review records.
 activity.monthly.no_large_commits: No large commits.
-activity.monthly.files_reviewed: "%{done}/%{total} files · +%{ins} / -%{del}"
+activity.monthly.files_reviewed: "%{total} files · +%{ins} / -%{del}"
 activity.review.verdict_approved: Approved
 activity.review.verdict_commented: Commented
 activity.review.verdict_changes_requested: Changes Requested

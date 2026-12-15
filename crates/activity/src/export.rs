@@ -1,8 +1,14 @@
 use std::fmt::Write as _;
 
+use githunk_review_ledger::ReviewRecord;
+
 use crate::model::MonthlyReport;
 
-pub fn format_monthly_report_markdown(report: &MonthlyReport, scope_label: &str) -> String {
+pub fn format_monthly_report_markdown(
+    report: &MonthlyReport,
+    scope_label: &str,
+    resolve_repo_name: impl Fn(&ReviewRecord) -> String,
+) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -64,6 +70,7 @@ pub fn format_monthly_report_markdown(report: &MonthlyReport, scope_label: &str)
     let mut highlights = Vec::new();
     for row in &report.rows {
         for review in &row.received_reviews {
+            let repo_name = resolve_repo_name(review);
             for comment in &review.comments {
                 if matches!(
                     comment.severity,
@@ -75,14 +82,11 @@ pub fn format_monthly_report_markdown(report: &MonthlyReport, scope_label: &str)
                         githunk_review_ledger::ReviewSeverity::Major => "一般",
                         _ => "",
                     };
-                    let line = comment
-                        .start_line
-                        .map(|n| format!(":{n}"))
-                        .unwrap_or_default();
+                    let line = format_comment_line_suffix(comment.start_line, comment.end_line);
                     highlights.push(format!(
                         "- **{}** [`{}`] `[{sev}]` `{}{line}`: {}",
                         row.display_name,
-                        review.repo_name,
+                        repo_name,
                         comment.path,
                         comment.body.trim().replace('\n', " ")
                     ));
@@ -99,6 +103,15 @@ pub fn format_monthly_report_markdown(report: &MonthlyReport, scope_label: &str)
     }
 
     out
+}
+
+pub(crate) fn format_comment_line_suffix(start: Option<u32>, end: Option<u32>) -> String {
+    match (start, end) {
+        (Some(s), Some(e)) if e > s => format!(" L{s}–L{e}"),
+        (Some(s), _) => format!(" L{s}"),
+        (None, Some(e)) => format!(" L{e}"),
+        (None, None) => String::new(),
+    }
 }
 
 pub fn format_monthly_report_csv_bytes(report: &MonthlyReport) -> Vec<u8> {

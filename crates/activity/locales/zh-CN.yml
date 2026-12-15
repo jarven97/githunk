@@ -122,7 +122,7 @@ activity.monthly.large_commits_title: 大提交明细
 activity.monthly.empty: 所选时间范围内暂无提交或 Review 记录。
 activity.monthly.no_reviews: 暂无 Review 记录。
 activity.monthly.no_large_commits: 暂无大提交记录。
-activity.monthly.files_reviewed: "已审 %{done}/%{total} 文件 · +%{ins} / -%{del}"
+activity.monthly.files_reviewed: "%{total} 文件 · +%{ins} / -%{del}"
 activity.review.verdict_approved: 通过
 activity.review.verdict_commented: 已批注
 activity.review.verdict_changes_requested: 需修改

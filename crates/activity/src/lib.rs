@@ -317,8 +317,8 @@ mod tests {
         let review = ReviewRecord {
             id: "rev-1".to_owned(),
             source: ReviewSource::Local,
-            repo_common_dir: PathBuf::from("/repos/app/.git"),
-            repo_name: "app".to_owned(),
+            repo_id: "repo-app".to_owned(),
+            submodule_path: None,
             target: ReviewTarget::CommitRange {
                 base_oid: "1111111".to_owned(),
                 target_oid: "2222222".to_owned(),
@@ -339,17 +339,14 @@ mod tests {
                 path: "src/lib.rs".to_owned(),
                 side: Some("modified".to_owned()),
                 start_line: Some(12),
-                end_line: Some(12),
+                end_line: Some(18),
                 severity: ReviewSeverity::Blocker,
                 category: ReviewCategory::Bug,
                 body: "Missing check, \"quoted\" line".to_owned(),
-                code_excerpt: None,
                 target_author: None,
                 resolved: false,
                 created_at: ts_at(2026, 12, 13, 10),
             }],
-            reviewed_files: 3,
-            viewed_files: Vec::new(),
             total_files: 3,
             covered_commits: 2,
             covered_insertions: 480,
@@ -369,6 +366,7 @@ mod tests {
                 date_basis: ActivityDateBasis::AuthorDate,
                 large_commit_threshold: 500,
                 selected_repos: None,
+                selected_repo_ids: None,
             },
         );
 
@@ -400,10 +398,11 @@ mod tests {
         assert_eq!(bob.reviews_given_count, 1);
         assert_eq!(bob.reviews_given_lines, 610);
 
-        let md = format_monthly_report_markdown(&report, "全部仓库");
+        let md = format_monthly_report_markdown(&report, "全部仓库", |_| "app".to_owned());
         assert!(md.contains("# 产出与 Code Review 报表（2026-12-12 ~ 2026-12-31）"));
         assert!(md.contains("| Alice | 2 | +480 / -130 | 2 | 1 | 1 | 0% | 1 / 0 / 0 | 0 |"));
         assert!(md.contains("## 阻断 / 一般问题摘录"));
+        assert!(md.contains("`src/lib.rs L12–L18`"));
 
         let csv = format_monthly_report_csv_bytes(&report);
         assert!(csv.starts_with(b"\xEF\xBB\xBF"));

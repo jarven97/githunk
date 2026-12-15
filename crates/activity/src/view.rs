@@ -1120,6 +1120,13 @@ impl ActivityView {
         let date_basis = self.prefs.date_basis;
         let large_commit_threshold = self.prefs.large_commit_threshold;
         let selected_repos = self.selected_repos.clone();
+        let selected_repo_ids = selected_repos.as_ref().map(|selected_dirs| {
+            owned_inputs
+                .iter()
+                .filter(|(common_dir, _, _, _, _)| selected_dirs.contains(common_dir))
+                .filter_map(|(_, work_dir, _, _, _)| (self.host.resolve_repo_id_for_path)(work_dir, cx))
+                .collect::<HashSet<_>>()
+        });
         let selected_authors = match dimension {
             ActivityDimension::Author if !self.selected_authors.is_empty() => {
                 Some(self.selected_authors.clone())
@@ -1194,6 +1201,7 @@ impl ActivityView {
                                 date_basis,
                                 large_commit_threshold,
                                 selected_repos,
+                                selected_repo_ids,
                             },
                         )
                     });
@@ -2162,6 +2170,8 @@ impl ActivityView {
                         on_export_file: on_export,
                         on_preview_markdown: on_preview_md,
                         on_notify_toast: on_toast,
+                        resolve_review_repo_name: Rc::clone(&self.host.resolve_review_repo_name),
+                        format_review_markdown: Rc::clone(&self.host.format_review_markdown),
                     },
                     cx,
                 ))
@@ -3296,6 +3306,18 @@ mod tests {
         ActivityHost {
             repo_sources: Rc::new(move |_| sources.lock().unwrap().clone()),
             git_cli: Rc::new(|_| githunk_git_core::GitCli::default()),
+            resolve_review_repo_name: Rc::new(|rec, _| rec.repo_id.clone()),
+            resolve_repo_id_for_path: Rc::new(|path, _| Some(path.display().to_string())),
+            format_review_markdown: Rc::new(|rec, _| {
+                let md = githunk_review_ledger::format_review_markdown(
+                    rec,
+                    &rec.repo_id,
+                    &HashMap::new(),
+                );
+                let filename =
+                    githunk_review_ledger::suggested_review_markdown_filename(rec, &rec.repo_id);
+                (rec.repo_id.clone(), filename, md)
+            }),
             on_open_hub: Rc::new(|_, _| {}),
             on_open_repo: Rc::new(|_, _, _| {}),
             on_reveal_commit: Rc::new(|_, _, _, _| {}),

@@ -1,10 +1,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_review_ledger::{
-    ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict, format_review_markdown,
-    suggested_review_markdown_filename,
-};
+use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -16,12 +13,14 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Window, div, px, rems};
 
-use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
+use crate::export::{
+    format_comment_line_suffix, format_monthly_report_csv_bytes, format_monthly_report_markdown,
+};
 use crate::model::{MonthlyReport, MonthlyReportRow, cmp_ignore_case};
 use crate::types::{
-    ActivityLabels, DeleteReviewRecordFn, ExportFileFn, NotifyToastFn, OpenReviewTargetFn,
-    PreviewMarkdownFn, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
-    RevealCommitFn,
+    ActivityLabels, DeleteReviewRecordFn, ExportFileFn, FormatReviewMarkdownFn, NotifyToastFn,
+    OpenReviewTargetFn, PreviewMarkdownFn, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
+    REPORT_COLUMN_MIN_WIDTHS, ResolveReviewRepoNameFn, RevealCommitFn,
 };
 
 pub type SelectMonthlyMemberFn = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -381,6 +380,8 @@ pub struct MonthlyReportCallbacks {
     pub on_export_file: ExportFileFn,
     pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
+    pub resolve_review_repo_name: ResolveReviewRepoNameFn,
+    pub format_review_markdown: FormatReviewMarkdownFn,
 }
 
 pub struct MonthlyReportProps<'a> {
@@ -419,6 +420,8 @@ pub fn render_monthly_report(
     let on_toast = callbacks.on_notify_toast.clone();
     let on_export_md = callbacks.on_export_file.clone();
     let on_export_csv = callbacks.on_export_file.clone();
+    let resolve_repo_name_copy = callbacks.resolve_review_repo_name.clone();
+    let resolve_repo_name_md = callbacks.resolve_review_repo_name.clone();
 
     let approval_display = report
         .summary
@@ -476,10 +479,12 @@ pub fn render_monthly_report(
                     let scope_copy = scope_copy.clone();
                     let copied_msg = copied_msg.clone();
                     let on_toast = on_toast.clone();
+                    let resolve_copy = resolve_repo_name_copy.clone();
 
                     let report_md = report_for_md.clone();
                     let scope_md = scope_md.clone();
                     let on_export_md = on_export_md.clone();
+                    let resolve_md = resolve_repo_name_md.clone();
 
                     let report_csv = report_for_csv.clone();
                     let on_export_csv = on_export_csv.clone();
@@ -488,7 +493,11 @@ pub fn render_monthly_report(
                         PopupMenuItem::new(copy_label.clone())
                             .icon(AssetIconName::Copy)
                             .on_click(move |_, window, cx| {
-                                let md = format_monthly_report_markdown(&report_copy, &scope_copy);
+                                let md = format_monthly_report_markdown(
+                                    &report_copy,
+                                    &scope_copy,
+                                    |review| resolve_copy(review, cx),
+                                );
                                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(md));
                                 on_toast(copied_msg.clone(), window, cx);
                             }),
@@ -497,7 +506,11 @@ pub fn render_monthly_report(
                         PopupMenuItem::new(save_md_label.clone())
                             .icon(AssetIconName::FileText)
                             .on_click(move |_, window, cx| {
-                                let md = format_monthly_report_markdown(&report_md, &scope_md);
+                                let md = format_monthly_report_markdown(
+                                    &report_md,
+                                    &scope_md,
+                                    |review| resolve_md(review, cx),
+                                );
                                 let filename = format!(
                                     "githunk-report-{}_{}.md",
                                     report_md.start_date.format("%Y-%m-%d"),
@@ -911,6 +924,10 @@ fn render_review_list(
             let on_toast = callbacks.on_notify_toast.clone();
             let on_export = callbacks.on_export_file.clone();
             let on_preview = callbacks.on_preview_markdown.clone();
+            let format_md_preview = callbacks.format_review_markdown.clone();
+            let format_md_copy = callbacks.format_review_markdown.clone();
+            let format_md_export = callbacks.format_review_markdown.clone();
+            let repo_display_name = (callbacks.resolve_review_repo_name)(record, cx);
             let preview_tip = labels.monthly_preview_markdown.clone();
             let copy_tip = labels.monthly_copy_markdown.clone();
             let export_tip = labels.monthly_export_markdown.clone();
@@ -951,7 +968,7 @@ fn render_review_list(
                                 .items_center()
                                 .gap_1p5()
                                 .child(verdict_tag)
-                                .child(Tag::secondary().small().child(record.repo_name.clone()))
+                                .child(Tag::secondary().small().child(repo_display_name))
                                 .child(div().text_xs().child(target_label))
                                 .child(
                                     div()
@@ -966,8 +983,7 @@ fn render_review_list(
                                 .gap_2()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child((labels.format_files_reviewed)(
-                                    record.reviewed_files,
+                                .child((labels.format_files_covered)(
                                     record.total_files,
                                     record.covered_insertions,
                                     record.covered_deletions,
@@ -985,17 +1001,9 @@ fn render_review_list(
                                         .tooltip(preview_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
-                                            let md = format_review_markdown(&rec_for_preview);
-                                            let filename = suggested_review_markdown_filename(
-                                                &rec_for_preview,
-                                            );
-                                            on_preview(
-                                                rec_for_preview.repo_name.clone(),
-                                                filename,
-                                                md,
-                                                window,
-                                                cx,
-                                            );
+                                            let (repo_name, filename, md) =
+                                                format_md_preview(&rec_for_preview, cx);
+                                            on_preview(repo_name, filename, md, window, cx);
                                         }),
                                 )
                                 .child(
@@ -1006,7 +1014,7 @@ fn render_review_list(
                                         .tooltip(copy_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
-                                            let md = format_review_markdown(&rec_for_copy);
+                                            let (_, _, md) = format_md_copy(&rec_for_copy, cx);
                                             cx.write_to_clipboard(
                                                 gpui_kit::ClipboardItem::new_string(md),
                                             );
@@ -1021,9 +1029,8 @@ fn render_review_list(
                                         .tooltip(export_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
-                                            let md = format_review_markdown(&rec_for_export);
-                                            let filename =
-                                                suggested_review_markdown_filename(&rec_for_export);
+                                            let (_, filename, md) =
+                                                format_md_export(&rec_for_export, cx);
                                             on_export(filename, md.into_bytes(), window, cx);
                                         }),
                                 )
@@ -1061,10 +1068,10 @@ fn render_review_list(
                                     }
                                     ReviewSeverity::Note => labels.severity_note.clone(),
                                 };
-                                let line_suffix = comment
-                                    .start_line
-                                    .map(|n| format!(":{n}"))
-                                    .unwrap_or_default();
+                                let line_suffix = format_comment_line_suffix(
+                                    comment.start_line,
+                                    comment.end_line,
+                                );
                                 div()
                                     .text_xs()
                                     .text_color(colors.muted_foreground)

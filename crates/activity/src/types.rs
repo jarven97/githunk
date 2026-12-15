@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use githunk_git_core::{ActivityBranchScope, GitCli};
@@ -78,11 +78,17 @@ pub type ExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type PetActivitySummaryFn = Rc<dyn Fn(githunk_pet::PetActivitySummary, &mut App)>;
+pub type ResolveReviewRepoNameFn = Rc<dyn Fn(&ReviewRecord, &App) -> String>;
+pub type ResolveRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
+pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, String, String)>;
 
 #[derive(Clone)]
 pub struct ActivityHost {
     pub repo_sources: RepoSourcesFn,
     pub git_cli: GitCliFn,
+    pub resolve_review_repo_name: ResolveReviewRepoNameFn,
+    pub resolve_repo_id_for_path: ResolveRepoIdForPathFn,
+    pub format_review_markdown: FormatReviewMarkdownFn,
     pub on_open_hub: WindowActionFn,
     pub on_open_repo: OpenRepoFn,
     pub on_reveal_commit: RevealCommitFn,
@@ -221,7 +227,7 @@ pub struct ActivityLabels {
     pub format_repos_count: Rc<dyn Fn(usize) -> String>,
     pub format_review_counts: Rc<dyn Fn(u32, u32, u32) -> String>,
     pub format_year_label: Rc<dyn Fn(i32) -> String>,
-    pub format_files_reviewed: Rc<dyn Fn(u32, u32, u64, u64) -> String>,
+    pub format_files_covered: Rc<dyn Fn(u32, u64, u64) -> String>,
 }
 
 impl ActivityLabels {
@@ -484,10 +490,9 @@ impl ActivityLabels {
             }),
             format_review_counts: Rc::new(|b, m, s| format!("{b} / {m} / {s}")),
             format_year_label: Rc::new(|year| year.to_string()),
-            format_files_reviewed: Rc::new(|done, total, ins, del| {
+            format_files_covered: Rc::new(|total, ins, del| {
                 rust_i18n::t!(
                     "activity.monthly.files_reviewed",
-                    done = done,
                     total = total,
                     ins = ins,
                     del = del

@@ -1329,6 +1329,7 @@ pub struct MonthlyReportFilter {
     pub date_basis: ActivityDateBasis,
     pub large_commit_threshold: u64,
     pub selected_repos: Option<HashSet<PathBuf>>,
+    pub selected_repo_ids: Option<HashSet<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1566,8 +1567,8 @@ pub fn build_monthly_report(
     let mut total_reviewee_slots = 0_u32;
 
     for record in review_records {
-        if let Some(selected) = &filter.selected_repos
-            && !selected.contains(&record.repo_common_dir)
+        if let Some(selected_ids) = &filter.selected_repo_ids
+            && !selected_ids.contains(&record.repo_id)
         {
             continue;
         }
@@ -1677,7 +1678,7 @@ pub fn build_monthly_report(
         reviewer_member.reviews_given_count += 1;
         reviewer_member.reviews_given_files = reviewer_member
             .reviews_given_files
-            .saturating_add(u64::from(record.reviewed_files));
+            .saturating_add(u64::from(record.total_files));
         reviewer_member.reviews_given_lines = reviewer_member.reviews_given_lines.saturating_add(
             record
                 .covered_insertions

@@ -374,7 +374,7 @@ pub fn load_reviews_in_range(
     match store.query_records(&ReviewQuery {
         since_ts,
         until_ts,
-        repo_common_dirs: None,
+        repo_ids: None,
     }) {
         Ok(records) => records,
         Err(error) => {
