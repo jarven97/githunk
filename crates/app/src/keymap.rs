@@ -90,8 +90,8 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Navigation,
         label_key: "settings.keymap.action.command_palette",
         context: None,
-        default_macos: &["cmd-k", "cmd-shift-p", "ctrl-shift-p"],
-        default_other: &["ctrl-k", "ctrl-shift-p"],
+        default_macos: &["cmd-shift-p"],
+        default_other: &["ctrl-shift-p"],
         build_action: || Box::new(OpenCommandPalette),
     },
     ActionSpec {
@@ -99,7 +99,7 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Navigation,
         label_key: "settings.keymap.action.file_palette",
         context: None,
-        default_macos: &["cmd-p", "ctrl-p"],
+        default_macos: &["cmd-p"],
         default_other: &["ctrl-p"],
         build_action: || Box::new(OpenFilePalette),
     },
@@ -162,7 +162,7 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Search,
         label_key: "settings.keymap.action.search_branches",
         context: Some("GitHunk"),
-        default_macos: &["cmd-shift-f", "ctrl-shift-f"],
+        default_macos: &["cmd-shift-f"],
         default_other: &["ctrl-shift-f"],
         build_action: || Box::new(FocusBranchSearch),
     },
@@ -171,7 +171,7 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Diff,
         label_key: "settings.keymap.action.diff_select_next_match",
         context: Some("GitHunk"),
-        default_macos: &["cmd-d", "ctrl-d"],
+        default_macos: &["cmd-d"],
         default_other: &["ctrl-d"],
         build_action: || Box::new(DiffSelectNextMatch),
     },
@@ -180,8 +180,8 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Diff,
         label_key: "settings.keymap.action.diff_next_hunk",
         context: Some("CodeCursorView"),
-        default_macos: &["]", "alt-down"],
-        default_other: &["]", "alt-down"],
+        default_macos: &["]"],
+        default_other: &["]"],
         build_action: || Box::new(DiffNextHunk),
     },
     ActionSpec {
@@ -189,8 +189,8 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Diff,
         label_key: "settings.keymap.action.diff_prev_hunk",
         context: Some("CodeCursorView"),
-        default_macos: &["[", "alt-up"],
-        default_other: &["[", "alt-up"],
+        default_macos: &["["],
+        default_other: &["["],
         build_action: || Box::new(DiffPrevHunk),
     },
     ActionSpec {
@@ -234,7 +234,7 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::Diff,
         label_key: "settings.keymap.action.save_conflict",
         context: Some("GitHunk"),
-        default_macos: &["cmd-s", "ctrl-s"],
+        default_macos: &["cmd-s"],
         default_other: &["ctrl-s"],
         build_action: || Box::new(SaveResolvedConflict),
     },
@@ -253,7 +253,7 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         label_key: "settings.keymap.action.conflict_redo",
         context: Some("CodeCursorView"),
         default_macos: &["cmd-shift-z"],
-        default_other: &["ctrl-shift-z", "ctrl-y"],
+        default_other: &["ctrl-shift-z"],
         build_action: || Box::new(ConflictRedo),
     },
     ActionSpec {
@@ -261,8 +261,8 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         category: ActionCategory::View,
         label_key: "settings.keymap.action.zoom_in",
         context: None,
-        default_macos: &["cmd-=", "cmd-+"],
-        default_other: &["ctrl-=", "ctrl-+"],
+        default_macos: &["cmd-="],
+        default_other: &["ctrl-="],
         build_action: || Box::new(ZoomIn),
     },
     ActionSpec {
@@ -854,5 +854,30 @@ mod tests {
             assert!(!store.effective_keystrokes(id).is_empty());
         }
         assert!(store.detect_conflicts().is_empty());
+    }
+
+    #[test]
+    fn every_action_has_a_single_default_shortcut_per_platform() {
+        let store = KeymapStore::default();
+        for spec in ACTION_REGISTRY {
+            assert_eq!(
+                spec.default_macos.len(),
+                1,
+                "action {} must have exactly one default macOS shortcut",
+                spec.id
+            );
+            assert_eq!(
+                spec.default_other.len(),
+                1,
+                "action {} must have exactly one default non-macOS shortcut",
+                spec.id
+            );
+            assert_eq!(
+                store.effective_keystrokes(spec.id).len(),
+                1,
+                "action {} must resolve to a single default keystroke",
+                spec.id
+            );
+        }
     }
 }
