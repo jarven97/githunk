@@ -746,7 +746,7 @@ impl GitHunk {
                 all_expanded: self.file_tree_diff.commit_files_all_expanded,
                 commits_collapsed: self.file_tree_diff.cd_commits_collapsed,
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
-                review_collapsed: self.commit_box_collapsed,
+                review_collapsed: self.review_panel_collapsed,
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
                 review_pane: self.render_review_bar_pane_parts(cx),
                 files_body_override: Some(files_body),
@@ -1941,7 +1941,7 @@ impl GitHunk {
         let on_toggle_collapsed: ui::ReviewActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |cx| {
-                app.update(cx, |app, cx| app.toggle_commit_box_collapsed(cx))
+                app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx))
                     .ok();
             }
         });
@@ -1953,7 +1953,7 @@ impl GitHunk {
             }
         });
         let props = ui::ReviewBarProps {
-            collapsed: self.commit_box_collapsed,
+            collapsed: self.review_panel_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
             blockers: state.blockers,

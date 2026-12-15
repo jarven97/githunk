@@ -1035,3 +1035,50 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
         },
     );
 }
+
+#[test]
+fn review_panel_and_commit_box_collapse_independently() {
+    with_test_context("review_panel_and_commit_box_collapse_independently", |cx| {
+        let repo = review_commit_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|window, cx| window.render_frame(cx));
+
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(!app.review_panel_collapsed);
+            assert!(!app.commit_box_collapsed);
+        });
+
+        // Collapsing review panel must not collapse commit box.
+        app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx));
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(app.review_panel_collapsed);
+            assert!(!app.commit_box_collapsed);
+        });
+
+        // Collapsing commit box must not affect review panel.
+        app.update(cx, |app, cx| app.toggle_commit_box_collapsed(cx));
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(app.review_panel_collapsed);
+            assert!(app.commit_box_collapsed);
+        });
+
+        // Expanding review panel leaves commit box collapsed.
+        app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx));
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(!app.review_panel_collapsed);
+            assert!(app.commit_box_collapsed);
+        });
+
+        // Expanding commit box leaves review panel expanded.
+        app.update(cx, |app, cx| app.toggle_commit_box_collapsed(cx));
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(!app.review_panel_collapsed);
+            assert!(!app.commit_box_collapsed);
+        });
+    });
+}

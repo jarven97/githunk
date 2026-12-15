@@ -1170,7 +1170,7 @@ impl GitHunk {
         self.review.active_summary_key = None;
         self.review.pending = None;
         self.review.editing_comment_id = None;
-        self.commit_box_collapsed = false;
+        self.review_panel_collapsed = false;
 
         let target_file = first_path.or_else(|| {
             record

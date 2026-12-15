@@ -729,7 +729,6 @@ impl GitHunk {
         )
     }
 
-
     pub(crate) fn apply_dock_layout_snapshot(
         &mut self,
         snapshot: ui::DockLayoutSnapshot,
@@ -828,6 +827,11 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn toggle_review_panel_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.review_panel_collapsed = !self.review_panel_collapsed;
+        cx.notify();
+    }
+
     pub(crate) fn reset_settings_to_defaults(
         &mut self,
         window: &mut Window,
@@ -885,6 +889,7 @@ impl GitHunk {
         self.sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
         self.inspector_collapsed = defaults.dock.right_collapsed;
         self.commit_box_collapsed = false;
+        self.review_panel_collapsed = false;
         self.bottom_panel.log_panel_open = false;
         self.bottom_panel.log_panel_minimized = false;
         self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab;
