@@ -337,10 +337,7 @@ impl GitHunk {
 
     /// Defers the initial startup pet activity scan so it does not compete with
     /// first-frame rendering and initial repository snapshot loading.
-    pub(crate) fn schedule_startup_pet_activity_summary_refresh(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn schedule_startup_pet_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
         #[cfg(test)]
         let delay = None;
         #[cfg(not(test))]

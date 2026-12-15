@@ -477,7 +477,6 @@ impl AppTab {
     }
 }
 
-
 pub(crate) struct BranchGroupingRuleInput {
     pub(crate) id: String,
     pub(crate) pattern: Entity<InputState>,
