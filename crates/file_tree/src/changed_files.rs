@@ -38,8 +38,6 @@ pub struct FileTreeProps<'a> {
     pub submodules: &'a [String],
     pub in_conflict: bool,
     pub index: Arc<ChangedFilesIndex>,
-    pub reviewed_paths: Arc<HashSet<PathBuf>>,
-    pub reviewed_count: usize,
     pub busy: bool,
     pub staging_all: bool,
     pub unstaging_all: bool,
@@ -85,7 +83,6 @@ pub fn render_changed_files(
     let view = props.view;
     let in_conflict = props.in_conflict;
     let (conflicted_paths, conflicted_submodules) = conflict_sets(props.changes, props.submodules);
-    let viewed = Arc::clone(&props.reviewed_paths);
     let index = Arc::clone(&props.index);
     let section_counts = [index.unstaged_count, index.staged_count];
 
@@ -463,7 +460,7 @@ pub fn render_changed_files(
                                     section.unwrap_or(ChangeSection::Unstaged),
                                     row_conflicted_paths.contains(path.as_path()),
                                 );
-                                let mut trailing = div()
+                                let trailing = div()
                                     .w_12()
                                     .flex_shrink_0()
                                     .flex()
@@ -472,13 +469,6 @@ pub fn render_changed_files(
                                     .gap_1()
                                     .text_color(status_color(status, colors))
                                     .child(status.label());
-                                if viewed.contains(path.as_path()) {
-                                    trailing = trailing.child(
-                                        Icon::new(IconName::Check)
-                                            .size_3()
-                                            .text_color(colors.success),
-                                    );
-                                }
                                 contents = contents.child(trailing);
                             }
                             let accessibility = if file_path.is_some() {
@@ -1061,7 +1051,6 @@ pub fn render_change_section_body(
     let colors = cx.theme().colors;
     let busy = props.busy;
     let working_tree_loading = props.working_tree_loading;
-    let viewed = Arc::clone(&props.reviewed_paths);
     let count = props.index.section_count(section);
     let in_conflict = props.in_conflict;
     let (conflicted_paths, conflicted_submodules) = conflict_sets(props.changes, props.submodules);
@@ -1204,7 +1193,7 @@ pub fn render_change_section_body(
                     section,
                     row_conflicted_paths.contains(path.as_path()),
                 );
-                let mut trailing = div()
+                let trailing = div()
                     .w_12()
                     .flex_shrink_0()
                     .flex()
@@ -1213,13 +1202,6 @@ pub fn render_change_section_body(
                     .gap_1()
                     .text_color(status_color(status, colors))
                     .child(status.label());
-                if viewed.contains(path.as_path()) {
-                    trailing = trailing.child(
-                        Icon::new(IconName::Check)
-                            .size_3()
-                            .text_color(colors.success),
-                    );
-                }
                 contents = contents.child(trailing);
             } else if let Some(dir_path) = &folder_path {
                 let unstage = section == ChangeSection::Staged;
