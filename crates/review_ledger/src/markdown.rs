@@ -7,7 +7,17 @@ use crate::model::{
     ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict,
 };
 
-pub fn format_review_markdown(record: &ReviewRecord) -> String {
+pub struct ReviewMarkdownInput<'a> {
+    pub record: &'a ReviewRecord,
+    pub repo_display_name: &'a str,
+    pub excerpts: &'a HashMap<String, String>,
+}
+
+pub fn format_review_markdown(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+) -> String {
     let mut out = String::new();
     let target_label = match &record.target {
         ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
@@ -28,8 +38,7 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
 
     let _ = writeln!(
         out,
-        "### Code Review 意见 — `{}` ({target_label})",
-        record.repo_name
+        "### Code Review 意见 — `{repo_display_name}` ({target_label})"
     );
 
     let counts = record.issue_counts();
@@ -65,8 +74,7 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
     {
         let _ = writeln!(
             out,
-            "- 覆盖范围：{}/{} 文件 · {} commits（+{} / -{}）",
-            record.reviewed_files,
+            "- 覆盖范围：{} 文件 · {} commits（+{} / -{}）",
             record.total_files,
             record.covered_commits,
             record.covered_insertions,
@@ -115,7 +123,7 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
             for line in comment.body.trim().lines() {
                 let _ = writeln!(out, "   > {line}");
             }
-            if let Some(excerpt) = comment.code_excerpt.as_deref()
+            if let Some(excerpt) = excerpts.get(&comment.id).map(String::as_str)
                 && !excerpt.trim().is_empty()
             {
                 let lang = fence_language(path);
@@ -135,9 +143,10 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
 /// Markdown containing file path, repository/branch/commit base, old/new line
 /// range, severity/category metadata, comment text, and optional code/hunk snippet.
 pub fn format_single_comment_markdown(
-    repo_name: &str,
+    repo_display_name: &str,
     target: &ReviewTarget,
     comment: &ReviewComment,
+    code_excerpt: Option<&str>,
 ) -> String {
     let mut out = String::new();
     let target_label = match target {
@@ -175,7 +184,7 @@ pub fn format_single_comment_markdown(
     let resolved_suffix = if comment.resolved { " [已解决]" } else { "" };
 
     let _ = writeln!(out, "- File: `{}`", comment.path);
-    let _ = writeln!(out, "- Context: `{repo_name}` · {target_label}");
+    let _ = writeln!(out, "- Context: `{repo_display_name}` · {target_label}");
     let _ = writeln!(out, "- Location: {location}");
     let _ = writeln!(out, "- Tag: **[{sev}][{cat}]**{resolved_suffix}");
 
@@ -187,7 +196,7 @@ pub fn format_single_comment_markdown(
         }
     }
 
-    if let Some(excerpt) = comment.code_excerpt.as_deref()
+    if let Some(excerpt) = code_excerpt
         && !excerpt.trim().is_empty()
     {
         let lang = fence_language(&comment.path);
@@ -204,8 +213,8 @@ pub fn format_single_comment_markdown(
     out
 }
 
-pub fn suggested_review_markdown_filename(record: &ReviewRecord) -> String {
-    let repo = sanitize_filename_segment(&record.repo_name);
+pub fn suggested_review_markdown_filename(record: &ReviewRecord, repo_display_name: &str) -> String {
+    let repo = sanitize_filename_segment(repo_display_name);
     let target = match &record.target {
         ReviewTarget::Commit { oid } => short_oid(oid).to_owned(),
         ReviewTarget::CommitRange {
@@ -227,7 +236,10 @@ pub fn suggested_review_markdown_filename(record: &ReviewRecord) -> String {
     format!("review-{repo}-{target}-{date}.md")
 }
 
-pub fn format_multi_repo_review_markdown(records: &[ReviewRecord], title: Option<&str>) -> String {
+pub fn format_multi_repo_review_markdown(
+    items: &[ReviewMarkdownInput<'_>],
+    title: Option<&str>,
+) -> String {
     let mut out = String::new();
     let heading = title
         .map(str::trim)
@@ -240,8 +252,8 @@ pub fn format_multi_repo_review_markdown(records: &[ReviewRecord], title: Option
     let mut total_majors = 0usize;
     let mut total_suggestions = 0usize;
     let mut total_notes = 0usize;
-    for record in records {
-        let counts = record.issue_counts();
+    for item in items {
+        let counts = item.record.issue_counts();
         total_blockers += counts.blockers;
         total_majors += counts.majors;
         total_suggestions += counts.suggestions;
@@ -251,20 +263,21 @@ pub fn format_multi_repo_review_markdown(records: &[ReviewRecord], title: Option
     let _ = writeln!(
         out,
         "- 涉及仓库：**{} 个** · 总计：阻断 {} · 一般 {} · 建议 {} · 备注 {}",
-        records.len(),
+        items.len(),
         total_blockers,
         total_majors,
         total_suggestions,
         total_notes
     );
-    if !records.is_empty() {
+    if !items.is_empty() {
         let _ = writeln!(out);
         let _ = writeln!(
             out,
             "| 仓库 | 评审目标 | 结论 | 阻断 | 一般 | 建议 | 备注 |"
         );
         let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: |");
-        for record in records {
+        for item in items {
+            let record = item.record;
             let counts = record.issue_counts();
             let target_label = match &record.target {
                 ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
@@ -290,16 +303,22 @@ pub fn format_multi_repo_review_markdown(records: &[ReviewRecord], title: Option
             let _ = writeln!(
                 out,
                 "| `{}` | {target_label} | {verdict_label} | {} | {} | {} | {} |",
-                record.repo_name, counts.blockers, counts.majors, counts.suggestions, counts.notes
+                item.repo_display_name,
+                counts.blockers,
+                counts.majors,
+                counts.suggestions,
+                counts.notes
             );
         }
     }
 
-    for record in records {
+    for item in items {
         let _ = writeln!(out);
         let _ = writeln!(out, "---");
         let _ = writeln!(out);
-        out.push_str(format_review_markdown(record).trim_end());
+        out.push_str(
+            format_review_markdown(item.record, item.repo_display_name, item.excerpts).trim_end(),
+        );
         out.push('\n');
     }
 
@@ -352,11 +371,11 @@ fn format_timestamp(ts: i64) -> Option<String> {
         return None;
     }
     if let Some(dt) = Local.timestamp_opt(ts, 0).single() {
-        return Some(dt.format("%Y-%m-%d %H:%M").to_string());
+        return Some(dt.format("%Y-%m-%d %H:%M:%S").to_string());
     }
     Utc.timestamp_opt(ts, 0)
         .single()
-        .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string())
+        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
 }
 
 fn format_date_compact(ts: i64) -> Option<String> {

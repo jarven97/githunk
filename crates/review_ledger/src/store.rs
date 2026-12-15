@@ -9,8 +9,8 @@ use chrono::{Datelike, Duration, Local, TimeZone, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::{
-    BranchReviewBookmark, ReviewDraft, ReviewLedgerError, ReviewQuery, ReviewRecord,
-    ReviewRecordSource, ReviewStoreStats, ReviewTarget,
+    BranchReviewBookmark, ReviewLedgerError, ReviewQuery, ReviewRecord, ReviewRecordSource,
+    ReviewStoreStats, ReviewTarget,
 };
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
@@ -25,7 +25,6 @@ fn store_lock_for(root: &Path) -> Arc<Mutex<()>> {
     Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
 }
 
-const DRAFTS_FILE: &str = "drafts.json";
 const BOOKMARKS_FILE: &str = "bookmarks.json";
 
 pub fn default_reviews_dir() -> PathBuf {
@@ -131,49 +130,16 @@ impl LocalReviewStore {
 
     pub fn find_latest_record_for_target(
         &self,
-        common_dir: &Path,
+        repo_id: &str,
+        submodule_path: Option<&str>,
         target: &ReviewTarget,
     ) -> Result<Option<ReviewRecord>, ReviewLedgerError> {
         let records = self.load_all_records()?;
-        Ok(records
-            .into_iter()
-            .find(|record| record.repo_common_dir == common_dir && &record.target == target))
-    }
-
-    pub fn load_draft(&self, key: &str) -> Result<Option<ReviewDraft>, ReviewLedgerError> {
-        let drafts: Vec<ReviewDraft> = load_json_list_lenient(&self.root.join(DRAFTS_FILE))?;
-        Ok(drafts.into_iter().find(|draft| draft.key == key))
-    }
-
-    pub fn save_draft(&self, draft: &ReviewDraft) -> Result<(), ReviewLedgerError> {
-        let lock = store_lock_for(&self.root);
-        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let path = self.root.join(DRAFTS_FILE);
-        let mut drafts: Vec<ReviewDraft> = load_json_list_strict(&path)?;
-        if let Some(existing) = drafts.iter_mut().find(|item| item.key == draft.key) {
-            *existing = draft.clone();
-        } else {
-            drafts.push(draft.clone());
-        }
-        save_json(&path, &drafts)?;
-        Ok(())
-    }
-
-    pub fn remove_draft(&self, key: &str) -> Result<bool, ReviewLedgerError> {
-        let lock = store_lock_for(&self.root);
-        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let path = self.root.join(DRAFTS_FILE);
-        if !path.exists() {
-            return Ok(false);
-        }
-        let mut drafts: Vec<ReviewDraft> = load_json_list_strict(&path)?;
-        let before = drafts.len();
-        drafts.retain(|item| item.key != key);
-        if drafts.len() == before {
-            return Ok(false);
-        }
-        save_json(&path, &drafts)?;
-        Ok(true)
+        Ok(records.into_iter().find(|record| {
+            record.repo_id == repo_id
+                && record.submodule_path.as_deref() == submodule_path
+                && &record.target == target
+        }))
     }
 
     pub fn load_bookmarks(&self) -> Result<Vec<BranchReviewBookmark>, ReviewLedgerError> {
@@ -233,13 +199,9 @@ impl LocalReviewStore {
     pub fn stats(&self) -> ReviewStoreStats {
         let total_records = self.load_all_records().map(|list| list.len()).unwrap_or(0);
         let total_bookmarks = self.load_bookmarks().map(|list| list.len()).unwrap_or(0);
-        let total_drafts = load_json_list_lenient::<ReviewDraft>(&self.root.join(DRAFTS_FILE))
-            .map(|list| list.len())
-            .unwrap_or(0);
         ReviewStoreStats {
             total_records,
             total_bookmarks,
-            total_drafts,
         }
     }
 
@@ -306,8 +268,8 @@ impl ReviewRecordSource for LocalReviewStore {
             {
                 return false;
             }
-            if let Some(dirs) = &query.repo_common_dirs
-                && !dirs.contains(&record.repo_common_dir)
+            if let Some(repo_ids) = &query.repo_ids
+                && !repo_ids.contains(&record.repo_id)
             {
                 return false;
             }
@@ -419,7 +381,7 @@ fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let (temporary_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
     let temporary = TemporaryFile::new(temporary_path);
 
-    file.write_all(&serde_json::to_vec_pretty(value)?)?;
+    file.write_all(&serde_json::to_vec(value)?)?;
     file.sync_all()?;
     drop(file);
 

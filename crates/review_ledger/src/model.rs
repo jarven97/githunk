@@ -1,14 +1,25 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 static NEXT_LEDGER_ID: AtomicU64 = AtomicU64::new(0);
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
 
 #[derive(Debug, Error)]
 pub enum ReviewLedgerError {
@@ -110,10 +121,8 @@ pub struct ReviewComment {
     pub category: ReviewCategory,
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code_excerpt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_author: Option<ReviewAuthorRef>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub resolved: bool,
     pub created_at: i64,
 }
@@ -136,28 +145,25 @@ impl ReviewIssueCounts {
 pub struct ReviewRecord {
     pub id: String,
     pub source: ReviewSource,
-    pub repo_common_dir: PathBuf,
-    pub repo_name: String,
+    pub repo_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submodule_path: Option<String>,
     pub target: ReviewTarget,
     pub reviewer: ReviewAuthorRef,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reviewees: Vec<ReviewAuthorRef>,
     pub verdict: ReviewVerdict,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub summary: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<ReviewComment>,
-    #[serde(default)]
-    pub viewed_files: Vec<String>,
-    #[serde(default)]
-    pub reviewed_files: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub total_files: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub covered_commits: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub covered_insertions: u64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub covered_deletions: u64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -178,21 +184,16 @@ impl ReviewRecord {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// In-memory review draft for an active target (not persisted to disk).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewDraft {
     pub key: String,
-    pub repo_common_dir: PathBuf,
-    pub repo_name: String,
+    pub repo_id: String,
+    pub submodule_path: Option<String>,
     pub target: ReviewTarget,
-    #[serde(default)]
-    pub viewed_files: HashMap<String, String>,
-    #[serde(default)]
     pub comments: Vec<ReviewComment>,
-    #[serde(default)]
     pub summary: String,
-    #[serde(default)]
     pub selected_reviewees: Vec<ReviewAuthorRef>,
-    #[serde(default)]
     pub verdict: Option<ReviewVerdict>,
     pub updated_at: i64,
 }
@@ -212,14 +213,13 @@ pub struct BranchReviewBookmark {
 pub struct ReviewQuery {
     pub since_ts: Option<i64>,
     pub until_ts: Option<i64>,
-    pub repo_common_dirs: Option<HashSet<PathBuf>>,
+    pub repo_ids: Option<HashSet<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReviewStoreStats {
     pub total_records: usize,
     pub total_bookmarks: usize,
-    pub total_drafts: usize,
 }
 
 /// Unified read-only source of review records.
@@ -240,23 +240,25 @@ pub fn new_ledger_id() -> String {
     format!("{nanos:x}-{}-{seq}", std::process::id())
 }
 
-pub fn draft_key_for_commit(common_dir: &Path, oid_hex: &str) -> String {
-    let hash = common_dir_hash(common_dir);
-    format!("commit:{hash}:{oid_hex}")
-}
-
-pub fn draft_key_for_range(common_dir: &Path, base_hex: &str, target_hex: &str) -> String {
-    let hash = common_dir_hash(common_dir);
-    format!("range:{hash}:{base_hex}..{target_hex}")
-}
-
-fn common_dir_hash(common_dir: &Path) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(common_dir.to_string_lossy().as_bytes());
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(16);
-    for byte in &digest[..8] {
-        out.push_str(&format!("{byte:02x}"));
+pub fn draft_key_for_commit(
+    repo_id: &str,
+    submodule_path: Option<&str>,
+    oid_hex: &str,
+) -> String {
+    match submodule_path {
+        Some(sub) if !sub.is_empty() => format!("commit:{repo_id}:{sub}:{oid_hex}"),
+        _ => format!("commit:{repo_id}:{oid_hex}"),
     }
-    out
+}
+
+pub fn draft_key_for_range(
+    repo_id: &str,
+    submodule_path: Option<&str>,
+    base_hex: &str,
+    target_hex: &str,
+) -> String {
+    match submodule_path {
+        Some(sub) if !sub.is_empty() => format!("range:{repo_id}:{sub}:{base_hex}..{target_hex}"),
+        _ => format!("range:{repo_id}:{base_hex}..{target_hex}"),
+    }
 }
