@@ -960,8 +960,8 @@ impl GitHunk {
     }
 
     /// Enqueues non-interactive background fetches into the sliding-window
-    /// scheduler for open, non-parked tabs whose root repository's persistent
-    /// `last_fetched_at` is due.
+    /// scheduler for all open repository tabs (including parked background tabs)
+    /// whose root repository's persistent `last_fetched_at` is due.
     ///
     /// When a tab is currently viewing a submodule (`!t.parent_stack.is_empty()`),
     /// the parent root repository (`t.root_repo_path`) is still checked and
@@ -972,16 +972,30 @@ impl GitHunk {
         interval_secs: u64,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Allow up to 2s of timer wakeup / sub-second truncation jitter so a
+        // periodic timer aligned to `interval_secs` never skips an entire cycle.
+        const AUTO_FETCH_JITTER_TOLERANCE_SECS: u64 = 2;
+        let due_interval_secs = interval_secs
+            .saturating_sub(AUTO_FETCH_JITTER_TOLERANCE_SECS)
+            .max(1);
         let now_unix = sync_registry::now_unix_secs();
         let candidates: Vec<(PathBuf, PathBuf)> = self
             .repository_tabs()
             .filter_map(|tab| {
                 let t = tab.read(cx);
-                if self.tab_state.restored_tabs.contains(&t.id)
-                    || t.loading
-                    || t.refreshing
-                    || t.busy.is_some()
-                {
+                let is_parked = self.tab_state.restored_tabs.contains(&t.id);
+                if is_parked {
+                    if t.busy.is_some() || !t.root_repo_path.exists() {
+                        return None;
+                    }
+                    let worktree_path = t
+                        .parent_stack
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| t.root_repo_path.clone());
+                    return Some((t.root_repo_path.clone(), worktree_path));
+                }
+                if t.loading || t.refreshing || t.busy.is_some() {
                     return None;
                 }
                 let snapshot = t.snapshot.as_ref()?;
@@ -1010,7 +1024,7 @@ impl GitHunk {
             if !self
                 .tab_state
                 .workspaces
-                .is_fetch_due(&repo_id, now_unix, interval_secs)
+                .is_fetch_due(&repo_id, now_unix, due_interval_secs)
             {
                 continue;
             }

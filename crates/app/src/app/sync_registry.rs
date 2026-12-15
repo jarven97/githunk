@@ -38,6 +38,10 @@ pub(crate) struct PendingFetchRequest {
     pub(crate) fetch_worktree_path: PathBuf,
     pub(crate) trigger: SyncTrigger,
     pub(crate) hub_scan_generation: Option<u64>,
+    /// Unix timestamp (seconds) captured when the request was enqueued, used to
+    /// anchor periodic `Auto` fetch cadence to the tick time rather than the
+    /// completion time (preventing network latency from skipping the next tick).
+    pub(crate) enqueued_at_unix: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -138,6 +142,7 @@ impl RepoSyncRegistry {
             "only Auto and HubBatch belong in the background queue"
         );
         let fetch_worktree_path = fetch_worktree_path.unwrap_or_else(|| repo_path.clone());
+        let enqueued_at_unix = now_unix_secs();
         if let Some(entry) = self.entries.get_mut(&repo_id) {
             if entry.trigger.is_some() {
                 return EnqueueOutcome::AlreadyActiveOrQueued;
@@ -152,6 +157,7 @@ impl RepoSyncRegistry {
                         fetch_worktree_path,
                         trigger: SyncTrigger::HubBatch,
                         hub_scan_generation,
+                        enqueued_at_unix,
                     });
                     return EnqueueOutcome::UpgradedPending;
                 }
@@ -176,6 +182,7 @@ impl RepoSyncRegistry {
             fetch_worktree_path,
             trigger,
             hub_scan_generation,
+            enqueued_at_unix,
         });
         EnqueueOutcome::Queued
     }

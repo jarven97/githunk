@@ -2588,9 +2588,14 @@ impl GitHunk {
                             req.repo_path.display().to_string(),
                             started,
                         );
+                        let recorded_at = if !is_hub_batch && !promoted_to_manual {
+                            req.enqueued_at_unix
+                        } else {
+                            sync_registry::now_unix_secs()
+                        };
                         app.tab_state
                             .workspaces
-                            .record_fetch_timestamp(&req.repo_id, sync_registry::now_unix_secs());
+                            .record_fetch_timestamp(&req.repo_id, recorded_at);
                         app.schedule_workspaces_save(cx);
                         if !is_hub_batch {
                             app.refresh_hub_repo_badge_for_path(req.repo_path.clone(), cx);

@@ -4460,6 +4460,188 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
 }
 
 #[gpui_kit::test]
+fn auto_refresh_background_fetches_parked_tabs_and_avoids_double_interval_skip(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+    let cli = GitCli::default();
+
+    let suffix = format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    );
+    let remote_a = std::env::temp_dir().join(format!("githunk-auto-fetch-remote-{suffix}.git"));
+    let pusher_a = std::env::temp_dir().join(format!("githunk-auto-fetch-pusher-{suffix}"));
+    fs::create_dir_all(&remote_a).expect("create bare remote dir");
+
+    cli.run(&remote_a, &["init", "--bare"])
+        .expect("init bare remote");
+    cli.run(
+        &repo_a.path,
+        &[
+            "remote",
+            "add",
+            "origin",
+            remote_a.to_str().expect("utf8 remote path"),
+        ],
+    )
+    .expect("add origin remote");
+    cli.run(&repo_a.path, &["push", "-u", "origin", "main"])
+        .expect("push initial main to bare remote");
+    cli.run(
+        std::env::temp_dir().as_path(),
+        &[
+            "clone",
+            remote_a.to_str().expect("utf8 remote path"),
+            pusher_a.to_str().expect("utf8 pusher path"),
+        ],
+    )
+    .expect("clone pusher repo");
+
+    let push_new_commit = |filename: &str, content: &str, message: &str| -> String {
+        fs::write(pusher_a.join(filename), content).expect("write commit file");
+        cli.run(&pusher_a, &["add", filename]).expect("stage file");
+        cli.output(
+            &pusher_a,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                message,
+            ],
+            None,
+        )
+        .expect("commit in pusher");
+        cli.run(&pusher_a, &["push", "origin", "main"])
+            .expect("push to remote");
+        let out = cli
+            .output(&pusher_a, &["rev-parse", "HEAD"], None)
+            .expect("rev-parse pusher HEAD");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+
+    let origin_main_oid = || -> String {
+        let out = cli
+            .output(&repo_a.path, &["rev-parse", "origin/main"], None)
+            .expect("rev-parse repo_a origin/main");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+
+    let (app, cx) = mount_empty(cx);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo_a.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    // Opening repo_b parks repo_a under default WARM_INACTIVE_REPO_BUDGET = 0.
+    app.update(cx, |app, cx| {
+        app.open_repository(repo_b.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    let (repo_a_tab_id, repo_a_id) = with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let tab1 = app_ref.repository_tab(1, cx).expect("repo_a tab");
+        let tab1_ref = tab1.read(cx);
+        assert!(
+            tab1_ref.is_parked(),
+            "repo_a should be parked after switching to repo_b"
+        );
+        assert!(
+            app_ref.tab_state.restored_tabs.contains(&1),
+            "parked repo_a tab should be tracked in restored_tabs"
+        );
+        let repo_id = app_ref
+            .tab_state
+            .workspaces
+            .repo_id_for_path(&tab1_ref.root_repo_path)
+            .expect("repo_a registered in WorkspaceStore")
+            .to_owned();
+        (tab1_ref.id, repo_id)
+    });
+
+    // 1. First auto-refresh tick must fetch parked repo_a without waking it up.
+    let commit1 = push_new_commit("remote1.txt", "one\n", "Remote commit 1");
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.auto_refresh_interval_secs = Some(60);
+        assert!(app.trigger_auto_refresh_tick(cx));
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    assert_eq!(
+        origin_main_oid(),
+        commit1,
+        "auto-refresh tick must background-fetch parked open repository tabs"
+    );
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let tab1 = app_ref.repository_tab(repo_a_tab_id, cx).unwrap().read(cx);
+        assert!(
+            tab1.is_parked(),
+            "background auto-fetch must keep parked tabs parked in memory"
+        );
+        assert!(
+            app_ref
+                .tab_state
+                .workspaces
+                .last_fetched_at(&repo_a_id)
+                .is_some(),
+            "successful auto-fetch must record last_fetched_at"
+        );
+    });
+
+    // 2. Simulate 1s timer jitter (elapsed = 59s on a 60s interval): must NOT skip this tick.
+    let commit2 = push_new_commit("remote2.txt", "two\n", "Remote commit 2");
+    app.update(cx, |app, cx| {
+        let now = crate::app::sync_registry::now_unix_secs();
+        app.tab_state
+            .workspaces
+            .record_fetch_timestamp(&repo_a_id, now - 59);
+        assert!(app.trigger_auto_refresh_tick(cx));
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    assert_eq!(
+        origin_main_oid(),
+        commit2,
+        "1s timer jitter must not cause a double-interval skip on the next 60s tick"
+    );
+
+    // 3. Recently fetched repo (elapsed = 30s on a 60s interval) must NOT be fetched early.
+    let commit3 = push_new_commit("remote3.txt", "three\n", "Remote commit 3");
+    app.update(cx, |app, cx| {
+        let now = crate::app::sync_registry::now_unix_secs();
+        app.tab_state
+            .workspaces
+            .record_fetch_timestamp(&repo_a_id, now - 30);
+        app.trigger_auto_refresh_tick(cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    assert_eq!(
+        origin_main_oid(),
+        commit2,
+        "repository fetched 30s ago on a 60s interval must not be fetched redundantly"
+    );
+    assert_ne!(commit3, commit2);
+
+    let _ = fs::remove_dir_all(&pusher_a);
+    let _ = fs::remove_dir_all(&remote_a);
+}
+
+#[gpui_kit::test]
 fn open_repository_and_lazy_validate_before_opening_tab_or_recording_workspace(
     cx: &mut gpui_kit::TestAppContext,
 ) {
