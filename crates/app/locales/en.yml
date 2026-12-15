@@ -1064,6 +1064,22 @@ conflict.undo: Undo
 conflict.redo: Redo
 conflict.rebase_banner_conflicts: "Rebase in progress · %{count} conflicted"
 conflict.rebase_banner_ready: "Rebase ready — all conflicts resolved"
+conflict.cherry_pick_banner_conflicts: "Cherry-pick in progress · %{count} conflicted"
+conflict.cherry_pick_banner_ready: "Cherry-pick ready — all conflicts resolved"
+conflict.abort_cherry_pick: Abort Cherry-pick
+conflict.continue_cherry_pick: Continue Cherry-pick
+conflict.aborting_cherry_pick: Aborting cherry-pick…
+conflict.cherry_pick_aborted: Cherry-pick aborted
+conflict.continuing_cherry_pick: Continuing cherry-pick…
+conflict.cherry_pick_completed: Cherry-pick completed
+conflict.revert_banner_conflicts: "Revert in progress · %{count} conflicted"
+conflict.revert_banner_ready: "Revert ready — all conflicts resolved"
+conflict.abort_revert: Abort Revert
+conflict.continue_revert: Continue Revert
+conflict.aborting_revert: Aborting revert…
+conflict.revert_aborted: Revert aborted
+conflict.continuing_revert: Continuing revert…
+conflict.revert_completed: Revert completed
 conflict.submodule_banner: "Submodule conflict — choose which commit to stage"
 conflict.submodule_use_worktree: Stage Working Tree
 conflict.submodule_resolved: "Resolved submodule conflict for %{path}"

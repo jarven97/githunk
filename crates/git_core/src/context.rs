@@ -162,9 +162,8 @@ pub fn resolve_repository_target(
     }
 
     if ctx.git_dir != ctx.common_dir
-        && let Some(main_work_dir) =
-            RepoContext::resolve_work_dir_from_common_dir(&ctx.common_dir)
-                .filter(|main| main != &ctx.work_dir)
+        && let Some(main_work_dir) = RepoContext::resolve_work_dir_from_common_dir(&ctx.common_dir)
+            .filter(|main| main != &ctx.work_dir)
     {
         return Ok(ResolvedRepoTarget {
             root_work_dir: main_work_dir.clone(),
@@ -580,7 +579,10 @@ mod tests {
         assert_eq!(resolved_leaf.kind, RepoTargetKind::Submodule);
         assert_eq!(resolved_leaf.root_work_dir, root.0);
         assert_eq!(resolved_leaf.active_worktree, leaf_in_root);
-        assert_eq!(resolved_leaf.parent_stack, vec![root.0.clone(), mid_in_root]);
+        assert_eq!(
+            resolved_leaf.parent_stack,
+            vec![root.0.clone(), mid_in_root]
+        );
 
         // Submodule inside linked worktree resolves root_work_dir to main repo, parent_stack to linked worktree
         assert!(

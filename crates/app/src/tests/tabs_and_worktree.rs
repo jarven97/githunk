@@ -1665,6 +1665,8 @@ fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
         branch_upstreams: Vec::new(),
         tag_tips: Vec::new(),
         merge_head: None,
+        cherry_pick_head: None,
+        revert_head: None,
         rebase_in_progress: false,
         bisect_in_progress: false,
         changes: Vec::new(),

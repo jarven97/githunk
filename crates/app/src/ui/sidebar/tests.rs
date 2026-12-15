@@ -40,6 +40,8 @@ fn tab() -> RepoTab {
         branch: "main".into(),
         head: None,
         merge_head: None,
+        cherry_pick_head: None,
+        revert_head: None,
         rebase_in_progress: false,
         bisect_in_progress: false,
         branches: vec!["main".into(), "feature".into()],

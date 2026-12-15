@@ -230,6 +230,8 @@ pub(super) fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
     snapshot.refs_fingerprint.hash(&mut hasher);
     snapshot.branch.hash(&mut hasher);
     snapshot.merge_head.hash(&mut hasher);
+    snapshot.cherry_pick_head.hash(&mut hasher);
+    snapshot.revert_head.hash(&mut hasher);
     snapshot.branches.hash(&mut hasher);
     snapshot.remote_branches.hash(&mut hasher);
     snapshot.tags.hash(&mut hasher);
@@ -495,6 +497,8 @@ pub(super) fn git_metadata_stamp(context: &RepoContext) -> Option<u64> {
     }
     for (tag, path) in [
         ("merge_head", context.git_dir.join("MERGE_HEAD")),
+        ("cherry_pick_head", context.git_dir.join("CHERRY_PICK_HEAD")),
+        ("revert_head", context.git_dir.join("REVERT_HEAD")),
         ("bisect_start", context.git_dir.join("BISECT_START")),
         ("rebase_merge", context.git_dir.join("rebase-merge")),
         ("rebase_apply", context.git_dir.join("rebase-apply")),

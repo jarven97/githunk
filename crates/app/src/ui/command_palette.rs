@@ -462,7 +462,8 @@ impl FilteredCommandPalette {
 }
 
 const BRANCH_STATIC_KEYWORDS: &[&str] = &["branch", "checkout", "switch", "open", "分支", "切换"];
-const SOLO_BRANCH_INTENT_KEYWORDS: &[&str] = &["solo", "filter", "isolate", "only", "聚焦", "仅显示"];
+const SOLO_BRANCH_INTENT_KEYWORDS: &[&str] =
+    &["solo", "filter", "isolate", "only", "聚焦", "仅显示"];
 const SOLO_BRANCH_STATIC_KEYWORDS: &[&str] = &[
     "solo",
     "filter",
@@ -1027,13 +1028,7 @@ impl CommandPaletteCatalog {
                 snapshot.shortcuts.get("search.branches").cloned(),
                 AssetIconName::GitBranch,
                 &[
-                    "search",
-                    "find",
-                    "filter",
-                    "branch",
-                    "branches",
-                    "搜索",
-                    "分支",
+                    "search", "find", "filter", "branch", "branches", "搜索", "分支",
                 ],
                 false,
                 !has_repo,
@@ -1919,10 +1914,9 @@ impl CommandPaletteCatalog {
             }
 
             if !repo.submodules.is_empty() || repo.parent_repo_path.is_some() {
-                let cat_submodule: SharedString =
-                    crate::t!("command_palette.category.submodule")
-                        .to_string()
-                        .into();
+                let cat_submodule: SharedString = crate::t!("command_palette.category.submodule")
+                    .to_string()
+                    .into();
                 let mut submodule_items = Vec::new();
                 if let Some(parent_path) = &repo.parent_repo_path {
                     let label: SharedString = match &repo.parent_repo_name {

@@ -3227,3 +3227,113 @@ fn fetch_all_background_times_out_slow_remote_and_kills_child() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn cherry_pick_conflict_detects_head_and_supports_continue_and_abort() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+
+    cli.run(&repo.0, &["checkout", "-qb", "feature"]).unwrap();
+    std::fs::write(repo.0.join("tracked.txt"), "feature change\n").unwrap();
+    cli.run(&repo.0, &["commit", "-qam", "feature commit"])
+        .unwrap();
+    let feature_oid = String::from_utf8(
+        cli.output(&repo.0, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    cli.run(&repo.0, &["checkout", "-q", "main"]).unwrap();
+    std::fs::write(repo.0.join("tracked.txt"), "main change\n").unwrap();
+    cli.run(&repo.0, &["commit", "-qam", "main commit"])
+        .unwrap();
+
+    // Conflict on cherry-pick -> snapshot detects cherry_pick_head, abort clears it.
+    assert!(cherry_pick_commit(&cli, &context, &feature_oid).is_err());
+    let snap = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap.cherry_pick_head.is_some());
+    assert!(snap.merge_head.is_none());
+    assert!(snap.revert_head.is_none());
+    assert!(snap.changes.iter().any(|c| c.is_conflict()));
+
+    abort_cherry_pick(&cli, &context).unwrap();
+    let snap_aborted = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap_aborted.cherry_pick_head.is_none());
+    assert!(snap_aborted.changes.is_empty());
+
+    // Conflict again -> resolve & stage -> continue_cherry_pick completes cleanly.
+    assert!(cherry_pick_commit(&cli, &context, &feature_oid).is_err());
+    write_resolved_file(
+        &cli,
+        &context,
+        std::path::Path::new("tracked.txt"),
+        "resolved cherry-pick\n",
+    )
+    .unwrap();
+    let snap_resolved = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap_resolved.cherry_pick_head.is_some());
+    assert!(!snap_resolved.changes.iter().any(|c| c.is_conflict()));
+
+    continue_cherry_pick(&cli, &context).unwrap();
+    let snap_done = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap_done.cherry_pick_head.is_none());
+    assert!(snap_done.changes.is_empty());
+}
+
+#[test]
+fn revert_conflict_detects_head_and_supports_continue_and_abort() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+
+    std::fs::write(repo.0.join("tracked.txt"), "second version\n").unwrap();
+    cli.run(&repo.0, &["commit", "-qam", "second commit"])
+        .unwrap();
+    let second_oid = String::from_utf8(
+        cli.output(&repo.0, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    std::fs::write(repo.0.join("tracked.txt"), "third version\n").unwrap();
+    cli.run(&repo.0, &["commit", "-qam", "third commit"])
+        .unwrap();
+
+    // Reverting second_oid conflicts with third_oid -> snapshot detects revert_head.
+    assert!(revert_commit(&cli, &context, &second_oid).is_err());
+    let snap = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap.revert_head.is_some());
+    assert!(snap.merge_head.is_none());
+    assert!(snap.cherry_pick_head.is_none());
+    assert!(snap.changes.iter().any(|c| c.is_conflict()));
+
+    abort_revert(&cli, &context).unwrap();
+    let snap_aborted = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap_aborted.revert_head.is_none());
+    assert!(snap_aborted.changes.is_empty());
+
+    // Conflict again -> resolve & stage -> continue_revert completes cleanly.
+    assert!(revert_commit(&cli, &context, &second_oid).is_err());
+    write_resolved_file(
+        &cli,
+        &context,
+        std::path::Path::new("tracked.txt"),
+        "resolved revert\n",
+    )
+    .unwrap();
+    let snap_resolved = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap_resolved.revert_head.is_some());
+    assert!(!snap_resolved.changes.iter().any(|c| c.is_conflict()));
+
+    continue_revert(&cli, &context).unwrap();
+    let snap_done = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(snap_done.revert_head.is_none());
+    assert!(snap_done.changes.is_empty());
+}

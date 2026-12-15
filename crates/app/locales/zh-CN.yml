@@ -1064,6 +1064,22 @@ conflict.undo: 撤销
 conflict.redo: 重做
 conflict.rebase_banner_conflicts: "正在变基 · %{count} 个冲突文件"
 conflict.rebase_banner_ready: "冲突已全部解决，可以继续变基"
+conflict.cherry_pick_banner_conflicts: "正在 Cherry-pick · %{count} 个冲突文件"
+conflict.cherry_pick_banner_ready: "冲突已全部解决，可以继续 Cherry-pick"
+conflict.abort_cherry_pick: 中止 Cherry-pick
+conflict.continue_cherry_pick: 继续 Cherry-pick
+conflict.aborting_cherry_pick: 正在中止 Cherry-pick…
+conflict.cherry_pick_aborted: 已中止 Cherry-pick
+conflict.continuing_cherry_pick: 正在继续 Cherry-pick…
+conflict.cherry_pick_completed: Cherry-pick 已完成
+conflict.revert_banner_conflicts: "正在还原 · %{count} 个冲突文件"
+conflict.revert_banner_ready: "冲突已全部解决，可以继续还原"
+conflict.abort_revert: 中止还原
+conflict.continue_revert: 继续还原
+conflict.aborting_revert: 正在中止还原…
+conflict.revert_aborted: 已中止还原
+conflict.continuing_revert: 正在继续还原…
+conflict.revert_completed: 还原已完成
 conflict.submodule_banner: "子模块冲突 — 请选择要暂存的提交"
 conflict.submodule_use_worktree: 使用当前工作区
 conflict.submodule_resolved: "已解决子模块 %{path} 的冲突"

@@ -909,4 +909,3 @@ pub(super) fn confirm_hard_reset(
         });
     });
 }
-

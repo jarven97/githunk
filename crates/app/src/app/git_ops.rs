@@ -164,7 +164,6 @@ pub(crate) fn spawn_log_refresh_while_busy(
     .detach();
 }
 
-
 pub(crate) fn default_pull_remote_name(remotes: &[githunk_git_core::RemoteInfo]) -> Option<String> {
     remotes
         .iter()
@@ -730,18 +729,87 @@ impl GitHunk {
         );
     }
 
-    #[allow(dead_code)]
     pub(crate) fn continue_merge(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.run_toolbar_git_operation_inner(
+        self.run_toolbar_git_operation_full(
             tab,
+            Some(state::ActiveToolbarOperation::ContinueMerge),
             t!("conflict.completing_merge").to_string(),
             "merge --continue".to_owned(),
             githunk_git_core::continue_merge,
             Some(t!("conflict.merge_completed").to_string()),
             true,
+            None,
+            cx,
+        );
+    }
+
+    pub(crate) fn abort_cherry_pick(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation_full(
+            tab,
+            Some(state::ActiveToolbarOperation::AbortCherryPick),
+            t!("conflict.aborting_cherry_pick").to_string(),
+            "cherry-pick --abort".to_owned(),
+            githunk_git_core::abort_cherry_pick,
+            Some(t!("conflict.cherry_pick_aborted").to_string()),
+            true,
+            None,
+            cx,
+        );
+    }
+
+    pub(crate) fn continue_cherry_pick(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation_full(
+            tab,
+            Some(state::ActiveToolbarOperation::ContinueCherryPick),
+            t!("conflict.continuing_cherry_pick").to_string(),
+            "cherry-pick --continue".to_owned(),
+            githunk_git_core::continue_cherry_pick,
+            Some(t!("conflict.cherry_pick_completed").to_string()),
+            true,
+            None,
+            cx,
+        );
+    }
+
+    pub(crate) fn abort_revert(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation_full(
+            tab,
+            Some(state::ActiveToolbarOperation::AbortRevert),
+            t!("conflict.aborting_revert").to_string(),
+            "revert --abort".to_owned(),
+            githunk_git_core::abort_revert,
+            Some(t!("conflict.revert_aborted").to_string()),
+            true,
+            None,
+            cx,
+        );
+    }
+
+    pub(crate) fn continue_revert(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation_full(
+            tab,
+            Some(state::ActiveToolbarOperation::ContinueRevert),
+            t!("conflict.continuing_revert").to_string(),
+            "revert --continue".to_owned(),
+            githunk_git_core::continue_revert,
+            Some(t!("conflict.revert_completed").to_string()),
+            true,
+            None,
             cx,
         );
     }
@@ -2225,7 +2293,6 @@ impl GitHunk {
         })
     }
 
-
     pub(crate) fn run_commit_operation(
         &mut self,
         tab: Entity<RepoTab>,
@@ -3515,8 +3582,32 @@ impl GitHunk {
                         app.pet_git_event(githunk_pet::PetGitEvent::PushSuccess, cx);
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pull)) {
                         app.pet_git_event(githunk_pet::PetGitEvent::PullUpdated, cx);
-                    } else if log_detail.starts_with("merge") {
+                    } else if matches!(
+                        toolbar_op,
+                        Some(
+                            state::ActiveToolbarOperation::AbortRebase
+                                | state::ActiveToolbarOperation::AbortMerge
+                                | state::ActiveToolbarOperation::AbortCherryPick
+                                | state::ActiveToolbarOperation::AbortRevert
+                        )
+                    ) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::OperationAborted, cx);
+                    } else if matches!(
+                        toolbar_op,
+                        Some(state::ActiveToolbarOperation::ContinueMerge)
+                    ) || log_detail.starts_with("merge")
+                    {
                         app.pet_git_event(githunk_pet::PetGitEvent::MergeSuccess, cx);
+                    } else if matches!(
+                        toolbar_op,
+                        Some(state::ActiveToolbarOperation::ContinueCherryPick)
+                    ) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::CherryPickSuccess, cx);
+                    } else if matches!(
+                        toolbar_op,
+                        Some(state::ActiveToolbarOperation::ContinueRevert)
+                    ) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::RevertSuccess, cx);
                     } else if log_detail.starts_with("checkout") {
                         app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Stash))
@@ -3533,14 +3624,6 @@ impl GitHunk {
                         Some(state::ActiveToolbarOperation::SaveResolved)
                     ) {
                         app.pet_git_event(githunk_pet::PetGitEvent::ConflictResolved, cx);
-                    } else if matches!(
-                        toolbar_op,
-                        Some(
-                            state::ActiveToolbarOperation::AbortRebase
-                                | state::ActiveToolbarOperation::AbortMerge
-                        )
-                    ) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::OperationAborted, cx);
                     }
                     if matches!(
                         toolbar_op,

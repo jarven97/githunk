@@ -23,6 +23,8 @@ impl GitHunk {
             .map(|s| s.submodules.as_slice())
             .unwrap_or(&[]);
         let in_conflict = tab_ref.merge_head().is_some()
+            || tab_ref.cherry_pick_head().is_some()
+            || tab_ref.revert_head().is_some()
             || tab_ref
                 .snapshot
                 .as_ref()
@@ -195,17 +197,32 @@ impl GitHunk {
     }
 
     pub(super) fn render_merge_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum ActiveTransaction {
+            Rebase,
+            Merge,
+            CherryPick,
+            Revert,
+        }
+
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
-        let merge_in_progress = tab_ref.merge_head().is_some();
         let rebase_in_progress = tab_ref
             .snapshot
             .as_ref()
             .is_some_and(|s| s.rebase_in_progress);
-        let conflict_count = tab_ref.changes().iter().filter(|c| c.is_conflict()).count();
-        if !rebase_in_progress || merge_in_progress {
+        let tx = if rebase_in_progress {
+            ActiveTransaction::Rebase
+        } else if tab_ref.merge_head().is_some() {
+            ActiveTransaction::Merge
+        } else if tab_ref.cherry_pick_head().is_some() {
+            ActiveTransaction::CherryPick
+        } else if tab_ref.revert_head().is_some() {
+            ActiveTransaction::Revert
+        } else {
             return None;
-        }
+        };
+        let conflict_count = tab_ref.changes().iter().filter(|c| c.is_conflict()).count();
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
         let colors = cx.theme().colors;
@@ -214,14 +231,154 @@ impl GitHunk {
         } else {
             colors.success
         };
-        let title = if conflict_count > 0 {
-            t!("conflict.rebase_banner_conflicts", count = conflict_count).to_string()
-        } else {
-            t!("conflict.rebase_banner_ready").to_string()
+        let title = match (tx, conflict_count > 0) {
+            (ActiveTransaction::Rebase, true) => {
+                t!("conflict.rebase_banner_conflicts", count = conflict_count).to_string()
+            }
+            (ActiveTransaction::Rebase, false) => t!("conflict.rebase_banner_ready").to_string(),
+            (ActiveTransaction::Merge, true) => {
+                t!("conflict.merge_banner_conflicts", count = conflict_count).to_string()
+            }
+            (ActiveTransaction::Merge, false) => t!("conflict.merge_banner_ready").to_string(),
+            (ActiveTransaction::CherryPick, true) => t!(
+                "conflict.cherry_pick_banner_conflicts",
+                count = conflict_count
+            )
+            .to_string(),
+            (ActiveTransaction::CherryPick, false) => {
+                t!("conflict.cherry_pick_banner_ready").to_string()
+            }
+            (ActiveTransaction::Revert, true) => {
+                t!("conflict.revert_banner_conflicts", count = conflict_count).to_string()
+            }
+            (ActiveTransaction::Revert, false) => t!("conflict.revert_banner_ready").to_string(),
         };
-        let rebase_tab_abort = tab.clone();
-        let rebase_tab_skip = tab.clone();
-        let rebase_tab_continue = tab.clone();
+        let actions = match tx {
+            ActiveTransaction::Rebase => {
+                let rebase_tab_abort = tab.clone();
+                let rebase_tab_skip = tab.clone();
+                let rebase_tab_continue = tab.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Button::new("rebase-banner-abort")
+                            .label(t!("commit_menu.abort_rebase").to_string())
+                            .danger()
+                            .compact()
+                            .loading(active_op == Some(state::ActiveToolbarOperation::AbortRebase))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                app.abort_rebase(&rebase_tab_abort, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("rebase-banner-skip")
+                            .label(t!("rebase.skip_action").to_string())
+                            .ghost()
+                            .compact()
+                            .loading(active_op == Some(state::ActiveToolbarOperation::SkipRebase))
+                            .disabled(busy)
+                            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                app.skip_rebase_tab(&rebase_tab_skip, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("rebase-banner-continue")
+                            .label(t!("rebase.continue_action").to_string())
+                            .primary()
+                            .compact()
+                            .loading(
+                                active_op == Some(state::ActiveToolbarOperation::ContinueRebase),
+                            )
+                            .disabled(busy || conflict_count > 0)
+                            .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                app.continue_rebase_tab(&rebase_tab_continue, cx);
+                            })),
+                    )
+            }
+            ActiveTransaction::Merge => div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    Button::new("merge-banner-abort")
+                        .label(t!("conflict.abort_merge").to_string())
+                        .danger()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::AbortMerge))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.abort_merge(cx);
+                        })),
+                )
+                .child(
+                    Button::new("merge-banner-continue")
+                        .label(t!("conflict.complete_merge").to_string())
+                        .primary()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::ContinueMerge))
+                        .disabled(busy || conflict_count > 0)
+                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.continue_merge(cx);
+                        })),
+                ),
+            ActiveTransaction::CherryPick => div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    Button::new("cherry-pick-banner-abort")
+                        .label(t!("conflict.abort_cherry_pick").to_string())
+                        .danger()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::AbortCherryPick))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.abort_cherry_pick(cx);
+                        })),
+                )
+                .child(
+                    Button::new("cherry-pick-banner-continue")
+                        .label(t!("conflict.continue_cherry_pick").to_string())
+                        .primary()
+                        .compact()
+                        .loading(
+                            active_op == Some(state::ActiveToolbarOperation::ContinueCherryPick),
+                        )
+                        .disabled(busy || conflict_count > 0)
+                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.continue_cherry_pick(cx);
+                        })),
+                ),
+            ActiveTransaction::Revert => div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    Button::new("revert-banner-abort")
+                        .label(t!("conflict.abort_revert").to_string())
+                        .danger()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::AbortRevert))
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.abort_revert(cx);
+                        })),
+                )
+                .child(
+                    Button::new("revert-banner-continue")
+                        .label(t!("conflict.continue_revert").to_string())
+                        .primary()
+                        .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::ContinueRevert))
+                        .disabled(busy || conflict_count > 0)
+                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.continue_revert(cx);
+                        })),
+                ),
+        };
         Some(
             div()
                 .debug_selector(|| "inspector-merge-banner".into())
@@ -249,56 +406,7 @@ impl GitHunk {
                         )
                         .child(title),
                 )
-                .when(rebase_in_progress, |banner| {
-                    banner.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new("rebase-banner-abort")
-                                    .label(t!("commit_menu.abort_rebase").to_string())
-                                    .danger()
-                                    .compact()
-                                    .loading(
-                                        active_op
-                                            == Some(state::ActiveToolbarOperation::AbortRebase),
-                                    )
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                        app.abort_rebase(&rebase_tab_abort, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("rebase-banner-skip")
-                                    .label(t!("rebase.skip_action").to_string())
-                                    .ghost()
-                                    .compact()
-                                    .loading(
-                                        active_op
-                                            == Some(state::ActiveToolbarOperation::SkipRebase),
-                                    )
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                        app.skip_rebase_tab(&rebase_tab_skip, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("rebase-banner-continue")
-                                    .label(t!("rebase.continue_action").to_string())
-                                    .primary()
-                                    .compact()
-                                    .loading(
-                                        active_op
-                                            == Some(state::ActiveToolbarOperation::ContinueRebase),
-                                    )
-                                    .disabled(busy || conflict_count > 0)
-                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                        app.continue_rebase_tab(&rebase_tab_continue, cx);
-                                    })),
-                            ),
-                    )
-                })
+                .child(actions)
                 .into_any_element(),
         )
     }

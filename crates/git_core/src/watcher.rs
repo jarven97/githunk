@@ -269,8 +269,7 @@ pub fn spawn_watcher_with_callback(
                     }
                 }
             }
-            let check_ignores =
-                needs_ignore_check && !scope.contains(WatchScope::WORKTREE_FILES);
+            let check_ignores = needs_ignore_check && !scope.contains(WatchScope::WORKTREE_FILES);
             if needs_reload || check_ignores {
                 let mut matchers = ignore_matchers.lock();
                 if needs_reload {
@@ -387,7 +386,14 @@ fn classify_metadata_path(relative: &Path) -> WatchScope {
         || relative.file_name().is_some_and(|name| {
             matches!(
                 name.to_str(),
-                Some("HEAD" | "packed-refs" | "MERGE_HEAD" | "REBASE_HEAD" | "CHERRY_PICK_HEAD")
+                Some(
+                    "HEAD"
+                        | "packed-refs"
+                        | "MERGE_HEAD"
+                        | "REBASE_HEAD"
+                        | "CHERRY_PICK_HEAD"
+                        | "REVERT_HEAD",
+                )
             )
         })
     {

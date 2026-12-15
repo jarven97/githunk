@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use super::*;
+use std::collections::HashMap;
 
 pub(super) const CHAIN_DIMMED_OPACITY: f32 = 0.28;
 
@@ -500,11 +500,7 @@ pub(super) fn paint_history(
             || is_chain_dimmed)
             && highlight.is_none()
             && !is_search_match;
-        let opacity = if is_dimmed {
-            CHAIN_DIMMED_OPACITY
-        } else {
-            1.0
-        };
+        let opacity = if is_dimmed { CHAIN_DIMMED_OPACITY } else { 1.0 };
         let head_tint = lane_color(usize::from(layout.rows[index].color), &lane_palette)
             .opacity(if is_hovered { 0.16 } else { 0.11 });
         RowVisuals {
@@ -1686,7 +1682,12 @@ mod related_chain_tests {
     }
 
     fn build_layout(history: &CommitHistory) -> GraphLayout {
-        layout_graph(history.commits.iter().map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())))
+        layout_graph(
+            history
+                .commits
+                .iter()
+                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+        )
     }
 
     #[test]
@@ -1706,7 +1707,10 @@ mod related_chain_tests {
         let chain = RelatedCommitChain::compute(&history, &layout, oid(3));
 
         assert!(chain.is_row_related(0), "descendant tip must be related");
-        assert!(!chain.is_row_related(1), "unrelated sibling branch must be dimmed");
+        assert!(
+            !chain.is_row_related(1),
+            "unrelated sibling branch must be dimmed"
+        );
         assert!(chain.is_row_related(2), "selected commit must be related");
         assert!(chain.is_row_related(3), "ancestor base must be related");
         assert!(chain.is_row_related(4), "ancestor root must be related");

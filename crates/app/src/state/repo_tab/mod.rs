@@ -929,6 +929,18 @@ impl RepoTab {
             .and_then(|snapshot| snapshot.merge_head)
     }
 
+    pub(crate) fn cherry_pick_head(&self) -> Option<[u8; 20]> {
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.cherry_pick_head)
+    }
+
+    pub(crate) fn revert_head(&self) -> Option<[u8; 20]> {
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.revert_head)
+    }
+
     pub(crate) fn selected_path(&self) -> Option<&Path> {
         self.review().selected_path.as_deref()
     }

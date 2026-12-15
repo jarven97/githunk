@@ -655,9 +655,18 @@ impl GitHunk {
         had_merge: bool,
         cx: &mut Context<Self>,
     ) {
-        let (should_fill, merge_msg_path, conflict_paths) = {
+        let (fallback_summary, merge_msg_path, conflict_paths) = {
             let tab_ref = tab.read(cx);
-            let should_fill = tab_ref.merge_head().is_some()
+            let fallback_summary = if tab_ref.merge_head().is_some() {
+                Some("Merge branch")
+            } else if tab_ref.cherry_pick_head().is_some() {
+                Some("Cherry-pick commit")
+            } else if tab_ref.revert_head().is_some() {
+                Some("Revert commit")
+            } else {
+                None
+            };
+            let should_fill = fallback_summary.is_some()
                 && (!had_merge || tab_ref.commit_message().trim().is_empty());
             let merge_msg_path = tab_ref
                 .snapshot
@@ -673,13 +682,17 @@ impl GitHunk {
             } else {
                 Vec::new()
             };
-            (should_fill, merge_msg_path, conflict_paths)
+            (
+                should_fill.then_some(fallback_summary).flatten(),
+                merge_msg_path,
+                conflict_paths,
+            )
         };
-        if !should_fill {
+        let Some(fallback_summary) = fallback_summary else {
             return;
-        }
+        };
         let Some(merge_msg_path) = merge_msg_path else {
-            let message = format_merge_commit_message(None, &conflict_paths);
+            let message = format_merge_commit_message(None, &conflict_paths, fallback_summary);
             tab.update(cx, |tab, cx| {
                 tab.set_commit_message(message);
                 cx.notify();
@@ -692,11 +705,16 @@ impl GitHunk {
                 .background_executor()
                 .spawn(async move { std::fs::read_to_string(merge_msg_path).ok() })
                 .await;
-            let message = format_merge_commit_message(merge_msg.as_deref(), &conflict_paths);
+            let message = format_merge_commit_message(
+                merge_msg.as_deref(),
+                &conflict_paths,
+                fallback_summary,
+            );
             let _ = tab_weak.update(cx, |tab, cx| {
-                if tab.merge_head().is_some()
-                    && (!had_merge || tab.commit_message().trim().is_empty())
-                {
+                let has_tx = tab.merge_head().is_some()
+                    || tab.cherry_pick_head().is_some()
+                    || tab.revert_head().is_some();
+                if has_tx && (!had_merge || tab.commit_message().trim().is_empty()) {
                     tab.set_commit_message(message);
                     cx.notify();
                 }
@@ -1477,7 +1495,9 @@ impl GitHunk {
                     }
                     applied = true;
                     had_conflicts = tab.changes().iter().any(|c| c.is_conflict());
-                    had_merge = tab.merge_head().is_some();
+                    had_merge = tab.merge_head().is_some()
+                        || tab.cherry_pick_head().is_some()
+                        || tab.revert_head().is_some();
                     if remaining_spin.is_none() {
                         tab.refreshing = false;
                         tab.manual_refreshing = false;
@@ -1859,7 +1879,11 @@ impl GitHunk {
     }
 }
 
-fn format_merge_commit_message(merge_msg: Option<&str>, conflict_paths: &[String]) -> String {
+fn format_merge_commit_message(
+    merge_msg: Option<&str>,
+    conflict_paths: &[String],
+    fallback_summary: &str,
+) -> String {
     let summary = merge_msg
         .and_then(|raw| {
             raw.lines()
@@ -1867,7 +1891,7 @@ fn format_merge_commit_message(merge_msg: Option<&str>, conflict_paths: &[String
                 .find(|line| !line.is_empty() && !line.starts_with('#'))
         })
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| "Merge branch".to_owned());
+        .unwrap_or_else(|| fallback_summary.to_owned());
     let description = if conflict_paths.is_empty() {
         String::new()
     } else {
@@ -1884,14 +1908,24 @@ mod tests {
     fn format_merge_commit_message_skips_comments_and_lists_conflicts() {
         let raw = "# comment\n\nMerge branch 'feature/x' into main\n# Conflicts:\n";
         let conflicts = vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()];
-        let msg = format_merge_commit_message(Some(raw), &conflicts);
+        let msg = format_merge_commit_message(Some(raw), &conflicts, "Merge branch");
         assert!(msg.starts_with("Merge branch 'feature/x' into main"));
         assert!(msg.contains("Conflicts:\nsrc/a.rs\nsrc/b.rs"));
     }
 
     #[test]
     fn format_merge_commit_message_falls_back_when_missing() {
-        let msg = format_merge_commit_message(None, &[]);
-        assert_eq!(msg, "Merge branch");
+        assert_eq!(
+            format_merge_commit_message(None, &[], "Merge branch"),
+            "Merge branch"
+        );
+        assert_eq!(
+            format_merge_commit_message(None, &[], "Cherry-pick commit"),
+            "Cherry-pick commit"
+        );
+        assert_eq!(
+            format_merge_commit_message(None, &[], "Revert commit"),
+            "Revert commit"
+        );
     }
 }

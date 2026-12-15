@@ -1684,6 +1684,32 @@ pub fn continue_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliErro
     cli.run(&context.work_dir, &["commit", "--no-edit"])
 }
 
+/// Continues an in-progress cherry-pick after all conflicts have been resolved and staged.
+pub fn continue_cherry_pick(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["-c", "core.editor=true", "cherry-pick", "--continue"],
+    )
+}
+
+/// Aborts an in-progress cherry-pick and restores the pre-cherry-pick state.
+pub fn abort_cherry_pick(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["cherry-pick", "--abort"])
+}
+
+/// Continues an in-progress revert after all conflicts have been resolved and staged.
+pub fn continue_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["-c", "core.editor=true", "revert", "--continue"],
+    )
+}
+
+/// Aborts an in-progress revert and restores the pre-revert state.
+pub fn abort_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["revert", "--abort"])
+}
+
 /// Safely writes resolved conflict content back to a worktree file (refusing
 /// path traversal or symlink escapes) and stages it in the Git index.
 pub fn write_resolved_file(
