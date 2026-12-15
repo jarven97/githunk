@@ -91,7 +91,14 @@ impl GitHunk {
                 pet_settings: &self.settings_form.settings.pet,
                 pet_growth: &self.pet_growth,
                 pet_nickname_input: self.settings_form.pet_nickname_input.clone(),
-                pet_preview_stage: self.pet_preview_stage_view.clone(),
+                pet_preview_stage: {
+                    let controller = self.pet_controller.clone();
+                    self.pet_preview_stage_view
+                        .get_or_insert_with(|| {
+                            cx.new(|cx| githunk_pet::PetPreviewStageView::new(controller, cx))
+                        })
+                        .clone()
+                },
                 current_language: self.settings_form.settings.language,
                 branch_grouping_rules,
                 activity_settings: &self.settings_form.settings.activity,

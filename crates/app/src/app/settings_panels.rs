@@ -538,6 +538,7 @@ impl GitHunk {
 
     pub(crate) fn reset_settings_view_state(&mut self) {
         self.settings_form.settings_view_state = None;
+        self.pet_preview_stage_view = None;
         self.settings_form.active_section = SettingsSection::General;
         self.settings_form.recording_keymap_action = None;
         self.settings_form.global_hotkey_error = None;

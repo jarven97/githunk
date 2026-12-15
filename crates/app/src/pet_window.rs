@@ -251,8 +251,13 @@ impl PetFloatingWindowManager {
             }
             let main_win_id = main_window.window_id();
             let weak_for_close = cx.entity().downgrade();
+            let ctrl_for_close = pet_controller.clone();
             subscriptions.push(cx.on_window_closed(move |cx, closed_id| {
                 if closed_id == main_win_id {
+                    ctrl_for_close.update(cx, |ctrl, cx| {
+                        ctrl.set_window_visible(false, cx);
+                        ctrl.set_window_active(false, cx);
+                    });
                     let pending = weak_for_close
                         .update(cx, |this, cx| this.prepare_close_pet_window(cx))
                         .ok()

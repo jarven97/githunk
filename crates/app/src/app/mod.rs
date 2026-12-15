@@ -1204,7 +1204,7 @@ pub(crate) struct GitHunk {
     pub(crate) pet_controller: Entity<githunk_pet::PetController>,
     pub(crate) pet_status_bar_view: Entity<githunk_pet::PetStatusBarView>,
     pub(crate) pet_roam_overlay_view: Entity<githunk_pet::PetRoamOverlayView>,
-    pub(crate) pet_preview_stage_view: Entity<githunk_pet::PetPreviewStageView>,
+    pub(crate) pet_preview_stage_view: Option<Entity<githunk_pet::PetPreviewStageView>>,
     pub(crate) _pet_controller_subscription: Subscription,
     pub(crate) pet_growth: githunk_pet::PetGrowthSnapshot,
     pub(crate) pet_activity_summary: githunk_pet::PetActivitySummary,
@@ -1712,8 +1712,7 @@ impl GitHunk {
             cx.new(|cx| githunk_pet::PetStatusBarView::new(pet_controller.clone(), cx));
         let pet_roam_overlay_view =
             cx.new(|cx| githunk_pet::PetRoamOverlayView::new(pet_controller.clone(), cx));
-        let pet_preview_stage_view =
-            cx.new(|cx| githunk_pet::PetPreviewStageView::new(pet_controller.clone(), cx));
+
         let _pet_controller_subscription = cx.subscribe_in(
             &pet_controller,
             window,
@@ -1751,7 +1750,7 @@ impl GitHunk {
             pet_controller,
             pet_status_bar_view,
             pet_roam_overlay_view,
-            pet_preview_stage_view,
+            pet_preview_stage_view: None,
             _pet_controller_subscription,
             pet_growth,
             pet_activity_summary: githunk_pet::PetActivitySummary::default(),

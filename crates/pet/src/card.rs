@@ -325,8 +325,14 @@ impl PetPreviewStageView {
         if cfg!(test) || self.ticker_running || !self.is_recently_rendered() {
             return;
         }
-        if !self.controller.read(cx).settings.species.is_visible() {
-            return;
+        {
+            let ctrl = self.controller.read(cx);
+            if !ctrl.settings.species.is_visible()
+                || !ctrl.is_window_visible()
+                || !ctrl.is_window_active()
+            {
+                return;
+            }
         }
         if !self.needs_animation_tick(Instant::now()) {
             return;
@@ -348,7 +354,10 @@ impl PetPreviewStageView {
                 }
                 let keep_going = view
                     .update(cx, |this, cx| {
-                        if !this.controller.read(cx).settings.species.is_visible()
+                        let ctrl = this.controller.read(cx);
+                        if !ctrl.settings.species.is_visible()
+                            || !ctrl.is_window_visible()
+                            || !ctrl.is_window_active()
                             || !this.is_recently_rendered()
                         {
                             this.ticker_running = false;
