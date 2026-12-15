@@ -918,7 +918,7 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
         for (offset, path) in paths.iter().enumerate() {
             let id = offset as u64 + 2;
             let repository = cx.new(|_| RepoTab::new(id, PathBuf::from(path)));
-            app.tab_state.tabs.push(AppTab::repository(id, repository));
+            app.push_test_repository_tab(id, repository, cx);
             app.tab_state.restored_tabs.insert(id);
         }
         app.tab_state.next_tab_id = paths.len() as u64 + 2;
@@ -1412,7 +1412,7 @@ fn run_tab_context_menu_batch_close_and_side_aware_reorder(cx: &mut gpui_kit::Te
     app.update(cx, |app, cx| {
         for id in 2..=5 {
             let tab = cx.new(|_| RepoTab::new(id, PathBuf::from(format!("/repos/tab-{id}"))));
-            app.tab_state.tabs.push(AppTab::repository(id, tab));
+            app.push_test_repository_tab(id, tab, cx);
         }
         app.tab_state.next_tab_id = 6;
         cx.notify();
@@ -2067,7 +2067,7 @@ fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
         for (offset, path) in paths.iter().enumerate() {
             let id = offset as u64 + 2;
             let repository = cx.new(|_| RepoTab::new(id, path.clone()));
-            app.tab_state.tabs.push(AppTab::repository(id, repository));
+            app.push_test_repository_tab(id, repository, cx);
             app.tab_state.restored_tabs.insert(id);
         }
         app.tab_state.next_tab_id = paths.len() as u64 + 2;
@@ -4457,4 +4457,196 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
         label_back_in_main, renamed_label,
         "custom display name must persist when switching back to the main worktree"
     );
+}
+
+#[gpui_kit::test]
+fn open_repository_and_lazy_validate_before_opening_tab_or_recording_workspace(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let unique = format!(
+        "githunk-invalid-repo-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let non_git_dir = std::env::temp_dir().join(&unique);
+    let missing_path = std::env::temp_dir().join(format!("{unique}-missing"));
+    fs::create_dir_all(&non_git_dir).expect("create non-git temp dir");
+
+    let (app, cx) = mount_empty(cx);
+
+    // Interactive open on a non-git directory must fail validation before opening a tab or saving workspace state.
+    app.update(cx, |app, cx| {
+        app.open_repository(non_git_dir.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.repository_tabs().next().is_none(),
+            "non-git directory must not create a repository tab"
+        );
+        assert!(
+            app_ref
+                .tab_state
+                .workspaces
+                .repo_id_for_path(&non_git_dir)
+                .is_none(),
+            "non-git directory must not be recorded in WorkspaceStore"
+        );
+        assert!(
+            app_ref.tab_state.open_error.is_some(),
+            "non-git directory should set open_error"
+        );
+    });
+
+    // Interactive open on a missing path must also fail validation cleanly.
+    app.update(cx, |app, cx| {
+        app.tab_state.open_error = None;
+        app.open_repository(missing_path.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.repository_tabs().next().is_none(),
+            "missing path must not create a repository tab"
+        );
+        assert!(
+            app_ref
+                .tab_state
+                .workspaces
+                .repo_id_for_path(&missing_path)
+                .is_none(),
+            "missing path must not be recorded in WorkspaceStore"
+        );
+        assert!(
+            app_ref.tab_state.open_error.is_some(),
+            "missing path should set open_error"
+        );
+    });
+
+    // Lazy session restore on invalid paths must silently skip them without creating tabs or WorkspaceStore entries.
+    app.update(cx, |app, cx| {
+        app.tab_state.open_error = None;
+        app.open_repository_lazy(non_git_dir.clone(), cx);
+        app.open_repository_lazy(missing_path.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.repository_tabs().next().is_none(),
+            "open_repository_lazy must skip invalid paths without creating tabs"
+        );
+        assert!(
+            app_ref
+                .tab_state
+                .workspaces
+                .repo_id_for_path(&non_git_dir)
+                .is_none()
+                && app_ref
+                    .tab_state
+                    .workspaces
+                    .repo_id_for_path(&missing_path)
+                    .is_none(),
+            "open_repository_lazy must not record invalid paths in WorkspaceStore"
+        );
+        assert!(
+            app_ref.tab_state.open_error.is_none(),
+            "open_repository_lazy should not surface interactive open_error"
+        );
+    });
+
+    let _ = fs::remove_dir_all(&non_git_dir);
+}
+
+#[gpui_kit::test]
+fn remove_repository_from_hub_closes_active_and_parked_tabs(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+
+    let (app, cx) = mount_empty(cx);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo_a.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    // Opening repo_b parks repo_a while keeping repo_b active.
+    app.update(cx, |app, cx| {
+        app.open_repository(repo_b.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    let (repo_a_root, repo_b_root) = with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(app_ref.tab_state.tabs.len(), 2);
+        let tab1 = app_ref.repository_tab(1, cx).expect("repo_a tab");
+        let tab2 = app_ref.repository_tab(2, cx).expect("repo_b tab");
+        assert!(tab1.read(cx).is_parked(), "repo_a should be parked");
+        assert!(!tab2.read(cx).is_parked(), "repo_b should be active");
+        assert!(app_ref.tab_state.restored_tabs.contains(&1));
+        (
+            tab1.read(cx).root_repo_path.clone(),
+            tab2.read(cx).root_repo_path.clone(),
+        )
+    });
+
+    // Removing parked repo_a from Hub must close its tab and remove it from WorkspaceStore.
+    app.update(cx, |app, cx| {
+        app.remove_repository_from_hub(&repo_a_root, cx);
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(
+            app_ref.tab_state.tabs.len(),
+            1,
+            "removing parked repo_a from Hub should close its tab"
+        );
+        assert!(app_ref.repository_tab(1, cx).is_none());
+        assert!(!app_ref.tab_state.restored_tabs.contains(&1));
+        assert!(
+            app_ref
+                .tab_state
+                .workspaces
+                .repo_id_for_path(&repo_a_root)
+                .is_none(),
+            "repo_a should be removed from WorkspaceStore"
+        );
+        assert!(app_ref.repository_tab(2, cx).is_some());
+        assert_eq!(app_ref.tab_state.active_tab, Some(0));
+    });
+
+    // Removing active repo_b from Hub must also close its tab and remove it from WorkspaceStore.
+    app.update(cx, |app, cx| {
+        app.remove_repository_from_hub(&repo_b_root, cx);
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.repository_tabs().next().is_none(),
+            "removing active repo_b from Hub should close its tab"
+        );
+        assert!(app_ref.repository_tab(2, cx).is_none());
+        assert!(
+            app_ref
+                .tab_state
+                .workspaces
+                .repo_id_for_path(&repo_b_root)
+                .is_none(),
+            "repo_b should be removed from WorkspaceStore"
+        );
+    });
 }

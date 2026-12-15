@@ -2,7 +2,15 @@ use super::*;
 
 impl GitHunk {
     fn resolve_repo_tab_identity<'a>(&'a self, repo: &'a RepoTab) -> (&'a Path, Option<&'a str>) {
-        if let Some(entry) = self.tab_state.workspaces.repo_entry(&repo.session_id) {
+        let entry = self.tab_state.workspaces.repo_entry(&repo.session_id);
+        debug_assert!(
+            entry.is_some(),
+            "open repository tab {} (session_id={}, root={}) must be registered in WorkspaceStore",
+            repo.id,
+            repo.session_id,
+            repo.root_repo_path.display()
+        );
+        if let Some(entry) = entry {
             let alias = entry
                 .display_name
                 .as_deref()
@@ -10,8 +18,7 @@ impl GitHunk {
                 .filter(|name| !name.is_empty());
             return (entry.path.as_path(), alias);
         }
-        let path = repo.root_repo_path.as_path();
-        (path, self.tab_state.workspaces.display_name_for_path(path))
+        (repo.root_repo_path.as_path(), None)
     }
 
     pub(super) fn titlebar_cache_key(
@@ -234,12 +241,6 @@ impl GitHunk {
                         .4
                         .as_deref()
                         .and_then(|rid| self.tab_state.workspaces.workspace_for_repo_id(rid))
-                        .or_else(|| {
-                            entry
-                                .3
-                                .as_deref()
-                                .and_then(|p| self.tab_state.workspaces.workspace_for_repo(p))
-                        })
                         .is_some_and(|found| found.id == ws.id);
                     if belongs {
                         grouped_for_ws.push(entry);
@@ -638,10 +639,6 @@ impl GitHunk {
                 let current_repo_ws_id = session_id
                     .as_deref()
                     .and_then(|rid| self.tab_state.workspaces.workspace_for_repo_id(rid))
-                    .or_else(|| {
-                        path.as_deref()
-                            .and_then(|p| self.tab_state.workspaces.workspace_for_repo(p))
-                    })
                     .map(|ws| ws.id.clone());
                 let only_hub_tab = total_tabs == 1 && id == AppTabId::Hub;
                 let tab_el = div()

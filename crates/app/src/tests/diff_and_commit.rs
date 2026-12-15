@@ -642,9 +642,7 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
         cx.notify();
     });
     app.update(cx, |app, cx| {
-        app.tab_state
-            .tabs
-            .push(AppTab::repository(2, second.clone()));
+        app.push_test_repository_tab(2, second.clone(), cx);
         app.tab_state.active_tab = Some(1);
         cx.notify();
     });

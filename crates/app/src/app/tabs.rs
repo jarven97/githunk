@@ -258,6 +258,45 @@ impl GitHunk {
         self.open_repository_with_activation(path, true, cx);
     }
 
+    fn report_invalid_repository_open(
+        &mut self,
+        path: &Path,
+        error: &str,
+        report_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        log::warn!("Could not open repository {}: {error}", path.display());
+        self.tab_state.workspaces.remove_repository(path);
+        if self.tab_state.last_active_repository.as_deref() == Some(path) {
+            self.tab_state.last_active_repository = None;
+        }
+        self.save_workspaces(cx);
+        if report_error {
+            let full_error = format!("{}: {error}", path.display());
+            self.tab_state.open_error = Some(full_error.clone());
+            if let Some(welcome_index) = self.app_tab_index(AppTabId::Hub) {
+                self.activate_app_tab(welcome_index, cx);
+            } else if let Some(active_tab) = self.active_tab() {
+                let message = t!("hub.open_error", error = full_error).to_string();
+                active_tab.update(cx, |tab, cx| {
+                    tab.error = Some(message);
+                    cx.notify();
+                });
+            } else {
+                self.show_initial_hub(cx);
+            }
+        }
+        if self.repository_tabs().next().is_none()
+            && !matches!(
+                self.active_app_tab().map(|tab| tab.id),
+                Some(AppTabId::Settings | AppTabId::Activity)
+            )
+        {
+            self.show_initial_hub(cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn open_repository_with_activation(
         &mut self,
         path: PathBuf,
@@ -311,11 +350,82 @@ impl GitHunk {
             return;
         }
 
+        let resolved = match githunk_git_core::resolve_repository_target(&path) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                let message = error.to_string();
+                app_log::warn(
+                    "repo",
+                    "open-repository-invalid",
+                    format!("{}: {message}", path.display()),
+                );
+                self.report_invalid_repository_open(&path, &message, activate, cx);
+                return;
+            }
+        };
+
+        let existing = self.repository_tabs().find(|tab| {
+            let state = tab.read(cx);
+            state.owns_worktree(&resolved.root_work_dir)
+                || state.owns_repository(&resolved.common_dir)
+        });
+        if let Some(tab) = existing {
+            let id = tab.read(cx).id;
+            let (is_parked, still_loading) = {
+                let state = tab.read(cx);
+                (
+                    state.snapshot.is_none() && self.tab_state.restored_tabs.contains(&id),
+                    state.loading && state.snapshot.is_none(),
+                )
+            };
+            if is_parked {
+                tab.update(cx, |tab, _| {
+                    tab.prepare_for_unpark_target(
+                        resolved.active_worktree.clone(),
+                        resolved.parent_stack.clone(),
+                    );
+                });
+                if activate && let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
+                    self.activate_app_tab(index, cx);
+                }
+                return;
+            }
+            if activate && let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
+                self.activate_app_tab(index, cx);
+            }
+            if !still_loading {
+                if resolved.parent_stack.is_empty() {
+                    self.switch_worktree(id, resolved.active_worktree, cx);
+                } else {
+                    self.switch_view(id, resolved.active_worktree, resolved.parent_stack, cx);
+                }
+            }
+            return;
+        }
+        if self
+            .tab_state
+            .pending_repositories
+            .contains(&resolved.active_worktree)
+        {
+            return;
+        }
+
+        let canonical_root = workspaces::canonicalize_cached(&resolved.root_work_dir);
+        let session_id = self
+            .tab_state
+            .workspaces
+            .record_repository(&canonical_root, None);
         let id = self.tab_state.next_tab_id;
         self.tab_state.next_tab_id += 1;
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+        let load_target = resolved.active_worktree.clone();
         let placeholder = cx.new(|_| {
-            let mut tab = RepoTab::new(id, path.clone());
+            let mut tab = RepoTab::new(id, load_target.clone());
+            tab.set_session_id(session_id);
+            tab.set_resolved_root(canonical_root);
+            tab.parent_stack = resolved.parent_stack;
+            tab.common_dir = Some(resolved.common_dir);
+            tab.mark_session_confirmed();
             tab.set_sidebar_collapsed(sidebar_collapsed);
             tab
         });
@@ -325,13 +435,13 @@ impl GitHunk {
         if activate {
             self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
         }
-        app_log::info("repo", "open-repository", path.display().to_string());
+        app_log::info("repo", "open-repository", load_target.display().to_string());
         if activate {
             self.pet_git_event(githunk_pet::PetGitEvent::RepoOpened, cx);
         }
         cx.notify();
 
-        self.start_repository_load(id, path, activate, cx);
+        self.start_repository_load(id, load_target, activate, cx);
     }
 
     /// Adds a validated repository tab to the strip without loading it until
@@ -345,18 +455,51 @@ impl GitHunk {
         {
             return;
         }
+        let Ok(resolved) = githunk_git_core::resolve_repository_target(&path) else {
+            app_log::warn(
+                "repo",
+                "open-repository-lazy-invalid",
+                path.display().to_string(),
+            );
+            return;
+        };
+        if self.repository_tabs().any(|tab| {
+            let state = tab.read(cx);
+            state.owns_worktree(&resolved.root_work_dir)
+                || state.owns_repository(&resolved.common_dir)
+        }) || self
+            .tab_state
+            .pending_repositories
+            .contains(&resolved.active_worktree)
+        {
+            return;
+        }
+        let canonical_root = workspaces::canonicalize_cached(&resolved.root_work_dir);
+        let session_id = self
+            .tab_state
+            .workspaces
+            .record_repository(&canonical_root, None);
         let id = self.tab_state.next_tab_id;
         self.tab_state.next_tab_id += 1;
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+        let load_target = resolved.active_worktree;
         let tab = cx.new(|_| {
-            let mut tab = RepoTab::new(id, path.clone());
+            let mut tab = RepoTab::new(id, load_target.clone());
+            tab.set_session_id(session_id);
+            tab.set_resolved_root(canonical_root);
+            tab.parent_stack = resolved.parent_stack;
+            tab.common_dir = Some(resolved.common_dir);
             tab.mark_session_confirmed();
             tab.set_sidebar_collapsed(sidebar_collapsed);
             tab
         });
         self.tab_state.tabs.push(AppTab::repository(id, tab));
         self.tab_state.restored_tabs.insert(id);
-        app_log::info("repo", "open-repository-lazy", path.display().to_string());
+        app_log::info(
+            "repo",
+            "open-repository-lazy",
+            load_target.display().to_string(),
+        );
     }
 
     pub(crate) fn dismiss_restore_hub(&mut self) {
@@ -1451,6 +1594,7 @@ impl GitHunk {
             }
             app_log::info("repo", "close-tab", closed_path.display().to_string());
             self.cancel_tab_token(tab_id);
+            self.tab_state.restored_tabs.remove(&tab_id);
             // A tab that is closed before its working-tree scan started would
             // otherwise keep its path in `pending_repositories` forever, and
             // reopening that repository would be ignored as "already loading".
@@ -2126,6 +2270,33 @@ impl GitHunk {
 
     pub(crate) fn remove_repository_from_hub(&mut self, path: &Path, cx: &mut Context<Self>) {
         let canonical = workspaces::canonicalize_cached(path);
+        let removed_repo_id = self
+            .tab_state
+            .workspaces
+            .repo_id_for_path(path)
+            .or_else(|| self.tab_state.workspaces.repo_id_for_path(&canonical))
+            .map(str::to_owned);
+        let tab_indices: Vec<usize> = self
+            .tab_state
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tab)| {
+                let repo = tab.repository.as_ref()?.read(cx);
+                let matches_id = removed_repo_id
+                    .as_deref()
+                    .is_some_and(|rid| rid == repo.session_id);
+                let matches_path = Self::persisted_tab_path(repo) == canonical
+                    || repo.owns_worktree(path)
+                    || repo.owns_worktree(&canonical);
+                (matches_id || matches_path).then_some(idx)
+            })
+            .rev()
+            .collect();
+        for idx in tab_indices {
+            self.close_tab(idx, cx);
+        }
+
         self.tab_state.workspaces.remove_repository(path);
         if canonical != path {
             self.tab_state.workspaces.remove_repository(&canonical);
@@ -2838,12 +3009,11 @@ impl GitHunk {
             .iter()
             .enumerate()
             .filter_map(|(idx, tab)| {
-                let repo = tab.repository.as_ref()?;
-                let path = Self::persisted_tab_path(repo.read(cx));
+                let repo = tab.repository.as_ref()?.read(cx);
                 let ws_id = self
                     .tab_state
                     .workspaces
-                    .workspace_for_repo(&path)
+                    .workspace_for_repo_id(&repo.session_id)
                     .map(|ws| ws.id.clone());
                 Some((idx, ws_id))
             })
@@ -2931,11 +3101,10 @@ impl GitHunk {
             .iter()
             .enumerate()
             .filter_map(|(idx, tab)| {
-                let repo = tab.repository.as_ref()?;
-                let path = Self::persisted_tab_path(repo.read(cx));
+                let repo = tab.repository.as_ref()?.read(cx);
                 self.tab_state
                     .workspaces
-                    .workspace_for_repo(&path)
+                    .workspace_for_repo_id(&repo.session_id)
                     .is_some_and(|ws| ws.id == workspace_id)
                     .then_some(idx)
             })
@@ -3141,6 +3310,28 @@ impl GitHunk {
             self.show_initial_hub(cx);
         }
         self.schedule_startup_pet_activity_summary_refresh(cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_test_repository_tab(
+        &mut self,
+        id: u64,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let (preferred_id, root_path) = {
+            let state = tab.read(cx);
+            (state.session_id.clone(), Self::persisted_tab_path(state))
+        };
+        let canonical_id = self
+            .tab_state
+            .workspaces
+            .record_repository(&root_path, Some(&preferred_id));
+        tab.update(cx, |tab, _| {
+            tab.set_session_id(canonical_id);
+            tab.mark_session_confirmed();
+        });
+        self.tab_state.tabs.push(AppTab::repository(id, tab));
     }
 }
 

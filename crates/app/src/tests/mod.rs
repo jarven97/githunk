@@ -13,7 +13,7 @@ use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
 
 use super::{
-    ActiveDiff, AppTab, AppTabId, CommitGraphColumn, GitHunk, RepoTab, combine_change_diffs,
+    ActiveDiff, AppTabId, CommitGraphColumn, GitHunk, RepoTab, combine_change_diffs,
     layout_history_graph, rems, repository_tab_label,
     stage_all_changes, unstage_all_changes,
 };
@@ -631,7 +631,7 @@ fn mount_repo<'a>(
             }
             cx.notify();
         });
-        app.tab_state.tabs.push(AppTab::repository(1, tab.clone()));
+        app.push_test_repository_tab(1, tab.clone(), cx);
         app.tab_state.active_tab = Some(0);
         app.sync_file_tree(cx);
         app.sync_commit_file_tree(cx);
@@ -672,7 +672,7 @@ fn mount_repo_with_root<'a>(
             cx.notify();
         });
         app.update(cx, |app, cx| {
-            app.tab_state.tabs.push(AppTab::repository(1, tab.clone()));
+            app.push_test_repository_tab(1, tab.clone(), cx);
             app.tab_state.active_tab = Some(0);
             app.sync_file_tree(cx);
             app.sync_commit_file_tree(cx);

@@ -1315,9 +1315,7 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         cx.notify();
     });
     app.update(cx, |app, cx| {
-        app.tab_state
-            .tabs
-            .push(AppTab::repository(2, second.clone()));
+        app.push_test_repository_tab(2, second.clone(), cx);
         app.tab_state.active_tab = Some(1);
         cx.notify();
     });

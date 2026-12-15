@@ -152,7 +152,7 @@ pub(super) fn mount_graph(
             tab.apply_history(history, layout);
             cx.notify();
         });
-        app.tab_state.tabs.push(crate::AppTab::repository(1, tab));
+        app.push_test_repository_tab(1, tab, cx);
         app.tab_state.active_tab = Some(0);
         app
     });
@@ -2954,7 +2954,7 @@ fn mount_wide_graph(
             tab.apply_history(history, layout);
             cx.notify();
         });
-        app.tab_state.tabs.push(crate::AppTab::repository(1, tab));
+        app.push_test_repository_tab(1, tab, cx);
         app.tab_state.active_tab = Some(0);
         app
     });
