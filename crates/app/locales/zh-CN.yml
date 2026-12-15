@@ -1259,3 +1259,8 @@ git_lfs_missing.description_error: "该 Git 操作失败，因为当前仓库使
 git_lfs_missing.install_hint: "请在终端运行以下命令安装 Git LFS，安装完成后再重试："
 git_lfs_missing.copy_command: 复制安装命令
 git_lfs_missing.copied_notice: 已复制 Git LFS 安装命令。
+worktree_force_remove.title: 确定强制删除 Worktree？
+worktree_force_remove.description_changes: "Worktree「%{path}」包含未提交的修改或未跟踪文件。强制删除将永久丢弃这些未提交的改动，且无法恢复。"
+worktree_force_remove.description_submodules: "Worktree「%{path}」包含子模块，无法常规删除。强制删除将永久移除该 worktree 目录及其中的未提交改动。"
+worktree_force_remove.confirm: 强制删除
+worktree_force_remove.forcing: 正在强制删除 worktree...

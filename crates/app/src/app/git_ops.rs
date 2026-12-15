@@ -4709,6 +4709,10 @@ impl GitHunk {
             self.switch_worktree(tab_id, path, cx);
             return true;
         }
+        if let SidebarGitAction::RemoveWorktree(path) = action {
+            self.run_remove_worktree(tab, path, false, cx);
+            return true;
+        }
         if matches!(action, SidebarGitAction::ResolveSubmoduleConflict { .. }) {
             tab.update(cx, |tab, _| tab.clear_commit_selection());
             self.file_tree_diff.conflict_advance_after_resolve = true;
@@ -4732,7 +4736,7 @@ impl GitHunk {
                     SidebarStashAction::Pop => stash_pop(cli, context, Some(&reference)),
                     SidebarStashAction::Drop => stash_drop(cli, context, &reference),
                 },
-                SidebarGitAction::RemoveWorktree(path) => remove_worktree(cli, context, &path),
+                SidebarGitAction::RemoveWorktree(_) => unreachable!(),
                 SidebarGitAction::InitSubmodule(path) => {
                     githunk_git_core::init_submodule(cli, context, &path)
                 }
@@ -4757,6 +4761,180 @@ impl GitHunk {
             cx,
         );
         true
+    }
+
+    pub(crate) fn run_remove_worktree(
+        &mut self,
+        tab: Entity<RepoTab>,
+        path: PathBuf,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            let context = tab.snapshot.as_ref()?.context.clone();
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(if force {
+                t!("worktree_force_remove.forcing").to_string()
+            } else {
+                t!("sidebar_menu.removing_worktree").to_string()
+            });
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            Some((tab.id, context, worktree, tab.begin_operation()))
+        }) else {
+            return;
+        };
+        cx.notify();
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let log_detail = if force {
+            format!("worktree remove --force {}", path.display())
+        } else {
+            format!("worktree remove {}", path.display())
+        };
+        githunk_git_core::oplog::repo_action(&worktree, "git-op", &log_detail);
+        let app = cx.entity();
+        spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
+        let op_path = path.clone();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        if force {
+                            remove_worktree_force(&cli, &context, &op_path)
+                        } else {
+                            remove_worktree(&cli, &context, &op_path)
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    app.finish_aborted_tab_operation(id, &worktree, generation, cx);
+                });
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut outcome = None;
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", "git-op", &log_detail, started);
+                            tab.notice = Some(t!("sidebar_menu.worktree_removed").to_string());
+                            cx.notify();
+                            outcome = Some(Ok(()));
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "git-op",
+                                format!("{log_detail}: {error}"),
+                                started,
+                            );
+                            if !force
+                                && let Some(blocker) = classify_worktree_removal_blocker(&error)
+                            {
+                                tab.error = None;
+                                cx.notify();
+                                outcome = Some(Err(Some(blocker)));
+                            } else {
+                                tab.error = Some(error.to_string());
+                                cx.notify();
+                                outcome = Some(Err(None));
+                            }
+                        }
+                    }
+                });
+                match outcome {
+                    Some(Ok(())) => {
+                        app.suppress_watcher_after_internal_op();
+                        app.refresh_tab(current, cx);
+                    }
+                    Some(Err(Some(blocker))) => {
+                        app.pending_force_remove_worktree = Some(PendingForceRemoveWorktree {
+                            tab: current,
+                            path,
+                            blocker,
+                        });
+                    }
+                    Some(Err(None)) => {
+                        app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+                        app.refresh_tab_after_failure(current, cx);
+                    }
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_force_remove_worktree_dialog(
+        &mut self,
+        pending: PendingForceRemoveWorktree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let app = cx.weak_entity();
+        let tab = pending.tab;
+        let path = pending.path;
+        let display_path = path.display().to_string();
+        let title = t!("worktree_force_remove.title").to_string();
+        let description = match pending.blocker {
+            WorktreeRemovalBlocker::Changes => {
+                t!("worktree_force_remove.description_changes", path = &display_path).to_string()
+            }
+            WorktreeRemovalBlocker::Submodules => t!(
+                "worktree_force_remove.description_submodules",
+                path = &display_path
+            )
+            .to_string(),
+        };
+        let confirm = t!("worktree_force_remove.confirm").to_string();
+        let cancel = t!("common.cancel").to_string();
+
+        window.defer(cx, move |window, cx| {
+            window.open_alert_dialog(cx, move |alert, _window, cx| {
+                let app = app.clone();
+                let tab = tab.clone();
+                let path = path.clone();
+                alert
+                    .title(title.clone())
+                    .description(description.clone())
+                    .icon(
+                        Icon::new(AssetIconName::TriangleAlert)
+                            .text_color(cx.theme().colors.danger),
+                    )
+                    .confirm()
+                    .ok_text(confirm.clone())
+                    .cancel_text(cancel.clone())
+                    .ok_variant(ButtonVariant::Danger)
+                    .on_ok(move |_, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.run_remove_worktree(tab.clone(), path.clone(), true, cx);
+                        })
+                        .is_ok()
+                    })
+            });
+        });
     }
 
     pub(crate) fn fetch_remote(

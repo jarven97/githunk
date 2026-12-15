@@ -453,7 +453,8 @@ impl GitHunk {
         let modal_open = self.command_palette_open
             || self.pending_push_rejected.is_some()
             || self.pending_remote_branch_prompt.is_some()
-            || self.pending_missing_git_lfs.is_some();
+            || self.pending_missing_git_lfs.is_some()
+            || self.pending_force_remove_worktree.is_some();
 
         let (review_viewed, review_total) = self
             .review_context(cx)

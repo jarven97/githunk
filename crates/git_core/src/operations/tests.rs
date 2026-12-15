@@ -3590,3 +3590,61 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn classify_worktree_removal_blocker_recognizes_changes_and_submodules() {
+    let dirty_err = CliError::Failed {
+        program: "git".to_string(),
+        status: std::process::ExitStatus::default(),
+        stderr: "fatal: '/tmp/wt' contains modified or untracked files, use --force to delete it"
+            .to_string(),
+    };
+    assert_eq!(
+        classify_worktree_removal_blocker(&dirty_err),
+        Some(WorktreeRemovalBlocker::Changes)
+    );
+
+    let submodule_err = CliError::Failed {
+        program: "git".to_string(),
+        status: std::process::ExitStatus::default(),
+        stderr: "fatal: working trees containing submodules cannot be moved or removed"
+            .to_string(),
+    };
+    assert_eq!(
+        classify_worktree_removal_blocker(&submodule_err),
+        Some(WorktreeRemovalBlocker::Submodules)
+    );
+
+    let other_err = CliError::Failed {
+        program: "git".to_string(),
+        status: std::process::ExitStatus::default(),
+        stderr: "fatal: '/tmp/wt' is not a working tree".to_string(),
+    };
+    assert_eq!(classify_worktree_removal_blocker(&other_err), None);
+}
+
+#[test]
+fn remove_worktree_requires_force_when_dirty_and_force_removes_it() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = context(&repo);
+    let head_oid = head(&repo, &cli);
+
+    let worktree_path = repo.0.parent().unwrap().join("wt-dirty-remove");
+    add_worktree(&cli, &context, &worktree_path, Some("feature/dirty"), &head_oid).unwrap();
+    assert!(worktree_path.exists());
+
+    std::fs::write(worktree_path.join("untracked.txt"), "dirty\n").unwrap();
+
+    let err = remove_worktree(&cli, &context, &worktree_path).unwrap_err();
+    assert_eq!(
+        classify_worktree_removal_blocker(&err),
+        Some(WorktreeRemovalBlocker::Changes)
+    );
+    assert!(worktree_path.exists());
+
+    remove_worktree_force(&cli, &context, &worktree_path).unwrap();
+    assert!(!worktree_path.exists());
+
+    let _ = std::fs::remove_dir_all(&worktree_path);
+}

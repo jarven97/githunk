@@ -1131,7 +1131,8 @@ impl GitHunk {
         let has_dialog_handling_error = has_active_dialog
             || self.pending_push_rejected.is_some()
             || self.pending_remote_branch_prompt.is_some()
-            || self.pending_missing_git_lfs.is_some();
+            || self.pending_missing_git_lfs.is_some()
+            || self.pending_force_remove_worktree.is_some();
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {

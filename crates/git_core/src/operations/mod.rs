@@ -2012,8 +2012,28 @@ pub fn add_worktree(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorktreeRemovalBlocker {
+    Changes,
+    Submodules,
+}
+
+pub fn classify_worktree_removal_blocker(error: &CliError) -> Option<WorktreeRemovalBlocker> {
+    let CliError::Failed { stderr, .. } = error else {
+        return None;
+    };
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("contains modified or untracked files, use --force to delete it") {
+        Some(WorktreeRemovalBlocker::Changes)
+    } else if lower.contains("working trees containing submodules cannot be moved or removed") {
+        Some(WorktreeRemovalBlocker::Submodules)
+    } else {
+        None
+    }
+}
+
 pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
-    cli.run(
+    cli.run_with_environment(
         &context.work_dir,
         &[
             OsStr::new("worktree"),
@@ -2021,6 +2041,25 @@ pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Resu
             OsStr::new("--"),
             path.as_os_str(),
         ],
+        &[("LC_ALL", "C")],
+    )
+}
+
+pub fn remove_worktree_force(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+) -> Result<(), CliError> {
+    cli.run_with_environment(
+        &context.work_dir,
+        &[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--force"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+        &[("LC_ALL", "C")],
     )
 }
 

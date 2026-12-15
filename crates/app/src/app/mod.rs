@@ -56,7 +56,8 @@ use githunk_git_core::{
     load_commit_pair_files, load_commit_patch, load_history_at_head_with_visibility,
     load_history_page_with_visibility, load_history_with_visibility,
     load_working_tree_snapshot_with_options, merge_branch, pull, pull_branch, pull_with_mode, push,
-    push_branch, remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit,
+    WorktreeRemovalBlocker, classify_worktree_removal_blocker, push_branch, remove_remote,
+    remove_worktree, remove_worktree_force, rename_branch, reset_commit, revert_commit,
     rewrite, set_upstream, spawn_watcher_with_callback, stage_file, stash_apply, stash_drop,
     stash_pop, stash_push, unstage_file, update_submodule,
 };
@@ -1205,6 +1206,12 @@ pub(crate) struct PendingMissingGitLfs {
     pub(crate) from_error: bool,
 }
 
+pub(crate) struct PendingForceRemoveWorktree {
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) path: PathBuf,
+    pub(crate) blocker: WorktreeRemovalBlocker,
+}
+
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
     pub(crate) pet_controller: Entity<githunk_pet::PetController>,
@@ -1249,6 +1256,7 @@ pub(crate) struct GitHunk {
     pub(crate) pending_push_rejected: Option<PendingPushRejected>,
     pub(crate) pending_remote_branch_prompt: Option<PendingRemoteBranchPrompt>,
     pub(crate) pending_missing_git_lfs: Option<PendingMissingGitLfs>,
+    pub(crate) pending_force_remove_worktree: Option<PendingForceRemoveWorktree>,
     pub(crate) git_lfs_checked_repos: std::collections::HashSet<PathBuf>,
     pub(crate) git_slots: GitTaskSlots,
     pub(crate) sync_registry: sync_registry::RepoSyncRegistry,
@@ -1798,6 +1806,7 @@ impl GitHunk {
             pending_push_rejected: None,
             pending_remote_branch_prompt: None,
             pending_missing_git_lfs: None,
+            pending_force_remove_worktree: None,
             git_lfs_checked_repos: std::collections::HashSet::new(),
             git_slots: GitTaskSlots::default(),
             sync_registry: sync_registry::RepoSyncRegistry::default(),

@@ -1259,3 +1259,8 @@ git_lfs_missing.description_error: "This Git operation failed because the reposi
 git_lfs_missing.install_hint: "Install Git LFS in your terminal, then retry:"
 git_lfs_missing.copy_command: Copy Install Command
 git_lfs_missing.copied_notice: Copied Git LFS install command.
+worktree_force_remove.title: Force Remove Worktree?
+worktree_force_remove.description_changes: "The worktree \"%{path}\" contains modified or untracked files. Force removing it will permanently delete those uncommitted changes."
+worktree_force_remove.description_submodules: "The worktree \"%{path}\" contains submodules and cannot be removed normally. Force removing it will permanently delete the worktree directory and any uncommitted changes inside it."
+worktree_force_remove.confirm: Force Remove
+worktree_force_remove.forcing: Force removing worktree...
