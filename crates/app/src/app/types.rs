@@ -437,7 +437,7 @@ pub(crate) fn repository_tab_label(
     if !duplicate_names.contains(&name) {
         return name;
     }
-    let path = repository.navigation_root();
+    let path = &repository.root_repo_path;
     path.parent().and_then(Path::file_name).map_or_else(
         || path.display().to_string(),
         |parent| {

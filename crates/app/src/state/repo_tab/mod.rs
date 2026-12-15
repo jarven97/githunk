@@ -882,17 +882,8 @@ impl RepoTab {
     }
 
     pub(crate) fn repo_name(&self) -> String {
-        let path = self
-            .parent_stack
-            .first()
-            .map(PathBuf::as_path)
-            .or_else(|| {
-                self.snapshot
-                    .as_ref()
-                    .map(|snapshot| snapshot.context.work_dir.as_path())
-            })
-            .unwrap_or(self.active_worktree.as_path());
-        path.file_name()
+        self.root_repo_path
+            .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
@@ -1040,13 +1031,6 @@ impl RepoTab {
                 review.evict_reloadable_caches(true, false);
             }
         }
-    }
-
-    pub(crate) fn navigation_root(&self) -> PathBuf {
-        self.parent_stack
-            .first()
-            .cloned()
-            .unwrap_or_else(|| self.active_worktree.clone())
     }
 
     pub(crate) fn owns_worktree(&self, path: &Path) -> bool {

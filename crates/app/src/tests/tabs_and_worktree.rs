@@ -4329,3 +4329,92 @@ fn removing_dirty_worktree_prompts_for_force_without_error_and_force_removes(
         );
     });
 }
+
+#[gpui_kit::test]
+fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    let worktree_dir = std::env::temp_dir().join(format!(
+        "githunk-linked-tab-stable-{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    cli.run(
+        &repo.path,
+        &[
+            "worktree",
+            "add",
+            worktree_dir.to_str().expect("utf8 worktree path"),
+            "-b",
+            "feat/stable-tab",
+        ],
+    )
+    .expect("create linked worktree");
+    repo.extra_paths.push(worktree_dir.clone());
+    reload_test_repo(&mut repo);
+
+    let canonical_main = fs::canonicalize(&repo.path).expect("canonical main worktree");
+    let canonical_wt = fs::canonicalize(&worktree_dir).expect("canonical linked worktree");
+    let expected_repo_name = canonical_main
+        .file_name()
+        .expect("main repo name")
+        .to_string_lossy()
+        .into_owned();
+    let expected_parent = canonical_main
+        .parent()
+        .and_then(Path::file_name)
+        .expect("main repo parent")
+        .to_string_lossy()
+        .into_owned();
+
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+    let label_before = cx.update(|window, _| {
+        window
+            .find(("repo-tab", tab_id))
+            .label()
+            .map(str::to_owned)
+    });
+    let duplicates = HashSet::from([expected_repo_name.clone()]);
+
+    // Enter the linked worktree (whose directory name differs from the main repository).
+    app.update(cx, |app, cx| {
+        app.switch_worktree(tab_id, worktree_dir.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(app_ref.repository_tabs().count(), 1);
+        let tab = app_ref.active_tab().expect("active tab").read(cx);
+        assert_eq!(tab.active_worktree, canonical_wt);
+        assert_eq!(
+            tab.repo_name(),
+            expected_repo_name,
+            "repo_name must stay anchored to the root repository when inside a linked worktree"
+        );
+        assert_eq!(
+            repository_tab_label(tab, &duplicates),
+            format!("{expected_repo_name} ({expected_parent})"),
+            "duplicate-name parent disambiguation must stay anchored to root_repo_path"
+        );
+    });
+
+    let label_in_worktree = cx.update(|window, _| {
+        window
+            .find(("repo-tab", tab_id))
+            .label()
+            .map(str::to_owned)
+    });
+    assert_eq!(
+        label_in_worktree, label_before,
+        "titlebar tab label must not change when entering a linked worktree"
+    );
+}

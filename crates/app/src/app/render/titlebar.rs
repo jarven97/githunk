@@ -30,11 +30,7 @@ impl GitHunk {
             if let Some(repo) = &tab.repository {
                 let repo = repo.read(cx);
                 repo.repo_name().hash(&mut h);
-                repo.active_worktree.hash(&mut h);
-                repo.snapshot
-                    .as_ref()
-                    .map(|s| &s.context.work_dir)
-                    .hash(&mut h);
+                repo.root_repo_path.hash(&mut h);
             }
         }
         self.tab_state.workspaces.should_group().hash(&mut h);
