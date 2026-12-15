@@ -582,11 +582,17 @@ impl GitHunk {
             .active_tab()
             .map(|tab| {
                 let tab = tab.read(cx);
+                let registry_manual_syncing = tab.parent_stack.is_empty()
+                    && self
+                        .tab_state
+                        .workspaces
+                        .repo_id_for_path(&tab.root_repo_path)
+                        .is_some_and(|id| self.sync_registry.is_manual_syncing(id));
                 (
                     tab.busy.is_some(),
                     tab.busy.clone(),
-                    tab.refreshing,
-                    tab.manual_refreshing,
+                    tab.refreshing || registry_manual_syncing,
+                    tab.manual_refreshing || registry_manual_syncing,
                     tab.active_toolbar_op,
                     tab.is_pulling(),
                     tab.is_pushing(),

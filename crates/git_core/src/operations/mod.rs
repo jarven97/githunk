@@ -1166,6 +1166,15 @@ pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), C
     )
 }
 
+/// Returns `true` when the repository has at least one configured remote.
+/// Uses an uncached `gix` handle so background Hub/auto-refresh sweeps never
+/// evict active repositories from the shared handle cache.
+pub fn repo_has_remotes(context: &RepoContext) -> bool {
+    crate::open_repo_uncached(&context.work_dir)
+        .map(|repo| !repo.remote_names().is_empty())
+        .unwrap_or(false)
+}
+
 /// Resolves the current checked-out branch's configured upstream `(remote, remote_branch)`
 /// in-process via `gix` config. Returns `None` for detached HEAD, branches without
 /// tracking config, or local-only tracking (`remote = .`).

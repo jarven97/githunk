@@ -573,12 +573,22 @@ impl GitHunk {
             let app_open_in_app = app_handle.clone();
             let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
             let display_names = self.tab_state.workspaces.display_names_map();
-            let repo_statuses: HashMap<PathBuf, ui::HubRepoBadgeState> = self
+            let mut repo_statuses: HashMap<PathBuf, ui::HubRepoBadgeState> = self
                 .tab_state
                 .hub_repo_statuses
                 .iter()
                 .map(|(path, (state, _))| (path.clone(), state.clone()))
                 .collect();
+            for path in self.tab_state.workspaces.repository_paths() {
+                if self
+                    .tab_state
+                    .workspaces
+                    .repo_id_for_path(&path)
+                    .is_some_and(|id| self.sync_registry.is_syncing(id))
+                {
+                    repo_statuses.insert(path, ui::HubRepoBadgeState::Loading);
+                }
+            }
             let batch_pull_states = self.tab_state.hub_batch_pull_states.clone();
             let pulling_workspaces: HashSet<String> = self
                 .tab_state
@@ -586,7 +596,8 @@ impl GitHunk {
                 .keys()
                 .cloned()
                 .collect();
-            let refreshing_statuses = self.tab_state.hub_status_scan_task.is_some();
+            let refreshing_statuses = self.tab_state.hub_status_scan_task.is_some()
+                || self.sync_registry.is_any_hub_batch_syncing();
             ui::render_hub(
                 ui::HubProps {
                     navigation_rail,
@@ -631,7 +642,7 @@ impl GitHunk {
                     }),
                     on_refresh_statuses: std::rc::Rc::new(move |_, _, cx| {
                         app_refresh_statuses
-                            .update(cx, |app, cx| app.ensure_hub_repo_statuses(true, cx))
+                            .update(cx, |app, cx| app.refresh_hub_repositories_with_fetch(cx))
                             .ok();
                     }),
                     on_open_repo: std::rc::Rc::new(move |path, _, cx| {

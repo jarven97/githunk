@@ -1180,7 +1180,14 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                                                     Button::new("hub-refresh-statuses")
                                                         .ghost()
                                                         .xsmall()
-                                                        .icon(Icon::new(IconName::RefreshCw))
+                                                        .when(!props.refreshing_statuses, |b| {
+                                                            b.icon(Icon::new(IconName::RefreshCw))
+                                                        })
+                                                        .when(props.refreshing_statuses, |b| {
+                                                            b.loading(true).loading_icon(Icon::new(
+                                                                IconName::RefreshCw,
+                                                            ))
+                                                        })
                                                         .tooltip(
                                                             crate::t!("hub.refresh_statuses")
                                                                 .to_string(),

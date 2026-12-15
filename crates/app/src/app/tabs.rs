@@ -2284,7 +2284,257 @@ impl GitHunk {
         });
     }
 
+    /// Schedules a debounced `workspaces.json` write so batch/background fetch
+    /// timestamp updates coalesce into a single disk write.
+    pub(crate) fn schedule_workspaces_save(&mut self, cx: &mut Context<Self>) {
+        self.tab_state.workspaces_save_generation =
+            self.tab_state.workspaces_save_generation.wrapping_add(1);
+        #[cfg(test)]
+        {
+            self.save_workspaces(cx);
+        }
+        #[cfg(not(test))]
+        {
+            let generation = self.tab_state.workspaces_save_generation;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1500))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.tab_state.workspaces_save_generation == generation {
+                        app.save_workspaces(cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Re-inspects a single repository's Hub badge status after a fetch or
+    /// background sync finishes so Hub cards stay fresh without rescanning
+    /// every other repository.
+    pub(crate) fn refresh_hub_repo_badge_for_path(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo_id) = self.tab_state.workspaces.repo_id_for_path(&path) else {
+            return;
+        };
+        let Some(canonical_path) = self.tab_state.workspaces.repo_path(repo_id).cloned() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let scan_path = canonical_path.clone();
+            let Some(status) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::inspect_repo_badge_status(&scan_path),
+            )
+            .await
+            else {
+                return;
+            };
+            let completed_at = Instant::now();
+            let _ = this.update(cx, |app, cx| {
+                if app
+                    .tab_state
+                    .workspaces
+                    .repo_id_for_path(&canonical_path)
+                    .is_some()
+                {
+                    app.tab_state.hub_repo_statuses.insert(
+                        canonical_path,
+                        (ui::HubRepoBadgeState::Loaded(status), completed_at),
+                    );
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Triggered by the Hub top-right Refresh button: runs a non-interactive
+    /// `git fetch --all --prune --no-prune-tags` (bounded concurrency = 3)
+    /// across all Hub repositories, updates badge statuses progressively,
+    /// persists `last_fetched_at`, and silently refreshes any matching open
+    /// repository tabs.
+    pub(crate) fn refresh_hub_repositories_with_fetch(&mut self, cx: &mut Context<Self>) {
+        const HUB_FETCH_CONCURRENCY: usize = 3;
+
+        if self.tab_state.hub_status_scan_task.is_some()
+            || self.sync_registry.is_any_hub_batch_syncing()
+        {
+            return;
+        }
+
+        let all_paths = self.tab_state.workspaces.repository_paths();
+        let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
+        self.tab_state
+            .hub_repo_statuses
+            .retain(|path, _| active_set.contains(path));
+
+        if all_paths.is_empty() {
+            return;
+        }
+
+        self.tab_state.hub_status_scan_generation =
+            self.tab_state.hub_status_scan_generation.wrapping_add(1);
+        let generation = self.tab_state.hub_status_scan_generation;
+        let now = Instant::now();
+
+        let mut targets: Vec<(PathBuf, String, bool)> = Vec::with_capacity(all_paths.len());
+        for path in all_paths {
+            let repo_id = self.tab_state.workspaces.ensure_repository(&path);
+            let outcome = self
+                .sync_registry
+                .try_begin(&repo_id, sync_registry::SyncTrigger::HubBatch);
+            let should_fetch = outcome == sync_registry::SyncBeginOutcome::Started;
+            self.tab_state
+                .hub_repo_statuses
+                .insert(path.clone(), (ui::HubRepoBadgeState::Loading, now));
+            targets.push((path, repo_id, should_fetch));
+        }
+        cx.notify();
+
+        let cli = self.cli.clone();
+        self.tab_state.hub_status_scan_task = Some(cx.spawn(async move |this, cx| {
+            let mut processed = 0usize;
+            for chunk in targets.chunks(HUB_FETCH_CONCURRENCY) {
+                let futures = chunk.iter().cloned().map(|(path, repo_id, should_fetch)| {
+                    let cx_ref = &cx;
+                    let cli = cli.clone();
+                    async move {
+                        let scan_path = path.clone();
+                        let res = run_git_task(
+                            cx_ref,
+                            githunk_executor::GitExecutorPool::DiffAndMetadata,
+                            move || {
+                                let fetch_result = if should_fetch {
+                                    match githunk_git_core::RepoContext::open(&scan_path) {
+                                        Ok(ctx) if githunk_git_core::repo_has_remotes(&ctx) => {
+                                            let r = githunk_executor::MutationGate::global()
+                                                .with_write(&ctx.common_dir, || {
+                                                    githunk_git_core::fetch_all_background(
+                                                        &cli, &ctx,
+                                                    )
+                                                });
+                                            Some(r.map_err(|e| e.to_string()))
+                                        }
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                                let status = githunk_git_core::inspect_repo_badge_status(&scan_path);
+                                (fetch_result, status)
+                            },
+                        )
+                        .await;
+                        (path, repo_id, should_fetch, res)
+                    }
+                });
+                let results = futures::future::join_all(futures).await;
+                processed += chunk.len();
+                let completed_at = Instant::now();
+                let keep_going = this
+                    .update(cx, |app, cx| {
+                        let gen_matches = app.tab_state.hub_status_scan_generation == generation;
+                        let mut any_fetched = false;
+                        for (path, repo_id, should_fetch, res) in results {
+                            let (fetch_result, status) = match res {
+                                Some((f, s)) => (f, Some(s)),
+                                None => (None, None),
+                            };
+                            let fetch_err = match &fetch_result {
+                                Some(Err(msg)) => Some(msg.clone()),
+                                _ => None,
+                            };
+                            if should_fetch {
+                                app.sync_registry.finish(&repo_id, fetch_err.clone());
+                            }
+                            if let Some(Ok(())) = &fetch_result {
+                                app.tab_state.workspaces.record_fetch_timestamp(
+                                    &repo_id,
+                                    sync_registry::now_unix_secs(),
+                                );
+                                any_fetched = true;
+                            }
+                            if let Some(err) = &fetch_err {
+                                app_log::warn(
+                                    "git",
+                                    "hub-fetch-all",
+                                    format!("{}: {err}", path.display()),
+                                );
+                            }
+                            if gen_matches && let Some(status) = status {
+                                app.tab_state.hub_repo_statuses.insert(
+                                    path.clone(),
+                                    (ui::HubRepoBadgeState::Loaded(status), completed_at),
+                                );
+                            }
+                            if matches!(fetch_result, Some(Ok(()))) {
+                                app.refresh_open_tabs_for_repo_id(&repo_id, cx);
+                            }
+                        }
+                        if any_fetched {
+                            app.schedule_workspaces_save(cx);
+                        }
+                        if !gen_matches {
+                            // Release any remaining registered HubBatch entries so none get stuck.
+                            for (_, rem_repo_id, rem_should_fetch) in &targets[processed..] {
+                                if *rem_should_fetch {
+                                    app.sync_registry.finish(rem_repo_id, None);
+                                }
+                            }
+                        }
+                        cx.notify();
+                        gen_matches
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |app, cx| {
+                if app.tab_state.hub_status_scan_generation == generation {
+                    app.tab_state.hub_status_scan_task = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Silently refreshes any idle, non-parked, non-submodule open tabs whose
+    /// persistent `repo_id` matches `repo_id` (used when Hub batch refresh
+    /// updates a repository that is already open in a tab).
+    pub(crate) fn refresh_open_tabs_for_repo_id(&mut self, repo_id: &str, cx: &mut Context<Self>) {
+        let matching_tabs: Vec<Entity<RepoTab>> = self
+            .repository_tabs()
+            .filter(|tab| {
+                let t = tab.read(cx);
+                t.parent_stack.is_empty()
+                    && !self.tab_state.restored_tabs.contains(&t.id)
+                    && t.snapshot.is_some()
+                    && !t.loading
+                    && !t.refreshing
+                    && t.busy.is_none()
+                    && self
+                        .tab_state
+                        .workspaces
+                        .repo_id_for_path(&t.root_repo_path)
+                        == Some(repo_id)
+            })
+            .collect();
+        for tab in matching_tabs {
+            self.refresh_tab_silent(tab, cx);
+        }
+    }
+
     pub(crate) fn ensure_hub_repo_statuses(&mut self, force: bool, cx: &mut Context<Self>) {
+        if !force && self.sync_registry.is_any_hub_batch_syncing() {
+            return;
+        }
         const HUB_STATUS_TTL: Duration = Duration::from_secs(15);
         const HUB_STATUS_SCAN_CONCURRENCY: usize = 4;
 

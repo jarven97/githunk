@@ -11,6 +11,7 @@ mod render;
 pub(crate) mod review;
 mod settings_panels;
 mod snapshot;
+pub(crate) mod sync_registry;
 mod tabs;
 mod types;
 
@@ -162,6 +163,8 @@ pub(crate) struct TabState {
     pub(crate) hub_batch_pull_states: HashMap<PathBuf, ui::HubBatchPullState>,
     /// Active batch pull tasks keyed by workspace id.
     pub(crate) hub_batch_pull_tasks: HashMap<String, Task<()>>,
+    /// Monotonic generation for debounced `workspaces.json` saves.
+    pub(crate) workspaces_save_generation: u64,
 }
 
 pub(crate) struct StartupConfig {
@@ -218,6 +221,7 @@ impl TabState {
             hub_status_scan_task: None,
             hub_batch_pull_states: HashMap::new(),
             hub_batch_pull_tasks: HashMap::new(),
+            workspaces_save_generation: 0,
         }
     }
 }
@@ -1238,6 +1242,7 @@ pub(crate) struct GitHunk {
     pub(crate) pending_push_rejected: Option<PendingPushRejected>,
     pub(crate) pending_remote_branch_prompt: Option<PendingRemoteBranchPrompt>,
     pub(crate) git_slots: GitTaskSlots,
+    pub(crate) sync_registry: sync_registry::RepoSyncRegistry,
 }
 
 #[derive(Default)]
@@ -1784,6 +1789,7 @@ impl GitHunk {
             pending_push_rejected: None,
             pending_remote_branch_prompt: None,
             git_slots: GitTaskSlots::default(),
+            sync_registry: sync_registry::RepoSyncRegistry::default(),
         };
         app.restart_auto_refresh_timer(cx);
         app.start_idle_repo_park_timer(cx);

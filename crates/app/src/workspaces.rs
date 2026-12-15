@@ -493,11 +493,6 @@ impl WorkspaceStore {
             .and_then(|entry| entry.last_fetched_at)
     }
 
-    pub(crate) fn last_fetched_at_for_path(&self, path: &Path) -> Option<i64> {
-        let id = self.repo_id_for_path(path)?;
-        self.last_fetched_at(id)
-    }
-
     /// Records the last successful fetch timestamp (Unix seconds) for `repo_id`.
     /// Returns `true` if the stored timestamp changed.
     pub(crate) fn record_fetch_timestamp(&mut self, repo_id: &str, unix_secs: i64) -> bool {

@@ -203,6 +203,7 @@ pub use operations::{
     create_tag, delete_branch, delete_remote_branch, delete_remote_tag, delete_tag,
     delete_worktree_file, discard_all_changes, discard_file_changes, discard_patch,
     discard_submodule_changes, edit_remote, fetch_all, fetch_all_background, fetch_remote,
+    repo_has_remotes,
     head_commit_message,
     ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url, init_repository,
     init_submodule, is_pull_no_tracking_information, is_push_no_upstream_branch,
