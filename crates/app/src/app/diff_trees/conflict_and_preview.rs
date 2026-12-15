@@ -671,6 +671,125 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn diff_step_hunk(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let (target, active_diff, is_conflict_editor) = {
+            let tab_ref = tab.read(cx);
+            if tab_ref.center_view() != CenterView::Diff {
+                return false;
+            }
+            let target = tab_ref.active_diff_target();
+            let active_diff = match target.as_ref() {
+                Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
+                _ => tab_ref.diff().cloned(),
+            };
+            let is_worktree = matches!(target, Some(ActiveDiff::Worktree { .. }));
+            let is_conflict_editor = is_worktree
+                && tab_ref.selected_change().is_some_and(|c| c.is_conflict())
+                && self.file_tree_diff.conflict_model.is_some();
+            (target, active_diff, is_conflict_editor)
+        };
+        if is_conflict_editor {
+            return false;
+        }
+        let Some(diff) = active_diff.as_ref() else {
+            return false;
+        };
+        let Some(parsed) = githunk_git_core::parse_single_file_patch(&diff.patch) else {
+            return false;
+        };
+        let Some(next_ix) = step_hunk_index(
+            self.file_tree_diff.active_hunk_index,
+            parsed.hunks.len(),
+            delta,
+        ) else {
+            return false;
+        };
+        let diff_state = match target.as_ref() {
+            Some(ActiveDiff::Comparison { comparison, path }) => {
+                self.comparison_diff_state(&tab, *comparison, path, cx)
+            }
+            _ => self.diff_state(&tab, cx),
+        };
+        let path_str = target
+            .as_ref()
+            .map(|t| t.path().display().to_string())
+            .or_else(|| {
+                diff_state
+                    .read(cx)
+                    .files()
+                    .first()
+                    .map(|f| f.path().to_string())
+            })
+            .unwrap_or_default();
+        let pos = hunk_scroll_position(&path_str, &parsed.hunks[next_ix]);
+        self.file_tree_diff.active_hunk_index = next_ix;
+        diff_state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn diff_active_hunk_action(
+        &mut self,
+        kind: PartialPatchKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let (patch_str, change_is_staged) = {
+            let tab_ref = tab.read(cx);
+            if tab_ref.center_view() != CenterView::Diff || tab_ref.busy.is_some() {
+                return false;
+            }
+            let Some(ActiveDiff::Worktree { .. }) = tab_ref.active_diff_target() else {
+                return false;
+            };
+            let Some(change) = tab_ref.selected_change() else {
+                return false;
+            };
+            if change.is_conflict() {
+                return false;
+            }
+            let Some(diff) = tab_ref.diff() else {
+                return false;
+            };
+            (Arc::clone(&diff.patch), change.is_staged())
+        };
+        let valid_for_stage_state = match kind {
+            PartialPatchKind::Stage | PartialPatchKind::Discard => !change_is_staged,
+            PartialPatchKind::Unstage => change_is_staged,
+        };
+        if !valid_for_stage_state {
+            return false;
+        }
+        let Some(parsed) = githunk_git_core::parse_single_file_patch(&patch_str) else {
+            return false;
+        };
+        if parsed.hunks.is_empty() {
+            return false;
+        }
+        let hunk_idx = self
+            .file_tree_diff
+            .active_hunk_index
+            .min(parsed.hunks.len() - 1);
+        let Some(hunk_patch) = githunk_git_core::build_hunk_patch(&parsed, hunk_idx) else {
+            return false;
+        };
+        match kind {
+            PartialPatchKind::Stage | PartialPatchKind::Unstage => {
+                self.apply_partial_patch(hunk_patch, kind, cx);
+            }
+            PartialPatchKind::Discard => {
+                self.confirm_discard_patch(hunk_patch, window, cx);
+            }
+        }
+        true
+    }
+
     pub(crate) fn apply_partial_patch(
         &mut self,
         patch: String,
@@ -776,5 +895,69 @@ impl GitHunk {
             });
         })
         .detach();
+    }
+}
+
+pub(crate) fn step_hunk_index(current: usize, total: usize, delta: isize) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    let clamped = current.min(total - 1);
+    if total == 1 || delta == 0 {
+        return Some(clamped);
+    }
+    let next = if delta > 0 {
+        (clamped + (delta as usize % total)) % total
+    } else {
+        let step = delta.unsigned_abs() % total;
+        (clamped + total - step) % total
+    };
+    Some(next)
+}
+
+pub(crate) fn hunk_scroll_position(
+    path: &str,
+    hunk: &githunk_git_core::PatchHunk,
+) -> DiffLinePosition {
+    let (side, line) = if let Some(l) = hunk.first_new_change {
+        (DiffSide::Modified, l)
+    } else if let Some(l) = hunk.first_old_change {
+        (DiffSide::Original, l)
+    } else {
+        (DiffSide::Modified, hunk.new_start.max(1))
+    };
+    DiffLinePosition::new(path.to_owned(), side, line)
+}
+
+#[cfg(test)]
+mod diff_hunk_navigation_tests {
+    use super::{hunk_scroll_position, step_hunk_index};
+    use gpui_kit::component::diff::DiffSide;
+
+    #[test]
+    fn step_hunk_index_wraps_and_clamps() {
+        assert_eq!(step_hunk_index(0, 0, 1), None);
+        assert_eq!(step_hunk_index(0, 1, 1), Some(0));
+        assert_eq!(step_hunk_index(0, 1, -1), Some(0));
+        assert_eq!(step_hunk_index(0, 3, 1), Some(1));
+        assert_eq!(step_hunk_index(2, 3, 1), Some(0));
+        assert_eq!(step_hunk_index(0, 3, -1), Some(2));
+        assert_eq!(step_hunk_index(10, 3, 1), Some(0));
+        assert_eq!(step_hunk_index(10, 3, -1), Some(1));
+    }
+
+    #[test]
+    fn hunk_scroll_position_prefers_new_then_old_then_new_start() {
+        let patch = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,4 @@\n fn a() {}\n+fn added() {}\n fn b() {}\n@@ -10,3 +11,2 @@\n fn c() {}\n-fn removed() {}\n fn d() {}\n";
+        let parsed = githunk_git_core::parse_single_file_patch(patch).expect("valid patch");
+        assert_eq!(parsed.hunks.len(), 2);
+
+        let pos0 = hunk_scroll_position("src/lib.rs", &parsed.hunks[0]);
+        assert_eq!(pos0.side(), DiffSide::Modified);
+        assert_eq!(pos0.line(), 2);
+
+        let pos1 = hunk_scroll_position("src/lib.rs", &parsed.hunks[1]);
+        assert_eq!(pos1.side(), DiffSide::Original);
+        assert_eq!(pos1.line(), 11);
     }
 }

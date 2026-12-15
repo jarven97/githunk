@@ -144,9 +144,11 @@ impl GitHunk {
                             .iter()
                             .filter_map(|sub_rel| {
                                 let abs_path = tab.active_worktree.join(sub_rel);
-                                abs_path.join(".git").exists().then(|| ui::CommandPaletteSubmodule {
-                                    name: sub_rel.clone(),
-                                    path: abs_path,
+                                abs_path.join(".git").exists().then(|| {
+                                    ui::CommandPaletteSubmodule {
+                                        name: sub_rel.clone(),
+                                        path: abs_path,
+                                    }
                                 })
                             })
                             .collect();
@@ -465,6 +467,21 @@ impl GitHunk {
             CommandPaletteAction::FocusBranchSearch => self.focus_branch_search(window, cx),
             CommandPaletteAction::OpenDiffSearch => self.open_diff_search(window, cx),
             CommandPaletteAction::CloseDiffSearch => self.close_all_diff_searches(window, cx),
+            CommandPaletteAction::DiffNextHunk => {
+                self.diff_step_hunk(1, cx);
+            }
+            CommandPaletteAction::DiffPrevHunk => {
+                self.diff_step_hunk(-1, cx);
+            }
+            CommandPaletteAction::DiffStageHunk => {
+                self.diff_active_hunk_action(PartialPatchKind::Stage, window, cx);
+            }
+            CommandPaletteAction::DiffUnstageHunk => {
+                self.diff_active_hunk_action(PartialPatchKind::Unstage, window, cx);
+            }
+            CommandPaletteAction::DiffDiscardHunk => {
+                self.diff_active_hunk_action(PartialPatchKind::Discard, window, cx);
+            }
             CommandPaletteAction::OpenActivity => self.open_activity(None, window, cx),
             CommandPaletteAction::OpenSettings => self.open_settings(cx),
             CommandPaletteAction::OpenSettingsSection(section) => {

@@ -46,8 +46,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lru::LruCache;
 
-#[cfg(not(windows))]
-use githunk_git_core::{capture_login_shell_environment, fallback_shell_environment};
 use githunk_git_core::{
     CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
     ResetMode, Rewrite, VisibilityTarget, WatchEvent, abort_rebase as git_abort_rebase, add_remote,
@@ -62,6 +60,8 @@ use githunk_git_core::{
     rewrite, set_upstream, spawn_watcher_with_callback, stage_file, stash_apply, stash_drop,
     stash_pop, stash_push, unstage_file, update_submodule,
 };
+#[cfg(not(windows))]
+use githunk_git_core::{capture_login_shell_environment, fallback_shell_environment};
 
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
@@ -75,7 +75,8 @@ use githunk_review_model::{layout_graph_with_head_and_colors, layout_graph_with_
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
-    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffSelectNextMatch, FocusBranchSearch,
+    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
+    DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
     FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity,
     OpenCommandPalette, OpenFilePalette, OpenRepository, PreviousCommitSearchMatch,
     PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,

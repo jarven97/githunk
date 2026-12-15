@@ -462,6 +462,31 @@ impl Render for GitHunk {
             .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
                 app.diff_select_next_occurrence(cx);
             }))
+            .on_action(cx.listener(|app, _: &DiffNextHunk, _, cx| {
+                if !app.diff_step_hunk(1, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &DiffPrevHunk, _, cx| {
+                if !app.diff_step_hunk(-1, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &DiffStageHunk, window, cx| {
+                if !app.diff_active_hunk_action(PartialPatchKind::Stage, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &DiffUnstageHunk, window, cx| {
+                if !app.diff_active_hunk_action(PartialPatchKind::Unstage, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &DiffDiscardHunk, window, cx| {
+                if !app.diff_active_hunk_action(PartialPatchKind::Discard, window, cx) {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|app, _: &CodeCursorUp, window, cx| {
                 if !app.step_code_cursor(-1, window, cx) {
                     cx.propagate();

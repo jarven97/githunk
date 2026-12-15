@@ -963,6 +963,11 @@ command_palette.action.close_all_tabs: Close All Tabs
 command_palette.action.search_sidebar: Open Sidebar Search
 command_palette.action.open_diff_search: Open Find in Diff
 command_palette.action.close_diff_search: Close Find in Diff
+command_palette.action.diff_next_hunk: "Diff: Next Hunk"
+command_palette.action.diff_prev_hunk: "Diff: Previous Hunk"
+command_palette.action.diff_stage_hunk: "Diff: Stage Active Hunk"
+command_palette.action.diff_unstage_hunk: "Diff: Unstage Active Hunk"
+command_palette.action.diff_discard_hunk: "Diff: Discard Active Hunk"
 command_palette.action.diff_split: Switch to Split Diff
 command_palette.action.diff_unified: Switch to Unified Diff
 command_palette.action.show_graph: Close Diff & Show Commit Graph
@@ -1014,6 +1019,11 @@ settings.keymap.action.commit: "Commit Changes"
 settings.keymap.action.search_commits: "Search Commits / Diff"
 settings.keymap.action.search_branches: "Search Branches"
 settings.keymap.action.diff_select_next_match: "Diff: Select Next Match"
+settings.keymap.action.diff_next_hunk: "Diff: Next Hunk"
+settings.keymap.action.diff_prev_hunk: "Diff: Previous Hunk"
+settings.keymap.action.diff_stage_hunk: "Diff: Stage Hunk"
+settings.keymap.action.diff_unstage_hunk: "Diff: Unstage Hunk"
+settings.keymap.action.diff_discard_hunk: "Diff: Discard Hunk"
 settings.keymap.action.close_diff: "Close Diff / Return to Graph"
 settings.keymap.action.save_conflict: "Save Resolved Conflict"
 settings.keymap.action.conflict_undo: "Conflict Editor: Undo"

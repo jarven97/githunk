@@ -12,7 +12,8 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{
-    CloseDiff, CommitActive, ConflictRedo, ConflictUndo, DiffSelectNextMatch, FocusBranchSearch,
+    CloseDiff, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
+    DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
     FocusCommitSearch, OpenActivity, OpenCommandPalette, OpenFilePalette, OpenRepository, Refresh,
     SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset,
 };
@@ -155,6 +156,51 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         default_macos: &["cmd-d", "ctrl-d"],
         default_other: &["ctrl-d"],
         build_action: || Box::new(DiffSelectNextMatch),
+    },
+    ActionSpec {
+        id: "diff.next_hunk",
+        category: ActionCategory::Diff,
+        label_key: "settings.keymap.action.diff_next_hunk",
+        context: Some("CodeCursorView"),
+        default_macos: &["]", "alt-down"],
+        default_other: &["]", "alt-down"],
+        build_action: || Box::new(DiffNextHunk),
+    },
+    ActionSpec {
+        id: "diff.prev_hunk",
+        category: ActionCategory::Diff,
+        label_key: "settings.keymap.action.diff_prev_hunk",
+        context: Some("CodeCursorView"),
+        default_macos: &["[", "alt-up"],
+        default_other: &["[", "alt-up"],
+        build_action: || Box::new(DiffPrevHunk),
+    },
+    ActionSpec {
+        id: "diff.stage_hunk",
+        category: ActionCategory::Diff,
+        label_key: "settings.keymap.action.diff_stage_hunk",
+        context: Some("CodeCursorView"),
+        default_macos: &["s"],
+        default_other: &["s"],
+        build_action: || Box::new(DiffStageHunk),
+    },
+    ActionSpec {
+        id: "diff.unstage_hunk",
+        category: ActionCategory::Diff,
+        label_key: "settings.keymap.action.diff_unstage_hunk",
+        context: Some("CodeCursorView"),
+        default_macos: &["u"],
+        default_other: &["u"],
+        build_action: || Box::new(DiffUnstageHunk),
+    },
+    ActionSpec {
+        id: "diff.discard_hunk",
+        category: ActionCategory::Diff,
+        label_key: "settings.keymap.action.diff_discard_hunk",
+        context: Some("CodeCursorView"),
+        default_macos: &["shift-d"],
+        default_other: &["shift-d"],
+        build_action: || Box::new(DiffDiscardHunk),
     },
     ActionSpec {
         id: "diff.close",
@@ -772,5 +818,23 @@ mod tests {
             assert_eq!(format_keystroke_for_display("cmd-enter"), "⌘↵");
             assert_eq!(format_keystroke_for_display("cmd--"), "⌘-");
         }
+    }
+
+    #[test]
+    fn diff_hunk_actions_are_registered_in_code_cursor_context_without_conflicts() {
+        let store = KeymapStore::default();
+        for id in [
+            "diff.next_hunk",
+            "diff.prev_hunk",
+            "diff.stage_hunk",
+            "diff.unstage_hunk",
+            "diff.discard_hunk",
+        ] {
+            let spec = action_spec(id).expect("diff hunk action spec must exist");
+            assert_eq!(spec.category, ActionCategory::Diff);
+            assert_eq!(spec.context, Some("CodeCursorView"));
+            assert!(!store.effective_keystrokes(id).is_empty());
+        }
+        assert!(store.detect_conflicts().is_empty());
     }
 }

@@ -963,6 +963,11 @@ command_palette.action.close_all_tabs: 关闭全部标签页
 command_palette.action.search_sidebar: 打开侧边栏搜索
 command_palette.action.open_diff_search: 打开差异内搜索
 command_palette.action.close_diff_search: 关闭差异内搜索
+command_palette.action.diff_next_hunk: "Diff：下一个变更块"
+command_palette.action.diff_prev_hunk: "Diff：上一个变更块"
+command_palette.action.diff_stage_hunk: "Diff：暂存当前变更块"
+command_palette.action.diff_unstage_hunk: "Diff：取消暂存当前变更块"
+command_palette.action.diff_discard_hunk: "Diff：丢弃当前变更块"
 command_palette.action.diff_split: 切换为并排差异视图
 command_palette.action.diff_unified: 切换为统一差异视图
 command_palette.action.show_graph: 关闭差异并返回提交图谱
@@ -1014,6 +1019,11 @@ settings.keymap.action.commit: "提交更改"
 settings.keymap.action.search_commits: "搜索提交 / Diff"
 settings.keymap.action.search_branches: "搜索分支"
 settings.keymap.action.diff_select_next_match: "Diff：选中下一处匹配"
+settings.keymap.action.diff_next_hunk: "Diff：下一个变更块"
+settings.keymap.action.diff_prev_hunk: "Diff：上一个变更块"
+settings.keymap.action.diff_stage_hunk: "Diff：暂存变更块"
+settings.keymap.action.diff_unstage_hunk: "Diff：取消暂存变更块"
+settings.keymap.action.diff_discard_hunk: "Diff：丢弃变更块"
 settings.keymap.action.close_diff: "关闭 Diff / 返回提交图"
 settings.keymap.action.save_conflict: "保存冲突解决结果"
 settings.keymap.action.conflict_undo: "冲突编辑器：撤销"

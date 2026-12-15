@@ -2189,6 +2189,12 @@ fn render_hunk_action_bar(
                     })
                     .child(
                         div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .bg(colors.accent.opacity(0.14))
+                            .border_1()
+                            .border_color(colors.accent.opacity(0.35))
                             .font_weight(gpui_kit::FontWeight::MEDIUM)
                             .text_color(colors.foreground)
                             .child(
