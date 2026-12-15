@@ -970,7 +970,7 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) -> bool {
         let now_unix = sync_registry::now_unix_secs();
-        let candidates: Vec<PathBuf> = self
+        let candidates: Vec<(PathBuf, PathBuf)> = self
             .repository_tabs()
             .filter_map(|tab| {
                 let t = tab.read(cx);
@@ -982,16 +982,24 @@ impl GitHunk {
                     return None;
                 }
                 let snapshot = t.snapshot.as_ref()?;
-                if t.parent_stack.is_empty() && snapshot.remotes.is_empty() {
+                if t.parent_stack.is_empty()
+                    && snapshot.remotes.is_empty()
+                    && snapshot.submodules.is_empty()
+                {
                     return None;
                 }
-                Some(t.root_repo_path.clone())
+                let worktree_path = t
+                    .parent_stack
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| t.active_worktree.clone());
+                Some((t.root_repo_path.clone(), worktree_path))
             })
             .collect();
 
         let mut seen_repo_ids = HashSet::new();
         let mut enqueued_any = false;
-        for root_repo_path in candidates {
+        for (root_repo_path, worktree_path) in candidates {
             let repo_id = self.tab_state.workspaces.ensure_repository(&root_repo_path);
             if !seen_repo_ids.insert(repo_id.clone()) {
                 continue;
@@ -1006,6 +1014,7 @@ impl GitHunk {
             if self.sync_registry.enqueue_background(
                 repo_id,
                 root_repo_path,
+                Some(worktree_path),
                 sync_registry::SyncTrigger::Auto,
                 None,
             ) == sync_registry::EnqueueOutcome::Queued
@@ -1028,26 +1037,29 @@ impl GitHunk {
     /// `sub:<canonical_git_dir>` key so the parent repository's `repo_id`,
     /// `last_fetched_at`, and Hub card remain untouched.
     pub(crate) fn refresh_tab_with_fetch(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        let Some((id, context, worktree, root_repo_path, is_submodule_view, has_remotes)) = tab
+        let Some((id, context, worktree, root_repo_path, is_submodule_view, can_fetch)) = tab
             .update(cx, |tab, _| {
                 if tab.busy.is_some() || tab.refreshing {
                     return None;
                 }
                 let snapshot = tab.snapshot.as_ref()?;
+                let can_fetch = !snapshot.remotes.is_empty()
+                    || (!snapshot.submodules.is_empty()
+                        && githunk_git_core::repo_has_fetchable_submodules(&snapshot.context));
                 Some((
                     tab.id,
                     snapshot.context.clone(),
                     tab.active_worktree.clone(),
                     tab.root_repo_path.clone(),
                     !tab.parent_stack.is_empty(),
-                    !snapshot.remotes.is_empty(),
+                    can_fetch,
                 ))
             })
         else {
             return;
         };
 
-        if !has_remotes {
+        if !can_fetch {
             self.refresh_tab_manual(tab, cx);
             return;
         }

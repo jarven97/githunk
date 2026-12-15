@@ -1135,13 +1135,80 @@ pub enum PullMode {
     Rebase,
 }
 
+fn collect_initialized_submodule_contexts(context: &RepoContext) -> Vec<RepoContext> {
+    if !repo_has_submodules(context) {
+        return Vec::new();
+    }
+    let mut visited = std::collections::HashSet::new();
+    let root_canonical =
+        std::fs::canonicalize(&context.work_dir).unwrap_or_else(|_| context.work_dir.clone());
+    visited.insert(root_canonical);
+
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(context.clone());
+    let mut submodules = Vec::new();
+
+    while let Some(current) = queue.pop_front() {
+        for (sub_path, _) in read_gitmodules_entries(&current) {
+            if validate_relative_submodule_path(Path::new(&sub_path)).is_err() {
+                continue;
+            }
+            let sub_dir = current.work_dir.join(&sub_path);
+            if !sub_dir.join(".git").exists() {
+                continue;
+            }
+            let canonical = std::fs::canonicalize(&sub_dir).unwrap_or_else(|_| sub_dir.clone());
+            if !visited.insert(canonical) {
+                continue;
+            }
+            if let Ok(sub_ctx) = RepoContext::open(&sub_dir) {
+                queue.push_back(sub_ctx.clone());
+                submodules.push(sub_ctx);
+            }
+        }
+    }
+    submodules
+}
+
+/// Returns `true` when the repository has at least one initialized submodule
+/// with a configured remote.
+pub fn repo_has_fetchable_submodules(context: &RepoContext) -> bool {
+    collect_initialized_submodule_contexts(context)
+        .iter()
+        .any(repo_has_remotes)
+}
+
 /// Fetches all configured remotes and prunes deleted remote-tracking branches
-/// without pruning local tags (matching GitKraken/GitComet refresh behavior).
+/// without pruning local tags (matching GitKraken/GitComet refresh behavior),
+/// and also fetches all initialized submodules in the current worktree.
 pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(
         &context.work_dir,
         &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
-    )
+    )?;
+    let mut first_err: Option<CliError> = None;
+    for sub_ctx in collect_initialized_submodule_contexts(context) {
+        if !repo_has_remotes(&sub_ctx) {
+            continue;
+        }
+        if let Err(err) = cli.run(
+            &sub_ctx.work_dir,
+            &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
+        ) {
+            githunk_logger::app_log::warn(
+                "git",
+                "submodule-fetch-failed",
+                format!("{}: {err}", sub_ctx.work_dir.display()),
+            );
+            if first_err.is_none() {
+                first_err = Some(err);
+            }
+        }
+    }
+    match first_err {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 /// Default per-repository wall-clock timeout for non-interactive background
@@ -1156,7 +1223,7 @@ pub const MAX_BACKGROUND_FETCH_TIMEOUT: std::time::Duration = std::time::Duratio
 /// refreshes. Disables interactive credential managers and askpass prompts so
 /// background jobs never pop up auth dialogs or block worker threads, and
 /// enforces [`DEFAULT_BACKGROUND_FETCH_TIMEOUT`] (45s) once the subprocess
-/// starts.
+/// starts. Also fetches initialized submodules in `context.work_dir`.
 pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     fetch_all_background_with_timeout(cli, context, DEFAULT_BACKGROUND_FETCH_TIMEOUT, None)
 }
@@ -1172,24 +1239,74 @@ pub fn fetch_all_background_with_timeout(
     let clamped = timeout
         .max(std::time::Duration::from_millis(1))
         .min(MAX_BACKGROUND_FETCH_TIMEOUT);
-    cli.run_with_environment_and_timeout(
-        &context.work_dir,
-        &[
-            "-c",
-            "credential.interactive=false",
-            "fetch",
-            "--all",
-            "--prune",
-            "--no-prune-tags",
-        ],
-        &[
-            ("GCM_INTERACTIVE", "Never"),
-            ("GIT_TERMINAL_PROMPT", "0"),
-            ("SSH_ASKPASS_REQUIRE", "never"),
-        ],
-        Some(clamped),
-        cancel,
-    )
+    let deadline = std::time::Instant::now() + clamped;
+    if repo_has_remotes(context) {
+        cli.run_with_environment_and_timeout(
+            &context.work_dir,
+            &[
+                "-c",
+                "credential.interactive=false",
+                "fetch",
+                "--all",
+                "--prune",
+                "--no-prune-tags",
+            ],
+            &[
+                ("GCM_INTERACTIVE", "Never"),
+                ("GIT_TERMINAL_PROMPT", "0"),
+                ("SSH_ASKPASS_REQUIRE", "never"),
+            ],
+            Some(clamped),
+            cancel,
+        )?;
+    }
+    for sub_ctx in collect_initialized_submodule_contexts(context) {
+        if !repo_has_remotes(&sub_ctx) {
+            continue;
+        }
+        let Some(remaining) = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|d| !d.is_zero())
+        else {
+            githunk_logger::app_log::warn(
+                "git",
+                "submodule-bg-fetch-skipped",
+                format!(
+                    "{}: background fetch timeout budget exhausted",
+                    sub_ctx.work_dir.display()
+                ),
+            );
+            break;
+        };
+        if let Err(err) = cli.run_with_environment_and_timeout(
+            &sub_ctx.work_dir,
+            &[
+                "-c",
+                "credential.interactive=false",
+                "fetch",
+                "--all",
+                "--prune",
+                "--no-prune-tags",
+            ],
+            &[
+                ("GCM_INTERACTIVE", "Never"),
+                ("GIT_TERMINAL_PROMPT", "0"),
+                ("SSH_ASKPASS_REQUIRE", "never"),
+            ],
+            Some(remaining),
+            cancel,
+        ) {
+            if cancel.is_some_and(|c| c.is_cancelled()) {
+                return Err(err);
+            }
+            githunk_logger::app_log::warn(
+                "git",
+                "submodule-bg-fetch-failed",
+                format!("{}: {err}", sub_ctx.work_dir.display()),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Returns `true` when the repository has at least one configured remote.

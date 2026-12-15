@@ -3399,3 +3399,194 @@ fn repo_uses_git_lfs_detects_gitattributes_info_attributes_and_lfs_dir() {
     std::fs::create_dir_all(ctx.git_dir.join("lfs")).unwrap();
     assert!(repo_uses_git_lfs(&ctx.work_dir));
 }
+
+#[test]
+fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked_worktrees() {
+    let cli = GitCli::default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "githunk-worktree-sub-fetch-{}-{nonce}",
+        std::process::id()
+    ));
+    let sub_seed = root.join("sub-seed");
+    let sub_bare = root.join("sub.git");
+    let parent_seed = root.join("parent-seed");
+    let parent_bare = root.join("parent.git");
+    let local_main = root.join("local-main");
+    let linked_wt = root.join("local-wt");
+    std::fs::create_dir_all(&sub_seed).unwrap();
+    std::fs::create_dir_all(&parent_seed).unwrap();
+
+    // 1. Create submodule bare remote and seed commit.
+    cli.run(&sub_seed, &["init", "-q", "-b", "main"]).unwrap();
+    cli.run(&sub_seed, &["config", "user.name", "GitHunk Test"]).unwrap();
+    cli.run(&sub_seed, &["config", "user.email", "test@example.com"]).unwrap();
+    cli.run(&sub_seed, &["config", "commit.gpgsign", "false"]).unwrap();
+    std::fs::write(sub_seed.join("lib.txt"), "v1\n").unwrap();
+    cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
+    cli.run(&sub_seed, &["commit", "-qm", "sub v1"]).unwrap();
+    cli.run(
+        &root,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            sub_seed.to_str().unwrap(),
+            sub_bare.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(
+        &sub_seed,
+        &["remote", "add", "origin", sub_bare.to_str().unwrap()],
+    )
+    .unwrap();
+
+    // 2. Create parent repo with an initialized submodule (`vendor/lib`) and push to bare parent.
+    cli.run(&parent_seed, &["init", "-q", "-b", "main"]).unwrap();
+    cli.run(&parent_seed, &["config", "user.name", "GitHunk Test"]).unwrap();
+    cli.run(&parent_seed, &["config", "user.email", "test@example.com"]).unwrap();
+    cli.run(&parent_seed, &["config", "commit.gpgsign", "false"]).unwrap();
+    std::fs::write(parent_seed.join("README.md"), "parent\n").unwrap();
+    cli.run(&parent_seed, &["add", "README.md"]).unwrap();
+    cli.run(&parent_seed, &["commit", "-qm", "parent init"]).unwrap();
+    cli.run(
+        &parent_seed,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_bare.to_str().unwrap(),
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    cli.run(&parent_seed, &["commit", "-qm", "add submodule"]).unwrap();
+    cli.run(
+        &root,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            parent_seed.to_str().unwrap(),
+            parent_bare.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    // 3. Clone main worktree with submodules, then create a linked worktree and init its submodule.
+    cli.run(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "--recurse-submodules",
+            "-q",
+            parent_bare.to_str().unwrap(),
+            local_main.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(
+        &local_main,
+        &["worktree", "add", "-q", "-b", "feat/wt", linked_wt.to_str().unwrap()],
+    )
+    .unwrap();
+    cli.run(
+        &linked_wt,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+            "--",
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+
+    // Also add an uninitialized `.gitmodules` entry in linked_wt to verify it is safely skipped.
+    let uninit_sub = linked_wt.join("vendor/uninit");
+    std::fs::create_dir_all(&uninit_sub).unwrap();
+    let existing_gm = std::fs::read_to_string(linked_wt.join(".gitmodules")).unwrap();
+    std::fs::write(
+        linked_wt.join(".gitmodules"),
+        format!("{existing_gm}\n[submodule \"vendor/uninit\"]\n\tpath = vendor/uninit\n\turl = {}\n", sub_bare.to_str().unwrap()),
+    )
+    .unwrap();
+
+    let main_ctx = RepoContext::open(&local_main).unwrap();
+    let linked_ctx = RepoContext::open(&linked_wt).unwrap();
+    assert!(repo_has_fetchable_submodules(&main_ctx));
+    assert!(repo_has_fetchable_submodules(&linked_ctx));
+
+    // 4. Advance submodule remote to v2 and run `fetch_all` from the linked worktree.
+    std::fs::write(sub_seed.join("lib.txt"), "v2\n").unwrap();
+    cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
+    cli.run(&sub_seed, &["commit", "-qm", "sub v2"]).unwrap();
+    cli.run(&sub_seed, &["push", "-q", "origin", "main"]).unwrap();
+    let sub_v2 = String::from_utf8(
+        cli.output(&sub_seed, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    fetch_all(&cli, &linked_ctx).unwrap();
+    let linked_sub_remote_head = String::from_utf8(
+        cli.output(
+            &linked_wt.join("vendor/lib"),
+            &["rev-parse", "refs/remotes/origin/main"],
+            None,
+        )
+        .unwrap()
+        .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert_eq!(linked_sub_remote_head, sub_v2);
+
+    // 5. Advance submodule remote to v3 and remove parent's `origin` remote in `local_main`
+    //    to verify `fetch_all_background` still fetches the initialized submodule.
+    std::fs::write(sub_seed.join("lib.txt"), "v3\n").unwrap();
+    cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
+    cli.run(&sub_seed, &["commit", "-qm", "sub v3"]).unwrap();
+    cli.run(&sub_seed, &["push", "-q", "origin", "main"]).unwrap();
+    let sub_v3 = String::from_utf8(
+        cli.output(&sub_seed, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    cli.run(&local_main, &["remote", "remove", "origin"]).unwrap();
+    assert!(!repo_has_remotes(&main_ctx));
+    assert!(repo_has_fetchable_submodules(&main_ctx));
+    fetch_all_background(&cli, &main_ctx).unwrap();
+    let main_sub_remote_head = String::from_utf8(
+        cli.output(
+            &local_main.join("vendor/lib"),
+            &["rev-parse", "refs/remotes/origin/main"],
+            None,
+        )
+        .unwrap()
+        .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert_eq!(main_sub_remote_head, sub_v3);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

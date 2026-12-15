@@ -35,6 +35,7 @@ pub(crate) enum EnqueueOutcome {
 pub(crate) struct PendingFetchRequest {
     pub(crate) repo_id: String,
     pub(crate) repo_path: PathBuf,
+    pub(crate) fetch_worktree_path: PathBuf,
     pub(crate) trigger: SyncTrigger,
     pub(crate) hub_scan_generation: Option<u64>,
 }
@@ -128,6 +129,7 @@ impl RepoSyncRegistry {
         &mut self,
         repo_id: String,
         repo_path: PathBuf,
+        fetch_worktree_path: Option<PathBuf>,
         trigger: SyncTrigger,
         hub_scan_generation: Option<u64>,
     ) -> EnqueueOutcome {
@@ -135,6 +137,7 @@ impl RepoSyncRegistry {
             matches!(trigger, SyncTrigger::Auto | SyncTrigger::HubBatch),
             "only Auto and HubBatch belong in the background queue"
         );
+        let fetch_worktree_path = fetch_worktree_path.unwrap_or_else(|| repo_path.clone());
         if let Some(entry) = self.entries.get_mut(&repo_id) {
             if entry.trigger.is_some() {
                 return EnqueueOutcome::AlreadyActiveOrQueued;
@@ -146,6 +149,7 @@ impl RepoSyncRegistry {
                     self.insert_pending_by_priority(PendingFetchRequest {
                         repo_id,
                         repo_path,
+                        fetch_worktree_path,
                         trigger: SyncTrigger::HubBatch,
                         hub_scan_generation,
                     });
@@ -169,6 +173,7 @@ impl RepoSyncRegistry {
         self.insert_pending_by_priority(PendingFetchRequest {
             repo_id,
             repo_path,
+            fetch_worktree_path,
             trigger,
             hub_scan_generation,
         });
@@ -394,6 +399,7 @@ mod tests {
             reg.enqueue_background(
                 "r_12345678".into(),
                 PathBuf::from("/tmp/repo1"),
+                None,
                 SyncTrigger::Auto,
                 None,
             ),
@@ -401,6 +407,7 @@ mod tests {
         );
         let popped = reg.pop_next_runnable().expect("pop auto");
         assert_eq!(popped.repo_id, "r_12345678");
+        assert_eq!(popped.fetch_worktree_path, PathBuf::from("/tmp/repo1"));
         assert_eq!(reg.in_flight_bg_count(), 1);
         assert!(reg.is_syncing("r_12345678"));
         assert!(!reg.is_manual_syncing("r_12345678"));
@@ -410,6 +417,7 @@ mod tests {
             reg.enqueue_background(
                 "r_12345678".into(),
                 PathBuf::from("/tmp/repo1"),
+                None,
                 SyncTrigger::Auto,
                 None,
             ),
@@ -444,6 +452,7 @@ mod tests {
                 reg.enqueue_background(
                     format!("r_{idx:08x}"),
                     PathBuf::from(format!("/tmp/repo-{idx}")),
+                    None,
                     SyncTrigger::HubBatch,
                     Some(1),
                 ),
@@ -478,24 +487,28 @@ mod tests {
         reg.enqueue_background(
             "r_auto1".into(),
             PathBuf::from("/a1"),
+            None,
             SyncTrigger::Auto,
             None,
         );
         reg.enqueue_background(
             "r_auto2".into(),
             PathBuf::from("/a2"),
+            None,
             SyncTrigger::Auto,
             None,
         );
         reg.enqueue_background(
             "r_hub1".into(),
             PathBuf::from("/h1"),
+            None,
             SyncTrigger::HubBatch,
             Some(1),
         );
         reg.enqueue_background(
             "r_hub2".into(),
             PathBuf::from("/h2"),
+            None,
             SyncTrigger::HubBatch,
             Some(1),
         );
@@ -504,6 +517,7 @@ mod tests {
             reg.enqueue_background(
                 "r_auto2".into(),
                 PathBuf::from("/a2"),
+                None,
                 SyncTrigger::HubBatch,
                 Some(1),
             ),
@@ -526,12 +540,31 @@ mod tests {
     }
 
     #[test]
+    fn enqueue_background_preserves_custom_fetch_worktree_path() {
+        let mut reg = RepoSyncRegistry::default();
+        assert_eq!(
+            reg.enqueue_background(
+                "r_wt".into(),
+                PathBuf::from("/repo/main"),
+                Some(PathBuf::from("/repo/wt-feature")),
+                SyncTrigger::Auto,
+                None,
+            ),
+            EnqueueOutcome::Queued
+        );
+        let req = reg.pop_next_runnable().unwrap();
+        assert_eq!(req.repo_path, PathBuf::from("/repo/main"));
+        assert_eq!(req.fetch_worktree_path, PathBuf::from("/repo/wt-feature"));
+    }
+
+    #[test]
     fn cancel_pending_hub_batch_leaves_auto_and_in_flight_intact() {
         let mut reg = RepoSyncRegistry::default();
         for idx in 0..5 {
             reg.enqueue_background(
                 format!("r_hub_{idx}"),
                 PathBuf::from(format!("/hub/{idx}")),
+                None,
                 SyncTrigger::HubBatch,
                 Some(7),
             );
@@ -539,6 +572,7 @@ mod tests {
         reg.enqueue_background(
             "r_auto_0".into(),
             PathBuf::from("/auto/0"),
+            None,
             SyncTrigger::Auto,
             None,
         );

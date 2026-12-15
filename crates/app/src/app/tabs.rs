@@ -2365,13 +2365,17 @@ impl GitHunk {
             let started = Instant::now();
             cx.spawn(async move |_, cx| {
                 let scan_path = req.repo_path.clone();
+                let fetch_path = req.fetch_worktree_path.clone();
                 let is_hub_batch = req.trigger == sync_registry::SyncTrigger::HubBatch;
                 let res = run_git_task(
                     cx,
                     githunk_executor::GitExecutorPool::BackgroundFetch,
                     move || {
-                        let fetch_result = match githunk_git_core::RepoContext::open(&scan_path) {
-                            Ok(ctx) if githunk_git_core::repo_has_remotes(&ctx) => {
+                        let fetch_result = match githunk_git_core::RepoContext::open(&fetch_path) {
+                            Ok(ctx)
+                                if githunk_git_core::repo_has_remotes(&ctx)
+                                    || githunk_git_core::repo_has_fetchable_submodules(&ctx) =>
+                            {
                                 let r = githunk_executor::MutationGate::global()
                                     .with_write(&ctx.common_dir, || {
                                         githunk_git_core::fetch_all_background(&cli, &ctx)
@@ -2444,13 +2448,12 @@ impl GitHunk {
                         );
                     }
 
-                    // Update matching open root-repository tabs (never disrupting submodule views).
+                    // Update matching open tabs (including submodule views inside that worktree).
                     let matching_tabs: Vec<Entity<RepoTab>> = app
                         .repository_tabs()
                         .filter(|tab| {
                             let t = tab.read(cx);
-                            t.parent_stack.is_empty()
-                                && !app.tab_state.restored_tabs.contains(&t.id)
+                            !app.tab_state.restored_tabs.contains(&t.id)
                                 && app.tab_state.workspaces.repo_id_for_path(&t.root_repo_path)
                                     == Some(req.repo_id.as_str())
                         })
@@ -2550,6 +2553,7 @@ impl GitHunk {
             let outcome = self.sync_registry.enqueue_background(
                 repo_id,
                 path.clone(),
+                None,
                 sync_registry::SyncTrigger::HubBatch,
                 Some(generation),
             );
