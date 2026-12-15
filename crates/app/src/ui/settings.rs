@@ -1438,13 +1438,7 @@ pub(crate) fn render(
                             let on_cancel = on_cancel_record_global.clone();
                             let on_clear = on_clear_global_hotkey.clone();
                             let has_hotkey = global_hotkey.is_some();
-                            let display_text = if is_recording_global_hotkey {
-                                crate::t!("settings.keymap.recording").to_string()
-                            } else if let Some(ref hk) = global_hotkey {
-                                crate::keymap::format_keystroke_for_display(hk)
-                            } else {
-                                crate::t!("settings.startup.global_hotkey.unset").to_string()
-                            };
+                            let global_hotkey_binding = global_hotkey.clone();
                             v_flex()
                                 .id("settings-global-hotkey-row")
                                 .w_full()
@@ -1526,26 +1520,38 @@ pub(crate) fn render(
                                                                 );
                                                             }
                                                         })
-                                                        .child(
+                                                        .child(if is_recording_global_hotkey {
                                                             div()
                                                                 .truncate()
                                                                 .text_xs()
-                                                                .font_weight(if !has_hotkey {
-                                                                    FontWeight::NORMAL
-                                                                } else {
-                                                                    FontWeight::MEDIUM
-                                                                })
-                                                                .text_color(
-                                                                    if is_recording_global_hotkey {
-                                                                        colors.primary
-                                                                    } else if !has_hotkey {
-                                                                        colors.muted_foreground
-                                                                    } else {
-                                                                        colors.foreground
-                                                                    },
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(colors.primary)
+                                                                .child(
+                                                                    crate::t!(
+                                                                        "settings.keymap.recording"
+                                                                    )
+                                                                    .to_string(),
                                                                 )
-                                                                .child(display_text),
-                                                        ),
+                                                                .into_any_element()
+                                                        } else if let Some(ref hk) =
+                                                            global_hotkey_binding
+                                                        {
+                                                            crate::keymap::kbd_for_binding(hk)
+                                                                .outline()
+                                                                .into_any_element()
+                                                        } else {
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .text_color(colors.muted_foreground)
+                                                                .child(
+                                                                    crate::t!(
+                                                                        "settings.startup.global_hotkey.unset"
+                                                                    )
+                                                                    .to_string(),
+                                                                )
+                                                                .into_any_element()
+                                                        }),
                                                 )
                                                 .when(
                                                     is_recording_global_hotkey || has_hotkey,
@@ -1980,7 +1986,7 @@ pub(crate) fn render(
         {
             let action_id = spec.id.to_owned();
             let action_label = crate::t!(spec.label_key).to_string();
-            let effective = keymap_store.effective_keystrokes(spec.id);
+            let primary_keystroke = keymap_store.primary_keystroke(spec.id);
             let is_unbound = keymap_store.is_unbound(spec.id);
             let is_customized = keymap_store.is_customized(spec.id);
             let is_recording = recording_action.as_deref() == Some(spec.id);
@@ -1993,17 +1999,6 @@ pub(crate) fn render(
                         .collect()
                 })
                 .unwrap_or_default();
-            let display_text = if is_recording {
-                crate::t!("settings.keymap.recording").to_string()
-            } else if is_unbound || effective.is_empty() {
-                crate::t!("settings.keymap.unbound").to_string()
-            } else {
-                effective
-                    .iter()
-                    .map(|ks| crate::keymap::format_keystroke_for_display(ks))
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            };
             let on_start = callbacks.on_start_record_keymap.clone();
             let on_cancel = callbacks.on_cancel_record_keymap.clone();
             let on_unbind = callbacks.on_unbind_keymap.clone();
@@ -2093,24 +2088,38 @@ pub(crate) fn render(
                                                                 );
                                                             }
                                                         })
-                                                        .child(
+                                                        .child(if is_recording {
                                                             div()
                                                                 .truncate()
                                                                 .text_xs()
-                                                                .font_weight(if is_unbound {
-                                                                    FontWeight::NORMAL
-                                                                } else {
-                                                                    FontWeight::MEDIUM
-                                                                })
-                                                                .text_color(if is_recording {
-                                                                    colors.primary
-                                                                } else if is_unbound {
-                                                                    colors.muted_foreground
-                                                                } else {
-                                                                    colors.foreground
-                                                                })
-                                                                .child(display_text.clone()),
-                                                        ),
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(colors.primary)
+                                                                .child(
+                                                                    crate::t!(
+                                                                        "settings.keymap.recording"
+                                                                    )
+                                                                    .to_string(),
+                                                                )
+                                                                .into_any_element()
+                                                        } else if let Some(ref ks) =
+                                                            primary_keystroke
+                                                        {
+                                                            crate::keymap::kbd_for_binding(ks)
+                                                                .outline()
+                                                                .into_any_element()
+                                                        } else {
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .text_color(colors.muted_foreground)
+                                                                .child(
+                                                                    crate::t!(
+                                                                        "settings.keymap.unbound"
+                                                                    )
+                                                                    .to_string(),
+                                                                )
+                                                                .into_any_element()
+                                                        }),
                                                 )
                                                 .when(is_recording || !is_unbound, |box_el| {
                                                     box_el.child(

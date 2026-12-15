@@ -759,6 +759,62 @@ pub(crate) fn apply_keybindings(store: &KeymapStore, cx: &mut App) {
     });
 }
 
+/// Parses a canonical or user-supplied keybinding string into an owned GPUI
+/// `Keystroke` suitable for `Kbd::new`.
+pub(crate) fn parse_keystroke(raw: &str) -> Option<Keystroke> {
+    let normalized = normalize_binding_string(raw)?;
+    let mut modifiers = gpui_kit::Modifiers::default();
+    let mut parts = normalized.split('-').peekable();
+    let mut key_parts: Vec<&str> = Vec::new();
+    while let Some(part) = parts.next() {
+        let has_more = parts.peek().is_some();
+        if has_more && key_parts.is_empty() {
+            match part {
+                "ctrl" => {
+                    modifiers.control = true;
+                    continue;
+                }
+                "alt" => {
+                    modifiers.alt = true;
+                    continue;
+                }
+                "shift" => {
+                    modifiers.shift = true;
+                    continue;
+                }
+                "cmd" => {
+                    modifiers.platform = true;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        key_parts.push(part);
+    }
+    let key = if normalized.ends_with("--") {
+        "-".to_owned()
+    } else {
+        key_parts.join("-")
+    };
+    if key.is_empty() {
+        return None;
+    }
+    Some(Keystroke {
+        modifiers,
+        key,
+        key_char: None,
+    })
+}
+
+/// Builds a GPUI `Kbd` element for a canonical keybinding string, using
+/// platform-native keycap rendering (`⌘⇧P` on macOS, `Ctrl+Shift+P` elsewhere).
+pub(crate) fn kbd_for_binding(raw: &str) -> gpui_kit::component::kbd::Kbd {
+    match parse_keystroke(raw) {
+        Some(stroke) => gpui_kit::component::kbd::Kbd::new(stroke),
+        None => gpui_kit::component::kbd::Kbd::label(format_keystroke_for_display(raw)),
+    }
+}
+
 /// Returns the formatted primary shortcut for `action_id` from the live
 /// `KeymapStore` (or `None` if unbound).
 pub(crate) fn display_shortcut(action_id: &str, cx: &App) -> Option<SharedString> {
@@ -879,5 +935,23 @@ mod tests {
                 spec.id
             );
         }
+    }
+
+    #[test]
+    fn parse_keystroke_handles_modifiers_dash_and_single_keys() {
+        let cmd_shift_p = parse_keystroke("cmd-shift-p").expect("parse cmd-shift-p");
+        assert!(cmd_shift_p.modifiers.platform && cmd_shift_p.modifiers.shift);
+        assert_eq!(cmd_shift_p.key, "p");
+
+        let cmd_minus = parse_keystroke("cmd--").expect("parse cmd--");
+        assert!(cmd_minus.modifiers.platform);
+        assert_eq!(cmd_minus.key, "-");
+
+        let bracket = parse_keystroke("]").expect("parse ]");
+        assert!(!bracket.modifiers.modified());
+        assert_eq!(bracket.key, "]");
+
+        assert!(parse_keystroke("shift").is_none());
+        assert!(parse_keystroke("").is_none());
     }
 }
