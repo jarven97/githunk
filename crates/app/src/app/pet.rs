@@ -335,6 +335,19 @@ impl GitHunk {
         self.spawn_pet_activity_summary_refresh(None, cx);
     }
 
+    /// Defers the initial startup pet activity scan so it does not compete with
+    /// first-frame rendering and initial repository snapshot loading.
+    pub(crate) fn schedule_startup_pet_activity_summary_refresh(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(test)]
+        let delay = None;
+        #[cfg(not(test))]
+        let delay = Some(Duration::from_secs(3));
+        self.spawn_pet_activity_summary_refresh(delay, cx);
+    }
+
     /// Coalesces rapid repository invalidations (stage/commit/push/snapshot bursts)
     /// before checking `refs_fingerprint` and rescanning only changed repositories.
     pub(crate) fn schedule_pet_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {

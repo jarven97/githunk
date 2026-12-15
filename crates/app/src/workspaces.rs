@@ -398,6 +398,24 @@ impl WorkspaceStore {
         self.repositories.iter().map(|r| r.path.clone()).collect()
     }
 
+    /// Returns repository paths currently visible in the Hub (skipping
+    /// repositories inside collapsed workspace groups when grouping is active).
+    pub(crate) fn visible_hub_repository_paths(&self) -> Vec<PathBuf> {
+        let all = self.repository_paths();
+        if !self.should_group() {
+            return all;
+        }
+        let grouped = self.group_repositories(&all);
+        let mut visible = Vec::with_capacity(all.len());
+        for group in grouped.groups {
+            if !group.workspace.collapsed_in_home {
+                visible.extend(group.repositories);
+            }
+        }
+        visible.extend(grouped.ungrouped);
+        visible
+    }
+
     pub(crate) fn repo_path(&self, id: &str) -> Option<&PathBuf> {
         self.repositories
             .iter()
@@ -896,6 +914,32 @@ fn deduplicated_strings(items: Vec<String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_hub_repository_paths_skips_collapsed_workspaces_when_grouped() {
+        let mut store = WorkspaceStore::default();
+        let repo_a = PathBuf::from("/tmp/githunk-vis-a");
+        let repo_b = PathBuf::from("/tmp/githunk-vis-b");
+        let repo_u = PathBuf::from("/tmp/githunk-vis-u");
+        let ws_a = store.create_workspace("Alpha".into(), WorkspaceColor::Blue, None, vec![repo_a.clone()]);
+        let _ws_b = store.create_workspace("Beta".into(), WorkspaceColor::Green, None, vec![repo_b.clone()]);
+        store.ensure_repository(&repo_u);
+
+        assert!(store.should_group());
+        assert_eq!(store.visible_hub_repository_paths().len(), 3);
+
+        // Collapsing Alpha hides repo_a from visible Hub paths while keeping Beta & ungrouped.
+        assert!(store.toggle_home_collapsed(&ws_a));
+        let visible = store.visible_hub_repository_paths();
+        assert!(!visible.contains(&repo_a));
+        assert!(visible.contains(&repo_b));
+        assert!(visible.contains(&repo_u));
+
+        // Expanding Alpha restores repo_a.
+        assert!(store.toggle_home_collapsed(&ws_a));
+        let visible_again = store.visible_hub_repository_paths();
+        assert!(visible_again.contains(&repo_a));
+    }
 
     #[test]
     fn should_group_only_with_two_or_more_workspaces() {

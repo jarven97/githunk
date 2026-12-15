@@ -2536,7 +2536,8 @@ impl GitHunk {
             return;
         }
         const HUB_STATUS_TTL: Duration = Duration::from_secs(15);
-        const HUB_STATUS_SCAN_CONCURRENCY: usize = 4;
+        const HUB_STATUS_SCAN_CONCURRENCY: usize = 2;
+        const HUB_STATUS_INITIAL_DELAY: Duration = Duration::from_millis(200);
 
         let all_paths = self.tab_state.workspaces.repository_paths();
         let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
@@ -2544,9 +2545,15 @@ impl GitHunk {
             .hub_repo_statuses
             .retain(|path, _| active_set.contains(path));
 
+        let target_paths = if force {
+            all_paths
+        } else {
+            self.tab_state.workspaces.visible_hub_repository_paths()
+        };
+
         let now = Instant::now();
         let mut to_scan = Vec::new();
-        for path in all_paths {
+        for path in target_paths {
             let needs_scan = match self.tab_state.hub_repo_statuses.get(&path) {
                 None => true,
                 Some((ui::HubRepoBadgeState::Loading, _)) => force,
@@ -2578,7 +2585,11 @@ impl GitHunk {
             cx.notify();
         }
 
+        let initial_delay = (!force && !cfg!(test)).then_some(HUB_STATUS_INITIAL_DELAY);
         self.tab_state.hub_status_scan_task = Some(cx.spawn(async move |this, cx| {
+            if let Some(delay) = initial_delay {
+                cx.background_executor().timer(delay).await;
+            }
             for chunk in to_scan.chunks(HUB_STATUS_SCAN_CONCURRENCY) {
                 let futures = chunk.iter().cloned().map(|path| {
                     let cx_ref = &cx;
@@ -2728,6 +2739,14 @@ impl GitHunk {
             .toggle_home_collapsed(workspace_id)
         {
             self.save_workspaces(cx);
+            let expanded = self
+                .tab_state
+                .workspaces
+                .get(workspace_id)
+                .is_some_and(|ws| !ws.collapsed_in_home);
+            if expanded {
+                self.ensure_hub_repo_statuses(false, cx);
+            }
             cx.notify();
         }
     }
@@ -2987,7 +3006,7 @@ impl GitHunk {
         } else {
             self.show_initial_hub(cx);
         }
-        self.refresh_pet_activity_summary(cx);
+        self.schedule_startup_pet_activity_summary_refresh(cx);
     }
 }
 
