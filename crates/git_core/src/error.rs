@@ -1,6 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
+use std::time::Duration;
 
 use thiserror::Error;
 
@@ -26,6 +27,8 @@ pub enum CliError {
     },
     #[error("{program} cancelled")]
     Cancelled { program: String },
+    #[error("{program} timed out after {}s", timeout.as_secs())]
+    TimedOut { program: String, timeout: Duration },
 }
 
 #[derive(Debug, Error)]

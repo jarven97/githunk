@@ -183,7 +183,9 @@ pub use commit_store::{
     load_history_page_for, load_history_page_with_visibility, load_history_with_visibility,
     matching_commit_indexes, matching_commit_indexes_with_options, next_history_window, oid_hex,
 };
-pub use context::{ContextError, RepoContext, RepoTargetKind, ResolvedRepoTarget, resolve_repository_target};
+pub use context::{
+    ContextError, RepoContext, RepoTargetKind, ResolvedRepoTarget, resolve_repository_target,
+};
 pub use error::ActivityError;
 pub use fuzzy::{
     CompiledSearchQuery, ParsedFuzzyQuery, ParsedSubstringQuery, SearchOptions, fuzzy_match_ranges,
@@ -196,25 +198,24 @@ pub use githunk_executor::{
     interactive_worker_threads, repo_load_worker_threads,
 };
 pub use operations::{
-    BatchPullOutcome, BatchPullStrategy, PullMode, ResetMode, SubmoduleConflictResolution,
-    abort_merge, add_remote, add_submodule, add_worktree, annotate_tag, apply_patch,
-    batch_pull_repository, checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag,
-    cherry_pick_commit, clone_repository, commit, commit_submodule, continue_merge, create_branch,
-    create_tag, delete_branch, delete_remote_branch, delete_remote_tag, delete_tag,
-    delete_worktree_file, discard_all_changes, discard_file_changes, discard_patch,
-    discard_submodule_changes, edit_remote, fetch_all, fetch_all_background, fetch_remote,
-    repo_has_remotes,
-    head_commit_message,
-    ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url, init_repository,
-    init_submodule, is_pull_no_tracking_information, is_push_no_upstream_branch,
+    BatchPullOutcome, BatchPullStrategy, DEFAULT_BACKGROUND_FETCH_TIMEOUT,
+    MAX_BACKGROUND_FETCH_TIMEOUT, PullMode, ResetMode, SubmoduleConflictResolution, abort_merge,
+    add_remote, add_submodule, add_worktree, annotate_tag, apply_patch, batch_pull_repository,
+    checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
+    clone_repository, commit, commit_submodule, continue_merge, create_branch, create_tag,
+    delete_branch, delete_remote_branch, delete_remote_tag, delete_tag, delete_worktree_file,
+    discard_all_changes, discard_file_changes, discard_patch, discard_submodule_changes,
+    edit_remote, fetch_all, fetch_all_background, fetch_all_background_with_timeout, fetch_remote,
+    head_commit_message, ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url,
+    init_repository, init_submodule, is_pull_no_tracking_information, is_push_no_upstream_branch,
     is_push_rejected_non_fast_forward, is_push_upstream_branch_mismatch, list_repository_files,
     load_commit_template, merge_branch, pull, pull_branch, pull_from_remote_branch_and_track,
     pull_with_mode, push, push_branch, push_branch_force, push_force, push_tag,
     push_to_remote_branch_and_track, rebase_onto, remove_remote, remove_submodule, remove_worktree,
-    rename_branch, reset_branch_to_remote, reset_commit, resolve_head_hex, resolve_ref_hex,
-    resolve_submodule_conflict, revert_commit, set_upstream, stage_all_changes, stage_directory,
-    stage_file, stage_patch, stash_apply, stash_directory, stash_drop, stash_file, stash_pop,
-    stash_push, tag_annotation, unstage_all_changes, unstage_directory, unstage_file,
+    rename_branch, repo_has_remotes, reset_branch_to_remote, reset_commit, resolve_head_hex,
+    resolve_ref_hex, resolve_submodule_conflict, revert_commit, set_upstream, stage_all_changes,
+    stage_directory, stage_file, stage_patch, stash_apply, stash_directory, stash_drop, stash_file,
+    stash_pop, stash_push, tag_annotation, unstage_all_changes, unstage_directory, unstage_file,
     unstage_patch, update_submodule, write_resolved_file,
 };
 

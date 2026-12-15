@@ -3141,3 +3141,89 @@ fn delete_worktree_file_refuses_directory_containing_nested_git_repository() {
         .expect("plain untracked directory should be discarded cleanly");
     assert!(!plain.exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn fetch_all_background_times_out_slow_remote_and_kills_child() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let cli = GitCli::default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "githunk-bg-fetch-timeout-{}-{nonce}",
+        std::process::id()
+    ));
+    let remote_bare = root.join("remote.git");
+    let local = root.join("local");
+    let slow_upload_pack = root.join("slow-upload-pack.sh");
+    std::fs::create_dir_all(&remote_bare).unwrap();
+    cli.run(&remote_bare, &["init", "--bare", "-q"]).unwrap();
+    cli.run(
+        &root,
+        &[
+            "clone",
+            "-q",
+            remote_bare.to_str().unwrap(),
+            local.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    // Simulate a stalled remote by wrapping `git-upload-pack` with a sleep.
+    std::fs::write(&slow_upload_pack, "#!/bin/sh\nsleep 15\n").unwrap();
+    std::fs::set_permissions(&slow_upload_pack, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cli.run(
+        &local,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            slow_upload_pack.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    let context = RepoContext::open(&local).unwrap();
+    let started = Instant::now();
+    let err = fetch_all_background_with_timeout(&cli, &context, Duration::from_millis(250), None)
+        .expect_err("slow background fetch must time out");
+    let elapsed = started.elapsed();
+
+    match err {
+        CliError::TimedOut { timeout, .. } => {
+            assert_eq!(timeout, Duration::from_millis(250));
+        }
+        other => panic!("expected CliError::TimedOut, got {other:?}"),
+    }
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "timed-out background fetch should kill child promptly, took {elapsed:?}"
+    );
+
+    // Cancellation token also aborts promptly before timeout expires.
+    let cancel = crate::CancellationToken::new();
+    let canceller = cancel.clone();
+    let cancel_thread = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        canceller.cancel();
+    });
+    let cancel_started = Instant::now();
+    let cancel_err =
+        fetch_all_background_with_timeout(&cli, &context, Duration::from_secs(10), Some(&cancel))
+            .expect_err("cancelled background fetch must abort");
+    cancel_thread.join().unwrap();
+    assert!(
+        matches!(cancel_err, CliError::Cancelled { .. }),
+        "expected CliError::Cancelled, got {cancel_err:?}"
+    );
+    assert!(
+        cancel_started.elapsed() < Duration::from_secs(3),
+        "cancelled background fetch should abort promptly, took {:?}",
+        cancel_started.elapsed()
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

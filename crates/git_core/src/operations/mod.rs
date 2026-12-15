@@ -1144,11 +1144,35 @@ pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     )
 }
 
+/// Default per-repository wall-clock timeout for non-interactive background
+/// fetches (periodic auto-refresh and Hub batch refresh).
+pub const DEFAULT_BACKGROUND_FETCH_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(45);
+
+/// Maximum allowed per-repository timeout for background fetches.
+pub const MAX_BACKGROUND_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Non-interactive background fetch for periodic auto-refresh and batch Hub
 /// refreshes. Disables interactive credential managers and askpass prompts so
-/// background jobs never pop up auth dialogs or block worker threads.
+/// background jobs never pop up auth dialogs or block worker threads, and
+/// enforces [`DEFAULT_BACKGROUND_FETCH_TIMEOUT`] (45s) once the subprocess
+/// starts.
 pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run_with_environment(
+    fetch_all_background_with_timeout(cli, context, DEFAULT_BACKGROUND_FETCH_TIMEOUT, None)
+}
+
+/// Non-interactive background fetch with an explicit wall-clock `timeout`
+/// (clamped to [`MAX_BACKGROUND_FETCH_TIMEOUT`]) and optional cancellation token.
+pub fn fetch_all_background_with_timeout(
+    cli: &GitCli,
+    context: &RepoContext,
+    timeout: std::time::Duration,
+    cancel: Option<&crate::CancellationToken>,
+) -> Result<(), CliError> {
+    let clamped = timeout
+        .max(std::time::Duration::from_millis(1))
+        .min(MAX_BACKGROUND_FETCH_TIMEOUT);
+    cli.run_with_environment_and_timeout(
         &context.work_dir,
         &[
             "-c",
@@ -1163,6 +1187,8 @@ pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), C
             ("GIT_TERMINAL_PROMPT", "0"),
             ("SSH_ASKPASS_REQUIRE", "never"),
         ],
+        Some(clamped),
+        cancel,
     )
 }
 

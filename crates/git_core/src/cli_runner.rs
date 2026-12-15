@@ -676,8 +676,30 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
         environment: &[(&str, &str)],
     ) -> Result<(), CliError> {
-        let started = std::time::Instant::now();
+        self.run_with_environment_and_timeout(dir, args, environment, None, None)
+    }
+
+    /// Runs git with environment variables layered on top of the shell
+    /// environment, enforcing an optional wall-clock `timeout` (starting when
+    /// the child process spawns) and optional `cancel` token. On timeout or
+    /// cancellation, terminates the child process tree, reaps the handle, and
+    /// returns `CliError::TimedOut` or `CliError::Cancelled`.
+    pub fn run_with_environment_and_timeout(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        environment: &[(&str, &str)],
+        timeout: Option<Duration>,
+        cancel: Option<&crate::CancellationToken>,
+    ) -> Result<(), CliError> {
         let rendered_args = display_args(args);
+        let program_label = format!("git {rendered_args}");
+        if cancel.is_some_and(crate::CancellationToken::is_cancelled) {
+            return Err(CliError::Cancelled {
+                program: program_label,
+            });
+        }
+        let started = std::time::Instant::now();
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
         command
@@ -685,34 +707,105 @@ impl GitCli {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let child = match spawn_command(command) {
-            Ok(child) => child,
-            Err(source) => {
-                let err = CliError::Spawn {
-                    program: "git".into(),
-                    source,
-                };
-                crate::oplog::finish_command(
-                    log_id,
-                    dir,
-                    "git",
-                    &rendered_args,
-                    started,
-                    None,
-                    &[],
-                    err.to_string().as_bytes(),
-                    false,
-                );
-                return Err(err);
+        let own_process_group = {
+            #[cfg(unix)]
+            {
+                if (timeout.is_some() || cancel.is_some()) && !has_controlling_terminal() {
+                    use std::os::unix::process::CommandExt;
+                    command.process_group(0);
+                    true
+                } else {
+                    false
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                false
             }
         };
-        let output = match child.wait_with_output() {
+        let result = thread::scope(|scope| {
+            let mut child = spawn_command(command).map_err(|source| CliError::Spawn {
+                program: "git".into(),
+                source,
+            })?;
+            crate::oplog::set_command_process(log_id, child.id(), own_process_group);
+            let run_outcome: Result<Output, CliError> = if timeout.is_some() || cancel.is_some() {
+                let wait_started = Instant::now();
+                let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
+                let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+                let stdout_reader = scope.spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = stdout_pipe.read_to_end(&mut buf);
+                    buf
+                });
+                let stderr_reader = scope.spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = stderr_pipe.read_to_end(&mut buf);
+                    buf
+                });
+                let wait_outcome = loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => break Ok(ChildWaitOutcome::Exited(status)),
+                        Ok(None) => {}
+                        Err(source) => break Err(source),
+                    }
+                    if cancel.is_some_and(crate::CancellationToken::is_cancelled) {
+                        terminate_child_tree(&mut child, own_process_group);
+                        let _ = child.wait();
+                        break Ok(ChildWaitOutcome::Cancelled);
+                    }
+                    if let Some(limit) = timeout
+                        && wait_started.elapsed() >= limit
+                    {
+                        terminate_child_tree(&mut child, own_process_group);
+                        let status = match child.wait() {
+                            Ok(status) => status,
+                            Err(source) => break Err(source),
+                        };
+                        break Ok(ChildWaitOutcome::TimedOut(status));
+                    }
+                    let elapsed = wait_started.elapsed();
+                    let poll = if elapsed < Duration::from_millis(5) {
+                        Duration::from_millis(1)
+                    } else if elapsed < Duration::from_millis(50) {
+                        Duration::from_millis(5)
+                    } else {
+                        Duration::from_millis(20)
+                    };
+                    thread::sleep(poll);
+                };
+                let stdout = stdout_reader.join().unwrap_or_default();
+                let stderr = stderr_reader.join().unwrap_or_default();
+                match wait_outcome {
+                    Ok(ChildWaitOutcome::Exited(status)) => Ok(Output {
+                        status,
+                        stdout,
+                        stderr,
+                    }),
+                    Ok(ChildWaitOutcome::Cancelled) => Err(CliError::Cancelled {
+                        program: program_label.clone(),
+                    }),
+                    Ok(ChildWaitOutcome::TimedOut(_)) => Err(CliError::TimedOut {
+                        program: program_label.clone(),
+                        timeout: timeout.unwrap_or_default(),
+                    }),
+                    Err(source) => Err(CliError::Output {
+                        program: "git".into(),
+                        source,
+                    }),
+                }
+            } else {
+                child.wait_with_output().map_err(|source| CliError::Output {
+                    program: "git".into(),
+                    source,
+                })
+            };
+            crate::oplog::clear_command_pid(log_id);
+            run_outcome
+        });
+        let mut output = match result {
             Ok(output) => output,
-            Err(source) => {
-                let err = CliError::Output {
-                    program: "git".into(),
-                    source,
-                };
+            Err(err) => {
                 crate::oplog::finish_command(
                     log_id,
                     dir,
@@ -727,7 +820,6 @@ impl GitCli {
                 return Err(err);
             }
         };
-        let mut output = output;
         crate::oplog::finish_command(
             log_id,
             dir,
@@ -742,7 +834,7 @@ impl GitCli {
         output.stderr = strip_git_trace_performance_lines(&output.stderr);
         if !output.status.success() {
             return Err(CliError::Failed {
-                program: format!("git {}", display_args(args)),
+                program: program_label,
                 status: output.status,
                 stderr: failure_message_from_output(&output),
             });
@@ -1853,9 +1945,8 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let started = Instant::now();
-        let err =
-            capture_login_shell_environment_with_timeout(&script, Duration::from_millis(120))
-                .unwrap_err();
+        let err = capture_login_shell_environment_with_timeout(&script, Duration::from_millis(120))
+            .unwrap_err();
         match err {
             CliError::Failed { stderr, .. } => {
                 assert!(stderr.contains("timed out"), "unexpected stderr: {stderr}");
