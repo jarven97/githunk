@@ -18,8 +18,8 @@ use lru::LruCache;
 use types::commit_author_identity;
 pub(crate) use types::{
     ActiveDiff, ActiveToolbarOperation, CenterView, CheckoutTarget, CommitAuthor, CompactOidIndex,
-    Comparison, RepoUndoAction, RepoUndoEntry, SidebarFolderId, SidebarGroup, UNDO_BANNER_TTL,
-    UndoBanner, UndoPrecheck, compute_commit_authors, validate_undo_preconditions,
+    Comparison, RepoUndoAction, RepoUndoEntry, SidebarFolderId, SidebarGroup, UndoPrecheck,
+    compute_commit_authors, validate_undo_preconditions,
 };
 
 #[derive(Clone, Debug)]
@@ -203,8 +203,6 @@ struct WorktreeReview {
     file_preview_generation: u64,
     undo_stack: Vec<RepoUndoEntry>,
     redo_stack: Vec<RepoUndoEntry>,
-    undo_banner: Option<UndoBanner>,
-    undo_banner_seq: u64,
 }
 
 impl Default for WorktreeReview {
@@ -275,8 +273,6 @@ impl Default for WorktreeReview {
             file_preview_generation: 0,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
-            undo_banner: None,
-            undo_banner_seq: 0,
         }
     }
 }
@@ -420,50 +416,13 @@ impl RepoTab {
             .flatten()
     }
 
-    pub(crate) fn push_undo_entry(&mut self, entry: RepoUndoEntry) -> u64 {
+    pub(crate) fn push_undo_entry(&mut self, entry: RepoUndoEntry) {
         let review = self.review_mut();
         if review.undo_stack.len() >= UNDO_STACK_CAPACITY {
             review.undo_stack.remove(0);
         }
-        let label = entry.label.clone();
         review.undo_stack.push(entry);
         review.redo_stack.clear();
-        review.undo_banner_seq = review.undo_banner_seq.wrapping_add(1);
-        let id = review.undo_banner_seq;
-        review.undo_banner = Some(UndoBanner {
-            id,
-            label,
-            expires_at: std::time::Instant::now() + UNDO_BANNER_TTL,
-        });
-        id
-    }
-
-    pub(crate) fn active_undo_banner(&self) -> Option<&UndoBanner> {
-        let review = self.review();
-        if review.undo_stack.is_empty() {
-            return None;
-        }
-        review
-            .undo_banner
-            .as_ref()
-            .filter(|banner| std::time::Instant::now() < banner.expires_at)
-    }
-
-    pub(crate) fn dismiss_undo_banner(&mut self, banner_id: u64) -> bool {
-        let review = self.review_mut();
-        if review
-            .undo_banner
-            .as_ref()
-            .is_some_and(|banner| banner.id == banner_id)
-        {
-            review.undo_banner = None;
-            return true;
-        }
-        false
-    }
-
-    pub(crate) fn clear_undo_banner(&mut self) {
-        self.review_mut().undo_banner = None;
     }
 
     pub(crate) fn push_undo_only(&mut self, entry: RepoUndoEntry) {
@@ -483,15 +442,11 @@ impl RepoTab {
     }
 
     pub(crate) fn pop_undo(&mut self) -> Option<RepoUndoEntry> {
-        let review = self.review_mut();
-        review.undo_banner = None;
-        review.undo_stack.pop()
+        self.review_mut().undo_stack.pop()
     }
 
     pub(crate) fn pop_redo(&mut self) -> Option<RepoUndoEntry> {
-        let review = self.review_mut();
-        review.undo_banner = None;
-        review.redo_stack.pop()
+        self.review_mut().redo_stack.pop()
     }
 
     pub(crate) fn peek_undo(&self) -> Option<&RepoUndoEntry> {

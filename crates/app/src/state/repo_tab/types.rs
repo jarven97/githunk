@@ -270,15 +270,6 @@ pub(crate) enum RepoUndoAction {
     },
 }
 
-pub(crate) const UNDO_BANNER_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct UndoBanner {
-    pub(crate) id: u64,
-    pub(crate) label: String,
-    pub(crate) expires_at: std::time::Instant,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UndoPrecheck {
     Proceed,

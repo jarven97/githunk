@@ -1370,60 +1370,49 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let (succeeded, refresh_after_stale_success, undo_banner_id) =
-                    current.update(cx, |tab, cx| {
-                        if tab.active_worktree != worktree
-                            || !tab.accepts_operation(operation_generation)
-                        {
-                            return (
-                                false,
-                                result.is_ok() && tab.active_worktree == worktree,
-                                None,
-                            );
-                        }
-                        let op = if amend { "amend-commit" } else { "commit" };
-                        match result {
-                            Ok(()) => {
-                                app_log::timed("git", op, worktree.display().to_string(), started);
-                                if !tab.finish_operation(operation_generation) {
-                                    return (false, true, None);
-                                }
-                                let banner_id = if let Some(entry) = undo_entry {
-                                    Some(tab.push_undo_entry(entry))
-                                } else {
-                                    tab.clear_undo_banner();
-                                    None
-                                };
-                                tab.clear_commit_draft();
-                                tab.notice = Some(if amend {
-                                    t!("commit.amended").to_string()
-                                } else {
-                                    t!("commit.created").to_string()
-                                });
-                                cx.notify();
-                                (true, false, banner_id)
-                            }
-                            Err(error) => {
-                                app_log::timed_level(
-                                    app_log::AppLogLevel::Error,
-                                    "git",
-                                    op,
-                                    format!("{}: {error}", worktree.display()),
-                                    started,
-                                );
-                                if !tab.finish_operation(operation_generation) {
-                                    return (false, false, None);
-                                }
-                                tab.error = Some(error.to_string());
-                                cx.notify();
-                                (false, false, None)
-                            }
-                        }
-                    });
-                if succeeded {
-                    if let Some(banner_id) = undo_banner_id {
-                        app.schedule_undo_banner_expiry(id, banner_id, cx);
+                let (succeeded, refresh_after_stale_success) = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return (false, result.is_ok() && tab.active_worktree == worktree);
                     }
+                    let op = if amend { "amend-commit" } else { "commit" };
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op, worktree.display().to_string(), started);
+                            if !tab.finish_operation(operation_generation) {
+                                return (false, true);
+                            }
+                            if let Some(entry) = undo_entry {
+                                tab.push_undo_entry(entry);
+                            }
+                            tab.clear_commit_draft();
+                            tab.notice = Some(if amend {
+                                t!("commit.amended").to_string()
+                            } else {
+                                t!("commit.created").to_string()
+                            });
+                            cx.notify();
+                            (true, false)
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", worktree.display()),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return (false, false);
+                            }
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            (false, false)
+                        }
+                    }
+                });
+                if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.pet_commit_success(&commit_summary_for_pet, cx);
                     if push_after_commit {
@@ -2677,7 +2666,6 @@ impl GitHunk {
                     return;
                 };
                 let mut failed = false;
-                let mut undo_banner_id = None;
                 let succeeded = current.update(cx, |tab, cx| {
                     // Guard with `operation_generation` (not `tab.generation`): the file
                     // watcher increments `tab.generation` while `git pull`/`push`/etc.
@@ -2698,9 +2686,7 @@ impl GitHunk {
                                 started,
                             );
                             if let Some(entry) = undo_entry {
-                                undo_banner_id = Some(tab.push_undo_entry(entry));
-                            } else {
-                                tab.clear_undo_banner();
+                                tab.push_undo_entry(entry);
                             }
                             tab.notice = Some(success_message);
                             cx.notify();
@@ -2722,9 +2708,6 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
-                    if let Some(banner_id) = undo_banner_id {
-                        app.schedule_undo_banner_expiry(id, banner_id, cx);
-                    }
                     app.suppress_watcher_after_internal_op();
                     if let Some(pet_event) = pet_success_event {
                         app.pet_git_event(pet_event, cx);
@@ -3818,7 +3801,6 @@ impl GitHunk {
                     return;
                 };
                 let mut failed = false;
-                let mut undo_banner_id = None;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
                         return false;
@@ -3833,9 +3815,7 @@ impl GitHunk {
                                 if entry.expected_post_head.is_none() {
                                     entry.expected_post_head = post_head;
                                 }
-                                undo_banner_id = Some(tab.push_undo_entry(entry));
-                            } else {
-                                tab.clear_undo_banner();
+                                tab.push_undo_entry(entry);
                             }
                             if clear_commit_draft {
                                 tab.clear_commit_draft();
@@ -3860,9 +3840,6 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
-                    if let Some(banner_id) = undo_banner_id {
-                        app.schedule_undo_banner_expiry(id, banner_id, cx);
-                    }
                     app.suppress_watcher_after_internal_op();
                     if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push)) {
                         app.pet_git_event(githunk_pet::PetGitEvent::PushSuccess, cx);
@@ -3959,32 +3936,6 @@ impl GitHunk {
         .detach();
     }
 
-    fn schedule_undo_banner_expiry(&mut self, tab_id: u64, banner_id: u64, cx: &mut Context<Self>) {
-        if cfg!(test) {
-            return;
-        }
-        let app = cx.entity();
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(state::UNDO_BANNER_TTL).await;
-            app.update(cx, |app, cx| {
-                let Some(tab) = app.repository_tab(tab_id, cx) else {
-                    return;
-                };
-                let dismissed = tab.update(cx, |tab, cx| {
-                    let dismissed = tab.dismiss_undo_banner(banner_id);
-                    if dismissed {
-                        cx.notify();
-                    }
-                    dismissed
-                });
-                if dismissed {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(crate) fn undo_active(&mut self, cx: &mut Context<Self>) {
         self.undo_active_with_window(None, cx);
     }
@@ -4025,7 +3976,6 @@ impl GitHunk {
             state::UndoPrecheck::Proceed => self.run_undo_or_redo(true, cx),
             state::UndoPrecheck::HeadMovedExternally => {
                 tab.update(cx, |tab, cx| {
-                    tab.clear_undo_banner();
                     tab.error = Some(t!("undo.head_moved_externally").to_string());
                     cx.notify();
                 });

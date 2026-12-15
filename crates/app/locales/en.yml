@@ -575,7 +575,6 @@ toolbar.redo_action: "Redo: %{action}"
 toolbar.redo_empty: Nothing to redo
 toolbar.redoing: "Redoing %{action}…"
 toolbar.redone: "Redid %{action}"
-undo.banner_label: "Completed: %{action}"
 undo.head_moved_externally: "Cannot undo: HEAD has changed outside GitHunk. Use Reflog to recover."
 undo.dirty_confirm_title: "Undo with uncommitted changes?"
 undo.dirty_confirm_description: "Your working tree has uncommitted changes. Undoing '%{action}' may overwrite or conflict with unstaged edits. Continue?"

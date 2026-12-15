@@ -2842,11 +2842,11 @@ fn undo_preconditions_validate_head_and_dirty_worktree() {
 }
 
 #[test]
-fn undo_banner_tracks_lifecycle_and_invalidation() {
-    let mut tab = RepoTab::new(1, PathBuf::from("/tmp/undo-banner-repo"));
-    assert!(tab.active_undo_banner().is_none());
+fn undo_stack_tracks_entries_and_worktree_check_requirements() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/tmp/undo-stack-repo"));
+    assert!(!tab.can_undo());
 
-    let banner_id = tab.push_undo_entry(RepoUndoEntry {
+    tab.push_undo_entry(RepoUndoEntry {
         label: "Reset to commit".to_owned(),
         expected_post_head: Some("deadbeef".to_owned()),
         action: RepoUndoAction::HeadMove {
@@ -2855,8 +2855,7 @@ fn undo_banner_tracks_lifecycle_and_invalidation() {
             mode: githunk_git_core::ResetMode::Hard,
         },
     });
-    assert!(tab.active_undo_banner().is_some());
-    assert_eq!(tab.active_undo_banner().unwrap().id, banner_id);
+    assert!(tab.can_undo());
     assert!(
         tab.peek_undo()
             .unwrap()
@@ -2864,17 +2863,7 @@ fn undo_banner_tracks_lifecycle_and_invalidation() {
             .requires_clean_worktree_check()
     );
 
-    // Wrong banner id does not dismiss.
-    assert!(!tab.dismiss_undo_banner(banner_id + 99));
-    assert!(tab.active_undo_banner().is_some());
-
-    // Matching banner id dismisses the banner while keeping the undo stack entry.
-    assert!(tab.dismiss_undo_banner(banner_id));
-    assert!(tab.active_undo_banner().is_none());
-    assert!(tab.can_undo());
-
-    // Pushing a new undo entry activates a fresh banner; pop_undo clears it.
-    let second_id = tab.push_undo_entry(RepoUndoEntry {
+    tab.push_undo_entry(RepoUndoEntry {
         label: "Delete branch".to_owned(),
         expected_post_head: Some("deadbeef".to_owned()),
         action: RepoUndoAction::DeleteBranch {
@@ -2882,7 +2871,6 @@ fn undo_banner_tracks_lifecycle_and_invalidation() {
             oid: "22222222".to_owned(),
         },
     });
-    assert_ne!(second_id, banner_id);
     assert!(
         !tab.peek_undo()
             .unwrap()
@@ -2890,5 +2878,5 @@ fn undo_banner_tracks_lifecycle_and_invalidation() {
             .requires_clean_worktree_check()
     );
     assert!(tab.pop_undo().is_some());
-    assert!(tab.active_undo_banner().is_none());
+    assert!(tab.can_undo());
 }
