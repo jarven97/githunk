@@ -826,6 +826,7 @@ worktree.main: 主工作树
 worktree.linked: 关联工作树
 worktree.breadcrumb_main: "主工作树"
 worktree.breadcrumb_linked: "工作树：%{name}"
+worktree.back_to_main: "返回主工作树（%{name}）"
 worktree.status_uncommitted: "%{count} 个未提交变更"
 worktree.status_ahead: "领先 %{count} 个提交"
 worktree.status_behind: "落后 %{count} 个提交"

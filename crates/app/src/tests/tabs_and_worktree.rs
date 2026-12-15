@@ -3959,3 +3959,62 @@ fn closing_settings_tab_destroys_view_state_and_cancels_keymap_recording(
         assert!(app.settings_form.recording_keymap_action.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn linked_worktree_breadcrumb_returns_to_main_worktree(cx: &mut gpui_kit::TestAppContext) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    let worktree_dir = std::env::temp_dir().join(format!(
+        "githunk-crumb-wt-{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    cli.run(
+        &repo.path,
+        &[
+            "worktree",
+            "add",
+            worktree_dir.to_str().expect("utf8 worktree path"),
+            "-b",
+            "linked-crumb",
+        ],
+    )
+    .expect("create linked worktree");
+    repo.extra_paths.push(worktree_dir.clone());
+    let canonical_main = fs::canonicalize(&repo.path).expect("canonical main worktree");
+    let canonical_wt = fs::canonicalize(&worktree_dir).expect("canonical linked worktree");
+
+    let (app, cx) = mount_repo(cx, &repo);
+    let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+    app.update(cx, |app, cx| {
+        app.switch_worktree(tab_id, worktree_dir.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+        assert_eq!(tab.active_worktree, canonical_wt);
+    });
+    assert!(cx.debug_bounds("repo-breadcrumb").is_some());
+    assert!(cx.debug_bounds("worktree-breadcrumb").is_some());
+    assert!(
+        cx.debug_bounds("branch-breadcrumb-worktree-linked")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("worktree-switcher").is_none());
+
+    cx.update(|window, cx| window.click(("repo-crumb", tab_id), cx));
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+        assert_eq!(tab.active_worktree, canonical_main);
+    });
+    assert!(cx.debug_bounds("worktree-breadcrumb").is_none());
+    assert!(cx.debug_bounds("branch-breadcrumb-worktree-main").is_some());
+}

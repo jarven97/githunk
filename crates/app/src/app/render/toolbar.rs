@@ -363,16 +363,22 @@ impl GitHunk {
                     && let Some(target) = values.first()
                 {
                     if let Some(tab) = app.active_tab() {
-                        let (tab_id, tab_root, in_submodule) = {
+                        let (tab_id, tab_root, in_submodule, in_linked_worktree) = {
                             let tab_ref = tab.read(cx);
+                            let in_linked_worktree = tab_ref.snapshot.as_ref().is_some_and(|s| {
+                                s.worktrees.iter().any(|wt| wt.is_current && !wt.is_main)
+                                    || (s.context.git_dir != s.context.common_dir
+                                        && s.context.parent_stack.is_empty())
+                            });
                             (
                                 tab_ref.id,
                                 Self::persisted_tab_path(tab_ref),
                                 !tab_ref.parent_stack.is_empty(),
+                                in_linked_worktree,
                             )
                         };
                         if &tab_root == target {
-                            if in_submodule {
+                            if in_submodule || in_linked_worktree {
                                 app.switch_view(tab_id, target.clone(), Vec::new(), cx);
                             }
                             return;
@@ -397,7 +403,7 @@ impl GitHunk {
             return div().into_any_element();
         };
         let colors = cx.theme().colors;
-        let (tab_id, current_root, chain, repo_name) = {
+        let (tab_id, current_root, chain, repo_name, linked_worktree_crumb) = {
             let tab = tab.read(cx);
             let tab_id = tab.id;
             let current_root = Self::persisted_tab_path_fast(tab);
@@ -413,6 +419,47 @@ impl GitHunk {
                     }
                 },
             );
+            let linked_worktree_crumb = tab.snapshot.as_ref().and_then(|snapshot| {
+                if !snapshot.context.parent_stack.is_empty() {
+                    return None;
+                }
+                let is_linked = snapshot
+                    .worktrees
+                    .iter()
+                    .find(|wt| wt.is_current)
+                    .map_or_else(
+                        || snapshot.context.git_dir != snapshot.context.common_dir,
+                        |wt| !wt.is_main,
+                    );
+                if !is_linked {
+                    return None;
+                }
+                let main_path = snapshot
+                    .worktrees
+                    .iter()
+                    .find(|wt| wt.is_main)
+                    .map(|wt| wt.path.clone())
+                    .or_else(|| {
+                        snapshot
+                            .context
+                            .common_dir
+                            .file_name()
+                            .is_some_and(|name| name == ".git")
+                            .then(|| snapshot.context.common_dir.parent().map(Path::to_path_buf))
+                            .flatten()
+                    })?;
+                if main_path == snapshot.context.work_dir {
+                    return None;
+                }
+                let wt_name = snapshot
+                    .context
+                    .work_dir
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| tab.worktree_label());
+                Some((main_path, wt_name))
+            });
             let repo_name = tab
                 .snapshot
                 .as_ref()
@@ -437,7 +484,13 @@ impl GitHunk {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| tab.repo_name());
-            (tab_id, current_root, chain, repo_name)
+            (
+                tab_id,
+                current_root,
+                chain,
+                repo_name,
+                linked_worktree_crumb,
+            )
         };
         let separator = || {
             div()
@@ -474,6 +527,36 @@ impl GitHunk {
                 .on_click(move |_, _, cx| {
                     app.update(cx, |app, cx| {
                         app.switch_view(tab_id, target.clone(), Vec::new(), cx)
+                    })
+                    .ok();
+                })
+                .into_any_element()
+        } else if let Some((main_path, _)) = &linked_worktree_crumb {
+            let app = cx.weak_entity();
+            let target = main_path.clone();
+            let back_tooltip = t!("worktree.back_to_main", name = repo_name.clone()).to_string();
+            Button::new(("repo-crumb", tab_id))
+                .ghost()
+                .px_1p5()
+                .rounded_sm()
+                .tooltip(back_tooltip)
+                .child(
+                    Icon::new(AssetIconName::FolderGit2)
+                        .size_3p5()
+                        .flex_shrink_0()
+                        .text_color(colors.muted_foreground),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(repo_name),
+                )
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.switch_worktree(tab_id, target.clone(), cx)
                     })
                     .ok();
                 })
@@ -524,6 +607,24 @@ impl GitHunk {
                     .max_w(rems(14.).to_pixels(window.rem_size()))
                     .child(root_chip),
             );
+        if let Some((_, wt_name)) = linked_worktree_crumb {
+            let wt_chip = div()
+                .id(gpui_kit::ElementId::Name(
+                    format!("worktree-crumb:{wt_name}").into(),
+                ))
+                .debug_selector(|| "worktree-breadcrumb".into())
+                .flex_shrink_0()
+                .max_w(rems(10.).to_pixels(window.rem_size()))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(wt_name),
+                );
+            breadcrumb = breadcrumb.child(separator()).child(wt_chip);
+        }
         for (index, path) in chain.iter().enumerate().skip(1) {
             let label = path
                 .file_name()

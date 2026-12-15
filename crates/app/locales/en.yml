@@ -826,6 +826,7 @@ worktree.main: Main worktree
 worktree.linked: Linked worktree
 worktree.breadcrumb_main: "Main worktree"
 worktree.breadcrumb_linked: "Worktree: %{name}"
+worktree.back_to_main: "Return to main worktree (%{name})"
 worktree.status_uncommitted: "%{count} uncommitted changes"
 worktree.status_ahead: "%{count} ahead"
 worktree.status_behind: "%{count} behind"
