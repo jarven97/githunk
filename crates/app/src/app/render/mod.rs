@@ -579,14 +579,23 @@ impl GitHunk {
                 .iter()
                 .map(|(path, (state, _))| (path.clone(), state.clone()))
                 .collect();
+            let mut repo_sync_meta: HashMap<PathBuf, ui::HubRepoSyncMeta> = HashMap::new();
             for path in self.tab_state.workspaces.repository_paths() {
-                if self
-                    .tab_state
-                    .workspaces
-                    .repo_id_for_path(&path)
-                    .is_some_and(|id| self.sync_registry.is_syncing(id))
-                {
-                    repo_statuses.insert(path, ui::HubRepoBadgeState::Loading);
+                if let Some(id) = self.tab_state.workspaces.repo_id_for_path(&path) {
+                    if self.sync_registry.is_syncing(id) {
+                        repo_statuses.insert(path.clone(), ui::HubRepoBadgeState::Loading);
+                    }
+                    let last_fetched_at = self.tab_state.workspaces.last_fetched_at(id);
+                    let last_error = self.sync_registry.last_error(id).map(str::to_owned);
+                    if last_fetched_at.is_some() || last_error.is_some() {
+                        repo_sync_meta.insert(
+                            path,
+                            ui::HubRepoSyncMeta {
+                                last_fetched_at,
+                                last_error,
+                            },
+                        );
+                    }
                 }
             }
             let batch_pull_states = self.tab_state.hub_batch_pull_states.clone();
@@ -598,15 +607,18 @@ impl GitHunk {
                 .collect();
             let refreshing_statuses = self.tab_state.hub_status_scan_task.is_some()
                 || self.sync_registry.is_any_hub_batch_syncing();
+            let has_pending_hub_batch = self.sync_registry.has_pending_hub_batch();
             ui::render_hub(
                 ui::HubProps {
                     navigation_rail,
                     recent,
                     display_names,
                     repo_statuses,
+                    repo_sync_meta,
                     batch_pull_states,
                     pulling_workspaces,
                     refreshing_statuses,
+                    has_pending_hub_batch,
                     workspaces: workspaces_list,
                     should_group,
                     grouped,

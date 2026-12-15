@@ -15,6 +15,16 @@ hub.recent: Recent repositories
 hub.empty_recent: Your recently opened repositories will appear here.
 hub.open_error: Cannot open %{error}
 hub.refresh_statuses: Refresh repository statuses
+hub.cancel_queued_syncs: Cancel queued background syncs
+sync.never: Not synced yet
+sync.just_now: Just now
+sync.minutes_ago: "%{count}m ago"
+sync.hours_ago: "%{count}h ago"
+sync.days_ago: "%{count}d ago"
+sync.last_synced: "Last synced: %{time}"
+sync.refresh_tooltip_synced: "Refresh (Last synced: %{time})"
+sync.refresh_tooltip_never: "Refresh (Not synced yet)"
+sync.last_error_tooltip: "Last sync failed: %{error}"
 hub.status_missing: Path missing
 hub.status_clean: Clean
 hub.status_no_upstream: No upstream

@@ -15,6 +15,16 @@ hub.recent: 最近仓库
 hub.empty_recent: 最近打开的仓库会显示在这里。
 hub.open_error: 无法打开 %{error}
 hub.refresh_statuses: 刷新仓库状态
+hub.cancel_queued_syncs: 取消排队中的后台同步任务
+sync.never: 尚未同步
+sync.just_now: 刚刚
+sync.minutes_ago: "%{count} 分钟前"
+sync.hours_ago: "%{count} 小时前"
+sync.days_ago: "%{count} 天前"
+sync.last_synced: "上次同步：%{time}"
+sync.refresh_tooltip_synced: "刷新（上次同步：%{time}）"
+sync.refresh_tooltip_never: "刷新（尚未同步）"
+sync.last_error_tooltip: "上次同步失败：%{error}"
 hub.status_missing: 路径不存在
 hub.status_clean: 干净
 hub.status_no_upstream: 未关联上游

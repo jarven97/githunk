@@ -70,14 +70,22 @@ pub(crate) enum HubBatchPullState {
     Done(BatchPullOutcome),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HubRepoSyncMeta {
+    pub(crate) last_fetched_at: Option<i64>,
+    pub(crate) last_error: Option<String>,
+}
+
 pub(crate) struct HubProps<'a> {
     pub(crate) navigation_rail: AnyElement,
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) display_names: HashMap<PathBuf, String>,
     pub(crate) repo_statuses: HashMap<PathBuf, HubRepoBadgeState>,
+    pub(crate) repo_sync_meta: HashMap<PathBuf, HubRepoSyncMeta>,
     pub(crate) batch_pull_states: HashMap<PathBuf, HubBatchPullState>,
     pub(crate) pulling_workspaces: HashSet<String>,
     pub(crate) refreshing_statuses: bool,
+    pub(crate) has_pending_hub_batch: bool,
     pub(crate) workspaces: Vec<Workspace>,
     pub(crate) should_group: bool,
     pub(crate) grouped: GroupedRepositories,
@@ -362,6 +370,7 @@ fn render_repo_row(
     path: PathBuf,
     custom_alias: Option<&str>,
     badge_state: Option<&HubRepoBadgeState>,
+    sync_meta: Option<&HubRepoSyncMeta>,
     pull_state: Option<&HubBatchPullState>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
@@ -521,18 +530,68 @@ fn render_repo_row(
                         .text_color(accent.unwrap_or(colors.muted_foreground)),
                 ),
         )
-        .child(
+        .child({
+            let now_secs = crate::app::sync_registry::now_unix_secs();
+            let last_fetched_at = sync_meta.and_then(|m| m.last_fetched_at);
+            let rel_sync_label =
+                crate::app::sync_registry::format_relative_sync_time(last_fetched_at, now_secs);
+            let sync_time_tooltip = if last_fetched_at.is_some() {
+                crate::t!("sync.last_synced", time = rel_sync_label.as_str()).to_string()
+            } else {
+                crate::t!("sync.never").to_string()
+            };
+            let sync_error_tooltip = sync_meta
+                .and_then(|m| m.last_error.as_deref())
+                .map(crate::app::sync_registry::summarize_sync_error)
+                .map(|err| crate::t!("sync.last_error_tooltip", error = err).to_string());
+            let sync_time_id = SharedString::from(format!("hub-repo-sync-time:{id}"));
+            let sync_err_id = SharedString::from(format!("hub-repo-sync-err:{id}"));
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.0))
                 .child(
-                    div()
-                        .text_sm()
-                        .font_medium()
-                        .truncate()
-                        .text_color(colors.foreground)
-                        .child(name),
+                    h_flex()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_medium()
+                                .truncate()
+                                .text_color(colors.foreground)
+                                .child(name),
+                        )
+                        .when_some(sync_error_tooltip, |row, err_tip| {
+                            row.child(
+                                div()
+                                    .id(sync_err_id)
+                                    .size(px(6.0))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .bg(colors.warning)
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(err_tip.clone())
+                                            .build(window, cx)
+                                    }),
+                            )
+                        })
+                        .when(last_fetched_at.is_some(), |row| {
+                            let tip = sync_time_tooltip.clone();
+                            row.child(
+                                div()
+                                    .id(sync_time_id)
+                                    .flex_shrink_0()
+                                    .text_size(px(10.0))
+                                    .text_color(colors.muted_foreground.opacity(0.85))
+                                    .tooltip(move |window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                            .build(window, cx)
+                                    })
+                                    .child(rel_sync_label),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -550,8 +609,8 @@ fn render_repo_row(
                         .when_some(pull_state, |row, state| {
                             row.child(render_batch_pull_pill(state, cx))
                         }),
-                ),
-        )
+                )
+        })
         .child(
             h_flex()
                 .flex_shrink_0()
@@ -602,6 +661,7 @@ fn render_repo_grid(
     repos: Vec<PathBuf>,
     display_names: &HashMap<PathBuf, String>,
     repo_statuses: &HashMap<PathBuf, HubRepoBadgeState>,
+    repo_sync_meta: &HashMap<PathBuf, HubRepoSyncMeta>,
     batch_pull_states: &HashMap<PathBuf, HubBatchPullState>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
@@ -620,12 +680,14 @@ fn render_repo_grid(
         .children(repos.into_iter().map(|path| {
             let alias = display_names.get(&path).map(String::as_str);
             let badge_state = repo_statuses.get(&path);
+            let sync_meta = repo_sync_meta.get(&path);
             let pull_state = batch_pull_states.get(&path);
             render_repo_row(
                 id_prefix,
                 path,
                 alias,
                 badge_state,
+                sync_meta,
                 pull_state,
                 accent,
                 preferred_app,
@@ -846,6 +908,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                             group.repositories,
                             &props.display_names,
                             &props.repo_statuses,
+                            &props.repo_sync_meta,
                             &props.batch_pull_states,
                             Some(accent),
                             &preferred_app,
@@ -908,6 +971,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                     ungrouped,
                     &props.display_names,
                     &props.repo_statuses,
+                    &props.repo_sync_meta,
                     &props.batch_pull_states,
                     None,
                     &preferred_app,
@@ -944,6 +1008,7 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                     recent,
                     &props.display_names,
                     &props.repo_statuses,
+                    &props.repo_sync_meta,
                     &props.batch_pull_states,
                     None,
                     &preferred_app,
@@ -1188,11 +1253,17 @@ pub(crate) fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> 
                                                                 IconName::RefreshCw,
                                                             ))
                                                         })
-                                                        .tooltip(
+                                                        .tooltip(if props.has_pending_hub_batch {
+                                                            crate::t!("hub.cancel_queued_syncs")
+                                                                .to_string()
+                                                        } else {
                                                             crate::t!("hub.refresh_statuses")
-                                                                .to_string(),
+                                                                .to_string()
+                                                        })
+                                                        .disabled(
+                                                            props.refreshing_statuses
+                                                                && !props.has_pending_hub_batch,
                                                         )
-                                                        .disabled(props.refreshing_statuses)
                                                         .on_click(move |e, w, cx| {
                                                             on_refresh_statuses(e, w, cx)
                                                         }),

@@ -99,7 +99,8 @@ pub(crate) use githunk_file_tree::{
 };
 pub(crate) use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub(crate) use hub::{
-    HubBatchPullState, HubCallbacks, HubProps, HubRepoBadgeState, render as render_hub,
+    HubBatchPullState, HubCallbacks, HubProps, HubRepoBadgeState, HubRepoSyncMeta,
+    render as render_hub,
 };
 pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
@@ -117,8 +118,8 @@ pub(crate) use pane_stack::{
 pub(crate) use rebase_dialog::open_interactive_rebase_dialog;
 pub(crate) use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
 pub(crate) use settings::{
-    AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, SettingsCallbacks,
-    SettingsProps, render as render_settings,
+    AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, SettingsCallbacks, SettingsProps,
+    render as render_settings,
 };
 pub(crate) use workspace_dialog::open_workspace_dialog;
 pub(crate) use workspace_dock::{

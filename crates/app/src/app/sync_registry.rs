@@ -258,14 +258,12 @@ impl RepoSyncRegistry {
         })
     }
 
-    #[cfg(test)]
     pub(crate) fn has_pending_hub_batch(&self) -> bool {
         self.pending_queue
             .iter()
             .any(|req| req.trigger == SyncTrigger::HubBatch)
     }
 
-    #[cfg(test)]
     pub(crate) fn last_error(&self, repo_id: &str) -> Option<&str> {
         self.entries
             .get(repo_id)
@@ -326,6 +324,61 @@ pub(crate) fn now_unix_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RelativeSyncTime {
+    Never,
+    JustNow,
+    Minutes(u64),
+    Hours(u64),
+    Days(u64),
+}
+
+pub(crate) fn classify_relative_sync_time(
+    last_fetched_at: Option<i64>,
+    now_secs: i64,
+) -> RelativeSyncTime {
+    let Some(last) = last_fetched_at else {
+        return RelativeSyncTime::Never;
+    };
+    let elapsed = now_secs.saturating_sub(last).max(0) as u64;
+    if elapsed < 60 {
+        RelativeSyncTime::JustNow
+    } else if elapsed < 3_600 {
+        RelativeSyncTime::Minutes(elapsed / 60)
+    } else if elapsed < 86_400 {
+        RelativeSyncTime::Hours(elapsed / 3_600)
+    } else {
+        RelativeSyncTime::Days(elapsed / 86_400)
+    }
+}
+
+pub(crate) fn format_relative_sync_time(last_fetched_at: Option<i64>, now_secs: i64) -> String {
+    match classify_relative_sync_time(last_fetched_at, now_secs) {
+        RelativeSyncTime::Never => crate::t!("sync.never").to_string(),
+        RelativeSyncTime::JustNow => crate::t!("sync.just_now").to_string(),
+        RelativeSyncTime::Minutes(count) => {
+            crate::t!("sync.minutes_ago", count = count).to_string()
+        }
+        RelativeSyncTime::Hours(count) => crate::t!("sync.hours_ago", count = count).to_string(),
+        RelativeSyncTime::Days(count) => crate::t!("sync.days_ago", count = count).to_string(),
+    }
+}
+
+pub(crate) fn summarize_sync_error(raw: &str) -> String {
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_else(|| raw.trim());
+    const MAX_CHARS: usize = 120;
+    if first_line.chars().count() > MAX_CHARS {
+        let truncated: String = first_line.chars().take(MAX_CHARS).collect();
+        format!("{truncated}…")
+    } else {
+        first_line.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -547,5 +600,49 @@ mod tests {
             SyncBeginOutcome::Started
         );
         assert_eq!(reg.last_error("r_aaaaaaaa"), None);
+    }
+
+    #[test]
+    fn classify_relative_sync_time_handles_all_buckets_and_clock_rollback() {
+        assert_eq!(
+            classify_relative_sync_time(None, 10_000),
+            RelativeSyncTime::Never
+        );
+        assert_eq!(
+            classify_relative_sync_time(Some(10_000), 10_000),
+            RelativeSyncTime::JustNow
+        );
+        assert_eq!(
+            classify_relative_sync_time(Some(10_500), 10_000),
+            RelativeSyncTime::JustNow
+        );
+        assert_eq!(
+            classify_relative_sync_time(Some(9_941), 10_000),
+            RelativeSyncTime::JustNow
+        );
+        assert_eq!(
+            classify_relative_sync_time(Some(9_940), 10_000),
+            RelativeSyncTime::Minutes(1)
+        );
+        assert_eq!(
+            classify_relative_sync_time(Some(6_400), 10_000),
+            RelativeSyncTime::Hours(1)
+        );
+        assert_eq!(
+            classify_relative_sync_time(Some(10_000 - 172_800), 10_000),
+            RelativeSyncTime::Days(2)
+        );
+    }
+
+    #[test]
+    fn summarize_sync_error_picks_first_non_empty_line_and_truncates() {
+        assert_eq!(
+            summarize_sync_error("\n  fatal: Authentication failed\nmore details"),
+            "fatal: Authentication failed"
+        );
+        let long = "x".repeat(150);
+        let summary = summarize_sync_error(&long);
+        assert_eq!(summary.chars().count(), 121);
+        assert!(summary.ends_with('…'));
     }
 }

@@ -578,16 +578,57 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
-        let (busy, busy_message, refreshing, manual_refreshing, active_op, pulling, pushing) = self
+        let (
+            busy,
+            busy_message,
+            refreshing,
+            manual_refreshing,
+            active_op,
+            pulling,
+            pushing,
+            refresh_tooltip,
+            sync_error_summary,
+        ) = self
             .active_tab()
             .map(|tab| {
                 let tab = tab.read(cx);
-                let registry_manual_syncing = tab.parent_stack.is_empty()
-                    && self
-                        .tab_state
-                        .workspaces
-                        .repo_id_for_path(&tab.root_repo_path)
-                        .is_some_and(|id| self.sync_registry.is_manual_syncing(id));
+                let in_root = tab.parent_stack.is_empty();
+                let root_repo_id = in_root
+                    .then(|| {
+                        self.tab_state
+                            .workspaces
+                            .repo_id_for_path(&tab.root_repo_path)
+                            .map(str::to_owned)
+                    })
+                    .flatten();
+                let registry_manual_syncing = root_repo_id
+                    .as_deref()
+                    .is_some_and(|id| self.sync_registry.is_manual_syncing(id));
+                let last_fetched_at = root_repo_id
+                    .as_deref()
+                    .and_then(|id| self.tab_state.workspaces.last_fetched_at(id));
+                let sync_error = root_repo_id
+                    .as_deref()
+                    .and_then(|id| self.sync_registry.last_error(id))
+                    .map(super::sync_registry::summarize_sync_error);
+                let base_tooltip = if !in_root {
+                    t!("common.refresh").to_string()
+                } else if let Some(ts) = last_fetched_at {
+                    let rel = super::sync_registry::format_relative_sync_time(
+                        Some(ts),
+                        super::sync_registry::now_unix_secs(),
+                    );
+                    t!("sync.refresh_tooltip_synced", time = rel).to_string()
+                } else {
+                    t!("sync.refresh_tooltip_never").to_string()
+                };
+                let refresh_tooltip = match sync_error.as_deref() {
+                    Some(err) => format!(
+                        "{base_tooltip}\n{}",
+                        t!("sync.last_error_tooltip", error = err)
+                    ),
+                    None => base_tooltip,
+                };
                 (
                     tab.busy.is_some(),
                     tab.busy.clone(),
@@ -596,9 +637,23 @@ impl GitHunk {
                     tab.active_toolbar_op,
                     tab.is_pulling(),
                     tab.is_pushing(),
+                    refresh_tooltip,
+                    sync_error,
                 )
             })
-            .unwrap_or((false, None, false, false, None, false, false));
+            .unwrap_or_else(|| {
+                (
+                    false,
+                    None,
+                    false,
+                    false,
+                    None,
+                    false,
+                    false,
+                    t!("common.refresh").to_string(),
+                    None,
+                )
+            });
         let pill_divider = || {
             div()
                 .h_3p5()
@@ -854,27 +909,47 @@ impl GitHunk {
                     .flex_shrink_0()
                     .child(
                         pill_group().child(
-                            Button::new("header-refresh")
-                                .ghost()
-                                .w_6()
-                                .p_0()
-                                .rounded_sm()
-                                .when(!manual_refreshing, |b| {
-                                    b.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                                })
-                                .when(manual_refreshing, |b| {
-                                    b.loading(true).loading_icon(
-                                        Icon::new(AssetIconName::RefreshCw).size_3p5(),
-                                    )
-                                })
-                                .tooltip(t!("common.refresh").to_string())
-                                .accessibility_label(t!("common.refresh").to_string())
-                                .disabled(busy || refreshing || !has_active_tab)
-                                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                    if let Some(tab) = app.active_tab() {
-                                        app.refresh_tab_with_fetch(tab, cx);
-                                    }
-                                })),
+                            div()
+                                .relative()
+                                .child(
+                                    Button::new("header-refresh")
+                                        .ghost()
+                                        .w_6()
+                                        .p_0()
+                                        .rounded_sm()
+                                        .when(!manual_refreshing, |b| {
+                                            b.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                        })
+                                        .when(manual_refreshing, |b| {
+                                            b.loading(true).loading_icon(
+                                                Icon::new(AssetIconName::RefreshCw).size_3p5(),
+                                            )
+                                        })
+                                        .tooltip(refresh_tooltip)
+                                        .accessibility_label(t!("common.refresh").to_string())
+                                        .disabled(busy || refreshing || !has_active_tab)
+                                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                            if let Some(tab) = app.active_tab() {
+                                                app.refresh_tab_with_fetch(tab, cx);
+                                            }
+                                        })),
+                                )
+                                .when(
+                                    sync_error_summary.is_some() && !manual_refreshing,
+                                    |wrapper| {
+                                        wrapper.child(
+                                            div()
+                                                .size(px(6.0))
+                                                .rounded_full()
+                                                .bg(colors.warning)
+                                                .border_1()
+                                                .border_color(colors.sidebar)
+                                                .absolute()
+                                                .top(px(2.0))
+                                                .right(px(2.0)),
+                                        )
+                                    },
+                                ),
                         ),
                     )
                     .child(pill_group().child({
