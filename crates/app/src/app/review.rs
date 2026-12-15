@@ -1284,8 +1284,8 @@ impl GitHunk {
         let mut reviewer_cache: HashMap<Option<PathBuf>, ReviewAuthorRef> = HashMap::new();
         let mut raw_candidates = Vec::new();
 
-        // 1. All non-empty in-memory drafts (across all open/closed tabs,
-        //    parent repos, submodules, and previously visited commits).
+        // Collect all non-empty in-memory drafts (across all open/closed tabs,
+        // parent repos, submodules, and previously visited commits).
         for draft in self.review.drafts.values() {
             let has_content = !draft.comments.is_empty()
                 || !draft.summary.trim().is_empty()
@@ -1323,33 +1323,6 @@ impl GitHunk {
                 work_dir,
                 workspace_id,
                 workspace_name,
-                is_draft: true,
-                selected: false,
-            });
-        }
-
-        // 2. All saved review records from the local ledger store.
-        let saved_records = self.review.store.load_all_records().unwrap_or_default();
-        for record in saved_records {
-            let display_name = self.resolve_review_repo_display_name(
-                &record.repo_id,
-                record.submodule_path.as_deref(),
-                cx,
-            );
-            let work_dir = self.resolve_review_work_dir(
-                &record.repo_id,
-                record.submodule_path.as_deref(),
-                cx,
-            );
-            let (workspace_id, workspace_name) =
-                self.workspace_info_for_review_repo(&record.repo_id, cx);
-            raw_candidates.push(MultiRepoReviewCandidate {
-                record,
-                display_name,
-                work_dir,
-                workspace_id,
-                workspace_name,
-                is_draft: false,
                 selected: false,
             });
         }
@@ -1410,8 +1383,6 @@ impl GitHunk {
         let copy_label = crate::t!("review.copy_markdown").to_string();
         let export_label = crate::t!("review.export_markdown").to_string();
         let copied_toast = crate::t!("review.copied").to_string();
-        let draft_badge = crate::t!("review.multi_export.badge_draft").to_string();
-        let saved_badge = crate::t!("review.multi_export.badge_saved").to_string();
         let select_all_label = crate::t!("review.multi_export.select_all").to_string();
         let clear_selection_label = crate::t!("review.multi_export.clear_selection").to_string();
 
@@ -1453,11 +1424,6 @@ impl GitHunk {
                         },
                         ReviewTarget::PullRequest { number, .. } => format!("PR #{number}"),
                     };
-                    let state_badge = if candidate.is_draft {
-                        &draft_badge
-                    } else {
-                        &saved_badge
-                    };
                     let ws_suffix = candidate
                         .workspace_name
                         .as_deref()
@@ -1472,7 +1438,7 @@ impl GitHunk {
                     )
                     .to_string();
                     let label = format!(
-                        "[{state_badge}] {}{ws_suffix}  —  {target_text}  ({summary_counts})",
+                        "{}{ws_suffix}  —  {target_text}  ({summary_counts})",
                         candidate.display_name
                     );
                     let selected_entity = selected_indices.clone();
@@ -2711,7 +2677,6 @@ struct MultiRepoReviewCandidate {
     work_dir: Option<PathBuf>,
     workspace_id: Option<String>,
     workspace_name: Option<String>,
-    is_draft: bool,
     selected: bool,
 }
 
@@ -2751,13 +2716,9 @@ fn finalize_multi_repo_review_candidates(
         );
         match deduped.get(&key) {
             Some(existing) => {
-                let replace = match (candidate.is_draft, existing.is_draft) {
-                    (true, false) => true,
-                    (false, true) => false,
-                    _ => (candidate.record.updated_at, &candidate.record.id)
-                        > (existing.record.updated_at, &existing.record.id),
-                };
-                if replace {
+                if (candidate.record.updated_at, &candidate.record.id)
+                    > (existing.record.updated_at, &existing.record.id)
+                {
                     deduped.insert(key, candidate);
                 }
             }
@@ -2769,9 +2730,9 @@ fn finalize_multi_repo_review_candidates(
 
     let mut candidates: Vec<MultiRepoReviewCandidate> = deduped.into_values().collect();
     candidates.sort_by(|a, b| {
-        b.is_draft
-            .cmp(&a.is_draft)
-            .then_with(|| b.record.updated_at.cmp(&a.record.updated_at))
+        b.record
+            .updated_at
+            .cmp(&a.record.updated_at)
             .then_with(|| a.display_name.cmp(&b.display_name))
             .then_with(|| a.record.id.cmp(&b.record.id))
     });
@@ -2780,34 +2741,18 @@ fn finalize_multi_repo_review_candidates(
         return candidates;
     }
 
-    let has_preferred_draft = match preferred_workspace_id {
-        Some(ws_id) => candidates
-            .iter()
-            .any(|c| c.is_draft && c.workspace_id.as_deref() == Some(ws_id)),
-        None => candidates.iter().any(|c| c.is_draft),
-    };
-    let has_any_draft = candidates.iter().any(|c| c.is_draft);
-
-    if has_preferred_draft {
-        for candidate in &mut candidates {
-            candidate.selected = candidate.is_draft
-                && preferred_workspace_id
-                    .is_none_or(|ws_id| candidate.workspace_id.as_deref() == Some(ws_id));
-        }
-    } else if has_any_draft {
-        for candidate in &mut candidates {
-            candidate.selected = candidate.is_draft;
-        }
-    } else if let Some(ws_id) = preferred_workspace_id
-        && candidates
+    let has_preferred = preferred_workspace_id.is_some_and(|ws_id| {
+        candidates
             .iter()
             .any(|c| c.workspace_id.as_deref() == Some(ws_id))
-    {
-        for candidate in &mut candidates {
-            candidate.selected = candidate.workspace_id.as_deref() == Some(ws_id);
-        }
-    } else {
-        candidates[0].selected = true;
+    });
+
+    for candidate in &mut candidates {
+        candidate.selected = if has_preferred {
+            candidate.workspace_id.as_deref() == preferred_workspace_id
+        } else {
+            true
+        };
     }
 
     candidates
@@ -2961,7 +2906,6 @@ mod tests {
         assert!(excerpts.is_empty());
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn test_candidate(
         id: &str,
         repo_id: &str,
@@ -2969,7 +2913,6 @@ mod tests {
         target: ReviewTarget,
         display_name: &str,
         workspace_id: Option<&str>,
-        is_draft: bool,
         updated_at: i64,
     ) -> MultiRepoReviewCandidate {
         MultiRepoReviewCandidate {
@@ -2998,13 +2941,12 @@ mod tests {
             work_dir: None,
             workspace_id: workspace_id.map(str::to_owned),
             workspace_name: workspace_id.map(|id| format!("WS-{id}")),
-            is_draft,
             selected: false,
         }
     }
 
     #[test]
-    fn multi_repo_candidates_dedupe_sort_and_combine_drafts_with_saved() {
+    fn multi_repo_draft_candidates_dedupe_sort_and_select_workspace() {
         let commit_a = ReviewTarget::Commit {
             oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
         };
@@ -3018,67 +2960,42 @@ mod tests {
         };
 
         let raw = vec![
-            // Saved record for repo-1 commit_a (should be superseded by draft below).
-            test_candidate("saved-old", "repo-1", None, commit_a.clone(), "App", Some("ws1"), false, 500),
-            // Draft for repo-1 commit_a (even with older timestamp, draft wins over saved).
-            test_candidate("draft-1", "repo-1", Some(""), commit_a, "App", Some("ws1"), true, 400),
-            // Submodule draft in the same repo-1 (distinct dedup key from root).
-            test_candidate("draft-sub", "repo-1", Some("libs/core"), commit_b.clone(), "App / libs/core", Some("ws1"), true, 600),
-            // Duplicate saved records for repo-2 range_c -> newest updated_at wins.
-            test_candidate("saved-r2-old", "repo-2", None, range_c.clone(), "Backend", Some("ws1"), false, 200),
-            test_candidate("saved-r2-new", "repo-2", None, range_c, "Backend", Some("ws1"), false, 700),
-            // Saved record from another repo/workspace.
-            test_candidate("saved-r3", "repo-3", None, commit_b, "Infra", Some("ws2"), false, 300),
+            test_candidate("draft-old", "repo-1", None, commit_a.clone(), "App", Some("ws1"), 400),
+            test_candidate("draft-new", "repo-1", Some(""), commit_a, "App", Some("ws1"), 500),
+            test_candidate("draft-sub", "repo-1", Some("libs/core"), commit_b.clone(), "App / libs/core", Some("ws1"), 600),
+            test_candidate("draft-r2", "repo-2", None, range_c, "Backend", Some("ws1"), 700),
+            test_candidate("draft-r3", "repo-3", None, commit_b, "Infra", Some("ws2"), 300),
         ];
 
         let result = finalize_multi_repo_review_candidates(raw, Some("ws1"));
         let ids: Vec<&str> = result.iter().map(|c| c.record.id.as_str()).collect();
-        assert_eq!(ids, vec!["draft-sub", "draft-1", "saved-r2-new", "saved-r3"]);
+        assert_eq!(ids, vec!["draft-r2", "draft-sub", "draft-new", "draft-r3"]);
         let selected: Vec<bool> = result.iter().map(|c| c.selected).collect();
-        assert_eq!(selected, vec![true, true, false, false]);
+        assert_eq!(selected, vec![true, true, true, false]);
     }
 
     #[test]
-    fn multi_repo_candidates_default_selection_fallbacks() {
+    fn multi_repo_draft_candidates_fallback_selects_all_when_no_preferred_match() {
         let target = ReviewTarget::Commit {
             oid: "cccccccccccccccccccccccccccccccccccccccc".into(),
         };
 
-        // Case 1: Only saved records exist, with preferred workspace matching one of them.
-        let saved_with_ws = finalize_multi_repo_review_candidates(
+        let no_match = finalize_multi_repo_review_candidates(
             vec![
-                test_candidate("s1", "repo-1", None, target.clone(), "A", Some("ws1"), false, 100),
-                test_candidate("s2", "repo-2", None, target.clone(), "B", Some("ws2"), false, 200),
+                test_candidate("d1", "repo-1", None, target.clone(), "A", Some("ws2"), 100),
+                test_candidate("d2", "repo-2", None, target.clone(), "B", None, 200),
             ],
             Some("ws1"),
         );
-        assert_eq!(saved_with_ws[0].record.id, "s2");
-        assert!(!saved_with_ws[0].selected);
-        assert_eq!(saved_with_ws[1].record.id, "s1");
-        assert!(saved_with_ws[1].selected);
+        assert!(no_match.iter().all(|c| c.selected));
 
-        // Case 2: Only saved records exist and no preferred workspace -> select newest only.
-        let saved_no_ws = finalize_multi_repo_review_candidates(
+        let no_ws = finalize_multi_repo_review_candidates(
             vec![
-                test_candidate("s1", "repo-1", None, target.clone(), "A", None, false, 100),
-                test_candidate("s2", "repo-2", None, target.clone(), "B", None, false, 200),
+                test_candidate("d1", "repo-1", None, target.clone(), "A", Some("ws1"), 100),
+                test_candidate("d2", "repo-2", None, target, "B", Some("ws2"), 200),
             ],
             None,
         );
-        assert_eq!(saved_no_ws[0].record.id, "s2");
-        assert!(saved_no_ws[0].selected);
-        assert!(!saved_no_ws[1].selected);
-
-        // Case 3: Draft exists only outside preferred workspace -> fall back to all drafts.
-        let draft_other_ws = finalize_multi_repo_review_candidates(
-            vec![
-                test_candidate("d1", "repo-1", None, target.clone(), "A", Some("ws2"), true, 100),
-                test_candidate("s1", "repo-2", None, target, "B", Some("ws1"), false, 300),
-            ],
-            Some("ws1"),
-        );
-        assert_eq!(draft_other_ws[0].record.id, "d1");
-        assert!(draft_other_ws[0].selected);
-        assert!(!draft_other_ws[1].selected);
+        assert!(no_ws.iter().all(|c| c.selected));
     }
 }
