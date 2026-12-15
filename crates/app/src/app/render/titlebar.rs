@@ -245,6 +245,11 @@ impl GitHunk {
         let measured_group_bounds: std::rc::Rc<
             std::cell::RefCell<Vec<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
         > = std::rc::Rc::new(std::cell::RefCell::new(vec![None; ws_group_count]));
+        let measured_pill_edges: std::rc::Rc<std::cell::RefCell<Vec<StickyEdge>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(vec![
+                StickyEdge::Natural;
+                ws_group_count
+            ]));
         let mut sticky_pills: Vec<StickyWorkspacePillItem> = Vec::with_capacity(ws_group_count);
 
         let pending_scroll_target = self.tab_state.pending_tab_bar_scroll.take();
@@ -336,7 +341,11 @@ impl GitHunk {
                 let menu_ws_id = ws_id.clone();
                 let pill_menu_app = menu_app.clone();
                 let pill_scroll = tab_bar_scroll.clone();
+                let pill_click_scroll = tab_bar_scroll.clone();
                 let pill_scroll_app = tab_bar_app.clone();
+                let pill_bounds_for_click = std::rc::Rc::clone(&measured_pill_bounds);
+                let pill_edges_for_click = std::rc::Rc::clone(&measured_pill_edges);
+                let first_member_tab_id = entries.first().map(|(_, tab_id, _, _)| *tab_id);
                 let pill_label = if collapsed {
                     format!("{ws_name} ({member_count})")
                 } else {
@@ -359,14 +368,10 @@ impl GitHunk {
                     .cursor_pointer()
                     .child(pill_label.clone())
                     .on_scroll(move |event, window, cx| {
-                        let delta = match event.delta {
-                            gpui_kit::ScrollDelta::Pixels(pixels) if pixels.x != px(0.0) => {
-                                pixels.x
-                            }
-                            gpui_kit::ScrollDelta::Lines(lines) if lines.x != 0.0 => {
-                                lines.x * window.line_height()
-                            }
-                            _ => return,
+                        let Some(delta) =
+                            tab_bar_scroll_delta_x(event.delta, window.line_height(), false)
+                        else {
+                            return;
                         };
                         let content = gpui_kit::base::ScrollbarHandle::content_size(&pill_scroll);
                         let viewport =
@@ -384,8 +389,51 @@ impl GitHunk {
                     })
                     .on_mouse_down(
                         gpui_kit::MouseButton::Left,
-                        cx.listener(move |app, _, _, cx| {
-                            app.toggle_workspace_tabbar_collapsed(&toggle_id, cx);
+                        cx.listener(move |app, _, window, cx| {
+                            let edge = pill_edges_for_click
+                                .borrow()
+                                .get(pill_idx)
+                                .copied()
+                                .unwrap_or(StickyEdge::Natural);
+                            if edge != StickyEdge::Natural {
+                                let viewport = gpui_kit::base::ScrollbarHandle::viewport_bounds(
+                                    &pill_click_scroll,
+                                );
+                                let content = gpui_kit::base::ScrollbarHandle::content_size(
+                                    &pill_click_scroll,
+                                );
+                                let gap = f32::from(rems(0.25).to_pixels(window.rem_size()));
+                                let natural_xs_and_widths: Vec<(f32, f32)> = pill_bounds_for_click
+                                    .borrow()
+                                    .iter()
+                                    .map(|slot| {
+                                        slot.map(|b| (f32::from(b.left()), f32::from(b.size.width)))
+                                            .unwrap_or((0.0, 0.0))
+                                    })
+                                    .collect();
+                                if let Some(next_x) = compute_workspace_pill_jump_scroll_x(
+                                    &natural_xs_and_widths,
+                                    pill_idx,
+                                    f32::from(viewport.left()),
+                                    f32::from(viewport.size.width),
+                                    f32::from(content.width),
+                                    f32::from(pill_click_scroll.offset().x),
+                                    gap,
+                                ) {
+                                    pill_click_scroll
+                                        .set_offset(gpui_kit::point(px(next_x), px(0.0)));
+                                }
+                                if collapsed {
+                                    app.set_workspace_tabbar_collapsed(&toggle_id, false, cx);
+                                    if let Some(tab_id) = first_member_tab_id {
+                                        app.tab_state.pending_tab_bar_scroll = Some(tab_id);
+                                    }
+                                }
+                                cx.notify();
+                                window.refresh();
+                            } else {
+                                app.toggle_workspace_tabbar_collapsed(&toggle_id, cx);
+                            }
                         }),
                     )
                     .context_menu(move |mut menu, _window, _cx| {
@@ -939,13 +987,11 @@ impl GitHunk {
                     .h_full()
                     .overflow_hidden()
                     .on_scroll(move |event, window, cx| {
-                        let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
+                        let Some(delta) =
+                            tab_bar_scroll_delta_x(event.delta, window.line_height(), true)
+                        else {
                             return;
                         };
-                        if lines.x != 0.0 || lines.y == 0.0 {
-                            return;
-                        }
-                        let delta = lines.y * window.line_height();
                         let content =
                             gpui_kit::base::ScrollbarHandle::content_size(&tab_bar_scroll);
                         let viewport =
@@ -1031,6 +1077,7 @@ impl GitHunk {
                         wrapper.child(StickyWorkspaceTagsOverlay {
                             measured_bounds: measured_pill_bounds,
                             measured_group_bounds,
+                            measured_edges: measured_pill_edges,
                             pills: sticky_pills,
                             backdrop_color: colors.title_bar,
                             divider_color: colors.border.opacity(0.6),
@@ -1185,6 +1232,66 @@ fn compute_sticky_workspace_pill_xs(
         .collect()
 }
 
+/// Computes the target horizontal scroll offset (`<= 0.0`) that brings the
+/// workspace pill at `target_idx` to its leading natural position right after
+/// any preceding left-stuck pills.
+fn compute_workspace_pill_jump_scroll_x(
+    natural_xs_and_widths: &[(f32, f32)],
+    target_idx: usize,
+    viewport_left: f32,
+    viewport_width: f32,
+    content_width: f32,
+    current_scroll_x: f32,
+    gap: f32,
+) -> Option<f32> {
+    let &(nat_x, _) = natural_xs_and_widths.get(target_idx)?;
+    if viewport_width <= 0.0 {
+        return None;
+    }
+    let left_prefix: f32 = natural_xs_and_widths
+        .iter()
+        .take(target_idx)
+        .map(|&(_, w)| w + gap)
+        .sum();
+    let target_left = viewport_left + left_prefix;
+    let delta = target_left - nat_x;
+    let max_offset = (content_width - viewport_width).max(0.0);
+    let clamped_current = current_scroll_x.clamp(-max_offset, 0.0);
+    Some((clamped_current + delta).clamp(-max_offset, 0.0))
+}
+
+/// Maps a scroll wheel / trackpad delta to a horizontal tab-bar scroll delta.
+///
+/// When `only_vertical_fallback` is `true`, non-zero horizontal deltas return
+/// `None` so the underlying `.overflow_x_scroll()` container handles native
+/// horizontal swipes while vertical mouse wheels still scroll horizontally.
+fn tab_bar_scroll_delta_x(
+    delta: gpui_kit::ScrollDelta,
+    line_height: gpui_kit::Pixels,
+    only_vertical_fallback: bool,
+) -> Option<gpui_kit::Pixels> {
+    match delta {
+        gpui_kit::ScrollDelta::Pixels(pixels) => {
+            if pixels.x != px(0.0) {
+                (!only_vertical_fallback).then_some(pixels.x)
+            } else if pixels.y != px(0.0) {
+                Some(pixels.y)
+            } else {
+                None
+            }
+        }
+        gpui_kit::ScrollDelta::Lines(lines) => {
+            if lines.x != 0.0 {
+                (!only_vertical_fallback).then(|| line_height * lines.x)
+            } else if lines.y != 0.0 {
+                Some(line_height * lines.y)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 fn compute_stuck_underline_span(
     edge: StickyEdge,
     pill_x: f32,
@@ -1232,6 +1339,7 @@ struct StickyWorkspaceTagsOverlay {
         std::rc::Rc<std::cell::RefCell<Vec<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>>,
     measured_group_bounds:
         std::rc::Rc<std::cell::RefCell<Vec<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>>,
+    measured_edges: std::rc::Rc<std::cell::RefCell<Vec<StickyEdge>>>,
     pills: Vec<StickyWorkspacePillItem>,
     backdrop_color: gpui_kit::Hsla,
     divider_color: gpui_kit::Hsla,
@@ -1368,6 +1476,15 @@ impl gpui_kit::Element for StickyWorkspaceTagsOverlay {
             if let Some(rail) = right_rail {
                 window.insert_hitbox(rail, gpui_kit::HitboxBehavior::BlockMouse);
             }
+            {
+                let mut edges = self.measured_edges.borrow_mut();
+                edges.fill(StickyEdge::Natural);
+                for (&pill_idx, &placement) in active_indices.iter().zip(placements.iter()) {
+                    if let Some(slot) = edges.get_mut(pill_idx) {
+                        *slot = placement.edge;
+                    }
+                }
+            }
             for (pos, ((&pill_idx, &nat), &placement)) in active_indices
                 .iter()
                 .zip(nat_bounds_list.iter())
@@ -1475,7 +1592,8 @@ impl gpui_kit::Element for StickyWorkspaceTagsOverlay {
 mod sticky_workspace_pill_tests {
     use super::{
         StickyEdge, StickyPillPlacement, compute_sticky_workspace_pill_xs,
-        compute_stuck_underline_span,
+        compute_stuck_underline_span, compute_workspace_pill_jump_scroll_x, px,
+        tab_bar_scroll_delta_x,
     };
 
     #[test]
@@ -1610,5 +1728,79 @@ mod sticky_workspace_pill_tests {
         assert_eq!(placements[0].x, 10.0);
         assert_eq!(placements[1].x, 74.0);
         assert_eq!(placements[2].x, 138.0);
+    }
+
+    #[test]
+    fn jump_scroll_brings_right_and_left_stuck_workspace_pills_into_view() {
+        // Workspace 1 at x=100 (w=80), Workspace 2 offscreen right at x=1800 (w=80).
+        // Viewport: left=100, width=500; total content=2500; current scroll=0.
+        let next_x = compute_workspace_pill_jump_scroll_x(
+            &[(100.0, 80.0), (1800.0, 80.0)],
+            1,
+            100.0,
+            500.0,
+            2500.0,
+            0.0,
+            4.0,
+        )
+        .unwrap();
+        // Target left for ws 2 is viewport_left (100) + ws1 width (80) + gap (4) = 184.
+        // Delta = 184 - 1800 = -1616.
+        assert_eq!(next_x, -1616.0);
+
+        // Now scrolled to -1616: ws 1 is offscreen left at 100 - 1616 = -1516.
+        // Clicking ws 1 jumps straight back to scroll offset 0.
+        let back_x = compute_workspace_pill_jump_scroll_x(
+            &[(-1516.0, 80.0), (184.0, 80.0)],
+            0,
+            100.0,
+            500.0,
+            2500.0,
+            -1616.0,
+            4.0,
+        )
+        .unwrap();
+        assert_eq!(back_x, 0.0);
+    }
+
+    #[test]
+    fn tab_bar_scroll_delta_maps_vertical_wheel_for_pixels_and_lines() {
+        let lh = px(20.0);
+        // Vertical pixel scroll maps to horizontal delta in both modes.
+        assert_eq!(
+            tab_bar_scroll_delta_x(
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.0), px(-48.0))),
+                lh,
+                true,
+            ),
+            Some(px(-48.0))
+        );
+        // Horizontal pixel scroll is ignored in vertical-fallback mode (handled natively),
+        // but forwarded on sticky pill overlays.
+        assert_eq!(
+            tab_bar_scroll_delta_x(
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(-30.0), px(0.0))),
+                lh,
+                true,
+            ),
+            None
+        );
+        assert_eq!(
+            tab_bar_scroll_delta_x(
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(-30.0), px(0.0))),
+                lh,
+                false,
+            ),
+            Some(px(-30.0))
+        );
+        // Vertical line scroll maps to horizontal delta.
+        assert_eq!(
+            tab_bar_scroll_delta_x(
+                gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -3.0)),
+                lh,
+                true,
+            ),
+            Some(px(-60.0))
+        );
     }
 }

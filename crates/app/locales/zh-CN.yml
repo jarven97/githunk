@@ -1030,6 +1030,8 @@ settings.keymap.action.conflict_redo: "冲突编辑器：重做"
 settings.keymap.action.zoom_in: "放大界面 / 增大 Diff 字号"
 settings.keymap.action.zoom_out: "缩小界面 / 减小 Diff 字号"
 settings.keymap.action.zoom_reset: "重置缩放 / Diff 字号"
+settings.keymap.action.prev_workspace_group: "切换到上一个工作区分组"
+settings.keymap.action.next_workspace_group: "切换到下一个工作区分组"
 command_palette.action.theme: "主题：%{name}"
 command_palette.action.pet_wake: 唤出桌面宠物
 command_palette.action.pet_toggle_focus: 开始/结束专注（25 分钟）

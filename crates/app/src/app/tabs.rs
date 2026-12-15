@@ -2805,6 +2805,97 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn set_workspace_tabbar_collapsed(
+        &mut self,
+        workspace_id: &str,
+        collapsed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .tab_state
+            .workspaces
+            .set_tabbar_collapsed(workspace_id, collapsed)
+        {
+            self.save_workspaces(cx);
+            cx.notify();
+        }
+    }
+
+    /// Jumps to the previous (`direction < 0`) or next (`direction > 0`)
+    /// workspace group in the tab bar's visual display order, expanding the
+    /// target group if collapsed and activating its first open tab.
+    pub(crate) fn switch_workspace_group(&mut self, direction: isize, cx: &mut Context<Self>) {
+        if direction == 0 {
+            return;
+        }
+        let repo_tabs: Vec<(usize, Option<String>)> = self
+            .tab_state
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tab)| {
+                let repo = tab.repository.as_ref()?;
+                let path = Self::persisted_tab_path(repo.read(cx));
+                let ws_id = self
+                    .tab_state
+                    .workspaces
+                    .workspace_for_repo(&path)
+                    .map(|ws| ws.id.clone());
+                Some((idx, ws_id))
+            })
+            .collect();
+
+        // Build groups in the exact same order as `titlebar.rs`:
+        // configured workspaces with open tabs, followed by ungrouped tabs (if any).
+        let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
+        for ws in self.tab_state.workspaces.workspaces() {
+            let member_indices: Vec<usize> = repo_tabs
+                .iter()
+                .filter_map(|(idx, ws_id)| {
+                    (ws_id.as_deref() == Some(ws.id.as_str())).then_some(*idx)
+                })
+                .collect();
+            if !member_indices.is_empty() {
+                groups.push((Some(ws.id.clone()), member_indices));
+            }
+        }
+        let ungrouped: Vec<usize> = repo_tabs
+            .iter()
+            .filter_map(|(idx, ws_id)| ws_id.is_none().then_some(*idx))
+            .collect();
+        if !ungrouped.is_empty() {
+            groups.push((None, ungrouped));
+        }
+
+        if groups.len() < 2 {
+            return;
+        }
+
+        let current_group_idx = self.tab_state.active_tab.and_then(|active_idx| {
+            groups
+                .iter()
+                .position(|(_, indices)| indices.contains(&active_idx))
+        });
+
+        let target_group_idx = match current_group_idx {
+            Some(idx) => {
+                let len = groups.len() as isize;
+                ((idx as isize + direction).rem_euclid(len)) as usize
+            }
+            None if direction > 0 => 0,
+            None => groups.len() - 1,
+        };
+
+        let (target_ws_id, target_indices) = &groups[target_group_idx];
+        let Some(&first_tab_idx) = target_indices.first() else {
+            return;
+        };
+        if let Some(ws_id) = target_ws_id {
+            self.set_workspace_tabbar_collapsed(ws_id, false, cx);
+        }
+        self.activate_app_tab(first_tab_idx, cx);
+    }
+
     pub(crate) fn open_workspace_repositories(
         &mut self,
         workspace_id: &str,

@@ -536,6 +536,12 @@ impl Render for GitHunk {
                     app.zoom_reset(window, cx);
                 }
             }))
+            .on_action(cx.listener(|app, _: &NextWorkspaceGroup, _, cx| {
+                app.switch_workspace_group(1, cx);
+            }))
+            .on_action(cx.listener(|app, _: &PrevWorkspaceGroup, _, cx| {
+                app.switch_workspace_group(-1, cx);
+            }))
             .child(titlebar)
             .when_some(command_toolbar, |this, bar| this.child(bar))
             .child(main_body)

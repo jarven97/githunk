@@ -34,6 +34,8 @@ gpui_kit::actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        NextWorkspaceGroup,
+        PrevWorkspaceGroup,
     ]
 );
 

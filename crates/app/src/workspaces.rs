@@ -833,6 +833,17 @@ impl WorkspaceStore {
         true
     }
 
+    pub(crate) fn set_tabbar_collapsed(&mut self, id: &str, collapsed: bool) -> bool {
+        let Some(ws) = self.workspaces.iter_mut().find(|ws| ws.id == id) else {
+            return false;
+        };
+        if ws.collapsed_in_tabbar == collapsed {
+            return false;
+        }
+        ws.collapsed_in_tabbar = collapsed;
+        true
+    }
+
     pub(crate) fn workspace_for_repo(&self, repo_path: &Path) -> Option<&Workspace> {
         let repo_id = self
             .repositories

@@ -77,10 +77,10 @@ use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
     CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
     DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
-    FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity,
-    OpenCommandPalette, OpenFilePalette, OpenRepository, PreviousCommitSearchMatch,
-    PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,
-    i18n, open_in, settings, state, tray, ui,
+    FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, NextWorkspaceGroup,
+    OpenActivity, OpenCommandPalette, OpenFilePalette, OpenRepository, PrevWorkspaceGroup,
+    PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn,
+    ZoomOut, ZoomReset, app_log, i18n, open_in, settings, state, tray, ui,
 };
 
 #[cfg(test)]

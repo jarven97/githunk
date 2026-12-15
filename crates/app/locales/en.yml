@@ -1030,6 +1030,8 @@ settings.keymap.action.conflict_redo: "Conflict Editor: Redo"
 settings.keymap.action.zoom_in: "Zoom In / Increase Diff Font"
 settings.keymap.action.zoom_out: "Zoom Out / Decrease Diff Font"
 settings.keymap.action.zoom_reset: "Reset Zoom / Diff Font"
+settings.keymap.action.prev_workspace_group: "Previous Workspace Group"
+settings.keymap.action.next_workspace_group: "Next Workspace Group"
 command_palette.action.theme: "Theme: %{name}"
 command_palette.action.pet_wake: Show desktop pet
 command_palette.action.pet_toggle_focus: Toggle focus session (25m)

@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::actions::{
     CloseDiff, CommitActive, ConflictRedo, ConflictUndo, DiffDiscardHunk, DiffNextHunk,
     DiffPrevHunk, DiffSelectNextMatch, DiffStageHunk, DiffUnstageHunk, FocusBranchSearch,
-    FocusCommitSearch, OpenActivity, OpenCommandPalette, OpenFilePalette, OpenRepository, Refresh,
-    SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset,
+    FocusCommitSearch, NextWorkspaceGroup, OpenActivity, OpenCommandPalette, OpenFilePalette,
+    OpenRepository, PrevWorkspaceGroup, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::settings;
 
@@ -111,6 +111,24 @@ pub(crate) static ACTION_REGISTRY: &[ActionSpec] = &[
         default_macos: &["cmd-shift-a"],
         default_other: &["ctrl-shift-a"],
         build_action: || Box::new(OpenActivity),
+    },
+    ActionSpec {
+        id: "workspace.prev_group",
+        category: ActionCategory::Navigation,
+        label_key: "settings.keymap.action.prev_workspace_group",
+        context: Some("GitHunk"),
+        default_macos: &["cmd-shift-["],
+        default_other: &["ctrl-alt-["],
+        build_action: || Box::new(PrevWorkspaceGroup),
+    },
+    ActionSpec {
+        id: "workspace.next_group",
+        category: ActionCategory::Navigation,
+        label_key: "settings.keymap.action.next_workspace_group",
+        context: Some("GitHunk"),
+        default_macos: &["cmd-shift-]"],
+        default_other: &["ctrl-alt-]"],
+        build_action: || Box::new(NextWorkspaceGroup),
     },
     ActionSpec {
         id: "git.refresh",
