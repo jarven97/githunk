@@ -818,9 +818,11 @@ impl GitHunk {
                         if page_cancel_worker.is_cancelled() {
                             return None;
                         }
-                        let output = githunk_executor::MutationGate::global().with_read(
-                            &page_context.common_dir,
-                            || {
+                        let output = githunk_executor::MutationGate::global()
+                            .with_read_cancellable(
+                                &page_context.common_dir,
+                                &page_cancel_worker,
+                                || {
                                 // The snapshot already knows `HEAD`; use the fast
                                 // local-only first page when no custom visibility
                                 // filter is set so 100k+ remote refs never stall
@@ -869,7 +871,7 @@ impl GitHunk {
                         if page_cancel_worker.is_cancelled() {
                             return None;
                         }
-                        Some(output)
+                        output
                     },
                 )
                 .await
@@ -1009,9 +1011,11 @@ impl GitHunk {
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    let output = githunk_executor::MutationGate::global().with_read(
-                        &context.common_dir,
-                        || {
+                    let output = githunk_executor::MutationGate::global()
+                        .with_read_cancellable(
+                            &context.common_dir,
+                            &cancel_worker,
+                            || {
                             let history = match (head, target_limit) {
                                 (Some(head), Some(limit)) => {
                                     githunk_git_core::load_history_page_at_head(
@@ -1063,7 +1067,7 @@ impl GitHunk {
                     if cancel_worker.is_cancelled() {
                         return None;
                     }
-                    Some(output)
+                    output
                 },
             )
             .await

@@ -1471,13 +1471,15 @@ impl GitHunk {
                         // write (e.g. pre-commit hooks) during silent watcher/background
                         // probes when we already have a snapshot on screen; explicit
                         // refreshes (after branch switch, commit, or manual refresh)
-                        // wait on `with_read` so they are never silently dropped.
+                        // wait on `with_read_cancellable` so they abort promptly if
+                        // the user switches views (e.g. enters a submodule).
                         githunk_executor::MutationGate::global()
                             .try_with_read(&gate_dir, run_refresh)
                     } else {
-                        Some(
-                            githunk_executor::MutationGate::global()
-                                .with_read(&gate_dir, run_refresh),
+                        githunk_executor::MutationGate::global().with_read_cancellable(
+                            &gate_dir,
+                            &cancel_worker,
+                            run_refresh,
                         )
                     };
                     if cancel_worker.is_cancelled() {

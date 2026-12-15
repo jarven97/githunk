@@ -12,8 +12,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
+
+use crate::CancellationToken;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MutationGateMetrics {
@@ -111,6 +114,31 @@ impl MutationGate {
         Some(f())
     }
 
+    /// Executes `f` while holding a shared read lock for `common_dir`, polling
+    /// `cancel` while waiting so a cancelled view/tab switch never strands a
+    /// worker thread behind an active exclusive writer.
+    pub fn with_read_cancellable<R>(
+        &self,
+        common_dir: &Path,
+        cancel: &CancellationToken,
+        f: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let lock = self.lock_for(common_dir);
+        let _guard = loop {
+            if cancel.is_cancelled() {
+                return None;
+            }
+            if let Some(guard) = lock.try_read_for(Duration::from_millis(25)) {
+                break guard;
+            }
+        };
+        if cancel.is_cancelled() {
+            return None;
+        }
+        self.read_acquisitions.fetch_add(1, Ordering::Relaxed);
+        Some(f())
+    }
+
     /// Executes `f` while holding an exclusive write lock for `common_dir`.
     /// Serializes mutations against both other mutations and read scans.
     pub fn with_write<R>(&self, common_dir: &Path, f: impl FnOnce() -> R) -> R {
@@ -136,7 +164,6 @@ mod tests {
     use std::sync::Barrier;
     use std::sync::atomic::AtomicUsize;
     use std::thread;
-    use std::time::Duration;
 
     #[test]
     fn concurrent_reads_do_not_block_each_other() {
@@ -299,6 +326,46 @@ mod tests {
         writer.join().unwrap();
         gate.evict(&held_repo);
         assert_eq!(gate.metrics().tracked_repositories, 0);
+    }
+
+    #[test]
+    fn with_read_cancellable_aborts_while_write_lock_is_held() {
+        let gate = Arc::new(MutationGate::new());
+        let repo = PathBuf::from("/tmp/githunk-gate-cancellable");
+        let entered_write = Arc::new(Barrier::new(2));
+        let release_write = Arc::new(Barrier::new(2));
+
+        let g_write = Arc::clone(&gate);
+        let r_write = repo.clone();
+        let entered = Arc::clone(&entered_write);
+        let release = Arc::clone(&release_write);
+        let writer = thread::spawn(move || {
+            g_write.with_write(&r_write, || {
+                entered.wait();
+                release.wait();
+            });
+        });
+
+        entered_write.wait();
+        let cancel = CancellationToken::new();
+        let cancel_trigger = cancel.clone();
+        let g_read = Arc::clone(&gate);
+        let r_read = repo.clone();
+        let reader = thread::spawn(move || g_read.with_read_cancellable(&r_read, &cancel, || 42));
+
+        thread::sleep(Duration::from_millis(40));
+        cancel_trigger.cancel();
+        assert_eq!(reader.join().unwrap(), None);
+        assert_eq!(gate.metrics().read_acquisitions, 0);
+
+        release_write.wait();
+        writer.join().unwrap();
+
+        let fresh_cancel = CancellationToken::new();
+        assert_eq!(
+            gate.with_read_cancellable(&repo, &fresh_cancel, || 99),
+            Some(99)
+        );
     }
 
     #[test]

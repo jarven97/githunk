@@ -203,7 +203,9 @@ pub fn interactive_worker_threads() -> usize {
 }
 
 pub fn repo_load_worker_threads() -> usize {
-    1
+    thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(2)
 }
 
 pub fn diff_worker_threads() -> usize {
@@ -474,6 +476,64 @@ mod tests {
         let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || "interactive-ok");
         assert_eq!(futures::executor::block_on(rx), Ok("interactive-ok"));
         let _ = release_tx.send(());
+        executor.join();
+    }
+
+    #[test]
+    fn repo_load_pool_serves_independent_submodule_while_main_repo_is_write_locked() {
+        use crate::{CancellationToken, MutationGate};
+        use std::path::PathBuf;
+        use std::sync::Barrier;
+
+        assert!(repo_load_worker_threads() >= 2);
+        let executor = GitExecutor::with_thread_counts(1, repo_load_worker_threads(), 1);
+        let gate = Arc::new(MutationGate::new());
+        let main_repo = PathBuf::from("/tmp/githunk-pool-main-repo");
+        let submodule_repo = PathBuf::from("/tmp/githunk-pool-main-repo/.git/modules/sub");
+
+        let entered_write = Arc::new(Barrier::new(2));
+        let release_write = Arc::new(Barrier::new(2));
+        let g_write = Arc::clone(&gate);
+        let m_write = main_repo.clone();
+        let entered = Arc::clone(&entered_write);
+        let release = Arc::clone(&release_write);
+        let writer = thread::spawn(move || {
+            g_write.with_write(&m_write, || {
+                entered.wait();
+                release.wait();
+            });
+        });
+        entered_write.wait();
+
+        let main_cancel = CancellationToken::new();
+        let main_cancel_worker = main_cancel.clone();
+        let (main_started_tx, main_started_rx) = mpsc::channel();
+        let g_main = Arc::clone(&gate);
+        let m_read = main_repo.clone();
+        let main_rx = executor.spawn_oneshot(GitExecutorPool::RepoLoad, move || {
+            let _ = main_started_tx.send(());
+            g_main.with_read_cancellable(&m_read, &main_cancel_worker, || "main-loaded")
+        });
+        main_started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let sub_cancel = CancellationToken::new();
+        let g_sub = Arc::clone(&gate);
+        let s_read = submodule_repo.clone();
+        let (sub_done_tx, sub_done_rx) = mpsc::channel();
+        executor.spawn(GitExecutorPool::RepoLoad, move || {
+            let result = g_sub.with_read_cancellable(&s_read, &sub_cancel, || "submodule-loaded");
+            let _ = sub_done_tx.send(result);
+        });
+        assert_eq!(
+            sub_done_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Some("submodule-loaded")
+        );
+
+        main_cancel.cancel();
+        assert_eq!(futures::executor::block_on(main_rx), Ok(None));
+
+        release_write.wait();
+        writer.join().unwrap();
         executor.join();
     }
 
