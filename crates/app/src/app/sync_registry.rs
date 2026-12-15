@@ -1,5 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+pub(crate) const MAX_CONCURRENT_BG_FETCHES: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SyncTrigger {
@@ -21,40 +24,84 @@ pub(crate) enum SyncBeginOutcome {
     AlreadyInFlight,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnqueueOutcome {
+    Queued,
+    UpgradedPending,
+    AlreadyActiveOrQueued,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingFetchRequest {
+    pub(crate) repo_id: String,
+    pub(crate) repo_path: PathBuf,
+    pub(crate) trigger: SyncTrigger,
+    pub(crate) hub_scan_generation: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct RepoSyncEntry {
     pub(crate) trigger: Option<SyncTrigger>,
+    pub(crate) pending_trigger: Option<SyncTrigger>,
+    pub(crate) uses_bg_slot: bool,
     pub(crate) started_at: Option<Instant>,
     pub(crate) last_error: Option<String>,
 }
 
-/// Central repository sync registry keyed by persistent `repo_id` (`r_<8hex>`).
+/// Builds an ephemeral deduplication key for manual submodule refreshes so
+/// submodule fetches never collide with or occupy the parent repository's
+/// persistent `repo_id`.
+pub(crate) fn submodule_sync_key(git_dir: &Path) -> String {
+    let canonical = std::fs::canonicalize(git_dir).unwrap_or_else(|_| git_dir.to_path_buf());
+    format!("sub:{}", canonical.display())
+}
+
+/// Central repository sync registry and sliding-window background fetch queue
+/// keyed by persistent `repo_id` (`r_<8hex>`) for root repositories and
+/// ephemeral `sub:<canonical_git_dir>` keys for manual submodule refreshes.
 ///
-/// Coordinates fetch/sync state across the active Repo Tab toolbar, Hub cards,
-/// Command Palette, and background auto-fetch so:
-/// - the same repository (including multiple linked worktrees) never runs two
-///   concurrent fetches,
-/// - clicking manual Refresh while a background auto-fetch is in flight promotes
-///   that operation in place (`Auto -> Manual`) instead of spawning a second fetch,
-/// - submodule views stay isolated because their fetches are not keyed under the
-///   parent repository's `repo_id`.
+/// Priority model:
+/// - `Manual`: runs immediately on `GitExecutorPool::Interactive`; if the repo
+///   is running in background, promotes it in place (`Auto/HubBatch -> Manual`);
+///   if queued in `pending_queue`, dequeues it immediately so it starts right away.
+/// - `HubBatch`: inserted ahead of all `Auto` requests in `pending_queue`
+///   (preserving FIFO order among `HubBatch` items).
+/// - `Auto`: appended to the back of `pending_queue` (FIFO).
+///
+/// Sliding window: at most `MAX_CONCURRENT_BG_FETCHES` (3) background fetches
+/// run concurrently. Whenever any background fetch finishes, callers invoke
+/// `pop_next_runnable` to immediately fill the freed slot without waiting for
+/// slower repositories.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RepoSyncRegistry {
     entries: HashMap<String, RepoSyncEntry>,
+    pending_queue: VecDeque<PendingFetchRequest>,
+    in_flight_bg_count: usize,
 }
 
 impl RepoSyncRegistry {
+    /// Begins an immediate sync (used for `Manual` interactive fetches and
+    /// ephemeral submodule fetches). If the target `repo_id` is currently
+    /// queued in `pending_queue`, removes it from the queue and starts it
+    /// immediately without consuming a background concurrency slot.
     pub(crate) fn try_begin(&mut self, repo_id: &str, trigger: SyncTrigger) -> SyncBeginOutcome {
         let now = Instant::now();
+        if trigger == SyncTrigger::Manual {
+            self.remove_pending(repo_id);
+        }
         if let Some(entry) = self.entries.get_mut(repo_id) {
             match entry.trigger {
                 None => {
                     entry.trigger = Some(trigger);
+                    entry.pending_trigger = None;
+                    entry.uses_bg_slot = false;
                     entry.started_at = Some(now);
                     entry.last_error = None;
                     return SyncBeginOutcome::Started;
                 }
-                Some(SyncTrigger::Auto) if trigger == SyncTrigger::Manual => {
+                Some(SyncTrigger::Auto | SyncTrigger::HubBatch)
+                    if trigger == SyncTrigger::Manual =>
+                {
                     entry.trigger = Some(SyncTrigger::Manual);
                     entry.last_error = None;
                     return SyncBeginOutcome::PromotedToManual;
@@ -66,6 +113,8 @@ impl RepoSyncRegistry {
             repo_id.to_owned(),
             RepoSyncEntry {
                 trigger: Some(trigger),
+                pending_trigger: None,
+                uses_bg_slot: false,
                 started_at: Some(now),
                 last_error: None,
             },
@@ -73,16 +122,117 @@ impl RepoSyncRegistry {
         SyncBeginOutcome::Started
     }
 
-    /// Marks an in-flight sync as completed and returns the final effective
-    /// trigger (which may have been promoted from `Auto` to `Manual` while
-    /// running).
-    pub(crate) fn finish(
+    /// Enqueues a background fetch (`Auto` or `HubBatch`) into the sliding-window
+    /// scheduler queue with priority ordering and deduplication.
+    pub(crate) fn enqueue_background(
         &mut self,
-        repo_id: &str,
-        error: Option<String>,
-    ) -> Option<SyncTrigger> {
+        repo_id: String,
+        repo_path: PathBuf,
+        trigger: SyncTrigger,
+        hub_scan_generation: Option<u64>,
+    ) -> EnqueueOutcome {
+        debug_assert!(
+            matches!(trigger, SyncTrigger::Auto | SyncTrigger::HubBatch),
+            "only Auto and HubBatch belong in the background queue"
+        );
+        if let Some(entry) = self.entries.get_mut(&repo_id) {
+            if entry.trigger.is_some() {
+                return EnqueueOutcome::AlreadyActiveOrQueued;
+            }
+            if let Some(existing_pending) = entry.pending_trigger {
+                if existing_pending == SyncTrigger::Auto && trigger == SyncTrigger::HubBatch {
+                    entry.pending_trigger = Some(SyncTrigger::HubBatch);
+                    self.remove_pending_from_deque(&repo_id);
+                    self.insert_pending_by_priority(PendingFetchRequest {
+                        repo_id,
+                        repo_path,
+                        trigger: SyncTrigger::HubBatch,
+                        hub_scan_generation,
+                    });
+                    return EnqueueOutcome::UpgradedPending;
+                }
+                return EnqueueOutcome::AlreadyActiveOrQueued;
+            }
+            entry.pending_trigger = Some(trigger);
+        } else {
+            self.entries.insert(
+                repo_id.clone(),
+                RepoSyncEntry {
+                    trigger: None,
+                    pending_trigger: Some(trigger),
+                    uses_bg_slot: false,
+                    started_at: None,
+                    last_error: None,
+                },
+            );
+        }
+        self.insert_pending_by_priority(PendingFetchRequest {
+            repo_id,
+            repo_path,
+            trigger,
+            hub_scan_generation,
+        });
+        EnqueueOutcome::Queued
+    }
+
+    /// Pops the next highest-priority pending background fetch if a sliding-window
+    /// concurrency slot (`< MAX_CONCURRENT_BG_FETCHES`) is available.
+    pub(crate) fn pop_next_runnable(&mut self) -> Option<PendingFetchRequest> {
+        if self.in_flight_bg_count >= MAX_CONCURRENT_BG_FETCHES {
+            return None;
+        }
+        let req = self.pending_queue.pop_front()?;
+        let now = Instant::now();
+        let entry = self
+            .entries
+            .entry(req.repo_id.clone())
+            .or_insert_with(|| RepoSyncEntry {
+                trigger: None,
+                pending_trigger: None,
+                uses_bg_slot: false,
+                started_at: None,
+                last_error: None,
+            });
+        entry.trigger = Some(req.trigger);
+        entry.pending_trigger = None;
+        entry.uses_bg_slot = true;
+        entry.started_at = Some(now);
+        entry.last_error = None;
+        self.in_flight_bg_count += 1;
+        Some(req)
+    }
+
+    /// Cancels all queued (not yet started) `HubBatch` requests, clearing their
+    /// pending markers and returning them so the UI can reset loading indicators.
+    pub(crate) fn cancel_pending_hub_batch(&mut self) -> Vec<PendingFetchRequest> {
+        let mut cancelled = Vec::new();
+        let mut retained = VecDeque::with_capacity(self.pending_queue.len());
+        while let Some(req) = self.pending_queue.pop_front() {
+            if req.trigger == SyncTrigger::HubBatch {
+                if let Some(entry) = self.entries.get_mut(&req.repo_id)
+                    && entry.pending_trigger == Some(SyncTrigger::HubBatch)
+                {
+                    entry.pending_trigger = None;
+                }
+                cancelled.push(req);
+            } else {
+                retained.push_back(req);
+            }
+        }
+        self.pending_queue = retained;
+        cancelled
+    }
+
+    /// Marks an in-flight sync as completed, releases its background concurrency
+    /// slot if it held one, and returns the final effective trigger (which may
+    /// have been promoted to `Manual` while running).
+    pub(crate) fn finish(&mut self, repo_id: &str, error: Option<String>) -> Option<SyncTrigger> {
         let entry = self.entries.get_mut(repo_id)?;
         let final_trigger = entry.trigger.take();
+        if entry.uses_bg_slot {
+            entry.uses_bg_slot = false;
+            self.in_flight_bg_count = self.in_flight_bg_count.saturating_sub(1);
+        }
         entry.started_at = None;
         entry.last_error = error;
         final_trigger
@@ -91,20 +241,83 @@ impl RepoSyncRegistry {
     pub(crate) fn is_syncing(&self, repo_id: &str) -> bool {
         self.entries
             .get(repo_id)
-            .is_some_and(|entry| entry.trigger.is_some())
+            .is_some_and(|entry| entry.trigger.is_some() || entry.pending_trigger.is_some())
     }
 
     pub(crate) fn is_manual_syncing(&self, repo_id: &str) -> bool {
         self.entries
             .get(repo_id)
-            .and_then(|entry| entry.trigger)
+            .and_then(|entry| entry.trigger.or(entry.pending_trigger))
             .is_some_and(SyncTrigger::shows_manual_indicator)
     }
 
     pub(crate) fn is_any_hub_batch_syncing(&self) -> bool {
+        self.entries.values().any(|entry| {
+            entry.trigger == Some(SyncTrigger::HubBatch)
+                || entry.pending_trigger == Some(SyncTrigger::HubBatch)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_hub_batch(&self) -> bool {
+        self.pending_queue
+            .iter()
+            .any(|req| req.trigger == SyncTrigger::HubBatch)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_error(&self, repo_id: &str) -> Option<&str> {
         self.entries
-            .values()
-            .any(|entry| entry.trigger == Some(SyncTrigger::HubBatch))
+            .get(repo_id)
+            .and_then(|entry| entry.last_error.as_deref())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_flight_bg_count(&self) -> usize {
+        self.in_flight_bg_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_len(&self) -> usize {
+        self.pending_queue.len()
+    }
+
+    fn remove_pending(&mut self, repo_id: &str) -> bool {
+        let removed = self.remove_pending_from_deque(repo_id);
+        if removed && let Some(entry) = self.entries.get_mut(repo_id) {
+            entry.pending_trigger = None;
+        }
+        removed
+    }
+
+    fn remove_pending_from_deque(&mut self, repo_id: &str) -> bool {
+        if let Some(pos) = self
+            .pending_queue
+            .iter()
+            .position(|req| req.repo_id == repo_id)
+        {
+            self.pending_queue.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn insert_pending_by_priority(&mut self, req: PendingFetchRequest) {
+        match req.trigger {
+            SyncTrigger::HubBatch => {
+                // Insert after existing HubBatch items, ahead of all Auto items.
+                let insert_at = self
+                    .pending_queue
+                    .iter()
+                    .position(|existing| existing.trigger == SyncTrigger::Auto)
+                    .unwrap_or(self.pending_queue.len());
+                self.pending_queue.insert(insert_at, req);
+            }
+            SyncTrigger::Auto | SyncTrigger::Manual => {
+                self.pending_queue.push_back(req);
+            }
+        }
     }
 }
 
@@ -125,16 +338,29 @@ mod tests {
         assert!(!reg.is_syncing("r_12345678"));
 
         assert_eq!(
-            reg.try_begin("r_12345678", SyncTrigger::Auto),
-            SyncBeginOutcome::Started
+            reg.enqueue_background(
+                "r_12345678".into(),
+                PathBuf::from("/tmp/repo1"),
+                SyncTrigger::Auto,
+                None,
+            ),
+            EnqueueOutcome::Queued
         );
+        let popped = reg.pop_next_runnable().expect("pop auto");
+        assert_eq!(popped.repo_id, "r_12345678");
+        assert_eq!(reg.in_flight_bg_count(), 1);
         assert!(reg.is_syncing("r_12345678"));
         assert!(!reg.is_manual_syncing("r_12345678"));
 
         // Duplicate auto is rejected.
         assert_eq!(
-            reg.try_begin("r_12345678", SyncTrigger::Auto),
-            SyncBeginOutcome::AlreadyInFlight
+            reg.enqueue_background(
+                "r_12345678".into(),
+                PathBuf::from("/tmp/repo1"),
+                SyncTrigger::Auto,
+                None,
+            ),
+            EnqueueOutcome::AlreadyActiveOrQueued
         );
 
         // Manual while auto is in flight promotes in place.
@@ -150,44 +376,176 @@ mod tests {
             SyncBeginOutcome::AlreadyInFlight
         );
 
-        // Finishing returns the promoted Manual trigger.
-        assert_eq!(
-            reg.finish("r_12345678", None),
-            Some(SyncTrigger::Manual)
-        );
+        // Finishing returns the promoted Manual trigger and releases the bg slot.
+        assert_eq!(reg.finish("r_12345678", None), Some(SyncTrigger::Manual));
+        assert_eq!(reg.in_flight_bg_count(), 0);
         assert!(!reg.is_syncing("r_12345678"));
         assert!(!reg.is_manual_syncing("r_12345678"));
     }
 
     #[test]
-    fn registry_tracks_hub_batch_and_clears_error_on_restart() {
+    fn sliding_window_limits_concurrency_to_3_and_backfills_immediately() {
         let mut reg = RepoSyncRegistry::default();
-        assert!(!reg.is_any_hub_batch_syncing());
+        for idx in 0..5 {
+            assert_eq!(
+                reg.enqueue_background(
+                    format!("r_{idx:08x}"),
+                    PathBuf::from(format!("/tmp/repo-{idx}")),
+                    SyncTrigger::HubBatch,
+                    Some(1),
+                ),
+                EnqueueOutcome::Queued
+            );
+        }
+        assert_eq!(reg.pending_len(), 5);
 
+        // First 3 start immediately; 4th waits because concurrency cap is 3.
+        let r0 = reg.pop_next_runnable().unwrap();
+        let r1 = reg.pop_next_runnable().unwrap();
+        let r2 = reg.pop_next_runnable().unwrap();
+        assert_eq!(r0.repo_id, "r_00000000");
+        assert_eq!(r1.repo_id, "r_00000001");
+        assert_eq!(r2.repo_id, "r_00000002");
+        assert!(reg.pop_next_runnable().is_none());
+        assert_eq!(reg.in_flight_bg_count(), MAX_CONCURRENT_BG_FETCHES);
+        assert_eq!(reg.pending_len(), 2);
+
+        // As soon as r1 finishes (even while r0 and r2 are still running), r3 backfills immediately.
+        assert_eq!(reg.finish(&r1.repo_id, None), Some(SyncTrigger::HubBatch));
+        assert_eq!(reg.in_flight_bg_count(), 2);
+        let r3 = reg.pop_next_runnable().unwrap();
+        assert_eq!(r3.repo_id, "r_00000003");
+        assert_eq!(reg.in_flight_bg_count(), 3);
+        assert_eq!(reg.pending_len(), 1);
+    }
+
+    #[test]
+    fn priority_orders_manual_dequeue_ahead_of_hub_batch_ahead_of_auto() {
+        let mut reg = RepoSyncRegistry::default();
+        reg.enqueue_background(
+            "r_auto1".into(),
+            PathBuf::from("/a1"),
+            SyncTrigger::Auto,
+            None,
+        );
+        reg.enqueue_background(
+            "r_auto2".into(),
+            PathBuf::from("/a2"),
+            SyncTrigger::Auto,
+            None,
+        );
+        reg.enqueue_background(
+            "r_hub1".into(),
+            PathBuf::from("/h1"),
+            SyncTrigger::HubBatch,
+            Some(1),
+        );
+        reg.enqueue_background(
+            "r_hub2".into(),
+            PathBuf::from("/h2"),
+            SyncTrigger::HubBatch,
+            Some(1),
+        );
+        // Upgrading a pending Auto to HubBatch moves it ahead of remaining Auto items.
         assert_eq!(
-            reg.try_begin("r_aaaaaaaa", SyncTrigger::HubBatch),
+            reg.enqueue_background(
+                "r_auto2".into(),
+                PathBuf::from("/a2"),
+                SyncTrigger::HubBatch,
+                Some(1),
+            ),
+            EnqueueOutcome::UpgradedPending
+        );
+
+        // Manual on a pending repo dequeues it immediately and runs without taking a bg slot.
+        assert_eq!(
+            reg.try_begin("r_hub2", SyncTrigger::Manual),
             SyncBeginOutcome::Started
         );
+        assert_eq!(reg.in_flight_bg_count(), 0);
+        assert_eq!(reg.pending_len(), 3);
+
+        // Pop order for background slots: HubBatch (r_hub1, r_auto2) before Auto (r_auto1).
+        assert_eq!(reg.pop_next_runnable().unwrap().repo_id, "r_hub1");
+        assert_eq!(reg.pop_next_runnable().unwrap().repo_id, "r_auto2");
+        assert_eq!(reg.pop_next_runnable().unwrap().repo_id, "r_auto1");
+        assert!(reg.pop_next_runnable().is_none());
+    }
+
+    #[test]
+    fn cancel_pending_hub_batch_leaves_auto_and_in_flight_intact() {
+        let mut reg = RepoSyncRegistry::default();
+        for idx in 0..5 {
+            reg.enqueue_background(
+                format!("r_hub_{idx}"),
+                PathBuf::from(format!("/hub/{idx}")),
+                SyncTrigger::HubBatch,
+                Some(7),
+            );
+        }
+        reg.enqueue_background(
+            "r_auto_0".into(),
+            PathBuf::from("/auto/0"),
+            SyncTrigger::Auto,
+            None,
+        );
+
+        // Fill all 3 slots with HubBatch 0..3.
+        for _ in 0..3 {
+            assert!(reg.pop_next_runnable().is_some());
+        }
+        assert!(reg.has_pending_hub_batch());
+
+        let cancelled = reg.cancel_pending_hub_batch();
+        assert_eq!(cancelled.len(), 2);
+        assert_eq!(cancelled[0].repo_id, "r_hub_3");
+        assert_eq!(cancelled[1].repo_id, "r_hub_4");
+        assert!(!reg.is_syncing("r_hub_3"));
+        assert!(!reg.is_syncing("r_hub_4"));
+        assert!(!reg.has_pending_hub_batch());
+        // In-flight HubBatch and pending Auto are untouched.
         assert!(reg.is_any_hub_batch_syncing());
-        assert!(reg.is_manual_syncing("r_aaaaaaaa"));
+        assert!(reg.is_syncing("r_auto_0"));
+        assert_eq!(reg.pending_len(), 1);
+    }
+
+    #[test]
+    fn submodule_key_is_isolated_from_parent_repo_id() {
+        let mut reg = RepoSyncRegistry::default();
+        let sub_key = submodule_sync_key(Path::new("/tmp/parent/.git/modules/sub"));
+        assert!(sub_key.starts_with("sub:"));
 
         assert_eq!(
-            reg.finish("r_aaaaaaaa", Some("network timeout".into())),
-            Some(SyncTrigger::HubBatch)
+            reg.try_begin(&sub_key, SyncTrigger::Manual),
+            SyncBeginOutcome::Started
         );
-        assert!(!reg.is_any_hub_batch_syncing());
+        assert!(reg.is_manual_syncing(&sub_key));
+        assert!(!reg.is_syncing("r_parent01"));
         assert_eq!(
-            reg.entries.get("r_aaaaaaaa").and_then(|e| e.last_error.as_deref()),
-            Some("network timeout")
+            reg.try_begin("r_parent01", SyncTrigger::Auto),
+            SyncBeginOutcome::Started
         );
+        assert_eq!(reg.finish(&sub_key, None), Some(SyncTrigger::Manual));
+        assert!(reg.is_syncing("r_parent01"));
+    }
 
+    #[test]
+    fn registry_tracks_last_error_and_clears_on_restart() {
+        let mut reg = RepoSyncRegistry::default();
         assert_eq!(
             reg.try_begin("r_aaaaaaaa", SyncTrigger::Manual),
             SyncBeginOutcome::Started
         );
         assert_eq!(
-            reg.entries.get("r_aaaaaaaa").and_then(|e| e.last_error.as_deref()),
-            None
+            reg.finish("r_aaaaaaaa", Some("timed out after 45s".into())),
+            Some(SyncTrigger::Manual)
         );
+        assert_eq!(reg.last_error("r_aaaaaaaa"), Some("timed out after 45s"));
+
+        assert_eq!(
+            reg.try_begin("r_aaaaaaaa", SyncTrigger::Manual),
+            SyncBeginOutcome::Started
+        );
+        assert_eq!(reg.last_error("r_aaaaaaaa"), None);
     }
 }

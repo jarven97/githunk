@@ -833,8 +833,7 @@ impl GitHunk {
         else {
             return false;
         };
-        let started_bg_fetch =
-            self.schedule_due_background_fetches(u64::from(interval_secs), cx);
+        let started_bg_fetch = self.schedule_due_background_fetches(u64::from(interval_secs), cx);
         let Some(tab) = self.active_tab() else {
             return started_bg_fetch;
         };
@@ -908,9 +907,7 @@ impl GitHunk {
     /// Silent background refresh that keeps diff scroll/fold state and avoids
     /// disrupting active user focus.
     pub(super) fn refresh_tab_silent(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        self.refresh_tab_with_options(
-            tab, cx, false, true, false, None, false, false, false, None,
-        );
+        self.refresh_tab_with_options(tab, cx, false, true, false, None, false, false, false, None);
     }
 
     pub(crate) fn refresh_tab_manual(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
@@ -920,20 +917,45 @@ impl GitHunk {
         self.refresh_tab_with_options(tab, cx, true, false, true, None, true, true, true, None);
     }
 
-    /// Schedules non-interactive background fetches for open, non-parked,
-    /// non-submodule tabs whose persistent `last_fetched_at` is due.
+    pub(super) fn refresh_tab_after_promoted_manual_fetch(
+        &mut self,
+        tab: Entity<RepoTab>,
+        keep_messages: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            true,
+            keep_messages,
+            true,
+            None,
+            true,
+            true,
+            true,
+            None,
+        );
+    }
+
+    /// Enqueues non-interactive background fetches into the sliding-window
+    /// scheduler for open, non-parked tabs whose root repository's persistent
+    /// `last_fetched_at` is due.
+    ///
+    /// When a tab is currently viewing a submodule (`!t.parent_stack.is_empty()`),
+    /// the parent root repository (`t.root_repo_path`) is still checked and
+    /// fetched silently under its standard `repo_id` via `RepoContext::open`,
+    /// while the submodule itself is never auto-fetched in the background.
     fn schedule_due_background_fetches(
         &mut self,
         interval_secs: u64,
         cx: &mut Context<Self>,
     ) -> bool {
         let now_unix = sync_registry::now_unix_secs();
-        let candidates: Vec<(PathBuf, githunk_git_core::RepoContext)> = self
+        let candidates: Vec<PathBuf> = self
             .repository_tabs()
             .filter_map(|tab| {
                 let t = tab.read(cx);
-                if !t.parent_stack.is_empty()
-                    || self.tab_state.restored_tabs.contains(&t.id)
+                if self.tab_state.restored_tabs.contains(&t.id)
                     || t.loading
                     || t.refreshing
                     || t.busy.is_some()
@@ -941,16 +963,16 @@ impl GitHunk {
                     return None;
                 }
                 let snapshot = t.snapshot.as_ref()?;
-                if snapshot.remotes.is_empty() {
+                if t.parent_stack.is_empty() && snapshot.remotes.is_empty() {
                     return None;
                 }
-                Some((t.root_repo_path.clone(), snapshot.context.clone()))
+                Some(t.root_repo_path.clone())
             })
             .collect();
 
         let mut seen_repo_ids = HashSet::new();
-        let mut started_any = false;
-        for (root_repo_path, context) in candidates {
+        let mut enqueued_any = false;
+        for root_repo_path in candidates {
             let repo_id = self.tab_state.workspaces.ensure_repository(&root_repo_path);
             if !seen_repo_ids.insert(repo_id.clone()) {
                 continue;
@@ -962,133 +984,30 @@ impl GitHunk {
             {
                 continue;
             }
-            if self
-                .sync_registry
-                .try_begin(&repo_id, sync_registry::SyncTrigger::Auto)
-                != sync_registry::SyncBeginOutcome::Started
+            if self.sync_registry.enqueue_background(
+                repo_id,
+                root_repo_path,
+                sync_registry::SyncTrigger::Auto,
+                None,
+            ) == sync_registry::EnqueueOutcome::Queued
             {
-                continue;
+                enqueued_any = true;
             }
-            started_any = true;
-            let cli = self.cli.clone();
-            let app = cx.entity();
-            let started = Instant::now();
-            cx.spawn(async move |_, cx| {
-                let result = run_git_task(
-                    cx,
-                    githunk_executor::GitExecutorPool::DiffAndMetadata,
-                    move || {
-                        githunk_executor::MutationGate::global().with_write(
-                            &context.common_dir,
-                            || githunk_git_core::fetch_all_background(&cli, &context),
-                        )
-                    },
-                )
-                .await;
-
-                app.update(cx, |app, cx| {
-                    let err_msg = match &result {
-                        Some(Ok(())) => None,
-                        Some(Err(e)) => Some(e.to_string()),
-                        None => Some("background fetch cancelled".to_owned()),
-                    };
-                    let final_trigger = app.sync_registry.finish(&repo_id, err_msg.clone());
-                    let promoted_to_manual =
-                        final_trigger == Some(sync_registry::SyncTrigger::Manual);
-
-                    if matches!(result, Some(Ok(()))) {
-                        app_log::timed(
-                            "git",
-                            "auto-fetch-all",
-                            root_repo_path.display().to_string(),
-                            started,
-                        );
-                        app.tab_state.workspaces.record_fetch_timestamp(
-                            &repo_id,
-                            sync_registry::now_unix_secs(),
-                        );
-                        app.schedule_workspaces_save(cx);
-                        app.refresh_hub_repo_badge_for_path(root_repo_path.clone(), cx);
-                        app.suppress_watcher_after_internal_op();
-                    } else if let Some(err) = &err_msg {
-                        app_log::warn(
-                            "git",
-                            "auto-fetch-all",
-                            format!("{}: {err}", root_repo_path.display()),
-                        );
-                    }
-
-                    let matching_tabs: Vec<Entity<RepoTab>> = app
-                        .repository_tabs()
-                        .filter(|tab| {
-                            let t = tab.read(cx);
-                            t.parent_stack.is_empty()
-                                && !app.tab_state.restored_tabs.contains(&t.id)
-                                && app
-                                    .tab_state
-                                    .workspaces
-                                    .repo_id_for_path(&t.root_repo_path)
-                                    == Some(repo_id.as_str())
-                        })
-                        .collect();
-
-                    for tab in matching_tabs {
-                        if promoted_to_manual {
-                            let mut keep_messages = false;
-                            tab.update(cx, |t, cx| {
-                                t.refreshing = false;
-                                t.manual_refreshing = false;
-                                t.busy = None;
-                                if let Some(err) = &err_msg {
-                                    t.error = Some(err.clone());
-                                    keep_messages = true;
-                                }
-                                cx.notify();
-                            });
-                            if tab.read(cx).repo_files_loaded()
-                                && !tab.read(cx).repo_files_loading()
-                            {
-                                app.load_repo_files(tab.clone(), cx);
-                            }
-                            app.refresh_tab_with_options(
-                                tab,
-                                cx,
-                                true,
-                                keep_messages,
-                                true,
-                                None,
-                                true,
-                                true,
-                                true,
-                                None,
-                            );
-                        } else if matches!(result, Some(Ok(()))) {
-                            let idle = {
-                                let t = tab.read(cx);
-                                t.snapshot.is_some()
-                                    && !t.loading
-                                    && !t.refreshing
-                                    && t.busy.is_none()
-                            };
-                            if idle {
-                                app.refresh_tab_with_options(
-                                    tab, cx, false, true, false, None, false, false, false, None,
-                                );
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
         }
-        started_any
+        if enqueued_any {
+            self.pump_background_fetch_queue(cx);
+        }
+        enqueued_any
     }
 
     /// Top-right toolbar refresh button & `Cmd+R`: syncs remote tracking
     /// branches (`git fetch --all --prune --no-prune-tags`) when remotes are
     /// configured, then reloads the local snapshot, commit graph, and file tree
     /// (matching GitKraken / GitComet refresh behavior).
+    ///
+    /// In submodule views, deduplicates under an ephemeral
+    /// `sub:<canonical_git_dir>` key so the parent repository's `repo_id`,
+    /// `last_fetched_at`, and Hub card remain untouched.
     pub(crate) fn refresh_tab_with_fetch(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
         let Some((id, context, worktree, root_repo_path, is_submodule_view, has_remotes)) = tab
             .update(cx, |tab, _| {
@@ -1114,33 +1033,36 @@ impl GitHunk {
             return;
         }
 
-        // Submodule views stay isolated from the parent repository's sync registry.
-        let tracked_repo_id = if !is_submodule_view {
-            let repo_id = self.tab_state.workspaces.ensure_repository(&root_repo_path);
-            match self
-                .sync_registry
-                .try_begin(&repo_id, sync_registry::SyncTrigger::Manual)
-            {
-                sync_registry::SyncBeginOutcome::PromotedToManual => {
-                    tab.update(cx, |tab, cx| {
-                        tab.refreshing = true;
-                        tab.manual_refreshing = true;
-                        tab.busy = Some(t!("commit.fetching").to_string());
-                        tab.error = None;
-                        tab.notice = None;
-                        cx.notify();
-                    });
-                    cx.notify();
-                    return;
-                }
-                sync_registry::SyncBeginOutcome::AlreadyInFlight => {
-                    return;
-                }
-                sync_registry::SyncBeginOutcome::Started => Some(repo_id),
-            }
+        let (sync_key, updates_parent_timestamp) = if is_submodule_view {
+            (sync_registry::submodule_sync_key(&context.git_dir), false)
         } else {
-            None
+            (
+                self.tab_state.workspaces.ensure_repository(&root_repo_path),
+                true,
+            )
         };
+
+        match self
+            .sync_registry
+            .try_begin(&sync_key, sync_registry::SyncTrigger::Manual)
+        {
+            sync_registry::SyncBeginOutcome::PromotedToManual => {
+                tab.update(cx, |tab, cx| {
+                    tab.refreshing = true;
+                    tab.manual_refreshing = true;
+                    tab.busy = Some(t!("commit.fetching").to_string());
+                    tab.error = None;
+                    tab.notice = None;
+                    cx.notify();
+                });
+                cx.notify();
+                return;
+            }
+            sync_registry::SyncBeginOutcome::AlreadyInFlight => {
+                return;
+            }
+            sync_registry::SyncBeginOutcome::Started => {}
+        }
 
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.refreshing = true;
@@ -1178,16 +1100,13 @@ impl GitHunk {
                     Some(Err(e)) => Some(e.to_string()),
                     None => Some("fetch cancelled".to_owned()),
                 };
-                if let Some(repo_id) = &tracked_repo_id {
-                    app.sync_registry.finish(repo_id, err_for_registry);
-                    if matches!(result, Some(Ok(()))) {
-                        app.tab_state.workspaces.record_fetch_timestamp(
-                            repo_id,
-                            sync_registry::now_unix_secs(),
-                        );
-                        app.schedule_workspaces_save(cx);
-                        app.refresh_hub_repo_badge_for_path(root_repo_path.clone(), cx);
-                    }
+                app.sync_registry.finish(&sync_key, err_for_registry);
+                if updates_parent_timestamp && matches!(result, Some(Ok(()))) {
+                    app.tab_state
+                        .workspaces
+                        .record_fetch_timestamp(&sync_key, sync_registry::now_unix_secs());
+                    app.schedule_workspaces_save(cx);
+                    app.refresh_hub_repo_badge_for_path(root_repo_path.clone(), cx);
                 }
 
                 let Some(result) = result else {

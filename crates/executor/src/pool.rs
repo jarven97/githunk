@@ -19,6 +19,9 @@ pub enum GitExecutorPool {
     RepoLoad,
     /// File diffs, commit file lists, previews, and metadata scans.
     DiffAndMetadata,
+    /// Background periodic and Hub batch `git fetch` network I/O, isolated from
+    /// interactive and diff/metadata pools so slow remotes never stall local UI.
+    BackgroundFetch,
 }
 
 impl GitExecutorPool {
@@ -27,6 +30,7 @@ impl GitExecutorPool {
             Self::Interactive => "githunk-git-interactive",
             Self::RepoLoad => "githunk-git-repo-load",
             Self::DiffAndMetadata => "githunk-git-diff",
+            Self::BackgroundFetch => "githunk-git-bg-fetch",
         }
     }
 }
@@ -208,6 +212,10 @@ pub fn diff_worker_threads() -> usize {
         .unwrap_or(1)
 }
 
+pub fn background_fetch_worker_threads() -> usize {
+    3
+}
+
 /// Process-wide isolated thread pools for Git CLI and `gix` work.
 ///
 /// Initialize via [`init_git_executor`] on the `main()` thread before GPUI
@@ -217,6 +225,7 @@ pub struct GitExecutor {
     interactive: WorkerPool,
     repo_load: WorkerPool,
     diff_and_metadata: WorkerPool,
+    background_fetch: WorkerPool,
     counters: Arc<PoolCounters>,
 }
 
@@ -239,18 +248,35 @@ impl GitExecutor {
         let interactive_n = interactive_worker_threads();
         let repo_load_n = repo_load_worker_threads();
         let diff_n = diff_worker_threads();
+        let bg_fetch_n = background_fetch_worker_threads();
         githunk_logger::app_log::info(
             "executor",
             "init",
-            format!("interactive={interactive_n} repo_load={repo_load_n} diff={diff_n}"),
+            format!(
+                "interactive={interactive_n} repo_load={repo_load_n} diff={diff_n} bg_fetch={bg_fetch_n}"
+            ),
         );
-        Self::with_thread_counts(interactive_n, repo_load_n, diff_n)
+        Self::with_all_thread_counts(interactive_n, repo_load_n, diff_n, bg_fetch_n)
     }
 
     pub fn with_thread_counts(
         interactive: usize,
         repo_load: usize,
         diff_and_metadata: usize,
+    ) -> Self {
+        Self::with_all_thread_counts(
+            interactive,
+            repo_load,
+            diff_and_metadata,
+            background_fetch_worker_threads(),
+        )
+    }
+
+    pub fn with_all_thread_counts(
+        interactive: usize,
+        repo_load: usize,
+        diff_and_metadata: usize,
+        background_fetch: usize,
     ) -> Self {
         let counters = Arc::new(PoolCounters::new());
         Self {
@@ -269,6 +295,11 @@ impl GitExecutor {
                 diff_and_metadata,
                 Arc::clone(&counters),
             ),
+            background_fetch: WorkerPool::new(
+                GitExecutorPool::BackgroundFetch.name(),
+                background_fetch,
+                Arc::clone(&counters),
+            ),
             counters,
         }
     }
@@ -278,6 +309,7 @@ impl GitExecutor {
             GitExecutorPool::Interactive => &self.interactive,
             GitExecutorPool::RepoLoad => &self.repo_load,
             GitExecutorPool::DiffAndMetadata => &self.diff_and_metadata,
+            GitExecutorPool::BackgroundFetch => &self.background_fetch,
         }
     }
 
@@ -345,6 +377,7 @@ impl GitExecutor {
         self.interactive.join();
         self.repo_load.join();
         self.diff_and_metadata.join();
+        self.background_fetch.join();
     }
 }
 
