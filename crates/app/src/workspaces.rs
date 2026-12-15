@@ -398,6 +398,23 @@ impl WorkspaceStore {
         self.repositories.iter().map(|r| r.path.clone()).collect()
     }
 
+    /// Returns all repository paths in the exact visual display order of the Hub:
+    /// each workspace group in order (preserving each group's repository order),
+    /// followed by ungrouped repositories.
+    pub(crate) fn hub_display_order_repository_paths(&self) -> Vec<PathBuf> {
+        let all = self.repository_paths();
+        if !self.should_group() {
+            return all;
+        }
+        let grouped = self.group_repositories(&all);
+        let mut ordered = Vec::with_capacity(all.len());
+        for group in grouped.groups {
+            ordered.extend(group.repositories);
+        }
+        ordered.extend(grouped.ungrouped);
+        ordered
+    }
+
     /// Returns repository paths currently visible in the Hub (skipping
     /// repositories inside collapsed workspace groups when grouping is active).
     pub(crate) fn visible_hub_repository_paths(&self) -> Vec<PathBuf> {
@@ -921,8 +938,18 @@ mod tests {
         let repo_a = PathBuf::from("/tmp/githunk-vis-a");
         let repo_b = PathBuf::from("/tmp/githunk-vis-b");
         let repo_u = PathBuf::from("/tmp/githunk-vis-u");
-        let ws_a = store.create_workspace("Alpha".into(), WorkspaceColor::Blue, None, vec![repo_a.clone()]);
-        let _ws_b = store.create_workspace("Beta".into(), WorkspaceColor::Green, None, vec![repo_b.clone()]);
+        let ws_a = store.create_workspace(
+            "Alpha".into(),
+            WorkspaceColor::Blue,
+            None,
+            vec![repo_a.clone()],
+        );
+        let _ws_b = store.create_workspace(
+            "Beta".into(),
+            WorkspaceColor::Green,
+            None,
+            vec![repo_b.clone()],
+        );
         store.ensure_repository(&repo_u);
 
         assert!(store.should_group());
@@ -939,6 +966,44 @@ mod tests {
         assert!(store.toggle_home_collapsed(&ws_a));
         let visible_again = store.visible_hub_repository_paths();
         assert!(visible_again.contains(&repo_a));
+    }
+
+    #[test]
+    fn hub_display_order_matches_exact_hub_section_order() {
+        let mut store = WorkspaceStore::default();
+        let repo_u = PathBuf::from("/tmp/githunk-order-u");
+        let repo_b1 = PathBuf::from("/tmp/githunk-order-b1");
+        let repo_a1 = PathBuf::from("/tmp/githunk-order-a1");
+        let repo_a2 = PathBuf::from("/tmp/githunk-order-a2");
+        let repo_b2 = PathBuf::from("/tmp/githunk-order-b2");
+
+        // Register repositories in a scrambled order compared to workspace display order.
+        store.ensure_repository(&repo_u);
+        store.ensure_repository(&repo_b1);
+        store.ensure_repository(&repo_a1);
+        store.ensure_repository(&repo_b2);
+        store.ensure_repository(&repo_a2);
+
+        let ws_a = store.create_workspace(
+            "Alpha".into(),
+            WorkspaceColor::Blue,
+            None,
+            vec![repo_a1.clone(), repo_a2.clone()],
+        );
+        let _ws_b = store.create_workspace(
+            "Beta".into(),
+            WorkspaceColor::Green,
+            None,
+            vec![repo_b1.clone(), repo_b2.clone()],
+        );
+
+        let expected = vec![repo_a1, repo_a2, repo_b1, repo_b2, repo_u];
+        assert!(store.should_group());
+        assert_eq!(store.hub_display_order_repository_paths(), expected);
+
+        // Collapsing a workspace does not reorder the Hub's top-to-bottom display order.
+        assert!(store.toggle_home_collapsed(&ws_a));
+        assert_eq!(store.hub_display_order_repository_paths(), expected);
     }
 
     #[test]
@@ -1087,13 +1152,27 @@ mod tests {
         let mut repo_ids = std::collections::HashSet::new();
         for i in 0..32 {
             let id = store.ensure_repository(&PathBuf::from(format!("/tmp/short-repo-{i}")));
-            assert!(id.starts_with("r_") && id.len() == 10, "unexpected repo id: {id}");
-            assert!(id[2..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+            assert!(
+                id.starts_with("r_") && id.len() == 10,
+                "unexpected repo id: {id}"
+            );
+            assert!(
+                id[2..]
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            );
             assert!(repo_ids.insert(id));
         }
         let ws_id = store.create_workspace("Short".into(), WorkspaceColor::Blue, None, vec![]);
-        assert!(ws_id.starts_with("ws_") && ws_id.len() == 11, "unexpected ws id: {ws_id}");
-        assert!(ws_id[3..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            ws_id.starts_with("ws_") && ws_id.len() == 11,
+            "unexpected ws id: {ws_id}"
+        );
+        assert!(
+            ws_id[3..]
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
     }
 
     #[test]
@@ -1113,8 +1192,14 @@ mod tests {
             &[shared.clone(), fresh.clone()],
         );
         assert!(created);
-        assert_eq!(store.workspace_repo_paths(store.get(&existing_ws).unwrap()), vec![shared]);
-        assert_eq!(store.workspace_repo_paths(store.get(&new_ws).unwrap()), vec![fresh]);
+        assert_eq!(
+            store.workspace_repo_paths(store.get(&existing_ws).unwrap()),
+            vec![shared]
+        );
+        assert_eq!(
+            store.workspace_repo_paths(store.get(&new_ws).unwrap()),
+            vec![fresh]
+        );
     }
 
     #[test]

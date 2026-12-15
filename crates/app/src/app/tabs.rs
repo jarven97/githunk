@@ -2527,7 +2527,10 @@ impl GitHunk {
             self.tab_state.hub_status_scan_task = None;
         }
 
-        let all_paths = self.tab_state.workspaces.repository_paths();
+        let all_paths = self
+            .tab_state
+            .workspaces
+            .hub_display_order_repository_paths();
         let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
         self.tab_state
             .hub_repo_statuses
@@ -2572,7 +2575,10 @@ impl GitHunk {
         const HUB_STATUS_SCAN_CONCURRENCY: usize = 2;
         const HUB_STATUS_INITIAL_DELAY: Duration = Duration::from_millis(200);
 
-        let all_paths = self.tab_state.workspaces.repository_paths();
+        let all_paths = self
+            .tab_state
+            .workspaces
+            .hub_display_order_repository_paths();
         let active_set: HashSet<PathBuf> = all_paths.iter().cloned().collect();
         self.tab_state
             .hub_repo_statuses
