@@ -4047,3 +4047,91 @@ fn linked_worktree_breadcrumb_returns_to_main_worktree(cx: &mut gpui_kit::TestAp
     assert!(cx.debug_bounds("worktree-breadcrumb").is_none());
     assert!(cx.debug_bounds("branch-breadcrumb-worktree-main").is_some());
 }
+
+#[gpui_kit::test]
+fn switching_to_branch_checked_out_in_other_worktree_enters_that_worktree(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    let worktree_dir = std::env::temp_dir().join(format!(
+        "githunk-branch-wt-{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    cli.run(
+        &repo.path,
+        &[
+            "worktree",
+            "add",
+            worktree_dir.to_str().expect("utf8 worktree path"),
+            "-b",
+            "feat/wt",
+        ],
+    )
+    .expect("create linked worktree");
+    repo.extra_paths.push(worktree_dir.clone());
+    reload_test_repo(&mut repo);
+    let canonical_main = fs::canonicalize(&repo.path).expect("canonical main worktree");
+    let canonical_wt = fs::canonicalize(&worktree_dir).expect("canonical linked worktree");
+
+    let (app, cx) = mount_repo(cx, &repo);
+    let (tab_entity, oid) = with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active tab");
+        let oid = tab
+            .read(cx)
+            .history()
+            .and_then(|h| h.commits.first().map(|c| c.oid))
+            .unwrap_or([0; 20]);
+        (tab, oid)
+    });
+
+    // 1. Toolbar / graph ref click (`switch_branch`) enters the linked worktree.
+    app.update(cx, |app, cx| {
+        app.switch_branch("feat/wt".to_owned(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab_entity.read(cx);
+        assert_eq!(tab.active_worktree, canonical_wt);
+        assert!(tab.error.is_none());
+    });
+
+    // 2. Sidebar branch checkout (`execute_sidebar_git_action`) enters the main worktree.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            assert!(app.execute_sidebar_git_action(
+                tab_entity.clone(),
+                crate::ui::sidebar::SidebarGitAction::CheckoutBranch("main".to_owned()),
+                canonical_wt.clone(),
+                window,
+                cx,
+            ));
+        });
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab_entity.read(cx);
+        assert_eq!(tab.active_worktree, canonical_main);
+        assert!(tab.error.is_none());
+    });
+
+    // 3. Commit history menu (`run_commit_operation`) enters the linked worktree.
+    app.update(cx, |app, cx| {
+        assert!(app.run_commit_operation(
+            tab_entity.clone(),
+            oid,
+            crate::CommitHistoryAction::CheckoutBranch("feat/wt".to_owned()),
+            cx,
+        ));
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab_entity.read(cx);
+        assert_eq!(tab.active_worktree, canonical_wt);
+        assert!(tab.error.is_none());
+    });
+}

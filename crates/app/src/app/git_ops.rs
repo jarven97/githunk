@@ -2305,6 +2305,23 @@ impl GitHunk {
         })
     }
 
+    fn worktree_for_branch(
+        &self,
+        tab: &Entity<RepoTab>,
+        branch: &str,
+        cx: &gpui_kit::App,
+    ) -> Option<(u64, PathBuf)> {
+        let tab = tab.read(cx);
+        if tab.busy.is_some() {
+            return None;
+        }
+        let snapshot = tab.snapshot.as_ref()?;
+        let wt = snapshot.worktrees.iter().find(|wt| {
+            !wt.is_current && wt.path != tab.active_worktree && wt.branch.as_deref() == Some(branch)
+        })?;
+        Some((tab.id, wt.path.clone()))
+    }
+
     pub(crate) fn run_commit_operation(
         &mut self,
         tab: Entity<RepoTab>,
@@ -2312,6 +2329,12 @@ impl GitHunk {
         action: CommitHistoryAction,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let CommitHistoryAction::CheckoutBranch(ref branch) = action
+            && let Some((tab_id, path)) = self.worktree_for_branch(&tab, branch, cx)
+        {
+            self.switch_worktree(tab_id, path, cx);
+            return true;
+        }
         let Some((id, context, worktree, prev_checkout)) = tab.update(cx, |tab, cx| {
             // Deleting a branch is about the branch, not the commit being on
             // screen: a branch whose tip sits past the loaded page of history
@@ -4172,6 +4195,10 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        if let Some((tab_id, path)) = self.worktree_for_branch(&tab, &branch, cx) {
+            self.switch_worktree(tab_id, path, cx);
+            return;
+        }
         let prev_target = {
             let tab = tab.read(cx);
             let Some(snapshot) = tab.snapshot.as_ref() else {
@@ -4459,6 +4486,13 @@ impl GitHunk {
         reset_to_remote: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !create_tracking
+            && !reset_to_remote
+            && let Some((tab_id, path)) = self.worktree_for_branch(&tab, &local_branch, cx)
+        {
+            self.switch_worktree(tab_id, path, cx);
+            return true;
+        }
         let Some((id, worktree, context, generation)) = tab.update(cx, |tab, cx| {
             if tab.busy.is_some() {
                 return None;
@@ -4668,6 +4702,12 @@ impl GitHunk {
         use ui::sidebar::{SidebarGitAction, SidebarStashAction};
         if let SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
             return self.checkout_remote_branch_for_tab(tab, remote_branch, window, cx);
+        }
+        if let SidebarGitAction::CheckoutBranch(ref name) = action
+            && let Some((tab_id, path)) = self.worktree_for_branch(&tab, name, cx)
+        {
+            self.switch_worktree(tab_id, path, cx);
+            return true;
         }
         if matches!(action, SidebarGitAction::ResolveSubmoduleConflict { .. }) {
             tab.update(cx, |tab, _| tab.clear_commit_selection());
