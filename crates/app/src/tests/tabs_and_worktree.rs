@@ -2188,8 +2188,37 @@ fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
         "Gamma stays visible inside viewport without overlapping Beta: p2={p2_scrolled:?}, p3={p3_scrolled:?}, viewport={viewport:?}"
     );
 
-    // Clicking a left-stuck workspace tag still toggles its collapsed state.
+    // Clicking a left-stuck workspace tag jumps the tab bar back to it without collapsing;
+    // clicking it again once in its natural position toggles its collapsed state.
     cx.simulate_click(p1_scrolled.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let ws1 = app_ref
+            .tab_state
+            .workspaces
+            .workspaces()
+            .iter()
+            .find(|w| w.id == ws1_id)
+            .expect("Alpha workspace");
+        assert!(
+            !ws1.collapsed_in_tabbar,
+            "clicking left-stuck Alpha pill should jump to it instead of collapsing"
+        );
+        assert!(
+            app_ref.tab_state.tab_bar_scroll.offset().x > -max_offset,
+            "clicking left-stuck Alpha pill should scroll back toward Alpha"
+        );
+    });
+
+    let p1_natural = cx
+        .debug_bounds(ws1_selector)
+        .expect("Alpha pill bounds after jump");
+    cx.simulate_click(p1_natural.center(), gpui_kit::Modifiers::default());
     cx.run_until_parked();
     with_app(cx, |cx| {
         let ws1 = app
@@ -2202,7 +2231,7 @@ fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
             .expect("Alpha workspace");
         assert!(
             ws1.collapsed_in_tabbar,
-            "clicking left-stuck Alpha pill should collapse its group"
+            "clicking Alpha pill at its natural position should collapse its group"
         );
     });
 }
