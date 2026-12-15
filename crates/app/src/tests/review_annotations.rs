@@ -1082,3 +1082,192 @@ fn review_panel_and_commit_box_collapse_independently() {
         });
     });
 }
+
+#[test]
+fn review_disabled_in_working_tree_and_enabled_on_commit() {
+    with_test_context(
+        "review_disabled_in_working_tree_and_enabled_on_commit",
+        |cx| {
+            let mut repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            // Create a working-tree modification so Working Tree diff is active.
+            fs::write(
+                repo.path.join("src/app.rs"),
+                "fn l1() {}\nfn l2_modified() {}\nfn l3() {}\n",
+            )
+            .expect("modify src/app.rs in working tree");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("src/app.rs"), false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // In Working Tree view, review context & panel state must be disabled.
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                assert!(
+                    app.review_context(cx).is_none(),
+                    "Working Tree must not provide a ReviewContext"
+                );
+                assert!(
+                    app.review_panel_state(cx).is_none(),
+                    "Working Tree must not render ReviewBar state"
+                );
+            });
+            assert!(cx.debug_bounds("review-gutter-marker-mod-2").is_none());
+
+            // Switching to the commit enables review context.
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                assert!(
+                    app.review_context(cx).is_some(),
+                    "Commit view must provide a ReviewContext"
+                );
+                assert!(
+                    app.review_panel_state(cx).is_some(),
+                    "Commit view must provide ReviewBar state"
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
+    with_test_context(
+        "review_save_auto_upserts_and_exports_on_demand_git_excerpt",
+        |cx| {
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Add a multi-line comment on L2..=L4.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.begin_review_comment(
+                        CommentSelection {
+                            path: "src/app.rs".to_string(),
+                            side: Some("modified".to_string()),
+                            start_line: Some(2),
+                            end_line: Some(4),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+                window.render_frame(cx);
+            });
+            cx.update(|window, cx| window.input("Check lines 2-4", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let save_bounds = cx
+                .debug_bounds("review-popover-save")
+                .expect("popover save button");
+            cx.simulate_click(save_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // First save: verdict = Approved.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.set_review_verdict(githunk_review_ledger::ReviewVerdict::Approved, cx);
+                    app.save_review(window, cx);
+                });
+            });
+            cx.run_until_parked();
+
+            let (first_id, first_created_at, markdown) = with_app(cx, |cx| {
+                let app = app.read(cx);
+                let records = app.review.store.load_all_records().expect("load all records");
+                assert_eq!(records.len(), 1, "first save should persist 1 record");
+                let record = &records[0];
+                assert_eq!(record.verdict, githunk_review_ledger::ReviewVerdict::Approved);
+                assert_eq!(record.comments.len(), 1);
+
+                // Verify compact JSON on disk has no code_excerpt / viewed_files and no drafts.json.
+                let reviews_root = app.review.store.root();
+                assert!(
+                    !reviews_root.join("drafts.json").exists(),
+                    "drafts must remain in-memory only"
+                );
+                let mut json_files = Vec::new();
+                for entry in fs::read_dir(reviews_root).expect("read reviews dir").flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("records-") && name.ends_with(".json") {
+                        json_files.push(fs::read_to_string(entry.path()).expect("read shard"));
+                    }
+                }
+                assert_eq!(json_files.len(), 1);
+                assert!(!json_files[0].contains("code_excerpt"));
+                assert!(!json_files[0].contains("viewed_files"));
+                assert!(
+                    !json_files[0].contains('\n'),
+                    "persisted shard JSON should be compact"
+                );
+
+                // Verify on-demand Git diff excerpt extraction during Markdown export.
+                let (_, _, md) = app.format_review_record_markdown(record, None, cx);
+                (record.id.clone(), record.created_at, md)
+            });
+
+            assert!(
+                markdown.contains("fn l2() {}")
+                    && markdown.contains("fn l3() {}")
+                    && markdown.contains("fn l4() {}"),
+                "on-demand Markdown export should include extracted Git diff excerpt:\n{markdown}"
+            );
+
+            // Second save for the same commit: verdict = ChangesRequested -> must auto-upsert in place.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.set_review_verdict(
+                        githunk_review_ledger::ReviewVerdict::ChangesRequested,
+                        cx,
+                    );
+                    app.save_review(window, cx);
+                });
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                let records = app.review.store.load_all_records().expect("load all records");
+                assert_eq!(
+                    records.len(),
+                    1,
+                    "second save on same target must auto-upsert without duplicating records"
+                );
+                let updated = &records[0];
+                assert_eq!(updated.id, first_id, "auto-upsert must preserve record id");
+                assert_eq!(
+                    updated.created_at, first_created_at,
+                    "auto-upsert must preserve created_at"
+                );
+                assert_eq!(
+                    updated.verdict,
+                    githunk_review_ledger::ReviewVerdict::ChangesRequested
+                );
+            });
+        },
+    );
+}
