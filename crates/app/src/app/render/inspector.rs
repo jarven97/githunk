@@ -11,8 +11,6 @@ impl GitHunk {
         };
         let tab_ref = tab.read(cx);
         let changes = tab_ref.changes();
-        let reviewed_count = tab_ref.reviewed_count();
-        let reviewed_paths = tab_ref.viewed_paths();
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
         let working_tree_loading = tab_ref.is_working_tree_loading();
@@ -36,8 +34,6 @@ impl GitHunk {
             submodules,
             in_conflict,
             index,
-            reviewed_paths: Arc::clone(reviewed_paths),
-            reviewed_count,
             busy,
             staging_all: active_op == Some(state::ActiveToolbarOperation::StageAll),
             unstaging_all: active_op == Some(state::ActiveToolbarOperation::UnstageAll),

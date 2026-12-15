@@ -458,7 +458,7 @@ impl GitHunk {
 
         let (review_viewed, review_total) = self
             .review_context(cx)
-            .map(|ctx| self.review_progress(&ctx, cx))
+            .map(|ctx| (0, self.review_total_files(&ctx, cx)))
             .unwrap_or((0, 0));
 
         let win_w_bits = win_size.0.to_bits();
@@ -665,6 +665,7 @@ impl GitHunk {
         });
     }
 
+    #[cfg(test)]
     pub(crate) fn pet_file_reviewed(&mut self, cx: &mut Context<Self>) {
         let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
         self.settings_form

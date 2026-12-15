@@ -143,8 +143,6 @@ struct WorktreeReview {
     no_verify: bool,
     amend: bool,
     push_after_commit: bool,
-    viewed: Arc<HashSet<PathBuf>>,
-    viewed_hashes: HashMap<PathBuf, u64>,
     history: Option<Arc<CommitHistory>>,
     /// Branch/remote visibility filters narrowing or excluding graph refs.
     history_visibility: HistoryVisibility,
@@ -219,8 +217,6 @@ impl Default for WorktreeReview {
             no_verify: false,
             amend: false,
             push_after_commit: false,
-            viewed: Arc::new(HashSet::new()),
-            viewed_hashes: HashMap::new(),
             history: None,
             history_visibility: HistoryVisibility::default(),
             graph_layout: None,
@@ -1292,11 +1288,6 @@ impl RepoTab {
         if review.comparison_worktree_oid.is_some() {
             review.clear_diff_contents();
         }
-        let change_paths = snapshot
-            .changes
-            .iter()
-            .map(|change| change.path.as_path())
-            .collect::<HashSet<_>>();
         let selected_path = self.selected_path().map(ToOwned::to_owned);
         let selected_staged = self.selected_change_is_staged();
         let selected_changes = selected_path.as_ref().map_or_else(Vec::new, |selected| {
@@ -1334,14 +1325,6 @@ impl RepoTab {
                 }
             }
             None => {}
-        }
-        let review = self.review_mut();
-        if review
-            .viewed
-            .iter()
-            .any(|path| !change_paths.contains(path.as_path()))
-        {
-            Arc::make_mut(&mut review.viewed).retain(|path| change_paths.contains(path.as_path()));
         }
         let next_head = snapshot.head;
         self.snapshot = Some(snapshot);

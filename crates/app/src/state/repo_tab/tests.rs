@@ -207,27 +207,6 @@ fn refreshes_do_not_discard_operation_results() {
     assert!(!tab.finish_operation(operation));
 }
 
-#[test]
-fn changed_content_clears_viewed_state() {
-    let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
-    tab.apply_snapshot(snapshot("/repo", "a.rs"));
-    tab.select("a.rs".into());
-    tab.apply_diff(
-        ActiveDiff::Worktree {
-            path: "a.rs".into(),
-        },
-        diff("first"),
-    );
-    tab.toggle_viewed();
-    assert_eq!(tab.reviewed_count(), 1);
-    tab.apply_diff(
-        ActiveDiff::Worktree {
-            path: "a.rs".into(),
-        },
-        diff("second"),
-    );
-    assert_eq!(tab.reviewed_count(), 0);
-}
 
 #[test]
 fn partially_staged_selection_keeps_the_requested_section_and_rejects_stale_results() {
@@ -372,7 +351,6 @@ fn switching_worktrees_preserves_independent_review_state() {
     tab.set_commit_message("main draft".into());
     tab.set_no_verify(true);
     tab.set_amend(true);
-    tab.toggle_viewed();
 
     assert!(tab.begin_worktree_switch(PathBuf::from("/repo-linked")));
     assert!(!tab.begin_worktree_switch(PathBuf::from("/repo-linked")));
@@ -381,7 +359,6 @@ fn switching_worktrees_preserves_independent_review_state() {
     assert!(tab.commit_message().is_empty());
     assert!(!tab.no_verify());
     assert!(!tab.amend());
-    assert_eq!(tab.reviewed_count(), 0);
 
     tab.set_commit_message("feature draft".into());
     tab.begin_worktree_switch(PathBuf::from("/repo"));
@@ -390,7 +367,6 @@ fn switching_worktrees_preserves_independent_review_state() {
     assert_eq!(tab.commit_message(), "main draft");
     assert!(tab.no_verify());
     assert!(tab.amend());
-    assert_eq!(tab.reviewed_count(), 1);
 }
 
 #[test]
@@ -398,7 +374,6 @@ fn restores_a_cached_worktree_snapshot_without_reloading() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
     tab.apply_snapshot(snapshot("/repo", "main.rs"));
     tab.select("main.rs".into());
-    tab.toggle_viewed();
 
     assert!(tab.begin_worktree_switch(PathBuf::from("/repo-linked")));
     assert!(tab.snapshot.is_none());
@@ -407,7 +382,6 @@ fn restores_a_cached_worktree_snapshot_without_reloading() {
     assert!(tab.snapshot.is_some());
     assert!(!tab.loading);
     assert_eq!(tab.selected_path(), Some(Path::new("main.rs")));
-    assert_eq!(tab.reviewed_count(), 1);
 }
 
 #[test]
@@ -1253,11 +1227,10 @@ fn snapshot_refresh_does_not_clear_an_active_operation() {
 }
 
 #[test]
-fn snapshot_refresh_prunes_removed_selection_and_viewed_files() {
+fn snapshot_refresh_prunes_removed_selection() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
     tab.apply_snapshot(snapshot("/repo", "a.rs"));
     tab.select("a.rs".into());
-    tab.toggle_viewed();
 
     let mut refreshed = snapshot("/repo", "b.rs");
     refreshed.changes.push(FileChange {
@@ -1268,8 +1241,6 @@ fn snapshot_refresh_prunes_removed_selection_and_viewed_files() {
     });
     tab.apply_snapshot(refreshed);
     assert!(tab.selected_path().is_none());
-    assert_eq!(tab.reviewed_count(), 0);
-    assert!(!tab.is_viewed(Path::new("a.rs")));
 
     tab.apply_snapshot(RepoSnapshot {
         changes: Vec::new(),
@@ -2577,9 +2548,8 @@ fn park_preserves_diff_solo_selection_and_filters_across_staggered_unpark() {
         }],
     );
 
-    // Populate lightweight UI state: viewed file, solo/hide visibility, search/author filter, commit diff.
+    // Populate lightweight UI state: solo/hide visibility, search/author filter, commit diff.
     tab.select_preserving_diff(PathBuf::from("src/lib.rs"), false);
-    tab.toggle_viewed();
     tab.toggle_solo(VisibilityTarget::LocalBranch("feature/solo".into()));
     tab.toggle_hide(VisibilityTarget::RemoteBranch("origin/main".into()));
     tab.set_commit_search_query("solo".into());
@@ -2617,7 +2587,6 @@ fn park_preserves_diff_solo_selection_and_filters_across_staggered_unpark() {
     );
     assert_eq!(tab.commit_search_query(), "solo");
     assert!(tab.is_commit_author_selected("email:alice@example.com"));
-    assert!(tab.is_viewed(Path::new("src/lib.rs")));
 
     // Staggered unpark: head-only -> working tree (before refs arrive!) -> history -> refs.
     tab.begin_unpark();

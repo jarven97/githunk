@@ -1130,31 +1130,6 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_tab() {
-            let newly_viewed = tab.update(cx, |tab, cx| {
-                let was_viewed = tab
-                    .selected_change()
-                    .is_some_and(|c| tab.is_viewed(&c.path));
-                tab.toggle_viewed();
-                let is_viewed = tab
-                    .selected_change()
-                    .is_some_and(|c| tab.is_viewed(&c.path));
-                cx.notify();
-                !was_viewed && is_viewed
-            });
-            if newly_viewed {
-                self.pet_file_reviewed(cx);
-                if let Some(ctx) = self.review_context(cx) {
-                    let (reviewed, total) = self.review_progress(&ctx, cx);
-                    if total > 0 && reviewed == total {
-                        self.pet_git_event(githunk_pet::PetGitEvent::ReviewAllViewed, cx);
-                    }
-                }
-            }
-        }
-    }
-
     pub(crate) fn diff_state(
         &mut self,
         tab: &Entity<RepoTab>,

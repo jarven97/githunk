@@ -368,7 +368,6 @@ pub(crate) struct DiffViewerProps {
     pub(crate) busy: bool,
     pub(crate) staging_selected: bool,
     pub(crate) saving_resolved: bool,
-    pub(crate) viewed: bool,
     pub(crate) submodule: Option<SubmoduleDiff>,
     pub(crate) submodule_exists: bool,
     pub(crate) image: Option<ImageDiff>,
@@ -601,7 +600,6 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_copy_patch: DiffPatchCallback,
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
     pub(crate) on_resolve_submodule_conflict: DiffSubmoduleConflictCallback,
-    pub(crate) on_toggle_viewed: DiffClickCallback,
     pub(crate) on_stage_selected: DiffClickCallback,
     pub(crate) on_select_hunk: DiffSelectHunkCallback,
     pub(crate) on_stage_patch: DiffPatchCallback,
@@ -632,7 +630,6 @@ pub(crate) fn render_diff(
         busy,
         staging_selected,
         saving_resolved,
-        viewed,
         submodule,
         submodule_exists,
         image,
@@ -1980,22 +1977,8 @@ pub(crate) fn render_diff(
                 .when(
                     is_worktree && selected_path.is_some() && has_change,
                     |toolbar| {
-                        let on_toggle_viewed = callbacks.on_toggle_viewed.clone();
                         let on_stage_selected = callbacks.on_stage_selected.clone();
                         toolbar
-                            .child(
-                                Button::new(format!("toggle-viewed:{action_id}"))
-                                    .label(if viewed {
-                                        crate::t!("diff.reviewed").to_string()
-                                    } else {
-                                        crate::t!("diff.mark_reviewed").to_string()
-                                    })
-                                    .ghost()
-                                    .disabled(busy)
-                                    .on_click(move |event, window, cx| {
-                                        on_toggle_viewed(event, window, cx)
-                                    }),
-                            )
                             .child(
                                 Button::new(format!("stage:{action_id}"))
                                     .label(if change_is_staged {
@@ -5999,7 +5982,6 @@ mod tests {
                             busy: false,
                             staging_selected: false,
                             saving_resolved: false,
-                            viewed: false,
                             submodule: None,
                             submodule_exists: false,
                             image: None,
@@ -6046,7 +6028,6 @@ mod tests {
                             on_copy_patch: super::Rc::new(|_, _, _| {}),
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
                             on_resolve_submodule_conflict: super::Rc::new(|_, _, _, _| {}),
-                            on_toggle_viewed: super::Rc::new(|_, _, _| {}),
                             on_stage_selected: super::Rc::new(|_, _, _| {}),
                             on_select_hunk: super::Rc::new(|_, _, _| {}),
                             on_stage_patch: super::Rc::new(|_, _, _| {}),
@@ -6242,7 +6223,6 @@ mod tests {
                             busy: false,
                             staging_selected: false,
                             saving_resolved: false,
-                            viewed: false,
                             submodule: None,
                             submodule_exists: false,
                             image: None,
@@ -6279,7 +6259,6 @@ mod tests {
                             on_copy_patch: super::Rc::new(|_, _, _| {}),
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
                             on_resolve_submodule_conflict: super::Rc::new(|_, _, _, _| {}),
-                            on_toggle_viewed: super::Rc::new(|_, _, _| {}),
                             on_stage_selected: super::Rc::new(|_, _, _| {}),
                             on_select_hunk: super::Rc::new(|_, _, _| {}),
                             on_stage_patch: super::Rc::new(|_, _, _| {}),

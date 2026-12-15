@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use githunk_git_core::{FileChange, FileDiff};
 
@@ -240,18 +240,7 @@ impl RepoTab {
         if !self.accepts_diff_target(&target) || target.path() != diff.path {
             return;
         }
-        let fingerprint = diff.fingerprint;
-        let path = diff.path.clone();
         let review = self.review_mut();
-        if review
-            .viewed_hashes
-            .get(&path)
-            .is_some_and(|old| old != &fingerprint)
-            && review.viewed.contains(&path)
-        {
-            Arc::make_mut(&mut review.viewed).remove(&path);
-        }
-        review.viewed_hashes.insert(path, fingerprint);
         review.diff_target = Some(target);
         review.diff = Some(diff);
     }
@@ -262,34 +251,6 @@ impl RepoTab {
         review.diff = None;
         review.diff_target = None;
         review.diff_request = None;
-    }
-
-    pub(crate) fn toggle_viewed(&mut self) {
-        let Some(path) = self.selected_path().map(ToOwned::to_owned) else {
-            return;
-        };
-        let viewed = Arc::make_mut(&mut self.review_mut().viewed);
-        if !viewed.remove(&path) {
-            viewed.insert(path);
-        }
-    }
-
-    pub(crate) fn is_viewed(&self, path: &Path) -> bool {
-        self.review().viewed.contains(path)
-    }
-
-    pub(crate) fn set_viewed_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
-        let viewed = Arc::make_mut(&mut self.review_mut().viewed);
-        viewed.clear();
-        viewed.extend(paths);
-    }
-
-    pub(crate) fn viewed_paths(&self) -> &Arc<HashSet<PathBuf>> {
-        &self.review().viewed
-    }
-
-    pub(crate) fn reviewed_count(&self) -> usize {
-        self.review().viewed.len()
     }
 
     pub(crate) fn has_staged_changes(&self) -> bool {
