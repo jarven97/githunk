@@ -985,6 +985,8 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })
@@ -1090,6 +1092,8 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })
@@ -1204,6 +1208,8 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })
@@ -1437,6 +1443,7 @@ impl GitHunk {
                     app.refresh_tab(current, cx);
                 } else {
                     app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })
@@ -1611,6 +1618,8 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })
@@ -1729,6 +1738,8 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
         })
@@ -2749,6 +2760,9 @@ impl GitHunk {
                             cx,
                         );
                     }
+                    if let Err(error) = &result {
+                        app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
+                    }
                     app.refresh_tab_after_failure(current, cx);
                 }
                 cx.notify();
@@ -3385,6 +3399,237 @@ impl GitHunk {
         });
     }
 
+    fn git_lfs_install_command() -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            "brew install git-lfs && git lfs install --skip-repo"
+        }
+        #[cfg(target_os = "windows")]
+        {
+            "winget install GitHub.GitLFS"
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            "git lfs install --skip-repo"
+        }
+    }
+
+    pub(crate) fn check_repo_git_lfs_on_open(
+        &mut self,
+        tab: Entity<RepoTab>,
+        worktree: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if cfg!(test) {
+            return;
+        }
+        if !self.git_lfs_checked_repos.insert(worktree.clone()) {
+            return;
+        }
+        if !githunk_git_core::repo_uses_git_lfs(&worktree) {
+            return;
+        }
+        let cli = self.cli.clone();
+        let worktree_bg = worktree.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(missing) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || !githunk_git_core::is_git_lfs_available(&cli, &worktree_bg),
+            )
+            .await
+            else {
+                return;
+            };
+            if !missing {
+                return;
+            }
+            let _ = this.update(cx, |app, cx| {
+                if app.active_tab().is_some_and(|active| active == tab)
+                    && app.pending_missing_git_lfs.is_none()
+                {
+                    app.pending_missing_git_lfs = Some(PendingMissingGitLfs {
+                        tab,
+                        from_error: false,
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn maybe_queue_missing_git_lfs_dialog(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        error: &githunk_git_core::CliError,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !githunk_git_core::error_mentions_git_lfs(error) {
+            return false;
+        }
+        self.verify_and_queue_missing_git_lfs_dialog(tab, cx);
+        true
+    }
+
+    pub(crate) fn maybe_queue_missing_git_lfs_from_tab_error(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mentions = tab.read(cx).error.as_deref().is_some_and(|text| {
+            let lower = text.to_ascii_lowercase();
+            lower.contains("git-lfs")
+                || lower.contains("'lfs' is not a git command")
+                || lower.contains("git lfs")
+        });
+        if !mentions {
+            return false;
+        }
+        self.verify_and_queue_missing_git_lfs_dialog(tab, cx);
+        true
+    }
+
+    pub(crate) fn verify_and_queue_missing_git_lfs_dialog(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        if cfg!(test) {
+            return;
+        }
+        let tab = tab.clone();
+        let worktree = tab.read(cx).path.clone();
+        let cli = self.cli.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(missing) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || !githunk_git_core::is_git_lfs_available(&cli, &worktree),
+            )
+            .await
+            else {
+                return;
+            };
+            if !missing {
+                return;
+            }
+            let _ = this.update(cx, |app, cx| {
+                tab.update(cx, |tab, cx| {
+                    tab.error = None;
+                    cx.notify();
+                });
+                app.pending_missing_git_lfs = Some(PendingMissingGitLfs {
+                    tab,
+                    from_error: true,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_missing_git_lfs_dialog(
+        &mut self,
+        pending: PendingMissingGitLfs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+
+        let title = t!("git_lfs_missing.title").to_string();
+        let description = if pending.from_error {
+            t!("git_lfs_missing.description_error").to_string()
+        } else {
+            t!("git_lfs_missing.description_open").to_string()
+        };
+        let install_hint = t!("git_lfs_missing.install_hint").to_string();
+        let install_cmd = Self::git_lfs_install_command().to_owned();
+        let copy_label = t!("git_lfs_missing.copy_command").to_string();
+        let copied_notice = t!("git_lfs_missing.copied_notice").to_string();
+        let dismiss_label = t!("common.dismiss").to_string();
+        let tab = pending.tab;
+
+        window.defer(cx, move |window, cx| {
+            let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+            let dialog_id_for_copy = dialog_id.clone();
+            let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
+                let theme = cx.theme();
+                let colors = theme.colors;
+                let mono_font = theme.mono_font_family.clone();
+                let dialog_id_for_copy = dialog_id_for_copy.clone();
+                let copy_cmd = install_cmd.clone();
+                let copy_tab = tab.clone();
+                let copy_notice = copied_notice.clone();
+
+                let footer = DialogFooter::new()
+                    .child(DialogClose::new().trigger({
+                        let dismiss_label = dismiss_label.clone();
+                        move |button| button.label(dismiss_label.clone())
+                    }))
+                    .child(
+                        DialogAction::new().child(
+                            Button::new("git-lfs-copy-install-cmd")
+                                .primary()
+                                .label(copy_label.clone())
+                                .debug_selector(|| "git-lfs-copy-install-cmd".into())
+                                .on_click(move |_, window, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        copy_cmd.clone(),
+                                    ));
+                                    copy_tab.update(cx, |tab, cx| {
+                                        tab.notice = Some(copy_notice.clone());
+                                        cx.notify();
+                                    });
+                                    if let Some(id) = dialog_id_for_copy.get() {
+                                        window.close_dialog_by_id(id, cx);
+                                    } else {
+                                        window.close_dialog(cx);
+                                    }
+                                }),
+                        ),
+                    );
+
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(colors.muted_foreground)
+                            .child(description.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(colors.muted_foreground)
+                            .child(install_hint.clone()),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(8.))
+                            .rounded(px(6.))
+                            .bg(colors.secondary)
+                            .border_1()
+                            .border_color(colors.border)
+                            .font_family(mono_font)
+                            .text_size(px(12.))
+                            .text_color(colors.foreground)
+                            .child(install_cmd.clone()),
+                    );
+
+                dialog
+                    .width(px(460.))
+                    .title(title.clone())
+                    .child(body)
+                    .footer(footer)
+            });
+            dialog_id.set(Some(opened_id));
+        });
+    }
+
     pub(crate) fn select_and_run_pull_action(
         &mut self,
         action: settings::PullAction,
@@ -3704,6 +3949,7 @@ impl GitHunk {
                                 cx,
                             );
                         }
+                        app.maybe_queue_missing_git_lfs_dialog(&current, error, cx);
                     }
                     app.refresh_tab_after_failure(current, cx);
                 }
@@ -3963,6 +4209,7 @@ impl GitHunk {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else if failed {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                     app.refresh_tab_after_failure(current, cx);
                 }
                 cx.notify();
@@ -4355,6 +4602,8 @@ impl GitHunk {
                     app.suppress_watcher_after_internal_op();
                     app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
                 cx.notify();
             });
@@ -4698,6 +4947,8 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else {
+                    app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
                 cx.notify();
             });

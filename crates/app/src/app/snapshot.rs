@@ -249,6 +249,7 @@ impl GitHunk {
             tab.apply_head_only_snapshot(snapshot);
             cx.notify();
         });
+        self.check_repo_git_lfs_on_open(tab.clone(), carry.context.work_dir.clone(), cx);
         if self.active_tab().is_some_and(|active| active == tab)
             && tab.read(cx).center_view() == CenterView::FilePreview
             && tab.read(cx).file_preview().is_none()
@@ -1596,6 +1597,8 @@ impl GitHunk {
                         app.record_worktree_scan_duration(started.elapsed());
                     }
                     app.watch_active(cx);
+                    let lfs_worktree = current.read(cx).path.clone();
+                    app.check_repo_git_lfs_on_open(current.clone(), lfs_worktree, cx);
                     app.prefill_merge_commit_message_if_needed(&current, had_merge, cx);
                     app.file_tree_diff.file_tree_revision = None;
                     app.sync_file_tree(cx);

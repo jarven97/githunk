@@ -1242,3 +1242,9 @@ settings.startup.global_hotkey.invalid: Invalid global shortcut.
 settings.startup.global_hotkey.modifier_required: Global shortcut must include Ctrl, Alt/Option, or Cmd/Super.
 settings.startup.global_hotkey.unsupported_key: "Unsupported key for global shortcut: %{key}"
 settings.startup.global_hotkey.register_failed: "Failed to register global shortcut (it may be in use by another app): %{error}"
+git_lfs_missing.title: Git LFS Not Installed
+git_lfs_missing.description_open: "This repository uses Git LFS, but `git-lfs` is not installed or not available in your PATH. Git operations such as checkout, reset, pull, or stage may fail until Git LFS is installed."
+git_lfs_missing.description_error: "This Git operation failed because the repository uses Git LFS, but `git-lfs` is not installed or not available in your PATH."
+git_lfs_missing.install_hint: "Install Git LFS in your terminal, then retry:"
+git_lfs_missing.copy_command: Copy Install Command
+git_lfs_missing.copied_notice: Copied Git LFS install command.

@@ -1508,6 +1508,68 @@ pub fn is_pull_no_tracking_information(error: &CliError) -> bool {
         || lower.contains("no tracking information")
 }
 
+/// Returns `true` when a failed Git CLI command mentions `git-lfs` / `git lfs`
+/// in its `stderr` (for example `git-lfs filter-process: git-lfs: command not found`).
+pub fn error_mentions_git_lfs(error: &CliError) -> bool {
+    let CliError::Failed { stderr, .. } = error else {
+        return false;
+    };
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("git-lfs")
+        || lower.contains("git lfs")
+        || lower.contains("'lfs' is not a git command")
+}
+
+/// Checks whether `git lfs` is callable in the current `GitCli` environment by
+/// invoking `git lfs version`. Using `git` itself respects both `PATH` and
+/// Git's own `exec-path` across macOS, Windows, and Linux.
+pub fn is_git_lfs_available(cli: &GitCli, work_dir: &Path) -> bool {
+    cli.output(work_dir, &["lfs", "version"], None).is_ok()
+}
+
+/// Returns `true` when `error` mentions Git LFS and `git lfs version` fails in
+/// the current `GitCli` environment.
+pub fn is_missing_git_lfs_error(cli: &GitCli, work_dir: &Path, error: &CliError) -> bool {
+    error_mentions_git_lfs(error) && !is_git_lfs_available(cli, work_dir)
+}
+
+fn attributes_file_uses_lfs(path: &Path) -> bool {
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    contents.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && trimmed
+                .split_whitespace()
+                .any(|token| token.eq_ignore_ascii_case("filter=lfs"))
+    })
+}
+
+/// Fast, zero-subprocess check for whether the repository at `work_dir` uses
+/// Git LFS (via `.gitattributes`, `.git/info/attributes`, or `.git/lfs/`).
+pub fn repo_uses_git_lfs(work_dir: &Path) -> bool {
+    if attributes_file_uses_lfs(&work_dir.join(".gitattributes")) {
+        return true;
+    }
+    let Ok(repo) = crate::open_repo_cached(work_dir) else {
+        return false;
+    };
+    let common_dir = repo.common_dir();
+    if attributes_file_uses_lfs(&common_dir.join("info").join("attributes")) {
+        return true;
+    }
+    common_dir.join("lfs").is_dir()
+}
+
+/// Returns `true` when the repository uses Git LFS and `git lfs version` is
+/// unavailable in the current `GitCli` environment. Non-LFS repositories return
+/// `false` without spawning any subprocess.
+pub fn repo_is_missing_git_lfs(cli: &GitCli, work_dir: &Path) -> bool {
+    repo_uses_git_lfs(work_dir) && !is_git_lfs_available(cli, work_dir)
+}
+
 /// Pulls `remote_branch` from `remote` using `mode` and, when `local_branch`
 /// is provided, sets `<remote>/<remote_branch>` as its upstream tracking branch.
 pub fn pull_from_remote_branch_and_track(

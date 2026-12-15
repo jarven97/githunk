@@ -1200,6 +1200,11 @@ pub(crate) struct PendingRemoteBranchPrompt {
     pub(crate) kind: RemoteBranchPromptKind,
 }
 
+pub(crate) struct PendingMissingGitLfs {
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) from_error: bool,
+}
+
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
     pub(crate) pet_controller: Entity<githunk_pet::PetController>,
@@ -1243,6 +1248,8 @@ pub(crate) struct GitHunk {
     pub(crate) command_palette_is_commands: bool,
     pub(crate) pending_push_rejected: Option<PendingPushRejected>,
     pub(crate) pending_remote_branch_prompt: Option<PendingRemoteBranchPrompt>,
+    pub(crate) pending_missing_git_lfs: Option<PendingMissingGitLfs>,
+    pub(crate) git_lfs_checked_repos: std::collections::HashSet<PathBuf>,
     pub(crate) git_slots: GitTaskSlots,
     pub(crate) sync_registry: sync_registry::RepoSyncRegistry,
 }
@@ -1790,6 +1797,8 @@ impl GitHunk {
             command_palette_is_commands: false,
             pending_push_rejected: None,
             pending_remote_branch_prompt: None,
+            pending_missing_git_lfs: None,
+            git_lfs_checked_repos: std::collections::HashSet::new(),
             git_slots: GitTaskSlots::default(),
             sync_registry: sync_registry::RepoSyncRegistry::default(),
         };

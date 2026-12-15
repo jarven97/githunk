@@ -3337,3 +3337,65 @@ fn revert_conflict_detects_head_and_supports_continue_and_abort() {
     assert!(snap_done.revert_head.is_none());
     assert!(snap_done.changes.is_empty());
 }
+
+#[test]
+fn error_mentions_git_lfs_detects_filter_process_and_command_not_found() {
+    let err = CliError::Failed {
+        program: "git reset --hard HEAD".into(),
+        status: std::process::ExitStatus::default(),
+        stderr: "git-lfs filter-process: git-lfs: command not found\nfatal: the remote end hung up unexpectedly".into(),
+    };
+    assert!(error_mentions_git_lfs(&err));
+
+    let not_git_cmd = CliError::Failed {
+        program: "git lfs pull".into(),
+        status: std::process::ExitStatus::default(),
+        stderr: "git: 'lfs' is not a git command. See 'git --help'.".into(),
+    };
+    assert!(error_mentions_git_lfs(&not_git_cmd));
+
+    let unrelated = CliError::Failed {
+        program: "git reset --hard HEAD".into(),
+        status: std::process::ExitStatus::default(),
+        stderr: "fatal: ambiguous argument 'HEAD': unknown revision".into(),
+    };
+    assert!(!error_mentions_git_lfs(&unrelated));
+}
+
+#[test]
+fn repo_uses_git_lfs_detects_gitattributes_info_attributes_and_lfs_dir() {
+    let repo = TestRepo::new(false);
+    let ctx = RepoContext::open(&repo.0).unwrap();
+
+    // Plain repo does not use Git LFS.
+    assert!(!repo_uses_git_lfs(&ctx.work_dir));
+
+    // Commented out filter=lfs in .gitattributes should not trigger.
+    std::fs::write(
+        ctx.work_dir.join(".gitattributes"),
+        "# *.bin filter=lfs diff=lfs merge=lfs -text\n*.txt text=auto\n",
+    )
+    .unwrap();
+    assert!(!repo_uses_git_lfs(&ctx.work_dir));
+
+    // Active filter=lfs in .gitattributes triggers detection.
+    std::fs::write(
+        ctx.work_dir.join(".gitattributes"),
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    )
+    .unwrap();
+    assert!(repo_uses_git_lfs(&ctx.work_dir));
+
+    // Removing .gitattributes clears it; .git/info/attributes triggers it.
+    std::fs::remove_file(ctx.work_dir.join(".gitattributes")).unwrap();
+    assert!(!repo_uses_git_lfs(&ctx.work_dir));
+    std::fs::create_dir_all(ctx.git_dir.join("info")).unwrap();
+    std::fs::write(ctx.git_dir.join("info/attributes"), "*.psd filter=lfs\n").unwrap();
+    assert!(repo_uses_git_lfs(&ctx.work_dir));
+
+    // Removing info/attributes clears it; .git/lfs directory triggers it.
+    std::fs::remove_file(ctx.git_dir.join("info/attributes")).unwrap();
+    assert!(!repo_uses_git_lfs(&ctx.work_dir));
+    std::fs::create_dir_all(ctx.git_dir.join("lfs")).unwrap();
+    assert!(repo_uses_git_lfs(&ctx.work_dir));
+}

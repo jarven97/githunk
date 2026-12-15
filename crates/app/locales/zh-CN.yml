@@ -1242,3 +1242,9 @@ settings.startup.global_hotkey.invalid: 无效的全局快捷键。
 settings.startup.global_hotkey.modifier_required: 全局快捷键必须包含 Ctrl、Alt/Option 或 Cmd/Super 修饰键。
 settings.startup.global_hotkey.unsupported_key: "不支持用于全局快捷键的按键：%{key}"
 settings.startup.global_hotkey.register_failed: "注册全局快捷键失败（可能已被其他应用占用）：%{error}"
+git_lfs_missing.title: 未安装 Git LFS
+git_lfs_missing.description_open: "当前仓库使用了 Git LFS，但系统中未检测到 `git-lfs`（或不在 PATH 中）。在安装 Git LFS 之前，签出、重置、拉取、暂存等 Git 操作可能会失败。"
+git_lfs_missing.description_error: "该 Git 操作失败，因为当前仓库使用了 Git LFS，但系统中未检测到 `git-lfs`（或不在 PATH 中）。"
+git_lfs_missing.install_hint: "请在终端运行以下命令安装 Git LFS，安装完成后再重试："
+git_lfs_missing.copy_command: 复制安装命令
+git_lfs_missing.copied_notice: 已复制 Git LFS 安装命令。
