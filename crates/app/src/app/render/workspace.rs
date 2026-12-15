@@ -1932,6 +1932,24 @@ impl GitHunk {
                     .ok();
             }
         });
+        let on_export_multi_repo: ui::ReviewWindowActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |window, cx| {
+                let ws_id = app
+                    .update(cx, |app, cx| {
+                        let active_ws = app.active_tab().and_then(|tab| {
+                            let path = Self::persisted_tab_path(tab.read(cx));
+                            app.tab_state
+                                .workspaces
+                                .workspace_for_repo(&path)
+                                .map(|ws| ws.id.clone())
+                        });
+                        app.open_multi_repo_review_export_dialog(active_ws, window, cx);
+                    })
+                    .ok();
+                let _ = ws_id;
+            }
+        });
         let on_save: ui::ReviewWindowActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |window, cx| {
@@ -1991,6 +2009,7 @@ impl GitHunk {
                 on_preview_markdown,
                 on_copy,
                 on_export_markdown,
+                on_export_multi_repo,
                 on_save,
                 on_toggle_annotations_visible,
             },

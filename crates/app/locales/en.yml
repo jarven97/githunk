@@ -543,6 +543,7 @@ workspace.color.pink: Pink
 workspace.color.purple: Purple
 workspace.color.cyan: Cyan
 workspace.color.orange: Orange
+workspace.export_reviews: Export Workspace Reviews…
 navigation.switch_worktree: Switch worktree
 navigation.switch_branch: Switch branch
 navigation.search_branch: Search branches
@@ -1215,6 +1216,14 @@ review.hide_annotations: Hide annotation markers
 review.show_annotations: Show annotation markers
 review.preview_markdown: Preview Markdown
 review.preview_title: "Review Preview · %{name}"
+review.multi_export.button_tooltip: Export Multi-Repo Review Markdown…
+review.multi_export.dialog_title: Export Multi-Repo Review
+review.multi_export.description: Select the repositories to combine into a single Markdown review report.
+review.multi_export.title_label: Requirement / Report Title (optional)
+review.multi_export.title_placeholder: e.g. Order Refactor Review
+review.multi_export.preview_name: Multi-Repo Review
+review.multi_export.item_counts: "B %{blockers} · M %{majors} · S %{suggestions} · N %{notes}"
+review.multi_export.empty: No open repositories currently have review annotations or summaries.
 zoom.in: Zoom In
 zoom.out: Zoom Out
 zoom.reset: "Reset Zoom (100%)"

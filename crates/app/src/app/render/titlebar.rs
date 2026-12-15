@@ -476,8 +476,25 @@ impl GitHunk {
                                     }),
                             );
                         }
+                        let app_export = pill_menu_app.clone();
+                        let id_export = menu_ws_id.clone();
                         menu = menu
                             .separator()
+                            .item(
+                                PopupMenuItem::new(t!("workspace.export_reviews").to_string())
+                                    .icon(AssetIconName::Download)
+                                    .on_click(move |_, window, cx| {
+                                        app_export
+                                            .update(cx, |app, cx| {
+                                                app.open_multi_repo_review_export_dialog(
+                                                    Some(id_export.clone()),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })
+                                            .ok();
+                                    }),
+                            )
                             .item(
                                 PopupMenuItem::new(
                                     if collapsed {

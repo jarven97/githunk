@@ -227,6 +227,104 @@ pub fn suggested_review_markdown_filename(record: &ReviewRecord) -> String {
     format!("review-{repo}-{target}-{date}.md")
 }
 
+pub fn format_multi_repo_review_markdown(records: &[ReviewRecord], title: Option<&str>) -> String {
+    let mut out = String::new();
+    let heading = title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("多仓库 Code Review 汇总");
+    let _ = writeln!(out, "# {heading}");
+    let _ = writeln!(out);
+
+    let mut total_blockers = 0usize;
+    let mut total_majors = 0usize;
+    let mut total_suggestions = 0usize;
+    let mut total_notes = 0usize;
+    for record in records {
+        let counts = record.issue_counts();
+        total_blockers += counts.blockers;
+        total_majors += counts.majors;
+        total_suggestions += counts.suggestions;
+        total_notes += counts.notes;
+    }
+
+    let _ = writeln!(
+        out,
+        "- 涉及仓库：**{} 个** · 总计：阻断 {} · 一般 {} · 建议 {} · 备注 {}",
+        records.len(),
+        total_blockers,
+        total_majors,
+        total_suggestions,
+        total_notes
+    );
+    if !records.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "| 仓库 | 评审目标 | 结论 | 阻断 | 一般 | 建议 | 备注 |"
+        );
+        let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: |");
+        for record in records {
+            let counts = record.issue_counts();
+            let target_label = match &record.target {
+                ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
+                ReviewTarget::CommitRange {
+                    base_oid,
+                    target_oid,
+                    branch_name,
+                } => match branch_name {
+                    Some(branch) => format!(
+                        "`{branch}`: `{}..{}`",
+                        short_oid(base_oid),
+                        short_oid(target_oid)
+                    ),
+                    None => format!("`{}..{}`", short_oid(base_oid), short_oid(target_oid)),
+                },
+                ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
+            };
+            let verdict_label = match record.verdict {
+                ReviewVerdict::Approved => "通过",
+                ReviewVerdict::Commented => "有意见通过",
+                ReviewVerdict::ChangesRequested => "需修改",
+            };
+            let _ = writeln!(
+                out,
+                "| `{}` | {target_label} | {verdict_label} | {} | {} | {} | {} |",
+                record.repo_name, counts.blockers, counts.majors, counts.suggestions, counts.notes
+            );
+        }
+    }
+
+    for record in records {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "---");
+        let _ = writeln!(out);
+        out.push_str(format_review_markdown(record).trim_end());
+        out.push('\n');
+    }
+
+    out
+}
+
+pub fn suggested_multi_repo_review_markdown_filename(
+    records: &[ReviewRecord],
+    title: Option<&str>,
+) -> String {
+    let prefix = title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(sanitize_filename_segment)
+        .filter(|s| s != "repo")
+        .unwrap_or_else(|| format!("multi-repo-{}repos", records.len()));
+    let latest_ts = records
+        .iter()
+        .map(|r| r.updated_at.max(r.created_at))
+        .max()
+        .unwrap_or(0);
+    let date = format_date_compact(latest_ts).unwrap_or_else(|| "export".to_owned());
+    format!("review-{prefix}-{date}.md")
+}
+
 fn sanitize_filename_segment(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut prev_dash = false;

@@ -543,6 +543,7 @@ workspace.color.pink: 粉色
 workspace.color.purple: 紫色
 workspace.color.cyan: 青色
 workspace.color.orange: 橙色
+workspace.export_reviews: 合并导出本工作区批注…
 navigation.switch_worktree: 切换工作树
 navigation.switch_branch: 切换分支
 navigation.search_branch: 搜索分支
@@ -1215,6 +1216,14 @@ review.hide_annotations: 隐藏批注图标
 review.show_annotations: 显示批注图标
 review.preview_markdown: 预览 Markdown
 review.preview_title: "审阅预览 · %{name}"
+review.multi_export.button_tooltip: 合并导出多仓库批注 (Markdown)…
+review.multi_export.dialog_title: 合并导出多仓库批注
+review.multi_export.description: 勾选需要合并成同一份 Markdown 的仓库，适合多仓库联动需求的统一反馈。
+review.multi_export.title_label: 需求 / 报告标题（可选）
+review.multi_export.title_placeholder: 例如：订单重构联动需求 Review
+review.multi_export.preview_name: 多仓库合并批注
+review.multi_export.item_counts: "阻断 %{blockers} · 一般 %{majors} · 建议 %{suggestions} · 备注 %{notes}"
+review.multi_export.empty: 当前已打开的仓库中暂无批注或审阅总结。
 zoom.in: 放大界面
 zoom.out: 缩小界面
 zoom.reset: "重置缩放 (100%)"

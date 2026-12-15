@@ -59,6 +59,7 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_preview_markdown: ReviewWindowActionCallback,
     pub(crate) on_copy: ReviewActionCallback,
     pub(crate) on_export_markdown: ReviewActionCallback,
+    pub(crate) on_export_multi_repo: ReviewWindowActionCallback,
     pub(crate) on_save: ReviewWindowActionCallback,
     pub(crate) on_toggle_annotations_visible: ReviewActionCallback,
 }
@@ -584,6 +585,7 @@ fn render_finish_tab(
     let on_preview = callbacks.on_preview_markdown.clone();
     let on_copy = callbacks.on_copy.clone();
     let on_export = callbacks.on_export_markdown.clone();
+    let on_export_multi = callbacks.on_export_multi_repo.clone();
     let on_save = callbacks.on_save.clone();
     let footer = div()
         .flex_shrink_0()
@@ -623,6 +625,15 @@ fn render_finish_tab(
                 .ghost()
                 .disabled(!props.has_content)
                 .on_click(move |_, _, cx| on_export(cx)),
+        )
+        .child(
+            Button::new("review-export-multi-repo")
+                .compact()
+                .icon(Icon::new(AssetIconName::Layers).size_3())
+                .tooltip(crate::t!("review.multi_export.button_tooltip").to_string())
+                .accessibility_label(crate::t!("review.multi_export.button_tooltip").to_string())
+                .ghost()
+                .on_click(move |_, window, cx| on_export_multi(window, cx)),
         )
         .child(
             Button::new("review-save")

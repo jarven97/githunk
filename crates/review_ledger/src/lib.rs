@@ -3,7 +3,8 @@ pub mod model;
 pub mod store;
 
 pub use markdown::{
-    format_review_markdown, format_single_comment_markdown, suggested_review_markdown_filename,
+    format_multi_repo_review_markdown, format_review_markdown, format_single_comment_markdown,
+    suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
 pub use model::{
     BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewComment,
@@ -391,5 +392,60 @@ mod tests {
         assert!(md_old.contains("- Location: L10 (old)"));
         assert!(md_old.contains("- Tag: **[一般][Security]** [已解决]"));
         assert!(md_old.contains("```diff\n-let v = x.unwrap();\n+let v = x?;\n```"));
+    }
+
+    #[test]
+    fn formats_multi_repo_review_markdown_with_summary_and_sections() {
+        let mut rec_a = sample_record("r1", "frontend", 1_700_000_000);
+        rec_a.comments.clear();
+        rec_a.verdict = ReviewVerdict::ChangesRequested;
+        rec_a.summary = "Need API contract alignment".to_owned();
+        rec_a.comments.push(ReviewComment {
+            id: "c1".to_owned(),
+            path: "src/api.ts".to_owned(),
+            side: Some("modified".to_owned()),
+            start_line: Some(12),
+            end_line: Some(12),
+            severity: ReviewSeverity::Blocker,
+            category: ReviewCategory::Bug,
+            body: "Mismatch field name".to_owned(),
+            code_excerpt: None,
+            target_author: None,
+            resolved: false,
+            created_at: 1_700_000_000,
+        });
+
+        let mut rec_b = sample_record("r2", "backend", 1_700_000_100);
+        rec_b.comments.clear();
+        rec_b.verdict = ReviewVerdict::Approved;
+        rec_b.comments.push(ReviewComment {
+            id: "c2".to_owned(),
+            path: "src/handler.rs".to_owned(),
+            side: Some("modified".to_owned()),
+            start_line: Some(45),
+            end_line: Some(48),
+            severity: ReviewSeverity::Suggestion,
+            category: ReviewCategory::Design,
+            body: "Extract helper".to_owned(),
+            code_excerpt: None,
+            target_author: None,
+            resolved: false,
+            created_at: 1_700_000_100,
+        });
+
+        let records = [rec_a, rec_b];
+        let md = format_multi_repo_review_markdown(&records, Some("订单重构需求"));
+        assert!(md.contains("# 订单重构需求"));
+        assert!(md.contains("涉及仓库：**2 个** · 总计：阻断 1 · 一般 0 · 建议 1 · 备注 0"));
+        assert!(md.contains("| `frontend` |"));
+        assert!(md.contains("| `backend` |"));
+        assert!(md.contains("### Code Review 意见 — `frontend`"));
+        assert!(md.contains("### Code Review 意见 — `backend`"));
+        assert!(md.contains("Mismatch field name"));
+        assert!(md.contains("Extract helper"));
+
+        let filename = suggested_multi_repo_review_markdown_filename(&records, None);
+        assert!(filename.starts_with("review-multi-repo-2repos-"));
+        assert!(filename.ends_with(".md"));
     }
 }
