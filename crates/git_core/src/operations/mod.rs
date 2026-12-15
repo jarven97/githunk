@@ -1144,6 +1144,28 @@ pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     )
 }
 
+/// Non-interactive background fetch for periodic auto-refresh and batch Hub
+/// refreshes. Disables interactive credential managers and askpass prompts so
+/// background jobs never pop up auth dialogs or block worker threads.
+pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run_with_environment(
+        &context.work_dir,
+        &[
+            "-c",
+            "credential.interactive=false",
+            "fetch",
+            "--all",
+            "--prune",
+            "--no-prune-tags",
+        ],
+        &[
+            ("GCM_INTERACTIVE", "Never"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("SSH_ASKPASS_REQUIRE", "never"),
+        ],
+    )
+}
+
 /// Resolves the current checked-out branch's configured upstream `(remote, remote_branch)`
 /// in-process via `gix` config. Returns `None` for detached HEAD, branches without
 /// tracking config, or local-only tracking (`remote = .`).

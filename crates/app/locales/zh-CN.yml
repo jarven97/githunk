@@ -47,6 +47,7 @@ settings.auto_refresh.1m: 1 分钟
 settings.auto_refresh.5m: 5 分钟
 settings.auto_refresh.10m: 10 分钟
 settings.auto_refresh.15m: 15 分钟
+settings.auto_refresh.30m: 30 分钟
 settings.appearance: 外观
 settings.appearance.description: 选择 GitHunk 的外观。
 settings.theme.system: 跟随系统

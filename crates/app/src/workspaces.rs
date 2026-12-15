@@ -245,6 +245,8 @@ pub(crate) struct RepositoryEntry {
     pub(crate) path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_fetched_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -346,6 +348,7 @@ impl WorkspaceStore {
                             .display_name
                             .map(|value| value.trim().to_owned())
                             .filter(|value| !value.is_empty()),
+                        last_fetched_at: entry.last_fetched_at,
                     });
                 }
                 store.repositories = unique_repos;
@@ -451,6 +454,7 @@ impl WorkspaceStore {
             id: id.clone(),
             path: canonical,
             display_name: None,
+            last_fetched_at: None,
         });
         id
     }
@@ -477,8 +481,52 @@ impl WorkspaceStore {
             id: id.clone(),
             path: canonical,
             display_name: None,
+            last_fetched_at: None,
         });
         id
+    }
+
+    pub(crate) fn last_fetched_at(&self, repo_id: &str) -> Option<i64> {
+        self.repositories
+            .iter()
+            .find(|entry| entry.id == repo_id)
+            .and_then(|entry| entry.last_fetched_at)
+    }
+
+    pub(crate) fn last_fetched_at_for_path(&self, path: &Path) -> Option<i64> {
+        let id = self.repo_id_for_path(path)?;
+        self.last_fetched_at(id)
+    }
+
+    /// Records the last successful fetch timestamp (Unix seconds) for `repo_id`.
+    /// Returns `true` if the stored timestamp changed.
+    pub(crate) fn record_fetch_timestamp(&mut self, repo_id: &str, unix_secs: i64) -> bool {
+        let Some(entry) = self.repositories.iter_mut().find(|e| e.id == repo_id) else {
+            return false;
+        };
+        if entry.last_fetched_at == Some(unix_secs) {
+            return false;
+        }
+        entry.last_fetched_at = Some(unix_secs);
+        true
+    }
+
+    /// Returns whether `repo_id` is due for a background fetch given the
+    /// configured interval (in seconds). Includes a 60s clock-rollback guard so
+    /// backward system clock jumps never stall auto-fetch indefinitely.
+    pub(crate) fn is_fetch_due(
+        &self,
+        repo_id: &str,
+        now_unix_secs: i64,
+        interval_secs: u64,
+    ) -> bool {
+        let Some(last) = self.last_fetched_at(repo_id) else {
+            return true;
+        };
+        if last > now_unix_secs.saturating_add(60) {
+            return true;
+        }
+        now_unix_secs.saturating_sub(last) >= interval_secs as i64
     }
 
     pub(crate) fn display_name_for_path(&self, path: &Path) -> Option<&str> {
@@ -1028,5 +1076,30 @@ mod tests {
         assert!(created);
         assert_eq!(store.workspace_repo_paths(store.get(&existing_ws).unwrap()), vec![shared]);
         assert_eq!(store.workspace_repo_paths(store.get(&new_ws).unwrap()), vec![fresh]);
+    }
+
+    #[test]
+    fn last_fetched_at_round_trips_and_guards_against_clock_rollback() {
+        let mut store = WorkspaceStore::default();
+        let repo = PathBuf::from("/tmp/fetch-ts-repo");
+        let id = store.record_repository(&repo, None);
+
+        assert_eq!(store.repo_id_for_path(&repo), Some(id.as_str()));
+        assert_eq!(store.last_fetched_at(&id), None);
+        assert!(store.is_fetch_due(&id, 1_000, 300));
+
+        assert!(store.record_fetch_timestamp(&id, 1_000));
+        assert!(!store.record_fetch_timestamp(&id, 1_000));
+        assert_eq!(store.last_fetched_at(&id), Some(1_000));
+        assert!(!store.is_fetch_due(&id, 1_200, 300));
+        assert!(store.is_fetch_due(&id, 1_300, 300));
+
+        // Clock rollback (> 60s into the future) must immediately mark as due.
+        assert!(store.is_fetch_due(&id, 900, 300));
+
+        // Round-trip through JSON serialization.
+        let json = serde_json::to_string(&store).expect("serialize store");
+        let decoded: WorkspaceStore = serde_json::from_str(&json).expect("deserialize store");
+        assert_eq!(decoded.last_fetched_at(&id), Some(1_000));
     }
 }

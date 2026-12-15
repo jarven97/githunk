@@ -1007,11 +1007,6 @@ pub(crate) fn render(
                                 None,
                             ),
                             interval_button(
-                                "settings-auto-refresh-30s",
-                                crate::t!("settings.auto_refresh.30s").to_string(),
-                                Some(30),
-                            ),
-                            interval_button(
                                 "settings-auto-refresh-1m",
                                 crate::t!("settings.auto_refresh.1m").to_string(),
                                 Some(60),
@@ -1030,6 +1025,11 @@ pub(crate) fn render(
                                 "settings-auto-refresh-15m",
                                 crate::t!("settings.auto_refresh.15m").to_string(),
                                 Some(900),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-30m",
+                                crate::t!("settings.auto_refresh.30m").to_string(),
+                                Some(1800),
                             ),
                         ]))
                 })

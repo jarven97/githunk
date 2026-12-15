@@ -1208,7 +1208,7 @@ pub(crate) fn default_path() -> PathBuf {
     base.join(FILE_NAME)
 }
 
-pub(crate) const DEFAULT_AUTO_REFRESH_INTERVAL_SECS: u32 = 60;
+pub(crate) const DEFAULT_AUTO_REFRESH_INTERVAL_SECS: u32 = 300;
 
 fn default_auto_refresh_interval_secs() -> Option<u32> {
     Some(DEFAULT_AUTO_REFRESH_INTERVAL_SECS)

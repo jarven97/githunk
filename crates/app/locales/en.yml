@@ -47,6 +47,7 @@ settings.auto_refresh.1m: 1m
 settings.auto_refresh.5m: 5m
 settings.auto_refresh.10m: 10m
 settings.auto_refresh.15m: 15m
+settings.auto_refresh.30m: 30m
 settings.appearance: Appearance
 settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System
