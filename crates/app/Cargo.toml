@@ -34,6 +34,7 @@ arborium-vue.workspace = true
 arborium-scss.workspace = true
 lsp-types.workspace = true
 tray-icon = { version = "0.27", default-features = false }
+global-hotkey = "0.10"
 raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]

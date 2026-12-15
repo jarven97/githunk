@@ -1187,3 +1187,11 @@ settings.startup.launch_at_login.label: Launch at login
 settings.startup.launch_at_login.description: Automatically start GitHunk when you log into your computer.
 settings.startup.silent_start.label: Silent start to tray
 settings.startup.silent_start.description: Start GitHunk in the background with only the system tray icon, without opening the main window.
+settings.startup.global_hotkey.label: Global hotkey to show window
+settings.startup.global_hotkey.description: System-wide shortcut to bring GitHunk to the front or reopen the window when closed to the system tray.
+settings.startup.global_hotkey.unset: Click to record shortcut
+settings.startup.global_hotkey.clear: Clear global hotkey
+settings.startup.global_hotkey.invalid: Invalid global shortcut.
+settings.startup.global_hotkey.modifier_required: Global shortcut must include Ctrl, Alt/Option, or Cmd/Super.
+settings.startup.global_hotkey.unsupported_key: "Unsupported key for global shortcut: %{key}"
+settings.startup.global_hotkey.register_failed: "Failed to register global shortcut (it may be in use by another app): %{error}"

@@ -47,6 +47,8 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) highlight_commit_chain: bool,
     pub(crate) launch_at_login: bool,
     pub(crate) silent_start: bool,
+    pub(crate) global_hotkey: Option<&'a str>,
+    pub(crate) global_hotkey_error: Option<&'a str>,
     pub(crate) pet_settings: &'a PetSettings,
     pub(crate) pet_growth: &'a PetGrowthSnapshot,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
@@ -98,6 +100,7 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_highlight_commit_chain: SetActivityBoolCallback,
     pub(crate) on_set_launch_at_login: SetActivityBoolCallback,
     pub(crate) on_set_silent_start: SetActivityBoolCallback,
+    pub(crate) on_clear_global_hotkey: AppActionCallback,
     pub(crate) on_set_pet_species: SetPetSpeciesCallback,
 
     pub(crate) on_set_pet_habitat: SetPetHabitatCallback,
@@ -1333,8 +1336,15 @@ pub(crate) fn render(
     let startup_group = {
         let launch_at_login = props.launch_at_login;
         let silent_start = props.silent_start;
+        let global_hotkey = props.global_hotkey.map(str::to_owned);
+        let global_hotkey_error = props.global_hotkey_error.map(str::to_owned);
+        let is_recording_global_hotkey =
+            props.recording_keymap_action == Some(crate::global_hotkey::RECORD_ACTION_ID);
         let on_set_launch_at_login = callbacks.on_set_launch_at_login.clone();
         let on_set_silent_start = callbacks.on_set_silent_start.clone();
+        let on_start_record_global = callbacks.on_start_record_keymap.clone();
+        let on_cancel_record_global = callbacks.on_cancel_record_keymap.clone();
+        let on_clear_global_hotkey = callbacks.on_clear_global_hotkey.clone();
         SettingGroup::new()
             .title(crate::t!("settings.startup.title").to_string())
             .description(crate::t!("settings.startup.description").to_string())
@@ -1423,8 +1433,173 @@ pub(crate) fn render(
                                         .on_click(move |checked, _, cx| on_silent(*checked, cx)),
                                 ),
                         )
+                        .child({
+                            let on_start = on_start_record_global.clone();
+                            let on_cancel = on_cancel_record_global.clone();
+                            let on_clear = on_clear_global_hotkey.clone();
+                            let has_hotkey = global_hotkey.is_some();
+                            let display_text = if is_recording_global_hotkey {
+                                crate::t!("settings.keymap.recording").to_string()
+                            } else if let Some(ref hk) = global_hotkey {
+                                crate::keymap::format_keystroke_for_display(hk)
+                            } else {
+                                crate::t!("settings.startup.global_hotkey.unset").to_string()
+                            };
+                            v_flex()
+                                .id("settings-global-hotkey-row")
+                                .w_full()
+                                .gap_1()
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .child(
+                                            v_flex()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(colors.foreground)
+                                                        .child(
+                                                            crate::t!(
+                                                                "settings.startup.global_hotkey.label"
+                                                            )
+                                                            .to_string(),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(
+                                                            crate::t!(
+                                                                "settings.startup.global_hotkey.description"
+                                                            )
+                                                            .to_string(),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .id("settings-global-hotkey-input-box")
+                                                .w(px(220.0))
+                                                .h(px(30.0))
+                                                .items_center()
+                                                .rounded_md()
+                                                .border_1()
+                                                .border_color(if is_recording_global_hotkey {
+                                                    colors.primary
+                                                } else if global_hotkey_error.is_some() {
+                                                    colors.danger
+                                                } else {
+                                                    colors.border
+                                                })
+                                                .bg(if is_recording_global_hotkey {
+                                                    colors.primary.opacity(0.08)
+                                                } else {
+                                                    colors.background
+                                                })
+                                                .when(!is_recording_global_hotkey, |el| {
+                                                    el.hover(|s| {
+                                                        s.border_color(colors.primary.opacity(0.6))
+                                                    })
+                                                })
+                                                .child(
+                                                    h_flex()
+                                                        .id("settings-global-hotkey-record")
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h_full()
+                                                        .px_2p5()
+                                                        .items_center()
+                                                        .cursor_pointer()
+                                                        .on_click(move |_, window, cx| {
+                                                            if !is_recording_global_hotkey {
+                                                                on_start(
+                                                                    crate::global_hotkey::RECORD_ACTION_ID
+                                                                        .to_owned(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        })
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .font_weight(if !has_hotkey {
+                                                                    FontWeight::NORMAL
+                                                                } else {
+                                                                    FontWeight::MEDIUM
+                                                                })
+                                                                .text_color(
+                                                                    if is_recording_global_hotkey {
+                                                                        colors.primary
+                                                                    } else if !has_hotkey {
+                                                                        colors.muted_foreground
+                                                                    } else {
+                                                                        colors.foreground
+                                                                    },
+                                                                )
+                                                                .child(display_text),
+                                                        ),
+                                                )
+                                                .when(
+                                                    is_recording_global_hotkey || has_hotkey,
+                                                    |box_el| {
+                                                        box_el.child(
+                                                            Button::new(
+                                                                "settings-global-hotkey-clear",
+                                                            )
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .compact()
+                                                            .mr_1()
+                                                            .icon(
+                                                                Icon::new(AssetIconName::X)
+                                                                    .size_3(),
+                                                            )
+                                                            .tooltip(if is_recording_global_hotkey {
+                                                                crate::t!("common.cancel")
+                                                                    .to_string()
+                                                            } else {
+                                                                crate::t!(
+                                                                    "settings.startup.global_hotkey.clear"
+                                                                )
+                                                                .to_string()
+                                                            })
+                                                            .on_click(move |_, _, cx| {
+                                                                if is_recording_global_hotkey {
+                                                                    on_cancel(cx);
+                                                                } else {
+                                                                    on_clear(cx);
+                                                                }
+                                                            }),
+                                                        )
+                                                    },
+                                                ),
+                                        ),
+                                )
+                                .when_some(global_hotkey_error.clone(), |col, err| {
+                                    col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.danger)
+                                            .child(err),
+                                    )
+                                })
+                        })
                 })
                 .keywords([
+                    crate::t!("settings.startup.global_hotkey.label").to_string(),
+                    "hotkey".to_owned(),
+                    "global".to_owned(),
+                    "shortcut".to_owned(),
+                    "全局快捷键".to_owned(),
+                    "唤起".to_owned(),
                     crate::t!("settings.startup.title").to_string(),
                     crate::t!("settings.startup.launch_at_login.label").to_string(),
                     crate::t!("settings.startup.silent_start.label").to_string(),

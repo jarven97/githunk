@@ -157,6 +157,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     highlight_commit_chain: false,
                     launch_at_login: false,
                     silent_start: false,
+                    global_hotkey: None,
                     auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
                     tab_bar_display_mode: TabBarDisplayMode::default(),
                     pet: PetSettings::default(),
@@ -262,6 +263,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         highlight_commit_chain: false,
         launch_at_login: false,
         silent_start: false,
+                    global_hotkey: None,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
@@ -821,4 +823,25 @@ fn startup_settings_default_off_and_round_trip() {
     let loaded = AppSettings::load(&path);
     assert!(loaded.launch_at_login);
     assert!(loaded.silent_start);
+}
+
+#[test]
+fn global_hotkey_defaults_none_and_round_trips() {
+    let dir = TestDirectory::new();
+    let path = dir.0.join("settings.json");
+
+    let defaults = AppSettings::default();
+    assert_eq!(defaults.global_hotkey, None);
+
+    let mut configured = AppSettings::default();
+    configured.global_hotkey = Some("alt-shift-g".to_owned());
+    save(&path, &configured).expect("save settings");
+
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded.global_hotkey.as_deref(), Some("alt-shift-g"));
+
+    // Blank strings sanitize back to None.
+    std::fs::write(&path, r#"{"global_hotkey":"   "}"#).expect("write blank");
+    let loaded_blank = AppSettings::load(&path);
+    assert_eq!(loaded_blank.global_hotkey, None);
 }

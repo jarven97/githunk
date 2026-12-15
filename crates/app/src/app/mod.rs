@@ -1143,6 +1143,7 @@ pub(crate) struct SettingsFormState {
     pub(crate) keymap: crate::keymap::KeymapStore,
     pub(crate) keymap_path: Option<PathBuf>,
     pub(crate) recording_keymap_action: Option<String>,
+    pub(crate) global_hotkey_error: Option<String>,
     pub(crate) pet_nickname_input: Option<Entity<InputState>>,
     pub(crate) _pet_nickname_subscription: Option<Subscription>,
 }
@@ -1169,6 +1170,7 @@ impl SettingsFormState {
             keymap,
             keymap_path: (!cfg!(test)).then(crate::keymap::default_path),
             recording_keymap_action: None,
+            global_hotkey_error: None,
             pet_nickname_input: None,
             _pet_nickname_subscription: None,
         }

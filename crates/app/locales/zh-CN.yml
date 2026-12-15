@@ -1187,3 +1187,11 @@ settings.startup.launch_at_login.label: 开机自动启动
 settings.startup.launch_at_login.description: 登录系统时自动启动 GitHunk。
 settings.startup.silent_start.label: 静默启动到托盘
 settings.startup.silent_start.description: 启动时仅常驻系统托盘，不自动弹出主窗口。
+settings.startup.global_hotkey.label: 全局唤起快捷键
+settings.startup.global_hotkey.description: 在窗口关闭但托盘仍在运行时，通过系统级快捷键快速打开或前置 GitHunk 主窗口。
+settings.startup.global_hotkey.unset: 点击录制快捷键
+settings.startup.global_hotkey.clear: 清除全局快捷键
+settings.startup.global_hotkey.invalid: 无效的全局快捷键。
+settings.startup.global_hotkey.modifier_required: 全局快捷键必须包含 Ctrl、Alt/Option 或 Cmd/Super 修饰键。
+settings.startup.global_hotkey.unsupported_key: "不支持用于全局快捷键的按键：%{key}"
+settings.startup.global_hotkey.register_failed: "注册全局快捷键失败（可能已被其他应用占用）：%{error}"

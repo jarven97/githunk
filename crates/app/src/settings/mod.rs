@@ -943,6 +943,8 @@ pub(crate) struct AppSettings {
     pub(crate) launch_at_login: bool,
     #[serde(default)]
     pub(crate) silent_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) global_hotkey: Option<String>,
     #[serde(default)]
     pub(crate) activity: ActivitySettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1013,6 +1015,8 @@ struct AppSettingsWire {
     #[serde(default)]
     silent_start: bool,
     #[serde(default)]
+    global_hotkey: Option<String>,
+    #[serde(default)]
     activity: ActivitySettings,
     #[serde(default)]
     command_palette_mru: Vec<String>,
@@ -1072,6 +1076,10 @@ impl<'de> Deserialize<'de> for AppSettings {
             highlight_commit_chain: wire.highlight_commit_chain,
             launch_at_login: wire.launch_at_login,
             silent_start: wire.silent_start,
+            global_hotkey: wire
+                .global_hotkey
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
             activity: wire.activity.sanitized(),
             command_palette_mru: wire
                 .command_palette_mru
@@ -1113,6 +1121,7 @@ impl Default for AppSettings {
             highlight_commit_chain: false,
             launch_at_login: false,
             silent_start: false,
+            global_hotkey: None,
             activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
             log_retention_days: None,

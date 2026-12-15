@@ -1010,6 +1010,7 @@ impl GitHunk {
         self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);
         if self.tab_state.tabs[index].id != AppTabId::Settings {
             self.settings_form.recording_keymap_action = None;
+            crate::global_hotkey::set_paused(false);
         }
         match self.tab_state.tabs[index].id {
             AppTabId::Repository(_) => {

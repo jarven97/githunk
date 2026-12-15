@@ -11,6 +11,7 @@ mod cli;
 mod dock;
 mod drag_drop;
 mod events;
+mod global_hotkey;
 mod i18n;
 mod keymap;
 mod open_in;
@@ -459,6 +460,7 @@ fn main() {
     // so startup reads each file only once off the main thread.
     let preload_config = std::thread::spawn(StartupConfig::load);
     let (events, receiver) = events::install();
+    global_hotkey::install(events.clone());
     let events_for_urls = events.clone();
     let events_for_ipc = events.clone();
     let ipc_guard = cli::start_ipc_server(move |request| {
@@ -562,6 +564,7 @@ fn main() {
 
         dock::refresh_with_store(&startup_config.workspaces, cx);
         tray::init_with_recent(startup_recent_paths, cx);
+        global_hotkey::init(startup_config.settings.global_hotkey.as_deref(), cx);
         githunk_updater::init(cx, githunk_updater::default_check_path());
         githunk_updater::set_open_window_handler(cx, update_view::open_first);
         let dock_tray_ms = dock_tray_started.elapsed().as_millis() as u64;

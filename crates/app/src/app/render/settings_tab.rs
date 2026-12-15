@@ -86,6 +86,8 @@ impl GitHunk {
                 highlight_commit_chain: self.settings_form.settings.highlight_commit_chain,
                 launch_at_login: self.settings_form.settings.launch_at_login,
                 silent_start: self.settings_form.settings.silent_start,
+                global_hotkey: self.settings_form.settings.global_hotkey.as_deref(),
+                global_hotkey_error: self.settings_form.global_hotkey_error.as_deref(),
                 pet_settings: &self.settings_form.settings.pet,
                 pet_growth: &self.pet_growth,
                 pet_nickname_input: self.settings_form.pet_nickname_input.clone(),
@@ -144,6 +146,13 @@ impl GitHunk {
                     let app = app_entity.clone();
                     move |enabled, cx| {
                         app.update(cx, |app, cx| app.set_silent_start(enabled, cx))
+                            .ok();
+                    }
+                }),
+                on_clear_global_hotkey: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.set_global_hotkey(None, cx))
                             .ok();
                     }
                 }),

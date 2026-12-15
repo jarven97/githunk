@@ -526,6 +526,11 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let is_global = action_id == crate::global_hotkey::RECORD_ACTION_ID;
+        crate::global_hotkey::set_paused(is_global);
+        if is_global {
+            self.settings_form.global_hotkey_error = None;
+        }
         self.settings_form.recording_keymap_action = Some(action_id);
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -535,10 +540,13 @@ impl GitHunk {
         self.settings_form.settings_view_state = None;
         self.settings_form.active_section = SettingsSection::General;
         self.settings_form.recording_keymap_action = None;
+        self.settings_form.global_hotkey_error = None;
         self.settings_form.cli_feedback = None;
+        crate::global_hotkey::set_paused(false);
     }
 
     pub(crate) fn cancel_recording_keymap_action(&mut self, cx: &mut Context<Self>) {
+        crate::global_hotkey::set_paused(false);
         if self.settings_form.recording_keymap_action.take().is_some() {
             cx.notify();
         }
@@ -556,6 +564,11 @@ impl GitHunk {
             return false;
         };
         self.settings_form.recording_keymap_action = None;
+        crate::global_hotkey::set_paused(false);
+        if action_id == crate::global_hotkey::RECORD_ACTION_ID {
+            self.set_global_hotkey(Some(binding), cx);
+            return true;
+        }
         if self
             .settings_form
             .keymap
@@ -566,6 +579,28 @@ impl GitHunk {
         }
         cx.notify();
         true
+    }
+
+    pub(crate) fn set_global_hotkey(&mut self, shortcut: Option<String>, cx: &mut Context<Self>) {
+        if self.settings_form.recording_keymap_action.as_deref()
+            == Some(crate::global_hotkey::RECORD_ACTION_ID)
+        {
+            self.settings_form.recording_keymap_action = None;
+        }
+        crate::global_hotkey::set_paused(false);
+        match crate::global_hotkey::update(shortcut.as_deref(), cx) {
+            Ok(canonical) => {
+                self.settings_form.global_hotkey_error = None;
+                if self.settings_form.settings.global_hotkey != canonical {
+                    self.settings_form.settings.global_hotkey = canonical;
+                    self.save_settings();
+                }
+            }
+            Err(error) => {
+                self.settings_form.global_hotkey_error = Some(error);
+            }
+        }
+        cx.notify();
     }
 
     pub(crate) fn unbind_keymap_action(&mut self, action_id: &str, cx: &mut Context<Self>) {
@@ -866,6 +901,8 @@ impl GitHunk {
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         let _ = crate::autostart::apply(defaults.launch_at_login, defaults.silent_start);
+        let _ = crate::global_hotkey::update(defaults.global_hotkey.as_deref(), cx);
+        self.settings_form.global_hotkey_error = None;
         githunk_git_core::oplog::set_retention_days(defaults.log_retention_days);
         self.save_settings();
         self.refresh_settings_storage_summaries(cx);
