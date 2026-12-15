@@ -1,14 +1,15 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use githunk_git_core::{
-    CommitPair, default_review_base_branch, is_ancestor_oid, load_range_author_summary,
-    merge_base_oid, oid_hex, scan_repo_line_stats_for_oids,
+    ChangeKind, CommitPair, FileChange, RepoContext, default_review_base_branch, is_ancestor_oid,
+    load_commit_file_diffs, load_commit_pair_file_diffs, load_range_author_summary, merge_base_oid,
+    oid_hex, scan_repo_line_stats_for_oids,
 };
 use githunk_review_ledger::{
     BranchReviewBookmark, LocalReviewStore, ReviewAuthorRef, ReviewCategory, ReviewComment,
-    ReviewDraft, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
-    draft_key_for_commit, draft_key_for_range, format_multi_repo_review_markdown,
+    ReviewDraft, ReviewMarkdownInput, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget,
+    ReviewVerdict, draft_key_for_commit, draft_key_for_range, format_multi_repo_review_markdown,
     format_review_markdown, format_single_comment_markdown, new_ledger_id,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
@@ -19,6 +20,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, Subscription, Window};
 
 use super::GitHunk;
+use crate::app::ActiveDiff;
 use crate::state::{Comparison, RepoTab};
 
 /// Filter applied to the sidebar review comment navigator.
@@ -36,6 +38,8 @@ pub(crate) enum ReviewCommentFilter {
 #[derive(Clone, Debug)]
 pub(crate) struct ReviewContext {
     pub(crate) key: String,
+    pub(crate) repo_id: String,
+    pub(crate) submodule_path: Option<String>,
     pub(crate) common_dir: PathBuf,
     pub(crate) work_dir: PathBuf,
     pub(crate) repo_name: String,
@@ -89,15 +93,11 @@ pub(crate) struct ReviewPanelState {
     pub(crate) majors: usize,
     pub(crate) suggestions: usize,
     pub(crate) notes: usize,
-    pub(crate) reviewed_files: u32,
-    pub(crate) total_files: u32,
     pub(crate) can_advance_bookmark: bool,
     pub(crate) bookmark_advance: bool,
     pub(crate) bookmark_label: Option<String>,
     pub(crate) context_label: Option<String>,
     pub(crate) has_content: bool,
-    pub(crate) is_editing_record: bool,
-    pub(crate) update_existing_record: bool,
     pub(crate) finish_popover_open: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) annotations_visible: bool,
@@ -121,7 +121,6 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) editing_comment_id: Option<String>,
     pub(crate) editing_record_id: Option<String>,
     pub(crate) editing_record_created_at: Option<i64>,
-    pub(crate) update_existing_record: bool,
     pub(crate) finish_popover_open: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) annotations_visible: bool,
@@ -149,7 +148,6 @@ impl ReviewWorkspace {
             editing_comment_id: None,
             editing_record_id: None,
             editing_record_created_at: None,
-            update_existing_record: true,
             finish_popover_open: false,
             comment_filter: ReviewCommentFilter::All,
             annotations_visible: true,
@@ -191,27 +189,140 @@ pub(crate) fn category_label(category: ReviewCategory) -> String {
     }
 }
 
+pub(crate) fn format_review_repo_breadcrumb(
+    root_name: &str,
+    submodule_path: Option<&str>,
+) -> String {
+    match submodule_path.map(str::trim).filter(|sub| !sub.is_empty()) {
+        Some(sub) => format!("{root_name} / {sub}"),
+        None => root_name.to_owned(),
+    }
+}
+
+pub(crate) fn submodule_relative_path(
+    root_path: &Path,
+    work_dir: &Path,
+    has_parent_stack: bool,
+) -> Option<String> {
+    if !has_parent_stack {
+        return None;
+    }
+    let canonical_root = crate::workspaces::canonicalize_cached(root_path);
+    let canonical_work = crate::workspaces::canonicalize_cached(work_dir);
+    let rel = canonical_work.strip_prefix(&canonical_root).ok()?;
+    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    (!rel_str.is_empty()).then_some(rel_str)
+}
+
 impl GitHunk {
+    fn resolve_review_root_path(&self, repo_id: &str, cx: &App) -> Option<PathBuf> {
+        self.tab_state
+            .workspaces
+            .repo_path(repo_id)
+            .cloned()
+            .or_else(|| {
+                self.repository_tabs().find_map(|tab| {
+                    let t = tab.read(cx);
+                    (t.session_id == repo_id).then(|| Self::persisted_tab_path(t))
+                })
+            })
+    }
+
+    pub(crate) fn resolve_review_repo_display_name(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+        cx: &App,
+    ) -> String {
+        let root_name = self
+            .resolve_review_root_path(repo_id, cx)
+            .map(|path| self.display_name_for_root_path(&path))
+            .unwrap_or_else(|| repo_id.to_owned());
+        format_review_repo_breadcrumb(&root_name, submodule_path)
+    }
+
+    fn resolve_review_repo_display_name_with_fallback(
+        &self,
+        repo_id: &str,
+        root_path: &Path,
+        submodule_path: Option<&str>,
+    ) -> String {
+        let root_name = self
+            .tab_state
+            .workspaces
+            .repo_path(repo_id)
+            .map(|path| self.display_name_for_root_path(path))
+            .unwrap_or_else(|| self.display_name_for_root_path(root_path));
+        format_review_repo_breadcrumb(&root_name, submodule_path)
+    }
+
+    fn display_name_for_root_path(&self, path: &Path) -> String {
+        self.tab_state
+            .workspaces
+            .display_name_for_path(path)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string())
+            })
+    }
+
+    pub(crate) fn resolve_review_work_dir(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+        cx: &App,
+    ) -> Option<PathBuf> {
+        let root = self.resolve_review_root_path(repo_id, cx)?;
+        match submodule_path.map(str::trim).filter(|sub| !sub.is_empty()) {
+            Some(sub) => Some(root.join(sub)),
+            None => Some(root),
+        }
+    }
+
     pub(crate) fn review_context(&self, cx: &App) -> Option<ReviewContext> {
         let tab = self.active_tab()?;
         let branch = self.review.branch_context.as_ref();
-        Self::review_context_for_tab(&tab, branch, cx)
+        self.review_context_for_tab(&tab, branch, cx)
     }
 
     fn review_context_for_tab(
+        &self,
         tab: &Entity<RepoTab>,
         branch: Option<&BranchReviewContext>,
         cx: &App,
     ) -> Option<ReviewContext> {
         let tab_ref = tab.read(cx);
+        // Working Tree changes are excluded from review & inline annotations.
+        if matches!(
+            tab_ref.active_diff_target(),
+            Some(ActiveDiff::Worktree { .. })
+                | Some(ActiveDiff::Comparison {
+                    comparison: Comparison::Worktree { .. },
+                    ..
+                })
+        ) {
+            return None;
+        }
         let snapshot = tab_ref.snapshot.as_ref()?;
         let context = &snapshot.context;
         let common_dir = context.common_dir.clone();
         let work_dir = context.work_dir.clone();
-        let repo_name = work_dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| work_dir.display().to_string());
+        let root_path = Self::persisted_tab_path(tab_ref);
+        let repo_id = self
+            .tab_state
+            .workspaces
+            .repo_id_for_path(&root_path)
+            .map(str::to_owned)
+            .unwrap_or_else(|| tab_ref.session_id.clone());
+        let submodule_path =
+            submodule_relative_path(&root_path, &work_dir, !tab_ref.parent_stack.is_empty());
+        let repo_name = self.resolve_review_repo_display_name_with_fallback(
+            &repo_id,
+            &root_path,
+            submodule_path.as_deref(),
+        );
 
         if let Some(pair) = tab_ref.comparison_pair() {
             let branch_match = branch.filter(|branch| {
@@ -219,10 +330,16 @@ impl GitHunk {
                     && branch.target_oid == pair.target
                     && branch.base_oid == pair.base
             });
-            let key =
-                draft_key_for_range(&common_dir, &oid_hex(&pair.base), &oid_hex(&pair.target));
+            let key = draft_key_for_range(
+                &repo_id,
+                submodule_path.as_deref(),
+                &oid_hex(&pair.base),
+                &oid_hex(&pair.target),
+            );
             return Some(ReviewContext {
                 key,
+                repo_id,
+                submodule_path,
                 common_dir,
                 work_dir,
                 repo_name,
@@ -239,9 +356,11 @@ impl GitHunk {
         }
 
         let oid = tab_ref.selected_commit()?;
-        let key = draft_key_for_commit(&common_dir, &oid_hex(&oid));
+        let key = draft_key_for_commit(&repo_id, submodule_path.as_deref(), &oid_hex(&oid));
         Some(ReviewContext {
             key,
+            repo_id,
+            submodule_path,
             common_dir,
             work_dir,
             repo_name,
@@ -254,17 +373,10 @@ impl GitHunk {
     }
 
     fn review_ensure_draft(&mut self, context: &ReviewContext) -> &mut ReviewDraft {
-        if !self.review.drafts.contains_key(&context.key) {
-            let draft = self
-                .review
-                .store
-                .load_draft(&context.key)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| new_draft(context));
-            self.review.drafts.insert(context.key.clone(), draft);
-        }
-        self.review.drafts.get_mut(&context.key).expect("draft")
+        self.review
+            .drafts
+            .entry(context.key.clone())
+            .or_insert_with(|| new_draft(context))
     }
 
     pub(crate) fn review_panel_state(&self, cx: &App) -> Option<ReviewPanelState> {
@@ -275,7 +387,6 @@ impl GitHunk {
             Some(draft) => count_issues(&draft.comments),
             None => (0, 0, 0, 0),
         };
-        let (reviewed_files, total_files) = self.review_progress(&context, cx);
         let (can_advance_bookmark, bookmark_label) = self.review_bookmark_info(&context);
         let context_label = context
             .branch_ref
@@ -319,8 +430,6 @@ impl GitHunk {
             majors,
             suggestions,
             notes,
-            reviewed_files,
-            total_files,
             can_advance_bookmark,
             bookmark_advance: self.review.bookmark_advance,
             bookmark_label,
@@ -328,8 +437,6 @@ impl GitHunk {
             has_content: draft.is_some_and(|draft| {
                 !draft.comments.is_empty() || !draft.summary.trim().is_empty()
             }),
-            is_editing_record: self.review.editing_record_id.is_some(),
-            update_existing_record: self.review.update_existing_record,
             finish_popover_open: self.review.finish_popover_open,
             comment_filter: self.review.comment_filter,
             annotations_visible: self.review.annotations_visible,
@@ -337,35 +444,32 @@ impl GitHunk {
         })
     }
 
-    pub(crate) fn review_progress(&self, context: &ReviewContext, cx: &App) -> (u32, u32) {
+    pub(crate) fn review_total_files(&self, context: &ReviewContext, cx: &App) -> u32 {
         let Some(tab) = self.active_tab() else {
-            return (0, 0);
+            return 0;
         };
-        Self::review_progress_for_tab(&tab, context, cx)
+        Self::review_total_files_for_tab(&tab, context, cx)
     }
 
-    fn review_progress_for_tab(
+    fn review_total_files_for_tab(
         tab: &Entity<RepoTab>,
         context: &ReviewContext,
         cx: &App,
-    ) -> (u32, u32) {
+    ) -> u32 {
         let tab_ref = tab.read(cx);
-        let files: Vec<PathBuf> = if let Some(pair) = context.pair {
+        if let Some(pair) = context.pair {
             tab_ref
                 .comparison_files(Comparison::Commits(pair))
-                .map(|files| files.iter().map(|file| file.path.clone()).collect())
+                .map(|files| files.len() as u32)
                 .unwrap_or_default()
         } else if let Some(oid) = context.commit_oid {
             tab_ref
                 .commit_files(oid)
-                .map(|files| files.iter().map(|file| file.path.clone()).collect())
+                .map(|files| files.len() as u32)
                 .unwrap_or_default()
         } else {
-            Vec::new()
-        };
-        let total = files.len() as u32;
-        let reviewed = files.iter().filter(|path| tab_ref.is_viewed(path)).count() as u32;
-        (reviewed, total)
+            0
+        }
     }
 
     fn review_bookmark_info(&self, context: &ReviewContext) -> (bool, Option<String>) {
@@ -454,16 +558,10 @@ impl GitHunk {
                 draft.updated_at = now_ts();
             }
         }
-        if !self.review.drafts.contains_key(&context.key) {
-            let draft = self
-                .review
-                .store
-                .load_draft(&context.key)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| new_draft(&context));
-            self.review.drafts.insert(context.key.clone(), draft);
-        }
+        self.review
+            .drafts
+            .entry(context.key.clone())
+            .or_insert_with(|| new_draft(&context));
         let summary = self
             .review
             .drafts
@@ -483,7 +581,6 @@ impl GitHunk {
         let draft = self.review_ensure_draft(&context);
         draft.verdict = Some(verdict);
         draft.updated_at = now_ts();
-        self.persist_active_draft(cx);
         cx.notify();
     }
 
@@ -507,12 +604,6 @@ impl GitHunk {
 
     pub(crate) fn toggle_bookmark_advance(&mut self, cx: &mut Context<Self>) {
         self.review.bookmark_advance = !self.review.bookmark_advance;
-        cx.notify();
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn toggle_update_existing_record(&mut self, cx: &mut Context<Self>) {
-        self.review.update_existing_record = !self.review.update_existing_record;
         cx.notify();
     }
 
@@ -858,7 +949,6 @@ impl GitHunk {
             }
             draft.updated_at = now_ts();
         } else {
-            let code_excerpt = self.capture_code_excerpt(&pending, cx);
             let target_author = self.resolve_comment_target_author(&context, cx);
             let comment = ReviewComment {
                 id: new_ledger_id(),
@@ -869,7 +959,6 @@ impl GitHunk {
                 severity,
                 category,
                 body,
-                code_excerpt,
                 target_author,
                 resolved: false,
                 created_at: now_ts(),
@@ -889,7 +978,6 @@ impl GitHunk {
         if let Some(input) = self.review.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        self.persist_active_draft(cx);
         cx.notify();
     }
 
@@ -904,7 +992,6 @@ impl GitHunk {
             comment.resolved = !comment.resolved;
             draft.updated_at = now_ts();
         }
-        self.persist_active_draft(cx);
         cx.notify();
     }
 
@@ -950,27 +1037,51 @@ impl GitHunk {
                 }
             }
         }
-        self.persist_active_draft(cx);
         cx.notify();
     }
 
-    fn capture_code_excerpt(&self, selection: &CommentSelection, cx: &App) -> Option<String> {
+    fn capture_code_excerpt_from_active_diff(
+        &self,
+        path: &str,
+        side: Option<&str>,
+        start_line: Option<u32>,
+        end_line: Option<u32>,
+        cx: &App,
+    ) -> Option<String> {
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
         let diff = tab_ref
             .comparison_diff()
-            .filter(|diff| diff.path == Path::new(&selection.path))
+            .filter(|diff| diff.path == Path::new(path))
+            .or_else(|| tab_ref.diff().filter(|diff| diff.path == Path::new(path)))?;
+        extract_code_excerpt_from_rows(&diff.rows, side, start_line, end_line)
+    }
+
+    pub(crate) fn format_review_record_markdown(
+        &self,
+        record: &ReviewRecord,
+        work_dir_override: Option<&Path>,
+        cx: &App,
+    ) -> (String, String, String) {
+        let display_name = self.resolve_review_repo_display_name(
+            &record.repo_id,
+            record.submodule_path.as_deref(),
+            cx,
+        );
+        let resolved_work_dir = work_dir_override
+            .map(Path::to_path_buf)
             .or_else(|| {
-                tab_ref
-                    .diff()
-                    .filter(|diff| diff.path == Path::new(&selection.path))
-            })?;
-        extract_code_excerpt_from_rows(
-            &diff.rows,
-            selection.side.as_deref(),
-            selection.start_line,
-            selection.end_line,
-        )
+                self.resolve_review_work_dir(&record.repo_id, record.submodule_path.as_deref(), cx)
+            });
+        let excerpts = extract_excerpts_from_git(
+            resolved_work_dir.as_deref(),
+            &record.target,
+            &record.comments,
+        );
+        let markdown = format_review_markdown(record, &display_name, &excerpts);
+        let filename = suggested_review_markdown_filename(record, &display_name);
+        let _ = cx;
+        (display_name, filename, markdown)
     }
 
     fn resolve_comment_target_author(
@@ -989,37 +1100,6 @@ impl GitHunk {
         })
     }
 
-    fn persist_active_draft(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.review.active_summary_key.clone() else {
-            return;
-        };
-        if let Some(input) = self.review.summary_input.clone()
-            && let Some(draft) = self.review.drafts.get_mut(&key)
-        {
-            let value = input.read(cx).value().to_string();
-            if draft.summary != value {
-                draft.summary = value;
-                draft.updated_at = now_ts();
-            }
-        }
-        if let Some(draft) = self.review.drafts.get(&key).cloned() {
-            if cfg!(test) {
-                if let Err(error) = self.review.store.save_draft(&draft) {
-                    crate::app_log::warn("review", "save-draft", error.to_string());
-                }
-            } else {
-                let store = self.review.store.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        if let Err(error) = store.save_draft(&draft) {
-                            crate::app_log::warn("review", "save-draft", error.to_string());
-                        }
-                    })
-                    .detach();
-            }
-        }
-    }
-
     pub(crate) fn copy_review_markdown(&mut self, cx: &mut Context<Self>) {
         let Some(context) = self.review_context(cx) else {
             return;
@@ -1031,9 +1111,10 @@ impl GitHunk {
             .cloned()
             .unwrap_or_else(|| new_draft(&context));
         let record = self.build_record(&context, &draft, cx);
-        let markdown = format_review_markdown(&record);
+        let (display_name, _, markdown) =
+            self.format_review_record_markdown(&record, Some(&context.work_dir), cx);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
-        crate::app_log::info("review", "copy-markdown", record.repo_name);
+        crate::app_log::info("review", "copy-markdown", display_name);
     }
 
     pub(crate) fn copy_review_comment_markdown(
@@ -1050,7 +1131,28 @@ impl GitHunk {
         let Some(comment) = draft.comments.iter().find(|c| c.id == comment_id) else {
             return;
         };
-        let markdown = format_single_comment_markdown(&context.repo_name, &context.target, comment);
+        let excerpt = self
+            .capture_code_excerpt_from_active_diff(
+                &comment.path,
+                comment.side.as_deref(),
+                comment.start_line,
+                comment.end_line,
+                cx,
+            )
+            .or_else(|| {
+                extract_excerpts_from_git(
+                    Some(&context.work_dir),
+                    &context.target,
+                    std::slice::from_ref(comment),
+                )
+                .remove(&comment.id)
+            });
+        let markdown = format_single_comment_markdown(
+            &context.repo_name,
+            &context.target,
+            comment,
+            excerpt.as_deref(),
+        );
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
         crate::app_log::info(
             "review",
@@ -1070,9 +1172,9 @@ impl GitHunk {
             .cloned()
             .unwrap_or_else(|| new_draft(&context));
         let record = self.build_record(&context, &draft, cx);
-        let markdown = format_review_markdown(&record);
-        let filename = suggested_review_markdown_filename(&record);
-        open_markdown_preview_dialog(record.repo_name, filename, markdown, window, cx);
+        let (display_name, filename, markdown) =
+            self.format_review_record_markdown(&record, Some(&context.work_dir), cx);
+        open_markdown_preview_dialog(display_name, filename, markdown, window, cx);
     }
 
     pub(crate) fn export_review_markdown_file(&mut self, cx: &mut Context<Self>) {
@@ -1086,8 +1188,8 @@ impl GitHunk {
             .cloned()
             .unwrap_or_else(|| new_draft(&context));
         let record = self.build_record(&context, &draft, cx);
-        let markdown = format_review_markdown(&record);
-        let filename = suggested_review_markdown_filename(&record);
+        let (_, filename, markdown) =
+            self.format_review_record_markdown(&record, Some(&context.work_dir), cx);
         export_markdown_bytes_to_downloads(filename, markdown.into_bytes(), cx);
     }
 
@@ -1095,21 +1197,15 @@ impl GitHunk {
         &self,
         preferred_workspace_id: Option<&str>,
         cx: &App,
-    ) -> Vec<(ReviewRecord, Option<String>, bool)> {
+    ) -> Vec<(ReviewRecord, String, PathBuf, Option<String>, bool)> {
         let mut candidates = Vec::new();
         for tab in self.repository_tabs() {
             let Some(context) =
-                Self::review_context_for_tab(&tab, self.review.branch_context.as_ref(), cx)
+                self.review_context_for_tab(&tab, self.review.branch_context.as_ref(), cx)
             else {
                 continue;
             };
-            let draft = self
-                .review
-                .drafts
-                .get(&context.key)
-                .cloned()
-                .or_else(|| self.review.store.load_draft(&context.key).ok().flatten());
-            let Some(draft) = draft else {
+            let Some(draft) = self.review.drafts.get(&context.key).cloned() else {
                 continue;
             };
             let has_content = !draft.comments.is_empty()
@@ -1129,7 +1225,13 @@ impl GitHunk {
                 Some(target_ws_id) => ws.is_some_and(|ws| ws.id == target_ws_id),
                 None => true,
             };
-            candidates.push((record, ws_name, selected));
+            candidates.push((
+                record,
+                context.repo_name,
+                context.work_dir,
+                ws_name,
+                selected,
+            ));
         }
         candidates
     }
@@ -1140,8 +1242,6 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use std::collections::HashSet;
-
         use gpui_kit::base::Disableable as _;
         use gpui_kit::component::ActiveTheme as _;
         use gpui_kit::component::Sizable as _;
@@ -1168,7 +1268,7 @@ impl GitHunk {
         let initial_selected: HashSet<usize> = candidates
             .iter()
             .enumerate()
-            .filter_map(|(idx, (_, _, selected))| selected.then_some(idx))
+            .filter_map(|(idx, (_, _, _, _, selected))| selected.then_some(idx))
             .collect();
         let selected_indices = cx.new(|_| initial_selected);
         let title_input = cx.new(|cx| {
@@ -1179,12 +1279,16 @@ impl GitHunk {
             }
             input
         });
-        let records_rc: std::rc::Rc<Vec<(ReviewRecord, Option<String>)>> = std::rc::Rc::new(
-            candidates
-                .into_iter()
-                .map(|(record, ws_name, _)| (record, ws_name))
-                .collect(),
-        );
+        type MultiExportCandidate = (ReviewRecord, String, PathBuf, Option<String>);
+        let records_rc: std::rc::Rc<Vec<MultiExportCandidate>> =
+            std::rc::Rc::new(
+                candidates
+                    .into_iter()
+                    .map(|(record, display_name, work_dir, ws_name, _)| {
+                        (record, display_name, work_dir, ws_name)
+                    })
+                    .collect(),
+            );
         let app_weak = cx.weak_entity();
         let dialog_title = crate::t!("review.multi_export.dialog_title").to_string();
         let subtitle = crate::t!("review.multi_export.description").to_string();
@@ -1208,7 +1312,7 @@ impl GitHunk {
                 let selected_count = selected_set.len();
                 let mut rows = Vec::with_capacity(records_rc.len());
 
-                for (idx, (record, ws_name)) in records_rc.iter().enumerate() {
+                for (idx, (record, display_name, _, ws_name)) in records_rc.iter().enumerate() {
                     let checked = selected_set.contains(&idx);
                     let counts = record.issue_counts();
                     let target_text = match &record.target {
@@ -1244,8 +1348,7 @@ impl GitHunk {
                     )
                     .to_string();
                     let label = format!(
-                        "{}{}  —  {}  ({})",
-                        record.repo_name, ws_suffix, target_text, summary_counts
+                        "{display_name}{ws_suffix}  —  {target_text}  ({summary_counts})"
                     );
                     let selected_entity = selected_indices.clone();
                     rows.push(
@@ -1273,17 +1376,35 @@ impl GitHunk {
                     let title_input = title_input.clone();
                     move |cx: &App| -> (String, String) {
                         let selected = selected_indices.read(cx);
-                        let chosen: Vec<ReviewRecord> = records_rc
-                            .iter()
-                            .enumerate()
-                            .filter(|&(idx, _)| selected.contains(&idx))
-                            .map(|(_, (rec, _))| rec.clone())
-                            .collect();
+                        let chosen: Vec<(ReviewRecord, String, HashMap<String, String>)> =
+                            records_rc
+                                .iter()
+                                .enumerate()
+                                .filter(|&(idx, _)| selected.contains(&idx))
+                                .map(|(_, (rec, display_name, work_dir, _))| {
+                                    let excerpts = extract_excerpts_from_git(
+                                        Some(work_dir.as_path()),
+                                        &rec.target,
+                                        &rec.comments,
+                                    );
+                                    (rec.clone(), display_name.clone(), excerpts)
+                                })
+                                .collect();
                         let raw_title = title_input.read(cx).value().trim().to_string();
                         let title_opt = (!raw_title.is_empty()).then_some(raw_title.as_str());
-                        let md = format_multi_repo_review_markdown(&chosen, title_opt);
+                        let inputs: Vec<ReviewMarkdownInput<'_>> = chosen
+                            .iter()
+                            .map(|(rec, display_name, excerpts)| ReviewMarkdownInput {
+                                record: rec,
+                                repo_display_name: display_name,
+                                excerpts,
+                            })
+                            .collect();
+                        let md = format_multi_repo_review_markdown(&inputs, title_opt);
+                        let records_only: Vec<ReviewRecord> =
+                            chosen.iter().map(|(rec, _, _)| rec.clone()).collect();
                         let filename =
-                            suggested_multi_repo_review_markdown_filename(&chosen, title_opt);
+                            suggested_multi_repo_review_markdown_filename(&records_only, title_opt);
                         (md, filename)
                     }
                 };
@@ -1422,16 +1543,15 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let common_dir = match tab.read(cx).snapshot.as_ref() {
-            Some(snapshot) => snapshot.context.common_dir.clone(),
-            None => record.repo_common_dir.clone(),
-        };
+        let common_dir = tab
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.context.common_dir.clone())
+            .unwrap_or_default();
 
         tab.update(cx, |tab, cx| {
             tab.clear_commit_selection();
-            if !record.viewed_files.is_empty() {
-                tab.set_viewed_paths(record.viewed_files.iter().map(PathBuf::from));
-            }
             cx.notify();
         });
 
@@ -1475,17 +1595,11 @@ impl GitHunk {
         let Some(context) = self.review_context(cx) else {
             return;
         };
-        let viewed_files: HashMap<String, String> = record
-            .viewed_files
-            .iter()
-            .map(|path| (path.clone(), String::new()))
-            .collect();
         let restored_draft = ReviewDraft {
             key: context.key.clone(),
-            repo_common_dir: context.common_dir.clone(),
-            repo_name: context.repo_name.clone(),
+            repo_id: context.repo_id.clone(),
+            submodule_path: context.submodule_path.clone(),
             target: context.target.clone(),
-            viewed_files,
             comments: record.comments.clone(),
             summary: record.summary.clone(),
             selected_reviewees: record.reviewees.clone(),
@@ -1497,7 +1611,6 @@ impl GitHunk {
             .insert(context.key.clone(), restored_draft);
         self.review.editing_record_id = Some(record.id.clone());
         self.review.editing_record_created_at = Some(record.created_at);
-        self.review.update_existing_record = true;
         self.review.active_summary_key = None;
         self.review.pending = None;
         self.review.editing_comment_id = None;
@@ -1566,7 +1679,6 @@ impl GitHunk {
                 );
                 return;
             }
-            let _ = self.review.store.remove_draft(&context.key);
             if let Some(bookmark) = bookmark
                 && let Err(error) = self.review.store.upsert_bookmark(bookmark)
             {
@@ -1586,7 +1698,6 @@ impl GitHunk {
                 .background_executor()
                 .spawn(async move {
                     store.save_record(&record_for_bg)?;
-                    let _ = store.remove_draft(&context_key);
                     if let Some(bookmark) = bookmark
                         && let Err(error) = store.upsert_bookmark(bookmark)
                     {
@@ -1639,13 +1750,18 @@ impl GitHunk {
             ReviewVerdict::Commented => githunk_pet::PetReviewVerdict::Commented,
         };
         self.pet_git_event(githunk_pet::PetGitEvent::ReviewSubmitted(pet_verdict), cx);
+        let display_name = self.resolve_review_repo_display_name(
+            &record.repo_id,
+            record.submodule_path.as_deref(),
+            cx,
+        );
         crate::app_log::info(
             "review",
             "save-record",
             format!(
                 "{} ({}, {} comments)",
                 record.id,
-                record.repo_name,
+                display_name,
                 record.comments.len()
             ),
         );
@@ -1667,11 +1783,24 @@ impl GitHunk {
 
     fn build_record(&self, context: &ReviewContext, draft: &ReviewDraft, cx: &App) -> ReviewRecord {
         let Some(tab) = self.active_tab() else {
+            let timestamp = now_ts();
+            let (id, created_at) = self
+                .review
+                .store
+                .find_latest_record_for_target(
+                    &context.repo_id,
+                    context.submodule_path.as_deref(),
+                    &context.target,
+                )
+                .ok()
+                .flatten()
+                .map(|existing| (existing.id, existing.created_at))
+                .unwrap_or_else(|| (new_ledger_id(), timestamp));
             return ReviewRecord {
-                id: new_ledger_id(),
+                id,
                 source: ReviewSource::Local,
-                repo_common_dir: context.common_dir.clone(),
-                repo_name: context.repo_name.clone(),
+                repo_id: context.repo_id.clone(),
+                submodule_path: context.submodule_path.clone(),
                 target: context.target.clone(),
                 reviewer: self.configured_reviewer(&context.work_dir),
                 reviewees: Vec::new(),
@@ -1680,14 +1809,12 @@ impl GitHunk {
                     .unwrap_or_else(|| smart_default_verdict(&draft.comments)),
                 summary: draft.summary.clone(),
                 comments: draft.comments.clone(),
-                viewed_files: Vec::new(),
-                reviewed_files: 0,
-                total_files: draft.viewed_files.len() as u32,
+                total_files: 0,
                 covered_commits: 0,
                 covered_insertions: 0,
                 covered_deletions: 0,
-                created_at: now_ts(),
-                updated_at: now_ts(),
+                created_at,
+                updated_at: timestamp,
             };
         };
         self.build_record_for_tab(&tab, context, draft, cx)
@@ -1703,30 +1830,27 @@ impl GitHunk {
         let timestamp = now_ts();
         let (reviewees, covered_commits, insertions, deletions, total_files) =
             self.review_coverage_for_tab(tab, context, cx);
-        let (reviewed_files, _) = Self::review_progress_for_tab(tab, context, cx);
-        let mut viewed_files: Vec<String> = tab
-            .read(cx)
-            .viewed_paths()
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
-        viewed_files.sort();
-        let (id, created_at) = if self.review.update_existing_record
-            && self.active_tab().is_some_and(|active| active == *tab)
+        let (id, created_at) = if self.active_tab().is_some_and(|active| active == *tab)
             && let Some(existing_id) = self.review.editing_record_id.clone()
         {
             (
                 existing_id,
                 self.review.editing_record_created_at.unwrap_or(timestamp),
             )
+        } else if let Ok(Some(existing)) = self.review.store.find_latest_record_for_target(
+            &context.repo_id,
+            context.submodule_path.as_deref(),
+            &context.target,
+        ) {
+            (existing.id, existing.created_at)
         } else {
             (new_ledger_id(), timestamp)
         };
         ReviewRecord {
             id,
             source: ReviewSource::Local,
-            repo_common_dir: context.common_dir.clone(),
-            repo_name: context.repo_name.clone(),
+            repo_id: context.repo_id.clone(),
+            submodule_path: context.submodule_path.clone(),
             target: context.target.clone(),
             reviewer: self.configured_reviewer(&context.work_dir),
             reviewees,
@@ -1735,9 +1859,7 @@ impl GitHunk {
                 .unwrap_or_else(|| smart_default_verdict(&draft.comments)),
             summary: draft.summary.clone(),
             comments: draft.comments.clone(),
-            viewed_files,
-            reviewed_files,
-            total_files: total_files.max(draft.viewed_files.len() as u32),
+            total_files,
             covered_commits,
             covered_insertions: insertions,
             covered_deletions: deletions,
@@ -2025,6 +2147,93 @@ pub(crate) fn smart_default_verdict(comments: &[ReviewComment]) -> ReviewVerdict
     }
 }
 
+/// Extracts code excerpts for review comments directly from Git diffs on demand.
+///
+/// Falls back gracefully to an empty map (file path + line range only in
+/// Markdown) if the repository directory, commit, or diff is unavailable.
+pub(crate) fn extract_excerpts_from_git(
+    work_dir: Option<&Path>,
+    target: &ReviewTarget,
+    comments: &[ReviewComment],
+) -> HashMap<String, String> {
+    let mut excerpts = HashMap::new();
+    let Some(work_dir) = work_dir else {
+        return excerpts;
+    };
+    if comments.is_empty() {
+        return excerpts;
+    }
+
+    let mut seen_paths = HashSet::new();
+    let mut changes = Vec::new();
+    for comment in comments {
+        if comment.start_line.is_some() && seen_paths.insert(comment.path.clone()) {
+            changes.push(FileChange {
+                path: PathBuf::from(&comment.path),
+                old_path: None,
+                staged: Some(ChangeKind::Modified),
+                unstaged: None,
+            });
+        }
+    }
+    if changes.is_empty() {
+        return excerpts;
+    }
+
+    let Ok(repo_ctx) = RepoContext::open(work_dir) else {
+        return excerpts;
+    };
+    let diffs = match target {
+        ReviewTarget::Commit { oid } => {
+            let Some(oid) = parse_oid_hex(oid) else {
+                return excerpts;
+            };
+            load_commit_file_diffs(&repo_ctx, &oid, &changes)
+        }
+        ReviewTarget::CommitRange {
+            base_oid,
+            target_oid,
+            ..
+        } => {
+            let (Some(base), Some(target)) = (parse_oid_hex(base_oid), parse_oid_hex(target_oid))
+            else {
+                return excerpts;
+            };
+            load_commit_pair_file_diffs(&repo_ctx, CommitPair::new(base, target), &changes)
+        }
+        ReviewTarget::PullRequest { head_oid, .. } => {
+            let Some(oid) = parse_oid_hex(head_oid) else {
+                return excerpts;
+            };
+            load_commit_file_diffs(&repo_ctx, &oid, &changes)
+        }
+    };
+    let Ok(diffs) = diffs else {
+        return excerpts;
+    };
+
+    let diffs_by_path: HashMap<&Path, &[DiffRow]> = diffs
+        .iter()
+        .map(|diff| (diff.path.as_path(), diff.rows.as_slice()))
+        .collect();
+
+    for comment in comments {
+        let Some(rows) = diffs_by_path.get(Path::new(&comment.path)) else {
+            continue;
+        };
+        if let Some(excerpt) = extract_code_excerpt_from_rows(
+            rows,
+            comment.side.as_deref(),
+            comment.start_line,
+            comment.end_line,
+        ) {
+            excerpts.insert(comment.id.clone(), excerpt);
+        }
+    }
+
+    excerpts
+}
+
 pub(crate) fn extract_code_excerpt_from_rows(
     rows: &[DiffRow],
     side: Option<&str>,
@@ -2290,10 +2499,9 @@ fn count_issues(comments: &[ReviewComment]) -> (usize, usize, usize, usize) {
 fn new_draft(context: &ReviewContext) -> ReviewDraft {
     ReviewDraft {
         key: context.key.clone(),
-        repo_common_dir: context.common_dir.clone(),
-        repo_name: context.repo_name.clone(),
+        repo_id: context.repo_id.clone(),
+        submodule_path: context.submodule_path.clone(),
         target: context.target.clone(),
-        viewed_files: HashMap::new(),
         comments: Vec::new(),
         summary: String::new(),
         selected_reviewees: Vec::new(),
@@ -2311,12 +2519,18 @@ fn now_ts() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
 
-    use githunk_review_ledger::{ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict};
+    use githunk_review_ledger::{
+        ReviewCategory, ReviewComment, ReviewSeverity, ReviewTarget, ReviewVerdict,
+    };
     use githunk_review_model::{DiffRow, LineKind};
 
-    use super::{branch_ref_for, extract_code_excerpt_from_rows, smart_default_verdict};
+    use super::{
+        branch_ref_for, extract_code_excerpt_from_rows, extract_excerpts_from_git,
+        format_review_repo_breadcrumb, smart_default_verdict, submodule_relative_path,
+    };
 
     fn code_line(
         old_line: Option<u32>,
@@ -2386,7 +2600,6 @@ mod tests {
             severity: ReviewSeverity::Blocker,
             category: ReviewCategory::Bug,
             body: "fix".into(),
-            code_excerpt: None,
             target_author: None,
             resolved: false,
             created_at: 1,
@@ -2397,5 +2610,56 @@ mod tests {
         );
         blocker.resolved = true;
         assert_eq!(smart_default_verdict(&[blocker]), ReviewVerdict::Commented);
+    }
+
+    #[test]
+    fn formats_repo_and_submodule_breadcrumb() {
+        assert_eq!(format_review_repo_breadcrumb("GitHunk", None), "GitHunk");
+        assert_eq!(
+            format_review_repo_breadcrumb("GitHunk", Some("")),
+            "GitHunk"
+        );
+        assert_eq!(
+            format_review_repo_breadcrumb("GitHunk", Some("vendor/lib")),
+            "GitHunk / vendor/lib"
+        );
+    }
+
+    #[test]
+    fn computes_submodule_relative_path_only_when_nested() {
+        let root = Path::new("/tmp/nonexistent-root");
+        let sub = Path::new("/tmp/nonexistent-root/vendor/lib");
+        assert_eq!(submodule_relative_path(root, sub, false), None);
+        assert_eq!(
+            submodule_relative_path(root, sub, true).as_deref(),
+            Some("vendor/lib")
+        );
+        assert_eq!(submodule_relative_path(root, root, true), None);
+    }
+
+    #[test]
+    fn extract_excerpts_from_git_falls_back_cleanly_when_repo_missing() {
+        let comment = ReviewComment {
+            id: "c1".into(),
+            path: "src/lib.rs".into(),
+            side: Some("modified".into()),
+            start_line: Some(1),
+            end_line: Some(2),
+            severity: ReviewSeverity::Suggestion,
+            category: ReviewCategory::General,
+            body: "note".into(),
+            target_author: None,
+            resolved: false,
+            created_at: 1,
+        };
+        let target = ReviewTarget::Commit {
+            oid: "1111111111111111111111111111111111111111".into(),
+        };
+        let excerpts = extract_excerpts_from_git(
+            Some(Path::new("/tmp/githunk-does-not-exist-repo")),
+            &target,
+            &[comment],
+        );
+        assert!(excerpts.is_empty());
     }
 }

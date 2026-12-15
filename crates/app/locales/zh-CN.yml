@@ -178,8 +178,6 @@ diff.mode_unified: 统一
 diff.close: 关闭差异视图
 diff.previous_change: 上一处变更
 diff.next_change: 下一处变更
-diff.reviewed: 已审阅
-diff.mark_reviewed: 标记为已审阅
 diff.stage: 暂存
 diff.unstage: 取消暂存
 diff.preview: 预览
@@ -885,7 +883,6 @@ review.category.design: 设计
 review.category.style: 风格
 review.category.test: 测试
 review.category.general: 其他
-review.progress: "已审 %{reviewed}/%{total} 文件"
 review.summary_label: 审阅总结
 review.summary_placeholder: "概述本次审阅的整体结论…"
 review.comment_label: 批注内容
@@ -1210,9 +1207,6 @@ review.comment_copy: 复制批注
 review.comment_resolve: 标记已解决
 review.comment_unresolve: 重新打开
 review.comments_empty: "暂无批注。在代码中右键单行或选区即可添加。"
-review.update_existing: 更新原评审记录
-review.save_as_new: 另存为新评审
-review.restored_badge: 历史回放
 review.hide_annotations: 隐藏批注图标
 review.show_annotations: 显示批注图标
 review.preview_markdown: 预览 Markdown

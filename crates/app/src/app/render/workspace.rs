@@ -780,9 +780,6 @@ impl GitHunk {
             .active_toolbar_op
             .map(|op| std::mem::discriminant(&op))
             .hash(&mut h);
-        if let Some(path) = target.as_ref().map(|t| t.path()) {
-            tab_ref.is_viewed(path).hash(&mut h);
-        }
         let active_diff = match target.as_ref() {
             Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff(),
             _ => tab_ref.diff(),
@@ -1172,7 +1169,7 @@ impl GitHunk {
             Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
             _ => None,
         };
-        let (tab_id, active_diff, submodule_exists, busy, active_op, viewed) = {
+        let (tab_id, active_diff, submodule_exists, busy, active_op) = {
             let tab_ref = tab.read(cx);
             let active_diff = match target.as_ref() {
                 Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
@@ -1191,17 +1188,7 @@ impl GitHunk {
                 });
             let busy = tab_ref.busy.is_some();
             let active_op = tab_ref.active_toolbar_op;
-            let viewed = selected_path
-                .as_ref()
-                .is_some_and(|path| tab_ref.is_viewed(path));
-            (
-                tab_ref.id,
-                active_diff,
-                submodule_exists,
-                busy,
-                active_op,
-                viewed,
-            )
+            (tab_ref.id, active_diff, submodule_exists, busy, active_op)
         };
         let (added, removed, diff_state) = match target.as_ref() {
             Some(ActiveDiff::Comparison { comparison, path }) => {
@@ -1462,7 +1449,6 @@ impl GitHunk {
                 busy,
                 staging_selected: active_op == Some(state::ActiveToolbarOperation::StageSelected),
                 saving_resolved: active_op == Some(state::ActiveToolbarOperation::SaveResolved),
-                viewed,
                 submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
                 submodule_exists,
                 image: active_diff.as_ref().and_then(|d| d.image.clone()),
@@ -1483,7 +1469,7 @@ impl GitHunk {
                 selected_range,
                 search_overlays,
                 image_view,
-                review: self.review_diff_layer(cx),
+                review: (!is_worktree).then(|| self.review_diff_layer(cx)).flatten(),
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
                 conflict: conflict_layer,
@@ -1585,12 +1571,6 @@ impl GitHunk {
                             app.resolve_submodule_conflict(path, resolution, cx);
                         })
                         .ok();
-                    }
-                }),
-                on_toggle_viewed: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |_, _, cx| {
-                        app.update(cx, |app, cx| app.toggle_viewed(cx)).ok();
                     }
                 }),
                 on_stage_selected: std::rc::Rc::new({
@@ -1905,13 +1885,6 @@ impl GitHunk {
                     .ok();
             }
         });
-        let on_toggle_update_existing: ui::ReviewActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |cx| {
-                app.update(cx, |app, cx| app.toggle_update_existing_record(cx))
-                    .ok();
-            }
-        });
         let on_preview_markdown: ui::ReviewWindowActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |window, cx| {
@@ -1978,15 +1951,11 @@ impl GitHunk {
             majors: state.majors,
             suggestions: state.suggestions,
             notes: state.notes,
-            reviewed_files: state.reviewed_files,
-            total_files: state.total_files,
             can_advance_bookmark: state.can_advance_bookmark,
             bookmark_advance: state.bookmark_advance,
             bookmark_label: state.bookmark_label,
             context_label: state.context_label,
             has_content: state.has_content,
-            is_editing_record: state.is_editing_record,
-            update_existing_record: state.update_existing_record,
             finish_tab_active: state.finish_popover_open,
             comment_filter: state.comment_filter,
             annotations_visible: state.annotations_visible,
@@ -2005,7 +1974,6 @@ impl GitHunk {
                 on_toggle_resolved,
                 on_delete_comment,
                 on_toggle_bookmark,
-                on_toggle_update_existing,
                 on_preview_markdown,
                 on_copy,
                 on_export_markdown,
@@ -2025,8 +1993,6 @@ impl GitHunk {
         let tab_ref = tab.read(cx);
         let id = tab_ref.id;
         let changes = tab_ref.changes();
-        let reviewed_count = tab_ref.reviewed_count();
-        let reviewed_paths = tab_ref.viewed_paths();
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
         let working_tree_loading = tab_ref.is_working_tree_loading();
@@ -2055,8 +2021,6 @@ impl GitHunk {
             submodules,
             in_conflict,
             index,
-            reviewed_paths: Arc::clone(reviewed_paths),
-            reviewed_count,
             busy,
             staging_all: active_op == Some(state::ActiveToolbarOperation::StageAll),
             unstaging_all: active_op == Some(state::ActiveToolbarOperation::UnstageAll),
@@ -2260,10 +2224,6 @@ impl GitHunk {
         let changes = tab_ref.changes();
         changes.len().hash(&mut h);
         (changes.as_ptr() as usize).hash(&mut h);
-        tab_ref.reviewed_count().hash(&mut h);
-        let viewed = tab_ref.viewed_paths();
-        (Arc::as_ptr(viewed) as usize).hash(&mut h);
-        viewed.len().hash(&mut h);
         tab_ref.busy.is_some().hash(&mut h);
         tab_ref.is_working_tree_loading().hash(&mut h);
         in_conflict.hash(&mut h);

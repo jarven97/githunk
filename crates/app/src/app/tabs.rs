@@ -813,6 +813,60 @@ impl GitHunk {
                         .unwrap_or_default()
                 }
             }),
+            resolve_review_repo_name: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |record, cx| {
+                    app.upgrade()
+                        .map(|app| {
+                            app.read(cx).resolve_review_repo_display_name(
+                                &record.repo_id,
+                                record.submodule_path.as_deref(),
+                                cx,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            super::review::format_review_repo_breadcrumb(
+                                &record.repo_id,
+                                record.submodule_path.as_deref(),
+                            )
+                        })
+                }
+            }),
+            resolve_repo_id_for_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.upgrade().and_then(|app| {
+                        app.read(cx)
+                            .tab_state
+                            .workspaces
+                            .repo_id_for_path(path)
+                            .map(str::to_owned)
+                    })
+                }
+            }),
+            format_review_markdown: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |record, cx| {
+                    if let Some(app) = app.upgrade() {
+                        app.read(cx).format_review_record_markdown(record, None, cx)
+                    } else {
+                        let fallback_name = super::review::format_review_repo_breadcrumb(
+                            &record.repo_id,
+                            record.submodule_path.as_deref(),
+                        );
+                        let md = githunk_review_ledger::format_review_markdown(
+                            record,
+                            &fallback_name,
+                            &std::collections::HashMap::new(),
+                        );
+                        let filename = githunk_review_ledger::suggested_review_markdown_filename(
+                            record,
+                            &fallback_name,
+                        );
+                        (fallback_name, filename, md)
+                    }
+                }
+            }),
             on_open_hub: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |_, cx| {
@@ -1045,76 +1099,58 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         let open_match = self.repository_tabs().find(|tab| {
-            tab.read(cx)
-                .snapshot
-                .as_ref()
-                .is_some_and(|s| s.context.common_dir == record.repo_common_dir)
+            let t = tab.read(cx);
+            t.session_id == record.repo_id
+                || self
+                    .tab_state
+                    .workspaces
+                    .repo_id_for_path(&Self::persisted_tab_path(t))
+                    == Some(record.repo_id.as_str())
         });
         if let Some(tab) = open_match {
             let tab_id = tab.read(cx).id;
             if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
                 self.activate_app_tab(index, cx);
             }
+            let root_path = Self::persisted_tab_path(tab.read(cx));
+            let canonical_root = std::fs::canonicalize(&root_path).unwrap_or(root_path);
+            if let Some(sub) = record.submodule_path.as_deref() {
+                if let Some(sub_path) =
+                    Self::resolve_submodule_entry_path(&canonical_root, Path::new(sub))
+                {
+                    let already_in_sub = {
+                        let current = &tab.read(cx).active_worktree;
+                        std::fs::canonicalize(current).unwrap_or_else(|_| current.clone())
+                            == sub_path
+                    };
+                    if !already_in_sub {
+                        self.switch_view(tab_id, sub_path, vec![canonical_root], cx);
+                    }
+                }
+            } else if !tab.read(cx).parent_stack.is_empty() {
+                self.switch_view(tab_id, canonical_root, Vec::new(), cx);
+            }
         } else {
-            let work_dir = self
+            let Some(root_dir) = self
                 .tab_state
                 .workspaces
-                .repository_paths()
-                .into_iter()
-                .find(|path| {
-                    githunk_git_core::RepoContext::open(path)
-                        .is_ok_and(|ctx| ctx.common_dir == record.repo_common_dir)
-                })
-                .or_else(|| {
-                    githunk_git_core::RepoContext::resolve_work_dir_from_common_dir(
-                        &record.repo_common_dir,
-                    )
-                });
-
-            let Some(work_dir) = work_dir else {
+                .repo_path(&record.repo_id)
+                .cloned()
+            else {
                 return;
             };
-
-            let canonical_target = std::fs::canonicalize(&work_dir).unwrap_or(work_dir);
-            let open_super = self.repository_tabs().find_map(|tab| {
-                let t = tab.read(cx);
-                let root = t
-                    .parent_stack
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| t.active_worktree.clone());
-                let canonical_root = std::fs::canonicalize(&root).unwrap_or(root);
-                (canonical_target.starts_with(&canonical_root)
-                    && canonical_target != canonical_root)
-                    .then_some((t.id, canonical_root))
-            });
-
-            if let Some((tab_id, super_root)) = open_super {
-                if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
-                    self.activate_app_tab(index, cx);
+            let canonical_root = std::fs::canonicalize(&root_dir).unwrap_or(root_dir);
+            if let Some(sub) = record.submodule_path.as_deref()
+                && let Some(sub_path) =
+                    Self::resolve_submodule_entry_path(&canonical_root, Path::new(sub))
+            {
+                self.open_repository(canonical_root, cx);
+                if let Some(tab) = self.active_tab() {
+                    let tab_id = tab.read(cx).id;
+                    self.enter_submodule(tab_id, sub_path, cx);
                 }
-                self.switch_view(tab_id, canonical_target, vec![super_root], cx);
             } else {
-                let workspace_super = self
-                    .tab_state
-                    .workspaces
-                    .repository_paths()
-                    .into_iter()
-                    .find_map(|path| {
-                        let canonical_root = std::fs::canonicalize(&path).unwrap_or(path);
-                        (canonical_target.starts_with(&canonical_root)
-                            && canonical_target != canonical_root)
-                            .then_some(canonical_root)
-                    });
-                if let Some(super_root) = workspace_super {
-                    self.open_repository(super_root, cx);
-                    if let Some(tab) = self.active_tab() {
-                        let tab_id = tab.read(cx).id;
-                        self.enter_submodule(tab_id, canonical_target, cx);
-                    }
-                } else {
-                    self.open_repository(canonical_target, cx);
-                }
+                self.open_repository(canonical_root, cx);
             }
         }
 

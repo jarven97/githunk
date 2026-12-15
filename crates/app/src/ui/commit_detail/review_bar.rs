@@ -6,7 +6,6 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Window, div, relative, rems};
@@ -29,15 +28,11 @@ pub(crate) struct ReviewBarProps {
     pub(crate) majors: usize,
     pub(crate) suggestions: usize,
     pub(crate) notes: usize,
-    pub(crate) reviewed_files: u32,
-    pub(crate) total_files: u32,
     pub(crate) can_advance_bookmark: bool,
     pub(crate) bookmark_advance: bool,
     pub(crate) bookmark_label: Option<String>,
     pub(crate) context_label: Option<String>,
     pub(crate) has_content: bool,
-    pub(crate) is_editing_record: bool,
-    pub(crate) update_existing_record: bool,
     pub(crate) finish_tab_active: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) annotations_visible: bool,
@@ -55,7 +50,6 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_toggle_resolved: ReviewStringCallback,
     pub(crate) on_delete_comment: ReviewStringCallback,
     pub(crate) on_toggle_bookmark: ReviewActionCallback,
-    pub(crate) on_toggle_update_existing: ReviewActionCallback,
     pub(crate) on_preview_markdown: ReviewWindowActionCallback,
     pub(crate) on_copy: ReviewActionCallback,
     pub(crate) on_export_markdown: ReviewActionCallback,
@@ -72,12 +66,6 @@ pub(crate) fn render_review_bar_pane_parts(
     let colors = cx.theme().colors;
     let on_toggle = callbacks.on_toggle_collapsed.clone();
     let total_issues = props.blockers + props.majors + props.suggestions + props.notes;
-    let progress_text = crate::t!(
-        "review.progress",
-        reviewed = props.reviewed_files,
-        total = props.total_files
-    )
-    .to_string();
 
     let header = div()
         .id("review-bar-header")
@@ -116,14 +104,7 @@ pub(crate) fn render_review_bar_pane_parts(
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .truncate()
                         .child(crate::t!("review.verdict_label").to_string()),
-                )
-                .when(props.is_editing_record, |row| {
-                    row.child(
-                        Tag::info()
-                            .small()
-                            .child(crate::t!("review.restored_badge").to_string()),
-                    )
-                }),
+                ),
         )
         .child({
             let on_toggle_visible = callbacks.on_toggle_annotations_visible.clone();
@@ -168,7 +149,6 @@ pub(crate) fn render_review_bar_pane_parts(
                             .child(format!("{total_issues}")),
                     )
                 })
-                .child(progress_text)
         })
         .into_any_element();
 
@@ -554,20 +534,6 @@ fn render_finish_tab(
                 .w_full(),
         );
 
-    let update_toggle = props.is_editing_record.then(|| {
-        let on_toggle_update = callbacks.on_toggle_update_existing.clone();
-        let label = if props.update_existing_record {
-            crate::t!("review.update_existing").to_string()
-        } else {
-            crate::t!("review.save_as_new").to_string()
-        };
-        Button::new("review-update-existing-toggle")
-            .compact()
-            .label(label)
-            .selected(props.update_existing_record)
-            .on_click(move |_, _, cx| on_toggle_update(cx))
-    });
-
     let bookmark = props.can_advance_bookmark.then(|| {
         let callback = callbacks.on_toggle_bookmark.clone();
         Button::new("review-bookmark-toggle")
@@ -594,7 +560,6 @@ fn render_finish_tab(
         .gap_1p5()
         .flex_wrap()
         .when_some(bookmark, |row, bookmark| row.child(bookmark))
-        .when_some(update_toggle, |row, toggle| row.child(toggle))
         .child(div().flex_1())
         .child(
             Button::new("review-preview-md")

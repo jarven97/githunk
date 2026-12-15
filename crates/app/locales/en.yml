@@ -178,8 +178,6 @@ diff.mode_unified: Unified
 diff.close: Close diff
 diff.previous_change: Previous change
 diff.next_change: Next change
-diff.reviewed: Reviewed
-diff.mark_reviewed: Mark reviewed
 diff.stage: Stage
 diff.unstage: Unstage
 diff.preview: Preview
@@ -885,7 +883,6 @@ review.category.design: Design
 review.category.style: Style
 review.category.test: Test
 review.category.general: General
-review.progress: "%{reviewed}/%{total} files reviewed"
 review.summary_label: Review summary
 review.summary_placeholder: "Summarize the overall review…"
 review.comment_label: Comment
@@ -1210,9 +1207,6 @@ review.comment_copy: Copy comment
 review.comment_resolve: Mark resolved
 review.comment_unresolve: Reopen comment
 review.comments_empty: "No comments yet. Right-click a line or selection in code to add one."
-review.update_existing: Update existing review
-review.save_as_new: Save as new review
-review.restored_badge: Restored
 review.hide_annotations: Hide annotation markers
 review.show_annotations: Show annotation markers
 review.preview_markdown: Preview Markdown
