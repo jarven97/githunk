@@ -433,11 +433,12 @@ impl WorkspaceStore {
         visible
     }
 
+    pub(crate) fn repo_entry(&self, id: &str) -> Option<&RepositoryEntry> {
+        self.repositories.iter().find(|r| r.id == id)
+    }
+
     pub(crate) fn repo_path(&self, id: &str) -> Option<&PathBuf> {
-        self.repositories
-            .iter()
-            .find(|r| r.id == id)
-            .map(|r| &r.path)
+        self.repo_entry(id).map(|r| &r.path)
     }
 
     pub(crate) fn repo_id_for_path(&self, path: &Path) -> Option<&str> {
@@ -842,6 +843,22 @@ impl WorkspaceStore {
         }
         ws.collapsed_in_tabbar = collapsed;
         true
+    }
+
+    pub(crate) fn workspace_for_repo_id(&self, repo_id: &str) -> Option<&Workspace> {
+        if let Some(ws) = self
+            .workspaces
+            .iter()
+            .find(|ws| ws.repositories.iter().any(|stored| stored == repo_id))
+        {
+            return Some(ws);
+        }
+        let repo_path = self.repo_path(repo_id)?;
+        self.workspaces.iter().find(|ws| {
+            ws.root_path
+                .as_deref()
+                .is_some_and(|root| repo_path.starts_with(root))
+        })
     }
 
     pub(crate) fn workspace_for_repo(&self, repo_path: &Path) -> Option<&Workspace> {

@@ -1,6 +1,19 @@
 use super::*;
 
 impl GitHunk {
+    fn resolve_repo_tab_identity<'a>(&'a self, repo: &'a RepoTab) -> (&'a Path, Option<&'a str>) {
+        if let Some(entry) = self.tab_state.workspaces.repo_entry(&repo.session_id) {
+            let alias = entry
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            return (entry.path.as_path(), alias);
+        }
+        let path = repo.root_repo_path.as_path();
+        (path, self.tab_state.workspaces.display_name_for_path(path))
+    }
+
     pub(super) fn titlebar_cache_key(
         &self,
         active: Option<AppTabId>,
@@ -29,8 +42,10 @@ impl GitHunk {
             tab.id.hash(&mut h);
             if let Some(repo) = &tab.repository {
                 let repo = repo.read(cx);
-                repo.repo_name().hash(&mut h);
-                repo.root_repo_path.hash(&mut h);
+                let (root_path, alias) = self.resolve_repo_tab_identity(repo);
+                repo.session_id.hash(&mut h);
+                root_path.hash(&mut h);
+                alias.hash(&mut h);
             }
         }
         self.tab_state.workspaces.should_group().hash(&mut h);
@@ -97,7 +112,15 @@ impl GitHunk {
             let mut duplicates = HashSet::new();
             for tab in &self.tab_state.tabs {
                 if let Some(repository) = &tab.repository {
-                    let name = repository.read(cx).repo_name();
+                    let repo = repository.read(cx);
+                    let (root_path, alias) = self.resolve_repo_tab_identity(repo);
+                    if alias.is_some() {
+                        continue;
+                    }
+                    let name = root_path.file_name().map_or_else(
+                        || root_path.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    );
                     if !seen.insert(name.clone()) {
                         duplicates.insert(name);
                     }
@@ -111,29 +134,28 @@ impl GitHunk {
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let path = tab
-                    .repository
-                    .as_ref()
-                    .map(|repository| Self::persisted_tab_path_fast(repository.read(cx)));
-                let name = tab.repository.as_ref().map_or_else(
-                    || match tab.id {
+                if let Some(repository) = &tab.repository {
+                    let repo = repository.read(cx);
+                    let (root_path, alias) = self.resolve_repo_tab_identity(repo);
+                    let name = alias.map(str::to_owned).unwrap_or_else(|| {
+                        repository_tab_label_for_path(root_path, &duplicate_repository_names)
+                    });
+                    (
+                        index,
+                        tab.id,
+                        name,
+                        Some(root_path.to_path_buf()),
+                        Some(repo.session_id.clone()),
+                    )
+                } else {
+                    let name = match tab.id {
                         AppTabId::Hub => t!("hub.tab").to_string(),
                         AppTabId::Settings => t!("settings.title").to_string(),
                         AppTabId::Activity => t!("activity.tab").to_string(),
                         AppTabId::Repository(_) => unreachable!(),
-                    },
-                    |repository| {
-                        if let Some(repo_path) = path.as_deref()
-                            && let Some(alias) =
-                                self.tab_state.workspaces.display_name_for_path(repo_path)
-                        {
-                            alias.to_owned()
-                        } else {
-                            repository_tab_label(repository.read(cx), &duplicate_repository_names)
-                        }
-                    },
-                );
-                (index, tab.id, name, path)
+                    };
+                    (index, tab.id, name, None, None)
+                }
             })
             .collect();
         let hover_background = if cx.theme().mode.is_dark() {
@@ -152,11 +174,12 @@ impl GitHunk {
         let should_group_tabs = self.tab_state.workspaces.should_group()
             && self.settings_form.settings.tab_bar_display_mode
                 == TabBarDisplayMode::WorkspaceGroups;
-        let scrollable_tabs: Vec<(usize, AppTabId, String, Option<PathBuf>)> = tab_names
+        type ScrollableTabEntry = (usize, AppTabId, String, Option<PathBuf>, Option<String>);
+        let scrollable_tabs: Vec<ScrollableTabEntry> = tab_names
             .into_iter()
-            .filter(|(_, id, _, _)| !matches!(id, AppTabId::Hub | AppTabId::Activity))
+            .filter(|(_, id, _, _, _)| !matches!(id, AppTabId::Hub | AppTabId::Activity))
             .collect();
-        let last_app_tab_id = scrollable_tabs.last().map(|(_, id, _, _)| *id);
+        let last_app_tab_id = scrollable_tabs.last().map(|(_, id, _, _, _)| *id);
         let pinned_hub_tab = div()
             .flex()
             .flex_shrink_0()
@@ -198,7 +221,7 @@ impl GitHunk {
 
         type WorkspaceTabGroupEntry = (
             Option<crate::workspaces::Workspace>,
-            Vec<(usize, AppTabId, String, Option<PathBuf>)>,
+            Vec<ScrollableTabEntry>,
         );
         let mut ordered_entries: Vec<WorkspaceTabGroupEntry> = Vec::new();
         if should_group_tabs {
@@ -207,12 +230,17 @@ impl GitHunk {
                 let mut grouped_for_ws = Vec::new();
                 let mut next_remaining = Vec::new();
                 for entry in remaining {
-                    let belongs = entry.3.as_deref().is_some_and(|p| {
-                        self.tab_state
-                            .workspaces
-                            .workspace_for_repo(p)
-                            .is_some_and(|found| found.id == ws.id)
-                    });
+                    let belongs = entry
+                        .4
+                        .as_deref()
+                        .and_then(|rid| self.tab_state.workspaces.workspace_for_repo_id(rid))
+                        .or_else(|| {
+                            entry
+                                .3
+                                .as_deref()
+                                .and_then(|p| self.tab_state.workspaces.workspace_for_repo(p))
+                        })
+                        .is_some_and(|found| found.id == ws.id);
                     if belongs {
                         grouped_for_ws.push(entry);
                     } else {
@@ -341,7 +369,7 @@ impl GitHunk {
                 let pill_scroll_app = tab_bar_app.clone();
                 let pill_bounds_for_click = std::rc::Rc::clone(&measured_pill_bounds);
                 let pill_edges_for_click = std::rc::Rc::clone(&measured_pill_edges);
-                let first_member_tab_id = entries.first().map(|(_, tab_id, _, _)| *tab_id);
+                let first_member_tab_id = entries.first().map(|(_, tab_id, _, _, _)| *tab_id);
                 let pill_label = if collapsed {
                     format!("{ws_name} ({member_count})")
                 } else {
@@ -570,7 +598,7 @@ impl GitHunk {
                         .size_full(),
                     );
                 let group_has_pending_target = pending_scroll_target
-                    .is_some_and(|target| entries.iter().any(|(_, id, _, _)| *id == target));
+                    .is_some_and(|target| entries.iter().any(|(_, id, _, _, _)| *id == target));
                 if collapsed {
                     let pill_el = div()
                         .relative()
@@ -588,7 +616,7 @@ impl GitHunk {
                 }
                 group_elements.push(pill_placeholder.into_any_element());
             }
-            for (index, id, name, path) in entries {
+            for (index, id, name, path, session_id) in entries {
                 let selected = active == Some(id);
                 let key = id.key();
                 let element_kind = match id {
@@ -607,12 +635,14 @@ impl GitHunk {
                 let menu_app = menu_app.clone();
                 let menu_path = path.clone();
                 let menu_ws_list = std::rc::Rc::clone(&ws_list_for_tabs);
-                let current_repo_ws_id = path.as_deref().and_then(|p| {
-                    self.tab_state
-                        .workspaces
-                        .workspace_for_repo(p)
-                        .map(|ws| ws.id.clone())
-                });
+                let current_repo_ws_id = session_id
+                    .as_deref()
+                    .and_then(|rid| self.tab_state.workspaces.workspace_for_repo_id(rid))
+                    .or_else(|| {
+                        path.as_deref()
+                            .and_then(|p| self.tab_state.workspaces.workspace_for_repo(p))
+                    })
+                    .map(|ws| ws.id.clone());
                 let only_hub_tab = total_tabs == 1 && id == AppTabId::Hub;
                 let tab_el = div()
                     .id((container_kind, key))

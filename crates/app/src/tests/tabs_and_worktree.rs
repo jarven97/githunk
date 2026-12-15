@@ -4417,4 +4417,44 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
         label_in_worktree, label_before,
         "titlebar tab label must not change when entering a linked worktree"
     );
+
+    // Renaming the repository updates the cached titlebar immediately and
+    // stays stable across further worktree switches via session_id lookup.
+    app.update(cx, |app, cx| {
+        app.sync_recent_repositories(cx);
+        app.set_repository_display_name(&canonical_main, Some("Custom Repo Name".to_owned()), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    let renamed_label = cx.update(|window, _| {
+        window
+            .find(("repo-tab", tab_id))
+            .label()
+            .map(str::to_owned)
+    });
+    assert_eq!(
+        renamed_label.as_deref(),
+        Some(format!("Custom Repo Name: {}", canonical_main.display()).as_str()),
+        "renaming repository must immediately update titlebar tab label"
+    );
+
+    // Switching back to the main worktree preserves the custom display name.
+    app.update(cx, |app, cx| {
+        app.switch_worktree(tab_id, canonical_main.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    let label_back_in_main = cx.update(|window, _| {
+        window
+            .find(("repo-tab", tab_id))
+            .label()
+            .map(str::to_owned)
+    });
+    assert_eq!(
+        label_back_in_main, renamed_label,
+        "custom display name must persist when switching back to the main worktree"
+    );
 }
