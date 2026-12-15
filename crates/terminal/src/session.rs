@@ -56,7 +56,10 @@ impl EventListener for TerminalEventProxy {
             AlacEvent::PtyWrite(text) => TerminalEvent::PtyWrite(text),
             AlacEvent::ClipboardStore(_, text) => TerminalEvent::ClipboardStore(text),
             AlacEvent::Exit => TerminalEvent::Exit,
-            AlacEvent::ChildExit(code) => TerminalEvent::ChildExit(code),
+            AlacEvent::ChildExit(status) => match status.code() {
+                Some(code) => TerminalEvent::ChildExit(code),
+                None => TerminalEvent::Exit,
+            },
             AlacEvent::Bell => TerminalEvent::Bell,
             AlacEvent::MouseCursorDirty
             | AlacEvent::ClipboardLoad(_, _)

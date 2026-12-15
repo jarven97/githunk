@@ -33,8 +33,8 @@ tree-sitter.workspace = true
 arborium-vue.workspace = true
 arborium-scss.workspace = true
 lsp-types.workspace = true
-tray-icon = { version = "0.27", default-features = false }
-global-hotkey = "0.10"
+tray-icon = { version = "0.28", default-features = false }
+global-hotkey = "0.11"
 raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
