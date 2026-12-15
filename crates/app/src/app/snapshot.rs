@@ -924,12 +924,34 @@ impl GitHunk {
         );
     }
 
-    /// Explicit user-triggered local refresh (e.g. Changed Files panel):
-    /// reloads the local snapshot, commit graph history, and repo file tree.
-    /// Silent background refresh that keeps diff scroll/fold state and avoids
-    /// disrupting active user focus.
-    pub(super) fn refresh_tab_silent(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        self.refresh_tab_with_options(tab, cx, false, true, false, None, false, false, false, None);
+    /// Lightweight post-auto-fetch refresh: probes `git_index_and_metadata_stamp`
+    /// first and short-circuits with zero UI repaint when `git fetch` brought no
+    /// ref changes; otherwise reloads only `REFS_OR_HEAD`.
+    pub(super) fn refresh_tab_after_auto_fetch(
+        &mut self,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let (prev_git_stamp, prev_meta_stamp) = {
+            let tab_ref = tab.read(cx);
+            (tab_ref.last_git_stamp, tab_ref.last_git_meta_stamp)
+        };
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            false,
+            true,
+            false,
+            Some(githunk_git_core::WatchScope::REFS_OR_HEAD),
+            false,
+            false,
+            false,
+            Some(AutoRefreshProbe {
+                watcher_active: true,
+                prev_git_stamp,
+                prev_meta_stamp,
+            }),
+        );
     }
 
     pub(crate) fn refresh_tab_manual(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
@@ -985,7 +1007,7 @@ impl GitHunk {
                 let t = tab.read(cx);
                 let is_parked = self.tab_state.restored_tabs.contains(&t.id);
                 if is_parked {
-                    if t.busy.is_some() || !t.root_repo_path.exists() {
+                    if t.busy.is_some() {
                         return None;
                     }
                     let worktree_path = t

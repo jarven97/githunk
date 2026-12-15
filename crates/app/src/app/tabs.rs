@@ -2584,7 +2584,7 @@ impl GitHunk {
                                     || githunk_git_core::repo_has_fetchable_submodules(&ctx) =>
                             {
                                 let r = githunk_executor::MutationGate::global()
-                                    .with_write(&ctx.common_dir, || {
+                                    .with_read(&ctx.common_dir, || {
                                         githunk_git_core::fetch_all_background(&cli, &ctx)
                                     });
                                 Some(r.map_err(|e| e.to_string()))
@@ -2634,7 +2634,14 @@ impl GitHunk {
                             .record_fetch_timestamp(&req.repo_id, recorded_at);
                         app.schedule_workspaces_save(cx);
                         if !is_hub_batch {
-                            app.refresh_hub_repo_badge_for_path(req.repo_path.clone(), cx);
+                            if app
+                                .active_app_tab()
+                                .is_some_and(|tab| tab.id == AppTabId::Hub)
+                            {
+                                app.refresh_hub_repo_badge_for_path(req.repo_path.clone(), cx);
+                            } else {
+                                app.tab_state.hub_repo_statuses.remove(&req.repo_path);
+                            }
                         }
                         app.suppress_watcher_after_internal_op();
                     } else if let Some(err) = &fetch_err {
@@ -2699,13 +2706,24 @@ impl GitHunk {
                                     && t.busy.is_none()
                             };
                             if idle {
-                                app.refresh_tab_silent(tab, cx);
+                                app.refresh_tab_after_auto_fetch(tab, cx);
                             }
                         }
                     }
 
+                    let is_hub_active = app
+                        .active_app_tab()
+                        .is_some_and(|tab| tab.id == AppTabId::Hub);
+                    let is_active_repo = app.active_tab().is_some_and(|tab| {
+                        app.tab_state
+                            .workspaces
+                            .repo_id_for_path(&tab.read(cx).root_repo_path)
+                            == Some(req.repo_id.as_str())
+                    });
                     app.pump_background_fetch_queue(cx);
-                    cx.notify();
+                    if is_hub_active || is_active_repo || promoted_to_manual {
+                        cx.notify();
+                    }
                 });
             })
             .detach();
