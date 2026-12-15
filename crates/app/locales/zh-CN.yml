@@ -575,6 +575,12 @@ toolbar.redo_action: "重做：%{action}"
 toolbar.redo_empty: 没有可重做的操作
 toolbar.redoing: "正在重做 %{action}…"
 toolbar.redone: "已重做 %{action}"
+undo.banner_label: "已完成：%{action}"
+undo.head_moved_externally: "无法撤销：HEAD 已被外部操作修改，请通过 Reflog 恢复。"
+undo.dirty_confirm_title: "工作区存在未提交改动，仍要撤销？"
+undo.dirty_confirm_description: "当前工作区有未提交的改动，撤销「%{action}」可能会覆盖或影响未暂存修改。是否继续？"
+undo.dirty_confirm_ok: "继续撤销"
+undo.dirty_worktree_blocked: "当前工作区有未提交改动，请先储藏或提交后再撤销。"
 toolbar.open: 打开
 open_in.finder: 访达
 open_in.terminal: 终端

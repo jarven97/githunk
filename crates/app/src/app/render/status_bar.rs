@@ -24,6 +24,10 @@ impl GitHunk {
             .bg(colors.sidebar)
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
                     .when(has_repository_tab, |left| {
                         let collapsed = self
                             .active_tab()
@@ -58,6 +62,72 @@ impl GitHunk {
                                         app.set_sidebar_collapsed(!collapsed, window, cx);
                                     })),
                             )
+                    })
+                    .when(has_repository_tab, |left| {
+                        let undo_banner = self.active_tab().and_then(|tab| {
+                            let tab_ref = tab.read(cx);
+                            let busy = tab_ref.busy.is_some();
+                            let banner = tab_ref.active_undo_banner()?;
+                            Some((tab.clone(), banner.id, banner.label.clone(), busy))
+                        });
+                        left.when_some(undo_banner, |left, (tab, banner_id, label, busy)| {
+                            left.child(
+                                div()
+                                    .debug_selector(|| "status-bar-undo-banner".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .bg(colors.secondary)
+                                    .border_1()
+                                    .border_color(colors.border)
+                                    .child(
+                                        Icon::new(AssetIconName::Undo2)
+                                            .size_3()
+                                            .text_color(colors.primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.foreground)
+                                            .truncate()
+                                            .child(
+                                                t!("undo.banner_label", action = &label)
+                                                    .to_string(),
+                                            ),
+                                    )
+                                    .child(
+                                        Button::new("status-bar-undo-action")
+                                            .label(t!("toolbar.undo").to_string())
+                                            .primary()
+                                            .compact()
+                                            .disabled(busy)
+                                            .on_click(cx.listener(
+                                                |app, _: &ClickEvent, window, cx| {
+                                                    app.undo_active_with_window(Some(window), cx);
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("status-bar-undo-dismiss")
+                                            .icon(Icon::new(AssetIconName::X).size_3())
+                                            .ghost()
+                                            .compact()
+                                            .tooltip(t!("common.dismiss").to_string())
+                                            .accessibility_label(t!("common.dismiss").to_string())
+                                            .on_click(cx.listener(
+                                                move |_, _: &ClickEvent, _, cx| {
+                                                    tab.update(cx, |tab, cx| {
+                                                        tab.dismiss_undo_banner(banner_id);
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            )),
+                                    ),
+                            )
+                        })
                     })
                     .when(is_activity_tab, |left| {
                         let collapsed = self

@@ -1336,6 +1336,7 @@ impl GitHunk {
                                         } else {
                                             t!("commit.action").to_string()
                                         },
+                                        expected_post_head: Some(next_head.clone()),
                                         action: state::RepoUndoAction::Commit {
                                             prev_head,
                                             next_head,
@@ -1363,49 +1364,60 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let (succeeded, refresh_after_stale_success) = current.update(cx, |tab, cx| {
-                    if tab.active_worktree != worktree
-                        || !tab.accepts_operation(operation_generation)
-                    {
-                        return (false, result.is_ok() && tab.active_worktree == worktree);
-                    }
-                    let op = if amend { "amend-commit" } else { "commit" };
-                    match result {
-                        Ok(()) => {
-                            app_log::timed("git", op, worktree.display().to_string(), started);
-                            if !tab.finish_operation(operation_generation) {
-                                return (false, true);
-                            }
-                            if let Some(entry) = undo_entry {
-                                tab.push_undo_entry(entry);
-                            }
-                            tab.clear_commit_draft();
-                            tab.notice = Some(if amend {
-                                t!("commit.amended").to_string()
-                            } else {
-                                t!("commit.created").to_string()
-                            });
-                            cx.notify();
-                            (true, false)
-                        }
-                        Err(error) => {
-                            app_log::timed_level(
-                                app_log::AppLogLevel::Error,
-                                "git",
-                                op,
-                                format!("{}: {error}", worktree.display()),
-                                started,
+                let (succeeded, refresh_after_stale_success, undo_banner_id) =
+                    current.update(cx, |tab, cx| {
+                        if tab.active_worktree != worktree
+                            || !tab.accepts_operation(operation_generation)
+                        {
+                            return (
+                                false,
+                                result.is_ok() && tab.active_worktree == worktree,
+                                None,
                             );
-                            if !tab.finish_operation(operation_generation) {
-                                return (false, false);
-                            }
-                            tab.error = Some(error.to_string());
-                            cx.notify();
-                            (false, false)
                         }
-                    }
-                });
+                        let op = if amend { "amend-commit" } else { "commit" };
+                        match result {
+                            Ok(()) => {
+                                app_log::timed("git", op, worktree.display().to_string(), started);
+                                if !tab.finish_operation(operation_generation) {
+                                    return (false, true, None);
+                                }
+                                let banner_id = if let Some(entry) = undo_entry {
+                                    Some(tab.push_undo_entry(entry))
+                                } else {
+                                    tab.clear_undo_banner();
+                                    None
+                                };
+                                tab.clear_commit_draft();
+                                tab.notice = Some(if amend {
+                                    t!("commit.amended").to_string()
+                                } else {
+                                    t!("commit.created").to_string()
+                                });
+                                cx.notify();
+                                (true, false, banner_id)
+                            }
+                            Err(error) => {
+                                app_log::timed_level(
+                                    app_log::AppLogLevel::Error,
+                                    "git",
+                                    op,
+                                    format!("{}: {error}", worktree.display()),
+                                    started,
+                                );
+                                if !tab.finish_operation(operation_generation) {
+                                    return (false, false, None);
+                                }
+                                tab.error = Some(error.to_string());
+                                cx.notify();
+                                (false, false, None)
+                            }
+                        }
+                    });
                 if succeeded {
+                    if let Some(banner_id) = undo_banner_id {
+                        app.schedule_undo_banner_expiry(id, banner_id, cx);
+                    }
                     app.suppress_watcher_after_internal_op();
                     app.pet_commit_success(&commit_summary_for_pet, cx);
                     if push_after_commit {
@@ -2521,6 +2533,7 @@ impl GitHunk {
                                 CommitHistoryAction::Checkout => {
                                     prev_checkout.map(|prev_target| state::RepoUndoEntry {
                                         label: t!("commit_menu.checkout").to_string(),
+                                        expected_post_head: next_head.clone(),
                                         action: state::RepoUndoAction::Checkout {
                                             prev_target,
                                             next_target: state::CheckoutTarget::Detached(oid),
@@ -2530,6 +2543,7 @@ impl GitHunk {
                                 CommitHistoryAction::CheckoutBranch(branch) => {
                                     prev_checkout.map(|prev_target| state::RepoUndoEntry {
                                         label: format!("{} {branch}", t!("toolbar.branch")),
+                                        expected_post_head: next_head.clone(),
                                         action: state::RepoUndoAction::Checkout {
                                             prev_target,
                                             next_target: state::CheckoutTarget::Branch(branch),
@@ -2539,12 +2553,14 @@ impl GitHunk {
                                 CommitHistoryAction::CreateBranch(name) => {
                                     Some(state::RepoUndoEntry {
                                         label: t!("commit_menu.create_branch").to_string(),
+                                        expected_post_head: next_head.clone(),
                                         action: state::RepoUndoAction::CreateBranch { name, oid },
                                     })
                                 }
                                 CommitHistoryAction::DeleteBranch(name) => {
                                     deleted_branch_oid.map(|branch_oid| state::RepoUndoEntry {
                                         label: t!("commit_menu.delete_branch").to_string(),
+                                        expected_post_head: next_head.clone(),
                                         action: state::RepoUndoAction::DeleteBranch {
                                             name,
                                             oid: branch_oid,
@@ -2554,6 +2570,7 @@ impl GitHunk {
                                 CommitHistoryAction::RenameBranch { from, to } => {
                                     Some(state::RepoUndoEntry {
                                         label: t!("commit_menu.rename_branch").to_string(),
+                                        expected_post_head: next_head.clone(),
                                         action: state::RepoUndoAction::RenameBranch { from, to },
                                     })
                                 }
@@ -2563,6 +2580,7 @@ impl GitHunk {
                                     {
                                         Some(state::RepoUndoEntry {
                                             label: t!("commit_menu.reset").to_string(),
+                                            expected_post_head: Some(next_head.clone()),
                                             action: state::RepoUndoAction::HeadMove {
                                                 prev_head,
                                                 next_head,
@@ -2612,6 +2630,7 @@ impl GitHunk {
                                         };
                                         Some(state::RepoUndoEntry {
                                             label,
+                                            expected_post_head: Some(next_head.clone()),
                                             action: state::RepoUndoAction::HeadMove {
                                                 prev_head,
                                                 next_head,
@@ -2647,6 +2666,7 @@ impl GitHunk {
                     return;
                 };
                 let mut failed = false;
+                let mut undo_banner_id = None;
                 let succeeded = current.update(cx, |tab, cx| {
                     // Guard with `operation_generation` (not `tab.generation`): the file
                     // watcher increments `tab.generation` while `git pull`/`push`/etc.
@@ -2667,7 +2687,9 @@ impl GitHunk {
                                 started,
                             );
                             if let Some(entry) = undo_entry {
-                                tab.push_undo_entry(entry);
+                                undo_banner_id = Some(tab.push_undo_entry(entry));
+                            } else {
+                                tab.clear_undo_banner();
                             }
                             tab.notice = Some(success_message);
                             cx.notify();
@@ -2689,6 +2711,9 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    if let Some(banner_id) = undo_banner_id {
+                        app.schedule_undo_banner_expiry(id, banner_id, cx);
+                    }
                     app.suppress_watcher_after_internal_op();
                     if let Some(pet_event) = pet_success_event {
                         app.pet_git_event(pet_event, cx);
@@ -3521,12 +3546,19 @@ impl GitHunk {
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
-            let Some(result) = run_git_task(
+            let Some((result, post_head)) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
-                    githunk_executor::MutationGate::global()
-                        .with_write(&context.common_dir, || operation(&cli, &context))
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        let res = operation(&cli, &context);
+                        let post_head = if res.is_ok() {
+                            resolve_head_hex(&cli, &context)
+                        } else {
+                            None
+                        };
+                        (res, post_head)
+                    })
                 },
             )
             .await
@@ -3541,6 +3573,7 @@ impl GitHunk {
                     return;
                 };
                 let mut failed = false;
+                let mut undo_banner_id = None;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
                         return false;
@@ -3551,8 +3584,13 @@ impl GitHunk {
                     match result {
                         Ok(()) => {
                             app_log::timed("git", "git-op", &log_detail, started);
-                            if let Some(entry) = undo_entry {
-                                tab.push_undo_entry(entry);
+                            if let Some(mut entry) = undo_entry {
+                                if entry.expected_post_head.is_none() {
+                                    entry.expected_post_head = post_head;
+                                }
+                                undo_banner_id = Some(tab.push_undo_entry(entry));
+                            } else {
+                                tab.clear_undo_banner();
                             }
                             if clear_commit_draft {
                                 tab.clear_commit_draft();
@@ -3577,6 +3615,9 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    if let Some(banner_id) = undo_banner_id {
+                        app.schedule_undo_banner_expiry(id, banner_id, cx);
+                    }
                     app.suppress_watcher_after_internal_op();
                     if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push)) {
                         app.pet_git_event(githunk_pet::PetGitEvent::PushSuccess, cx);
@@ -3672,8 +3713,112 @@ impl GitHunk {
         .detach();
     }
 
+    fn schedule_undo_banner_expiry(&mut self, tab_id: u64, banner_id: u64, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(state::UNDO_BANNER_TTL).await;
+            app.update(cx, |app, cx| {
+                let Some(tab) = app.repository_tab(tab_id, cx) else {
+                    return;
+                };
+                let dismissed = tab.update(cx, |tab, cx| {
+                    let dismissed = tab.dismiss_undo_banner(banner_id);
+                    if dismissed {
+                        cx.notify();
+                    }
+                    dismissed
+                });
+                if dismissed {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn undo_active(&mut self, cx: &mut Context<Self>) {
-        self.run_undo_or_redo(true, cx);
+        self.undo_active_with_window(None, cx);
+    }
+
+    pub(crate) fn undo_active_with_window(
+        &mut self,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let precheck = {
+            let tab_ref = tab.read(cx);
+            if tab_ref.busy.is_some() {
+                return;
+            }
+            let Some(entry) = tab_ref.peek_undo() else {
+                return;
+            };
+            let current_head = tab_ref
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.head)
+                .map(|oid| githunk_git_core::oid_hex(&oid));
+            let has_worktree_changes = !tab_ref.changes().is_empty();
+            (
+                entry.label.clone(),
+                state::validate_undo_preconditions(
+                    entry.expected_head_for_undo(),
+                    current_head.as_deref(),
+                    has_worktree_changes,
+                    entry.action.requires_clean_worktree_check(),
+                ),
+            )
+        };
+        match precheck.1 {
+            state::UndoPrecheck::Proceed => self.run_undo_or_redo(true, cx),
+            state::UndoPrecheck::HeadMovedExternally => {
+                tab.update(cx, |tab, cx| {
+                    tab.clear_undo_banner();
+                    tab.error = Some(t!("undo.head_moved_externally").to_string());
+                    cx.notify();
+                });
+                cx.notify();
+            }
+            state::UndoPrecheck::NeedsDirtyConfirmation => {
+                if let Some(window) = window {
+                    let app = cx.entity().downgrade();
+                    let action_label = precheck.0;
+                    window.open_alert_dialog(cx, move |alert, _window, cx| {
+                        let app = app.clone();
+                        alert
+                            .title(t!("undo.dirty_confirm_title").to_string())
+                            .description(
+                                t!("undo.dirty_confirm_description", action = &action_label)
+                                    .to_string(),
+                            )
+                            .icon(
+                                Icon::new(AssetIconName::TriangleAlert)
+                                    .text_color(cx.theme().colors.danger),
+                            )
+                            .confirm()
+                            .ok_text(t!("undo.dirty_confirm_ok").to_string())
+                            .cancel_text(t!("common.cancel").to_string())
+                            .ok_variant(ButtonVariant::Danger)
+                            .on_ok(move |_, _, cx| {
+                                app.update(cx, |app, cx| app.run_undo_or_redo(true, cx))
+                                    .is_ok()
+                            })
+                    });
+                } else {
+                    tab.update(cx, |tab, cx| {
+                        tab.error = Some(t!("undo.dirty_worktree_blocked").to_string());
+                        cx.notify();
+                    });
+                    cx.notify();
+                }
+            }
+        }
     }
 
     pub(crate) fn redo_active(&mut self, cx: &mut Context<Self>) {
@@ -3722,12 +3867,26 @@ impl GitHunk {
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
         let action = entry.action.clone();
+        let expected_head = is_undo
+            .then(|| entry.expected_head_for_undo().map(str::to_owned))
+            .flatten();
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
                     githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        if let Some(expected) = expected_head.as_deref() {
+                            let actual = resolve_head_hex(&cli, &context);
+                            if actual.as_deref() != Some(expected) {
+                                return Err(githunk_git_core::CliError::Spawn {
+                                    program: "git".into(),
+                                    source: std::io::Error::other(
+                                        t!("undo.head_moved_externally").to_string(),
+                                    ),
+                                });
+                            }
+                        }
                         execute_undo_action(&cli, &context, &action, is_undo)
                     })
                 },
@@ -3795,6 +3954,12 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    app.bottom_panel.reflog_loaded_scope = None;
+                    if app.bottom_panel.log_panel_open
+                        && matches!(app.bottom_panel.bottom_panel_tab, BottomPanelTab::Reflog)
+                    {
+                        app.ensure_reflog_loaded(true, cx);
+                    }
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else if failed {
@@ -3823,6 +3988,7 @@ impl GitHunk {
         let log_detail = format!("switch {branch}");
         let undo_entry = prev_target.map(|prev_target| state::RepoUndoEntry {
             label: format!("{} {branch}", t!("toolbar.branch")),
+            expected_post_head: None,
             action: state::RepoUndoAction::Checkout {
                 prev_target,
                 next_target: state::CheckoutTarget::Branch(branch.clone()),
@@ -4558,6 +4724,7 @@ impl GitHunk {
             }
             let undo_entry = Some(state::RepoUndoEntry {
                 label: t!("toolbar.pop").to_string(),
+                expected_post_head: None,
                 action: state::RepoUndoAction::StashPop {
                     message: stash_message,
                 },
@@ -4592,6 +4759,7 @@ impl GitHunk {
             let message = (!draft.is_empty()).then_some(draft);
             let undo_entry = Some(state::RepoUndoEntry {
                 label: t!("toolbar.stash").to_string(),
+                expected_post_head: None,
                 action: state::RepoUndoAction::StashPush {
                     message: message.clone(),
                 },

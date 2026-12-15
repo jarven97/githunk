@@ -270,10 +270,74 @@ pub(crate) enum RepoUndoAction {
     },
 }
 
+pub(crate) const UNDO_BANNER_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UndoBanner {
+    pub(crate) id: u64,
+    pub(crate) label: String,
+    pub(crate) expires_at: std::time::Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoPrecheck {
+    Proceed,
+    NeedsDirtyConfirmation,
+    HeadMovedExternally,
+}
+
+pub(crate) fn validate_undo_preconditions(
+    expected_head: Option<&str>,
+    current_head: Option<&str>,
+    is_dirty: bool,
+    requires_clean: bool,
+) -> UndoPrecheck {
+    if let Some(expected) = expected_head
+        && current_head != Some(expected)
+    {
+        return UndoPrecheck::HeadMovedExternally;
+    }
+    if is_dirty && requires_clean {
+        return UndoPrecheck::NeedsDirtyConfirmation;
+    }
+    UndoPrecheck::Proceed
+}
+
+impl RepoUndoAction {
+    pub(crate) fn requires_clean_worktree_check(&self) -> bool {
+        matches!(
+            self,
+            Self::Checkout { .. }
+                | Self::HeadMove {
+                    mode: githunk_git_core::ResetMode::Hard | githunk_git_core::ResetMode::Mixed,
+                    ..
+                }
+        )
+    }
+
+    pub(crate) fn expected_post_head(&self) -> Option<&str> {
+        match self {
+            Self::Commit { next_head, .. } | Self::HeadMove { next_head, .. } => {
+                Some(next_head.as_str())
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RepoUndoEntry {
     pub(crate) label: String,
     pub(crate) action: RepoUndoAction,
+    pub(crate) expected_post_head: Option<String>,
+}
+
+impl RepoUndoEntry {
+    pub(crate) fn expected_head_for_undo(&self) -> Option<&str> {
+        self.expected_post_head
+            .as_deref()
+            .or_else(|| self.action.expected_post_head())
+    }
 }
 
 #[inline]

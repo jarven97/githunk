@@ -2816,3 +2816,79 @@ fn staging_or_unstaging_active_file_preserves_previous_diff_until_reload() {
         Some(next_diff.fingerprint)
     );
 }
+
+#[test]
+fn undo_preconditions_validate_head_and_dirty_worktree() {
+    assert_eq!(
+        validate_undo_preconditions(Some("abc123"), Some("abc123"), false, true),
+        UndoPrecheck::Proceed
+    );
+    assert_eq!(
+        validate_undo_preconditions(Some("abc123"), Some("abc123"), true, true),
+        UndoPrecheck::NeedsDirtyConfirmation
+    );
+    assert_eq!(
+        validate_undo_preconditions(Some("abc123"), Some("abc123"), true, false),
+        UndoPrecheck::Proceed
+    );
+    assert_eq!(
+        validate_undo_preconditions(Some("abc123"), Some("def456"), false, false),
+        UndoPrecheck::HeadMovedExternally
+    );
+    assert_eq!(
+        validate_undo_preconditions(Some("abc123"), None, false, false),
+        UndoPrecheck::HeadMovedExternally
+    );
+}
+
+#[test]
+fn undo_banner_tracks_lifecycle_and_invalidation() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/tmp/undo-banner-repo"));
+    assert!(tab.active_undo_banner().is_none());
+
+    let banner_id = tab.push_undo_entry(RepoUndoEntry {
+        label: "Reset to commit".to_owned(),
+        expected_post_head: Some("deadbeef".to_owned()),
+        action: RepoUndoAction::HeadMove {
+            prev_head: "11111111".to_owned(),
+            next_head: "deadbeef".to_owned(),
+            mode: githunk_git_core::ResetMode::Hard,
+        },
+    });
+    assert!(tab.active_undo_banner().is_some());
+    assert_eq!(tab.active_undo_banner().unwrap().id, banner_id);
+    assert!(
+        tab.peek_undo()
+            .unwrap()
+            .action
+            .requires_clean_worktree_check()
+    );
+
+    // Wrong banner id does not dismiss.
+    assert!(!tab.dismiss_undo_banner(banner_id + 99));
+    assert!(tab.active_undo_banner().is_some());
+
+    // Matching banner id dismisses the banner while keeping the undo stack entry.
+    assert!(tab.dismiss_undo_banner(banner_id));
+    assert!(tab.active_undo_banner().is_none());
+    assert!(tab.can_undo());
+
+    // Pushing a new undo entry activates a fresh banner; pop_undo clears it.
+    let second_id = tab.push_undo_entry(RepoUndoEntry {
+        label: "Delete branch".to_owned(),
+        expected_post_head: Some("deadbeef".to_owned()),
+        action: RepoUndoAction::DeleteBranch {
+            name: "feat/old".to_owned(),
+            oid: "22222222".to_owned(),
+        },
+    });
+    assert_ne!(second_id, banner_id);
+    assert!(
+        !tab.peek_undo()
+            .unwrap()
+            .action
+            .requires_clean_worktree_check()
+    );
+    assert!(tab.pop_undo().is_some());
+    assert!(tab.active_undo_banner().is_none());
+}

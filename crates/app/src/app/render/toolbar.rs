@@ -727,8 +727,8 @@ impl GitHunk {
                             .tooltip(undo_tooltip)
                             .loading(active_op == Some(state::ActiveToolbarOperation::Undo))
                             .disabled(busy || !has_active_tab || !can_undo)
-                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                app.undo_active(cx);
+                            .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                                app.undo_active_with_window(Some(window), cx);
                             })),
                     )
                     .child(
