@@ -4227,22 +4227,28 @@ fn wip_row_stays_hidden_when_head_is_filtered_out_of_complete_history() {
 #[test]
 fn ref_slot_badges_mark_worktree_branches_and_uncommitted_changes() {
     let main_path = std::path::PathBuf::from("/tmp/repo-main");
-    let linked_path = std::path::PathBuf::from("/tmp/repo-wt");
+    let linked_current_path = std::path::PathBuf::from("/tmp/repo-wt-current");
+    let linked_other_path = std::path::PathBuf::from("/tmp/repo-wt-other");
     let mut snapshot = githunk_git_core::RepoSnapshot {
         context: githunk_git_core::RepoContext {
-            work_dir: linked_path.clone(),
-            git_dir: linked_path.join(".git"),
+            work_dir: linked_current_path.clone(),
+            git_dir: linked_current_path.join(".git"),
             common_dir: main_path.join(".git"),
             parent_stack: Vec::new(),
         },
-        branch: "feat/wt".into(),
+        branch: "feat/current".into(),
         head: None,
         merge_head: None,
         cherry_pick_head: None,
         revert_head: None,
         rebase_in_progress: false,
         bisect_in_progress: false,
-        branches: vec!["main".into(), "feat/wt".into(), "other".into()],
+        branches: vec![
+            "main".into(),
+            "feat/current".into(),
+            "feat/other-wt".into(),
+            "other".into(),
+        ],
         remote_branches: Vec::new(),
         tags: Vec::new(),
         branch_tips: Vec::new(),
@@ -4265,9 +4271,18 @@ fn ref_slot_badges_mark_worktree_branches_and_uncommitted_changes() {
                 behind: 0,
             },
             githunk_git_core::WorktreeInfo {
-                path: linked_path.clone(),
-                branch: Some("feat/wt".into()),
+                path: linked_current_path.clone(),
+                branch: Some("feat/current".into()),
                 is_current: true,
+                is_main: false,
+                uncommitted_changes: 7,
+                ahead: 0,
+                behind: 0,
+            },
+            githunk_git_core::WorktreeInfo {
+                path: linked_other_path.clone(),
+                branch: Some("feat/other-wt".into()),
+                is_current: false,
                 is_main: false,
                 uncommitted_changes: 120,
                 ahead: 0,
@@ -4280,33 +4295,23 @@ fn ref_slot_badges_mark_worktree_branches_and_uncommitted_changes() {
 
     let meta = RefSlotMetadata::from_snapshot(Some(&snapshot));
 
-    // Current HEAD on linked worktree: Check leading icon + FolderGit2 worktree icon + 120 uncommitted.
-    let head_badges = build_ref_slot_badges(&["HEAD -> feat/wt".into()], &meta);
+    // Current HEAD worktree is excluded from branch badge worktree/uncommitted decorations
+    // because its uncommitted changes are already shown on the WIP row.
+    let head_badges = build_ref_slot_badges(&["HEAD -> feat/current".into()], &meta);
     assert_eq!(head_badges.len(), 1);
     assert_eq!(head_badges[0].leading_icon, Some(AssetIconName::Check));
-    assert_eq!(
-        head_badges[0].worktree_icon,
-        Some(AssetIconName::FolderGit2)
-    );
-    assert_eq!(head_badges[0].uncommitted_changes, 120);
+    assert_eq!(head_badges[0].uncommitted_changes, 0);
     assert!(
-        head_badges[0]
+        !head_badges[0]
             .tooltip_lines
             .iter()
-            .any(|line| line.contains(&linked_path.display().to_string()))
-    );
-    assert!(
-        head_badges[0]
-            .tooltip_lines
-            .iter()
-            .any(|line| line.contains("120"))
+            .any(|line| line.contains(&linked_current_path.display().to_string()))
     );
 
-    // Non-HEAD branch on main worktree: House leading icon + 3 uncommitted.
+    // Non-current main worktree: House leading icon + 3 uncommitted.
     let main_badges = build_ref_slot_badges(&["main".into()], &meta);
     assert_eq!(main_badges.len(), 1);
     assert_eq!(main_badges[0].leading_icon, Some(AssetIconName::House));
-    assert_eq!(main_badges[0].worktree_icon, None);
     assert_eq!(main_badges[0].uncommitted_changes, 3);
     assert!(
         main_badges[0]
@@ -4315,17 +4320,46 @@ fn ref_slot_badges_mark_worktree_branches_and_uncommitted_changes() {
             .any(|line| line.contains(&main_path.display().to_string()))
     );
 
+    // Non-current linked worktree: FolderGit2 leading icon + 120 uncommitted.
+    let other_wt_badges = build_ref_slot_badges(&["feat/other-wt".into()], &meta);
+    assert_eq!(other_wt_badges.len(), 1);
+    assert_eq!(
+        other_wt_badges[0].leading_icon,
+        Some(AssetIconName::FolderGit2)
+    );
+    assert_eq!(other_wt_badges[0].uncommitted_changes, 120);
+    assert!(
+        other_wt_badges[0]
+            .tooltip_lines
+            .iter()
+            .any(|line| line.contains(&linked_other_path.display().to_string()))
+    );
+    assert!(
+        other_wt_badges[0]
+            .tooltip_lines
+            .iter()
+            .any(|line| line.contains("120"))
+    );
+
     // Non-worktree local branch has no worktree icon or uncommitted changes.
     let other_badges = build_ref_slot_badges(&["other".into()], &meta);
     assert_eq!(other_badges.len(), 1);
     assert_eq!(other_badges[0].leading_icon, None);
-    assert_eq!(other_badges[0].worktree_icon, None);
     assert_eq!(other_badges[0].uncommitted_changes, 0);
 
-    // Changing uncommitted_changes updates fingerprint so CommitTextCache invalidates.
+    // Changing another worktree's uncommitted_changes updates fingerprint so CommitTextCache invalidates.
     snapshot.worktrees[0].uncommitted_changes = 4;
     let meta_updated = RefSlotMetadata::from_snapshot(Some(&snapshot));
     assert_ne!(meta.fingerprint, meta_updated.fingerprint);
+
+    // Single-worktree repository produces no worktree badge metadata at all.
+    let mut single_wt = snapshot.clone();
+    single_wt.worktrees.retain(|wt| wt.is_current);
+    let single_meta = RefSlotMetadata::from_snapshot(Some(&single_wt));
+    assert!(single_meta.worktrees.is_empty());
+    let single_head = build_ref_slot_badges(&["HEAD -> feat/current".into()], &single_meta);
+    assert_eq!(single_head[0].leading_icon, Some(AssetIconName::Check));
+    assert_eq!(single_head[0].uncommitted_changes, 0);
 }
 
 #[gpui_kit::test]
@@ -4342,7 +4376,6 @@ fn prepare_ref_slot_renders_worktree_icon_and_capped_uncommitted_count(
                 "main".to_owned(),
                 WorktreeBranchMeta {
                     is_main: true,
-                    is_current: false,
                     uncommitted_changes: 3,
                     path: main_path,
                 },
@@ -4351,7 +4384,6 @@ fn prepare_ref_slot_renders_worktree_icon_and_capped_uncommitted_count(
                 "feat/wt".to_owned(),
                 WorktreeBranchMeta {
                     is_main: false,
-                    is_current: true,
                     uncommitted_changes: 120,
                     path: linked_path,
                 },
@@ -4363,6 +4395,7 @@ fn prepare_ref_slot_renders_worktree_icon_and_capped_uncommitted_count(
     };
 
     with_shaping_window(cx, |window| {
+        // HEAD badge never shows worktree icon or uncommitted count.
         let head_slot = prepare_ref_slot(
             &["HEAD -> feat/wt".into()],
             &metadata,
@@ -4374,17 +4407,33 @@ fn prepare_ref_slot_renders_worktree_icon_and_capped_uncommitted_count(
             None,
             window,
         )
-        .expect("HEAD linked worktree slot");
+        .expect("HEAD slot");
         assert_eq!(head_slot.leading_icon, Some(AssetIconName::Check));
-        assert_eq!(head_slot.worktree_icon, Some(AssetIconName::FolderGit2));
+        assert!(head_slot.uncommitted_label.is_none());
+
+        // Non-HEAD linked worktree branch shows FolderGit2 + capped "99+".
+        let linked_slot = prepare_ref_slot(
+            &["feat/wt".into()],
+            &metadata,
+            px(300.0),
+            ThemeColor::default().foreground,
+            ThemeColor::default().warning,
+            "",
+            githunk_git_core::SearchOptions::default(),
+            None,
+            window,
+        )
+        .expect("linked worktree slot");
+        assert_eq!(linked_slot.leading_icon, Some(AssetIconName::FolderGit2));
         assert_eq!(
-            head_slot
+            linked_slot
                 .uncommitted_label
                 .as_ref()
                 .map(|label| label.text.as_str()),
             Some("99+")
         );
 
+        // Non-HEAD main worktree branch shows House + "3".
         let main_slot = prepare_ref_slot(
             &["main".into()],
             &metadata,
@@ -4398,7 +4447,6 @@ fn prepare_ref_slot_renders_worktree_icon_and_capped_uncommitted_count(
         )
         .expect("main worktree slot");
         assert_eq!(main_slot.leading_icon, Some(AssetIconName::House));
-        assert_eq!(main_slot.worktree_icon, None);
         assert_eq!(
             main_slot
                 .uncommitted_label

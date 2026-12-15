@@ -4135,3 +4135,197 @@ fn switching_to_branch_checked_out_in_other_worktree_enters_that_worktree(
         assert!(tab.error.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn multi_worktree_load_on_local_panel_populates_other_worktree_graph_badges(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    let worktree_dir = std::env::temp_dir().join(format!(
+        "githunk-badge-wt-{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    cli.run(
+        &repo.path,
+        &[
+            "worktree",
+            "add",
+            worktree_dir.to_str().expect("utf8 worktree path"),
+            "-b",
+            "feat/other-wt",
+        ],
+    )
+    .expect("create linked worktree");
+    repo.extra_paths.push(worktree_dir.clone());
+
+    // Dirty both the current (main) worktree and the linked worktree.
+    // Other worktrees report tracked/staged changes (matching the sidebar count).
+    fs::write(repo.path.join("main_dirty.txt"), "main change\n").expect("dirty main worktree");
+    fs::write(worktree_dir.join("notes.txt"), "modified tracked file\n")
+        .expect("modify tracked file in linked wt");
+    fs::write(worktree_dir.join("wt_staged.txt"), "staged change\n")
+        .expect("write staged file in linked wt");
+    cli.run(&worktree_dir, &["add", "wt_staged.txt"])
+        .expect("stage file in linked wt");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Local,
+            "default sidebar panel should be Local"
+        );
+        app.open_repository(repo.path.clone(), cx);
+    });
+    // Wait for both the initial refs load and the background working-tree scan.
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(
+            app_ref.active_sidebar_panel,
+            crate::settings::SidebarPanel::Local
+        );
+        let tab = app_ref.active_tab().expect("active tab").read(cx);
+        let snapshot = tab.snapshot.as_ref().expect("loaded snapshot");
+        let main_wt = snapshot
+            .worktrees
+            .iter()
+            .find(|wt| wt.is_current)
+            .expect("current main worktree");
+        let linked_wt = snapshot
+            .worktrees
+            .iter()
+            .find(|wt| wt.branch.as_deref() == Some("feat/other-wt"))
+            .expect("linked worktree");
+        assert!(
+            main_wt.uncommitted_changes >= 1,
+            "current worktree has uncommitted changes"
+        );
+        assert_eq!(
+            linked_wt.uncommitted_changes, 2,
+            "other worktree uncommitted count must be scanned even on the Local sidebar panel"
+        );
+
+        let meta = crate::ui::commit_graph::RefSlotMetadata::from_snapshot(Some(snapshot));
+        let head_badges =
+            crate::ui::commit_graph::build_ref_slot_badges(&["HEAD -> main".into()], &meta);
+        assert_eq!(head_badges.len(), 1);
+        assert_eq!(
+            head_badges[0].leading_icon,
+            Some(gpui_kit::assets::IconName::Check)
+        );
+        assert_eq!(
+            head_badges[0].uncommitted_changes, 0,
+            "current worktree branch badge must not duplicate WIP uncommitted count"
+        );
+
+        let other_badges =
+            crate::ui::commit_graph::build_ref_slot_badges(&["feat/other-wt".into()], &meta);
+        assert_eq!(other_badges.len(), 1);
+        assert_eq!(
+            other_badges[0].leading_icon,
+            Some(gpui_kit::assets::IconName::FolderGit2)
+        );
+        assert_eq!(
+            other_badges[0].uncommitted_changes, 2,
+            "other worktree branch badge must show uncommitted count matching sidebar"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn removing_dirty_worktree_prompts_for_force_without_error_and_force_removes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::component::WindowExt as _;
+
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    let worktree_dir = std::env::temp_dir().join(format!(
+        "githunk-force-rm-wt-{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    cli.run(
+        &repo.path,
+        &[
+            "worktree",
+            "add",
+            worktree_dir.to_str().expect("utf8 worktree path"),
+            "-b",
+            "feat/dirty-rm",
+        ],
+    )
+    .expect("create linked worktree");
+    repo.extra_paths.push(worktree_dir.clone());
+    fs::write(worktree_dir.join("untracked.txt"), "dirty\n").expect("write dirty file in worktree");
+    reload_test_repo(&mut repo);
+
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    let tab_entity = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+    // Step 1: normal remove on a dirty worktree should NOT set tab.error or open Console,
+    // and should open the force-remove confirmation dialog while keeping the worktree on disk.
+    app.update(cx, |app, cx| {
+        app.run_remove_worktree(tab_entity.clone(), worktree_dir.clone(), false, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let tab = tab_entity.read(cx);
+        assert!(
+            tab.error.is_none(),
+            "dirty worktree blocker must not populate tab.error: {:?}",
+            tab.error
+        );
+        assert!(
+            !app_ref.bottom_panel.log_panel_open,
+            "dirty worktree blocker must not auto-open the bottom console"
+        );
+        assert!(
+            worktree_dir.exists(),
+            "worktree must remain on disk until user confirms force removal"
+        );
+    });
+    assert!(
+        cx.update(|window, cx| window.has_active_dialog(cx)),
+        "force-remove confirmation dialog must be opened for dirty worktree"
+    );
+
+    // Step 2: close dialog and confirm force remove -> succeeds and removes the worktree.
+    cx.update(|window, cx| window.close_dialog(cx));
+    app.update(cx, |app, cx| {
+        app.run_remove_worktree(tab_entity.clone(), worktree_dir.clone(), true, cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let tab = tab_entity.read(cx);
+        assert!(
+            tab.error.is_none(),
+            "force removal must succeed without error: {:?}",
+            tab.error
+        );
+        assert!(!worktree_dir.exists(), "worktree directory must be removed");
+        let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+        assert!(
+            !snapshot
+                .worktrees
+                .iter()
+                .any(|wt| wt.branch.as_deref() == Some("feat/dirty-rm")),
+            "removed worktree must disappear from refreshed snapshot"
+        );
+    });
+}

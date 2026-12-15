@@ -299,7 +299,10 @@ impl GitHunk {
         let started = Instant::now();
         let path = snapshot.context.work_dir.clone();
         let common_dir = snapshot.context.common_dir.clone();
-        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        // Always scan other worktrees so commit graph branch badges display accurate
+        // uncommitted counts even before switching to the Worktrees sidebar panel.
+        // Single-worktree repos incur zero extra work because the current worktree is skipped.
+        let scan_other_worktrees = true;
         let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let app = cx.entity();
@@ -792,7 +795,7 @@ impl GitHunk {
     }
 
     pub(crate) fn refresh_tab(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        let scan_other_worktrees = true;
         self.refresh_tab_with_options(
             tab,
             cx,
@@ -1216,7 +1219,7 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         cx: &mut Context<Self>,
     ) {
-        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        let scan_other_worktrees = true;
         self.refresh_tab_with_options(
             tab,
             cx,
@@ -1239,7 +1242,7 @@ impl GitHunk {
         keep_messages: bool,
         force_history_reload: bool,
     ) {
-        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        let scan_other_worktrees = true;
         self.refresh_tab_with_options(
             tab,
             cx,
@@ -1866,10 +1869,8 @@ impl GitHunk {
                                 "repo-changed",
                                 format!("{path} ({changed_scope:?})"),
                             );
-                            let scan_other_worktrees = app.active_sidebar_panel
-                                == settings::SidebarPanel::Worktrees
-                                && changed_scope
-                                    .intersects(githunk_git_core::WatchScope::WORKTREES_META);
+                            let scan_other_worktrees = changed_scope
+                                .intersects(githunk_git_core::WatchScope::WORKTREES_META);
                             app.refresh_tab_scoped(tab, changed_scope, scan_other_worktrees, cx);
                             true
                         } else {

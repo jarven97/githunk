@@ -3,7 +3,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WorktreeBranchMeta {
     pub(super) is_main: bool,
-    pub(super) is_current: bool,
     pub(super) uncommitted_changes: usize,
     pub(super) path: std::path::PathBuf,
 }
@@ -41,19 +40,22 @@ impl RefSlotMetadata {
         let mut worktrees: std::collections::HashMap<String, WorktreeBranchMeta> =
             std::collections::HashMap::new();
         for wt in &snapshot.worktrees {
+            // The current worktree's uncommitted changes are already shown on the WIP row;
+            // only mark branches checked out in other worktrees.
+            if wt.is_current {
+                continue;
+            }
             let Some(branch) = wt.branch.as_deref() else {
                 continue;
             };
-            let replace = worktrees.get(branch).is_none_or(|existing| {
-                (wt.is_current && !existing.is_current)
-                    || (!existing.is_current && wt.is_main && !existing.is_main)
-            });
+            let replace = worktrees
+                .get(branch)
+                .is_none_or(|existing| wt.is_main && !existing.is_main);
             if replace {
                 worktrees.insert(
                     branch.to_owned(),
                     WorktreeBranchMeta {
                         is_main: wt.is_main,
-                        is_current: wt.is_current,
                         uncommitted_changes: wt.uncommitted_changes,
                         path: wt.path.clone(),
                     },
@@ -66,7 +68,6 @@ impl RefSlotMetadata {
                 (
                     branch.as_str(),
                     meta.is_main,
-                    meta.is_current,
                     meta.uncommitted_changes,
                     &meta.path,
                 )
@@ -253,20 +254,6 @@ pub(super) fn paint_ref_slot_with_style(
             .ok();
         cursor_x += icon_size + px(REF_ICON_GAP);
     }
-    if let Some(worktree) = slot.worktree_icon {
-        let icon_bounds = Bounds::new(point(cursor_x, icon_y), size(icon_size, icon_size));
-        window
-            .paint_svg(
-                icon_bounds,
-                worktree.path(),
-                None,
-                gpui_kit::TransformationMatrix::unit(),
-                icon_color,
-                cx,
-            )
-            .ok();
-        cursor_x += icon_size + px(REF_ICON_GAP);
-    }
     paint_line(
         &slot.label,
         point(cursor_x, tag_bounds.origin.y),
@@ -361,7 +348,6 @@ pub(crate) struct RefSlotBadge {
     pub(crate) label: String,
     pub(crate) is_head: bool,
     pub(crate) leading_icon: Option<AssetIconName>,
-    pub(crate) worktree_icon: Option<AssetIconName>,
     pub(crate) uncommitted_changes: usize,
     pub(crate) has_local: bool,
     pub(crate) has_remote: bool,
@@ -541,18 +527,19 @@ pub(crate) fn build_ref_slot_badges(
                 }
             }
         }
-        let wt_meta = metadata.worktrees.get(&local_name);
-        let wt_icon = wt_meta.map(|wt| {
-            if wt.is_main {
-                AssetIconName::House
-            } else {
-                AssetIconName::FolderGit2
-            }
-        });
-        let (leading_icon, worktree_icon) = if is_head {
-            (Some(AssetIconName::Check), wt_icon)
+        let wt_meta = (!is_head)
+            .then(|| metadata.worktrees.get(&local_name))
+            .flatten();
+        let leading_icon = if is_head {
+            Some(AssetIconName::Check)
         } else {
-            (wt_icon, None)
+            wt_meta.map(|wt| {
+                if wt.is_main {
+                    AssetIconName::House
+                } else {
+                    AssetIconName::FolderGit2
+                }
+            })
         };
         let uncommitted_changes = wt_meta.map_or(0, |wt| wt.uncommitted_changes);
         if let Some(wt) = wt_meta {
@@ -576,7 +563,6 @@ pub(crate) fn build_ref_slot_badges(
             label: local_name.clone(),
             is_head,
             leading_icon,
-            worktree_icon,
             uncommitted_changes,
             has_local: true,
             has_remote,
@@ -611,7 +597,6 @@ pub(crate) fn build_ref_slot_badges(
             },
             is_head: false,
             leading_icon: None,
-            worktree_icon: None,
             uncommitted_changes: 0,
             has_local: false,
             has_remote: true,
@@ -629,7 +614,6 @@ pub(crate) fn build_ref_slot_badges(
             label: name.clone(),
             is_head: false,
             leading_icon: Some(AssetIconName::Tag),
-            worktree_icon: None,
             uncommitted_changes: 0,
             has_local: false,
             has_remote: false,
@@ -645,7 +629,6 @@ pub(crate) fn build_ref_slot_badges(
             label: "HEAD".to_owned(),
             is_head: true,
             leading_icon: Some(AssetIconName::Check),
-            worktree_icon: None,
             uncommitted_changes: 0,
             has_local: false,
             has_remote: false,
@@ -666,7 +649,6 @@ pub(crate) fn build_ref_slot_badges(
             label,
             is_head: false,
             leading_icon: None,
-            worktree_icon: None,
             uncommitted_changes: 0,
             has_local: false,
             has_remote: false,
@@ -684,7 +666,6 @@ pub(super) struct PreparedRefSlot {
     pub(super) label: FittedText,
     pub(super) is_head: bool,
     pub(super) leading_icon: Option<AssetIconName>,
-    pub(super) worktree_icon: Option<AssetIconName>,
     pub(super) show_local_icon: bool,
     pub(super) show_remote_icon: bool,
     pub(super) uncommitted_label: Option<FittedText>,
@@ -743,12 +724,15 @@ pub(super) fn prepare_ref_slot_with_mode(
 ) -> Option<PreparedRefSlot> {
     let badges = build_ref_slot_badges(refs, metadata);
     let primary = badges.first()?;
-    let mut leading_icon = if ghost && primary.leading_icon == Some(AssetIconName::Check) {
+    let mut leading_icon = if ghost
+        && matches!(
+            primary.leading_icon,
+            Some(AssetIconName::Check | AssetIconName::House | AssetIconName::FolderGit2)
+        ) {
         None
     } else {
         primary.leading_icon
     };
-    let mut worktree_icon = if ghost { None } else { primary.worktree_icon };
     let mut show_local_icon = primary.has_local;
     let mut show_remote_icon = primary.has_remote;
     let mut uncommitted_label = (!ghost && primary.uncommitted_changes > 0).then(|| {
@@ -784,16 +768,12 @@ pub(super) fn prepare_ref_slot_with_mode(
     });
 
     let decoration_width = |lead: Option<AssetIconName>,
-                            wt_icon: Option<AssetIconName>,
                             local: bool,
                             remote: bool,
                             uncommitted: Option<&FittedText>,
                             extra: Option<&FittedText>| {
         let mut width = px(0.0);
         if lead.is_some() {
-            width += px(REF_ICON_SIZE + REF_ICON_GAP);
-        }
-        if wt_icon.is_some() {
             width += px(REF_ICON_SIZE + REF_ICON_GAP);
         }
         if local || remote {
@@ -821,7 +801,6 @@ pub(super) fn prepare_ref_slot_with_mode(
     if max_width
         < decoration_width(
             leading_icon,
-            worktree_icon,
             show_local_icon,
             show_remote_icon,
             uncommitted_label.as_ref(),
@@ -833,7 +812,6 @@ pub(super) fn prepare_ref_slot_with_mode(
     if max_width
         < decoration_width(
             leading_icon,
-            worktree_icon,
             show_local_icon,
             show_remote_icon,
             uncommitted_label.as_ref(),
@@ -845,7 +823,6 @@ pub(super) fn prepare_ref_slot_with_mode(
     if max_width
         < decoration_width(
             leading_icon,
-            worktree_icon,
             show_local_icon,
             show_remote_icon,
             None,
@@ -855,18 +832,12 @@ pub(super) fn prepare_ref_slot_with_mode(
         show_local_icon = false;
         show_remote_icon = false;
     }
-    if max_width
-        < decoration_width(leading_icon, worktree_icon, false, false, None, None) + px(10.0)
-    {
-        worktree_icon = None;
-    }
-    if max_width < decoration_width(leading_icon, None, false, false, None, None) + px(10.0) {
+    if max_width < decoration_width(leading_icon, false, false, None, None) + px(10.0) {
         leading_icon = None;
     }
 
     let used_decor = decoration_width(
         leading_icon,
-        worktree_icon,
         show_local_icon,
         show_remote_icon,
         uncommitted_label.as_ref(),
@@ -911,7 +882,6 @@ pub(super) fn prepare_ref_slot_with_mode(
         label,
         is_head: !ghost && primary.is_head,
         leading_icon,
-        worktree_icon,
         show_local_icon,
         show_remote_icon,
         uncommitted_label,
