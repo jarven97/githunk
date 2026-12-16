@@ -349,6 +349,11 @@ mod tests {
 
     #[tokio::test]
     async fn web_http_handler_sets_security_headers_and_serves_static() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
         let root = temp_dir("githunk-server-web");
         std::fs::write(root.join("index.html"), "<html>ok</html>").unwrap();
 
@@ -357,25 +362,89 @@ mod tests {
             read_only: true,
             auth_token: Some("tok".to_owned()),
         });
+        let app = web::build_router(state, Some(root.clone()));
 
-        let health = web::handle_http_request("GET", "/api/health", &state, Some(&root)).await;
-        assert_eq!(health.status, 200);
-        let wire = String::from_utf8(health.to_wire_bytes()).unwrap();
-        assert!(wire.contains("Cross-Origin-Opener-Policy: same-origin"));
-        assert!(wire.contains("Cross-Origin-Embedder-Policy: require-corp"));
-        assert!(wire.contains("Cache-Control: no-store"));
-        assert!(wire.contains("\"status\":\"ok\""));
-        assert!(wire.contains("\"read_only\":true"));
-        assert!(wire.contains("\"auth_required\":true"));
+        let health_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health_resp.status(), StatusCode::OK);
+        assert_eq!(
+            health_resp
+                .headers()
+                .get("cross-origin-opener-policy")
+                .unwrap(),
+            "same-origin"
+        );
+        assert_eq!(
+            health_resp
+                .headers()
+                .get("cross-origin-embedder-policy")
+                .unwrap(),
+            "require-corp"
+        );
+        assert_eq!(
+            health_resp.headers().get("cache-control").unwrap(),
+            "no-store"
+        );
+        let health_bytes = health_resp.into_body().collect().await.unwrap().to_bytes();
+        let health_json = String::from_utf8(health_bytes.to_vec()).unwrap();
+        assert!(health_json.contains("\"status\":\"ok\""));
+        assert!(health_json.contains("\"read_only\":true"));
+        assert!(health_json.contains("\"auth_required\":true"));
 
-        let index = web::handle_http_request("GET", "/", &state, Some(&root)).await;
-        assert_eq!(index.status, 200);
-        assert_eq!(index.content_type, "text/html; charset=utf-8");
-        assert_eq!(index.cache_control, "no-cache");
-        assert_eq!(index.body, b"<html>ok</html>");
+        let index_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(index_resp.status(), StatusCode::OK);
+        assert_eq!(
+            index_resp.headers().get("content-type").unwrap(),
+            "text/html; charset=utf-8"
+        );
+        assert_eq!(
+            index_resp.headers().get("cache-control").unwrap(),
+            "no-cache"
+        );
+        let index_bytes = index_resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&index_bytes[..], b"<html>ok</html>");
 
-        let traversal = web::handle_http_request("GET", "/../secret", &state, Some(&root)).await;
-        assert_eq!(traversal.status, 400);
+        let traversal_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/../secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(traversal_resp.status(), StatusCode::BAD_REQUEST);
+
+        let evil_origin = format!("{}://evil.example.com", "https");
+        let cross_origin_ws = app
+            .oneshot(
+                Request::builder()
+                    .uri("/ws")
+                    .header("host", "git.example.com")
+                    .header("origin", &evil_origin)
+                    .header("upgrade", "websocket")
+                    .header("connection", "upgrade")
+                    .header("sec-websocket-version", "13")
+                    .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cross_origin_ws.status(), StatusCode::FORBIDDEN);
 
         let _ = std::fs::remove_dir_all(&root);
     }

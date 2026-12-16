@@ -3,24 +3,37 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::header::{
+    CACHE_CONTROL, CONNECTION, CONTENT_TYPE, HOST, ORIGIN, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
+    SEC_WEBSOCKET_VERSION, UPGRADE,
+};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use futures_util::{SinkExt, StreamExt};
 use githunk_remote_proto::{
     CompressionMode, MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope,
     ResponseEnvelope, canonicalize_within_root, decode_frame_with_limit, encode_frame_with,
     validate_repo_relative_path,
 };
+use hyper_util::rt::TokioIo;
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
 use crate::daemon::dispatch_blocking;
 use crate::dispatch::{MAX_UNAUTH_FRAME_SIZE, ServerState};
 
-pub const COOP_HEADER: (&str, &str) = ("Cross-Origin-Opener-Policy", "same-origin");
-pub const COEP_HEADER: (&str, &str) = ("Cross-Origin-Embedder-Policy", "require-corp");
+pub const COOP_HEADER: (&str, &str) = ("cross-origin-opener-policy", "same-origin");
+pub const COEP_HEADER: (&str, &str) = ("cross-origin-embedder-policy", "require-corp");
 
 #[derive(Serialize)]
 pub struct HealthPayload {
@@ -30,39 +43,11 @@ pub struct HealthPayload {
     pub auth_required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub reason: &'static str,
-    pub content_type: &'static str,
-    pub cache_control: &'static str,
-    pub body: Vec<u8>,
-}
-
-impl HttpResponse {
-    pub fn to_wire_bytes(&self) -> Vec<u8> {
-        let mut out = format!(
-            "HTTP/1.1 {} {}\r\n\
-             Content-Type: {}\r\n\
-             Content-Length: {}\r\n\
-             Cache-Control: {}\r\n\
-             {}: {}\r\n\
-             {}: {}\r\n\
-             Connection: close\r\n\r\n",
-            self.status,
-            self.reason,
-            self.content_type,
-            self.body.len(),
-            self.cache_control,
-            COOP_HEADER.0,
-            COOP_HEADER.1,
-            COEP_HEADER.0,
-            COEP_HEADER.1,
-        )
-        .into_bytes();
-        out.extend_from_slice(&self.body);
-        out
-    }
+#[derive(Clone)]
+struct WebAppState {
+    server: ServerState,
+    static_dir: Option<PathBuf>,
+    in_flight: Arc<Semaphore>,
 }
 
 /// Validates that a WebSocket upgrade request originates from the same host
@@ -85,77 +70,114 @@ pub fn is_origin_allowed(origin: Option<&str>, host: Option<&str>) -> bool {
     origin_host.eq_ignore_ascii_case(host)
 }
 
-pub async fn handle_http_request(
-    method: &str,
-    raw_target: &str,
-    state: &ServerState,
-    static_dir: Option<&Path>,
-) -> HttpResponse {
-    if method != "GET" && method != "HEAD" {
-        return HttpResponse {
-            status: 405,
-            reason: "Method Not Allowed",
-            content_type: "text/plain; charset=utf-8",
-            cache_control: "no-store",
-            body: b"method not allowed".to_vec(),
-        };
-    }
-
-    let path = raw_target.split('?').next().unwrap_or("/");
-    if path == "/api/health" {
-        let caps = state.capabilities();
-        let payload = HealthPayload {
-            status: "ok",
-            protocol_version: PROTOCOL_VERSION,
-            read_only: caps.read_only,
-            auth_required: !state.is_authorized(None),
-        };
-        let body = serde_json::to_vec(&payload).unwrap_or_default();
-        return HttpResponse {
-            status: 200,
-            reason: "OK",
-            content_type: "application/json",
-            cache_control: "no-store",
-            body: if method == "HEAD" { Vec::new() } else { body },
-        };
-    }
-
-    let Some(root) = static_dir else {
-        return HttpResponse {
-            status: 404,
-            reason: "Not Found",
-            content_type: "text/plain; charset=utf-8",
-            cache_control: "no-store",
-            body: b"not found".to_vec(),
-        };
+pub fn build_router(state: ServerState, static_dir: Option<PathBuf>) -> Router {
+    let app_state = WebAppState {
+        server: state,
+        static_dir,
+        in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
     };
 
-    let trimmed = path.trim_start_matches('/');
+    Router::new()
+        .route("/api/health", get(health_handler))
+        .route("/ws", get(ws_upgrade_handler))
+        .fallback(static_handler)
+        .layer(middleware::from_fn(inject_security_headers))
+        .with_state(app_state)
+}
+
+async fn inject_security_headers(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        HeaderName::from_static(COOP_HEADER.0),
+        HeaderValue::from_static(COOP_HEADER.1),
+    );
+    headers.insert(
+        HeaderName::from_static(COEP_HEADER.0),
+        HeaderValue::from_static(COEP_HEADER.1),
+    );
+    if !headers.contains_key(CACHE_CONTROL) {
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    resp
+}
+
+async fn health_handler(State(app): State<WebAppState>) -> Response {
+    let caps = app.server.capabilities();
+    let payload = HealthPayload {
+        status: "ok",
+        protocol_version: PROTOCOL_VERSION,
+        read_only: caps.read_only,
+        auth_required: !app.server.is_authorized(None),
+    };
+    let body = serde_json::to_vec(&payload).unwrap_or_default();
+    (
+        StatusCode::OK,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn static_handler(State(app): State<WebAppState>, req: Request) -> Response {
+    let method = req.method().clone();
+    if method != Method::GET && method != Method::HEAD {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "method not allowed",
+        )
+            .into_response();
+    }
+
+    let Some(root) = app.static_dir.as_deref() else {
+        return (
+            StatusCode::NOT_FOUND,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "not found",
+        )
+            .into_response();
+    };
+
+    let trimmed = req.uri().path().trim_start_matches('/');
     let relative = if trimmed.is_empty() {
         "index.html"
     } else {
         trimmed
     };
     if validate_repo_relative_path(relative).is_err() {
-        return HttpResponse {
-            status: 400,
-            reason: "Bad Request",
-            content_type: "text/plain; charset=utf-8",
-            cache_control: "no-store",
-            body: b"invalid path".to_vec(),
-        };
+        return (
+            StatusCode::BAD_REQUEST,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "invalid path",
+        )
+            .into_response();
     }
     let candidate = root.join(relative);
     let resolved = match canonicalize_within_root(root, &candidate) {
         Ok(p) => p,
         Err(_) => {
-            return HttpResponse {
-                status: 404,
-                reason: "Not Found",
-                content_type: "text/plain; charset=utf-8",
-                cache_control: "no-store",
-                body: b"not found".to_vec(),
-            };
+            return (
+                StatusCode::NOT_FOUND,
+                [(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("text/plain; charset=utf-8"),
+                )],
+                "not found",
+            )
+                .into_response();
         }
     };
     match tokio::fs::read(&resolved).await {
@@ -170,149 +192,137 @@ pub async fn handle_http_request(
             } else {
                 "public, max-age=300"
             };
-            HttpResponse {
-                status: 200,
-                reason: "OK",
-                content_type,
-                cache_control,
-                body: if method == "HEAD" { Vec::new() } else { bytes },
-            }
+            let body = if method == Method::HEAD {
+                Vec::new()
+            } else {
+                bytes
+            };
+            (
+                StatusCode::OK,
+                [
+                    (CONTENT_TYPE, HeaderValue::from_static(content_type)),
+                    (CACHE_CONTROL, HeaderValue::from_static(cache_control)),
+                ],
+                body,
+            )
+                .into_response()
         }
-        Err(_) => HttpResponse {
-            status: 404,
-            reason: "Not Found",
-            content_type: "text/plain; charset=utf-8",
-            cache_control: "no-store",
-            body: b"not found".to_vec(),
-        },
+        Err(_) => (
+            StatusCode::NOT_FOUND,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "not found",
+        )
+            .into_response(),
     }
 }
 
-fn content_type_for_path(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "wasm" => "application/wasm",
-        "json" => "application/json",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "ico" => "image/x-icon",
-        "txt" | "md" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
+async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Request) -> Response {
+    let headers = req.headers();
+    let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
+    let host = headers.get(HOST).and_then(|v| v.to_str().ok());
+    if !is_origin_allowed(origin, host) {
+        return (
+            StatusCode::FORBIDDEN,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "cross-origin websocket rejected",
+        )
+            .into_response();
     }
-}
 
-struct ParsedRequestHead<'a> {
-    method: &'a str,
-    target: &'a str,
-    is_ws: bool,
-    host: Option<&'a str>,
-    origin: Option<&'a str>,
-}
-
-fn parse_request_head(head: &str) -> Option<ParsedRequestHead<'_>> {
-    let mut lines = head.split("\r\n");
-    let first = lines.next()?;
-    let mut parts = first.split_whitespace();
-    let method = parts.next()?;
-    let target = parts.next()?;
-    let mut is_ws = false;
-    let mut host = None;
-    let mut origin = None;
-    for line in lines {
-        if line.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            let key = k.trim();
-            let val = v.trim();
-            if key.eq_ignore_ascii_case("upgrade") && val.eq_ignore_ascii_case("websocket") {
-                is_ws = true;
-            } else if key.eq_ignore_ascii_case("host") {
-                host = Some(val);
-            } else if key.eq_ignore_ascii_case("origin") {
-                origin = Some(val);
-            }
-        }
-    }
-    Some(ParsedRequestHead {
-        method,
-        target,
-        is_ws,
-        host,
-        origin,
-    })
-}
-
-async fn handle_connection(
-    mut stream: TcpStream,
-    state: ServerState,
-    static_dir: Option<PathBuf>,
-    in_flight: Arc<Semaphore>,
-) -> Result<()> {
-    let mut peek_buf = [0u8; 8192];
-    let n = stream.peek(&mut peek_buf).await?;
-    if n == 0 {
-        return Ok(());
-    }
-    let head = String::from_utf8_lossy(&peek_buf[..n]);
-    let Some(parsed) = parse_request_head(&head) else {
-        let resp = HttpResponse {
-            status: 400,
-            reason: "Bad Request",
-            content_type: "text/plain; charset=utf-8",
-            cache_control: "no-store",
-            body: b"malformed request".to_vec(),
-        };
-        stream.write_all(&resp.to_wire_bytes()).await?;
-        return Ok(());
+    let upgrade_ok = headers
+        .get(UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
+    let connection_ok = headers
+        .get(CONNECTION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("upgrade"))
+        });
+    let version_ok = headers
+        .get(SEC_WEBSOCKET_VERSION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == "13");
+    let Some(ws_key) = headers
+        .get(SEC_WEBSOCKET_KEY)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "missing Sec-WebSocket-Key",
+        )
+            .into_response();
     };
 
-    let path = parsed.target.split('?').next().unwrap_or("/");
-    if parsed.is_ws && path == "/ws" {
-        if !is_origin_allowed(parsed.origin, parsed.host) {
-            let resp = HttpResponse {
-                status: 403,
-                reason: "Forbidden",
-                content_type: "text/plain; charset=utf-8",
-                cache_control: "no-store",
-                body: b"cross-origin websocket rejected".to_vec(),
-            };
-            stream.write_all(&resp.to_wire_bytes()).await?;
-            stream.flush().await?;
-            return Ok(());
-        }
-        handle_ws_stream(stream, state, in_flight).await
-    } else {
-        let mut req_buf = vec![0u8; n];
-        let _ = stream.read(&mut req_buf).await?;
-        let resp =
-            handle_http_request(parsed.method, parsed.target, &state, static_dir.as_deref()).await;
-        stream.write_all(&resp.to_wire_bytes()).await?;
-        stream.flush().await?;
-        Ok(())
+    if !upgrade_ok || !connection_ok || !version_ok {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "invalid websocket upgrade headers",
+        )
+            .into_response();
     }
+
+    let accept_key = derive_accept_key(ws_key.as_bytes());
+    let Ok(accept_header) = HeaderValue::from_str(&accept_key) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let on_upgrade = hyper::upgrade::on(req);
+    let state = app.server.clone();
+    let in_flight = app.in_flight.clone();
+    tokio::spawn(async move {
+        match on_upgrade.await {
+            Ok(upgraded) => {
+                let ws_config = WebSocketConfig::default()
+                    .max_message_size(Some(MAX_FRAME_SIZE))
+                    .max_frame_size(Some(MAX_FRAME_SIZE));
+                let ws_stream = WebSocketStream::from_raw_socket(
+                    TokioIo::new(upgraded),
+                    Role::Server,
+                    Some(ws_config),
+                )
+                .await;
+                serve_ws_stream(ws_stream, state, in_flight).await;
+            }
+            Err(err) => {
+                log::warn!("WebSocket HTTP upgrade failed: {err}");
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(UPGRADE, "websocket")
+        .header(CONNECTION, "upgrade")
+        .header(SEC_WEBSOCKET_ACCEPT, accept_header)
+        .body(Body::empty())
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-async fn handle_ws_stream(
-    stream: TcpStream,
+async fn serve_ws_stream<S>(
+    ws_stream: WebSocketStream<S>,
     state: ServerState,
     in_flight: Arc<Semaphore>,
-) -> Result<()> {
-    let ws_config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_FRAME_SIZE))
-        .max_frame_size(Some(MAX_FRAME_SIZE));
-    let ws_stream = tokio_tungstenite::accept_async_with_config(stream, Some(ws_config))
-        .await
-        .context("WebSocket handshake failed")?;
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let (mut sender, mut receiver) = ws_stream.split();
     let session = state.new_session();
     let (tx, mut rx) = mpsc::channel::<Message>(MAX_IN_FLIGHT);
@@ -383,7 +393,28 @@ async fn handle_ws_stream(
 
     drop(tx);
     let _ = writer_task.await;
-    Ok(())
+}
+
+fn content_type_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "ico" => "image/x-icon",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 pub async fn run_web(
@@ -394,27 +425,13 @@ pub async fn run_web(
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("failed to bind web server on {listen}"))?;
-    log::info!("githunk-server web listening on http://{listen}");
-    let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
-
-    loop {
-        tokio::select! {
-            accepted = listener.accept() => {
-                let (stream, _addr) = accepted.context("accept failed")?;
-                let state = state.clone();
-                let static_dir = static_dir.clone();
-                let sem = in_flight.clone();
-                tokio::spawn(async move {
-                    if let Err(err) = handle_connection(stream, state, static_dir, sem).await {
-                        log::warn!("web connection closed with error: {err}");
-                    }
-                });
-            }
-            _ = tokio::signal::ctrl_c() => {
-                log::info!("githunk-server web shutting down");
-                break;
-            }
-        }
-    }
-    Ok(())
+    log::info!("githunk-server web listening on {listen}");
+    let app = build_router(state, static_dir);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+            log::info!("githunk-server web shutting down");
+        })
+        .await
+        .context("web server failed")
 }
