@@ -1,10 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gix::diff::blob::{
-    Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
-    unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, HunkHeader},
-};
+use gix_imara_diff::{Algorithm, Diff, InternedInput};
 use smallvec::SmallVec;
 
 use crate::diff_row::{DiffRow, LineKind};
@@ -37,6 +34,24 @@ pub struct BlobDiff {
     pub is_binary: bool,
 }
 
+#[derive(Clone, Copy)]
+enum HunkLineKind {
+    Context,
+    Add,
+    Remove,
+}
+
+trait HunkSink {
+    fn on_hunk(
+        &mut self,
+        before_start: u32,
+        before_len: u32,
+        after_start: u32,
+        after_len: u32,
+        lines: &[(HunkLineKind, &[u8])],
+    );
+}
+
 #[derive(Default)]
 struct HunkCollector {
     rows: Vec<DiffRow>,
@@ -45,22 +60,17 @@ struct HunkCollector {
     removed: u32,
 }
 
-impl ConsumeHunk for HunkCollector {
-    type Out = Self;
-
-    fn consume_hunk(
+impl HunkSink for HunkCollector {
+    fn on_hunk(
         &mut self,
-        header: HunkHeader,
-        lines: &[(DiffLineKind, &[u8])],
-    ) -> std::io::Result<()> {
+        before_start: u32,
+        before_len: u32,
+        after_start: u32,
+        after_len: u32,
+        lines: &[(HunkLineKind, &[u8])],
+    ) {
         use std::fmt::Write as _;
-        let header_text = format!(
-            "@@ -{},{} +{},{} @@",
-            header.before_hunk_start,
-            header.before_hunk_len,
-            header.after_hunk_start,
-            header.after_hunk_len
-        );
+        let header_text = format!("@@ -{before_start},{before_len} +{after_start},{after_len} @@");
         self.rows.push(DiffRow::HunkHeader {
             hunk_idx: self.rows.len(),
             header_text: header_text.clone(),
@@ -68,13 +78,13 @@ impl ConsumeHunk for HunkCollector {
         });
         let _ = writeln!(self.patch, "{header_text}");
         self.rows.reserve(lines.len());
-        let mut old_line = header.before_hunk_start;
-        let mut new_line = header.after_hunk_start;
-        for (kind, content) in lines {
+        let mut old_line = before_start;
+        let mut new_line = after_start;
+        for &(kind, content) in lines {
             let (old, new, kind) = match kind {
-                DiffLineKind::Context => (Some(old_line), Some(new_line), LineKind::Context),
-                DiffLineKind::Add => (None, Some(new_line), LineKind::Added),
-                DiffLineKind::Remove => (Some(old_line), None, LineKind::Removed),
+                HunkLineKind::Context => (Some(old_line), Some(new_line), LineKind::Context),
+                HunkLineKind::Add => (None, Some(new_line), LineKind::Added),
+                HunkLineKind::Remove => (Some(old_line), None, LineKind::Removed),
             };
             if old.is_some() {
                 old_line += 1;
@@ -107,11 +117,6 @@ impl ConsumeHunk for HunkCollector {
                 word_highlights: SmallVec::new(),
             });
         }
-        Ok(())
-    }
-
-    fn finish(self) -> Self::Out {
-        self
     }
 }
 
@@ -130,28 +135,25 @@ impl PatchOnlyCollector {
     }
 }
 
-impl ConsumeHunk for PatchOnlyCollector {
-    type Out = String;
-
-    fn consume_hunk(
+impl HunkSink for PatchOnlyCollector {
+    fn on_hunk(
         &mut self,
-        header: HunkHeader,
-        lines: &[(DiffLineKind, &[u8])],
-    ) -> std::io::Result<()> {
+        before_start: u32,
+        before_len: u32,
+        after_start: u32,
+        after_len: u32,
+        lines: &[(HunkLineKind, &[u8])],
+    ) {
         use std::fmt::Write as _;
         let _ = writeln!(
             self.patch,
-            "@@ -{},{} +{},{} @@",
-            header.before_hunk_start,
-            header.before_hunk_len,
-            header.after_hunk_start,
-            header.after_hunk_len
+            "@@ -{before_start},{before_len} +{after_start},{after_len} @@"
         );
-        for (kind, content) in lines {
+        for &(kind, content) in lines {
             let prefix = match kind {
-                DiffLineKind::Context => ' ',
-                DiffLineKind::Add => '+',
-                DiffLineKind::Remove => '-',
+                HunkLineKind::Context => ' ',
+                HunkLineKind::Add => '+',
+                HunkLineKind::Remove => '-',
             };
             let text = String::from_utf8_lossy(content);
             self.patch.push(prefix);
@@ -160,11 +162,106 @@ impl ConsumeHunk for PatchOnlyCollector {
                 self.patch.push_str("\n\\ No newline at end of file\n");
             }
         }
-        Ok(())
+    }
+}
+
+fn collect_unified_hunks<'a, S: HunkSink>(
+    diff: &Diff,
+    input: &InternedInput<&'a [u8]>,
+    context_len: u32,
+    sink: &mut S,
+) {
+    let Some(first_hunk) = diff.hunks().next() else {
+        return;
+    };
+    let context_len = context_len.min(1024 * 1024);
+    let mut pos = first_hunk.before.start.saturating_sub(context_len);
+    let mut before_context_start = pos;
+    let mut after_context_start = first_hunk.after.start.saturating_sub(context_len);
+    let mut before_len = 0u32;
+    let mut after_len = 0u32;
+    let mut lines: Vec<(HunkLineKind, &'a [u8])> = Vec::new();
+
+    let flush_hunk = |pos: u32,
+                      before_context_start: u32,
+                      after_context_start: u32,
+                      before_len: u32,
+                      after_len: u32,
+                      lines: &mut Vec<(HunkLineKind, &'a [u8])>,
+                      sink: &mut S| {
+        let end = pos
+            .saturating_add(context_len)
+            .min(input.before.len() as u32);
+        for &token in &input.before[pos as usize..end as usize] {
+            lines.push((HunkLineKind::Context, input.interner[token]));
+        }
+        let trailing = end - pos;
+        let total_before = before_len + trailing;
+        let total_after = after_len + trailing;
+        let header_before_start = if total_before == 0 {
+            before_context_start
+        } else {
+            before_context_start + 1
+        };
+        let header_after_start = if total_after == 0 {
+            after_context_start
+        } else {
+            after_context_start + 1
+        };
+        sink.on_hunk(
+            header_before_start,
+            total_before,
+            header_after_start,
+            total_after,
+            lines,
+        );
+        lines.clear();
+    };
+
+    for hunk in diff.hunks() {
+        if hunk.before.start.saturating_sub(pos) > context_len.saturating_mul(2)
+            && !lines.is_empty()
+        {
+            flush_hunk(
+                pos,
+                before_context_start,
+                after_context_start,
+                before_len,
+                after_len,
+                &mut lines,
+                sink,
+            );
+            pos = hunk.before.start.saturating_sub(context_len);
+            before_context_start = pos;
+            after_context_start = hunk.after.start.saturating_sub(context_len);
+            before_len = 0;
+            after_len = 0;
+        }
+        for &token in &input.before[pos as usize..hunk.before.start as usize] {
+            lines.push((HunkLineKind::Context, input.interner[token]));
+        }
+        let leading = hunk.before.start - pos;
+        before_len += hunk.before.len() as u32 + leading;
+        after_len += hunk.after.len() as u32 + leading;
+        for &token in &input.before[hunk.before.start as usize..hunk.before.end as usize] {
+            lines.push((HunkLineKind::Remove, input.interner[token]));
+        }
+        for &token in &input.after[hunk.after.start as usize..hunk.after.end as usize] {
+            lines.push((HunkLineKind::Add, input.interner[token]));
+        }
+        pos = hunk.before.end;
     }
 
-    fn finish(self) -> Self::Out {
-        self.patch
+    if !lines.is_empty() {
+        flush_hunk(
+            pos,
+            before_context_start,
+            after_context_start,
+            before_len,
+            after_len,
+            &mut lines,
+            sink,
+        );
     }
 }
 
@@ -198,25 +295,18 @@ pub fn diff_blobs_with_presence(
     }];
 
     let input = InternedInput::new(before, after);
-    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
-    let collected = UnifiedDiff::new(
-        &diff,
-        &input,
-        HunkCollector::default(),
-        ContextSize::symmetrical(3),
-    )
-    .consume()?;
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+
+    let mut collected = HunkCollector::default();
+    collect_unified_hunks(&diff, &input, 3, &mut collected);
+
     let full_context_lines = (input.before.len().max(input.after.len()) as u32).saturating_add(1);
     let est_full_cap = patch.len() + before.len().max(after.len()) + 512;
     let mut full_collector = PatchOnlyCollector::with_capacity(est_full_cap);
     full_collector.patch.push_str(&patch);
-    let full_patch = UnifiedDiff::new(
-        &diff,
-        &input,
-        full_collector,
-        ContextSize::symmetrical(full_context_lines),
-    )
-    .consume()?;
+    collect_unified_hunks(&diff, &input, full_context_lines, &mut full_collector);
+
     rows[0] = DiffRow::FileHeader {
         path: path.to_path_buf(),
         added: collected.added,
@@ -228,7 +318,7 @@ pub fn diff_blobs_with_presence(
     Ok(BlobDiff {
         rows: Arc::new(rows),
         patch,
-        full_patch,
+        full_patch: full_collector.patch,
         added: collected.added,
         removed: collected.removed,
         size_bytes,

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-gix.workspace = true
+gix-imara-diff.workspace = true
 smallvec.workspace = true
 
 [lints]
