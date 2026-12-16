@@ -42,8 +42,16 @@ pub struct WebSocketRpcClient {
     _on_close: Closure<dyn FnMut(CloseEvent)>,
 }
 
+fn detach_ws_handlers(ws: &WebSocket) {
+    ws.set_onopen(None);
+    ws.set_onmessage(None);
+    ws.set_onerror(None);
+    ws.set_onclose(None);
+}
+
 impl Drop for WebSocketRpcClient {
     fn drop(&mut self) {
+        detach_ws_handlers(&self.ws);
         let _ = self.ws.close();
     }
 }
@@ -132,10 +140,18 @@ impl WebSocketRpcClient {
                     _on_close: on_close,
                 })
             }
-            Ok(Err(err)) => Err(err),
-            Err(_) => Err(BackendError::Transport(
-                "ws open channel dropped".to_owned(),
-            )),
+            Ok(Err(err)) => {
+                detach_ws_handlers(&ws);
+                let _ = ws.close();
+                Err(err)
+            }
+            Err(_) => {
+                detach_ws_handlers(&ws);
+                let _ = ws.close();
+                Err(BackendError::Transport(
+                    "ws open channel dropped".to_owned(),
+                ))
+            }
         }
     }
 

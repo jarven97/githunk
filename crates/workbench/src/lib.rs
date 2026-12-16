@@ -54,6 +54,7 @@ pub enum ConnectionState {
 pub struct WorkbenchView {
     config: WorkbenchConfig,
     demo_backend: Option<Arc<DemoRepoBackend>>,
+    repo_loaded: bool,
     connection: ConnectionState,
     head_hex: Option<String>,
     changes: Vec<FileChange>,
@@ -64,7 +65,8 @@ pub struct WorkbenchView {
 
 impl WorkbenchView {
     pub fn new(config: WorkbenchConfig) -> Self {
-        let connection = if config.repo_backend.is_some() {
+        let repo_loaded = config.repo_backend.is_some();
+        let connection = if repo_loaded {
             ConnectionState::Connected
         } else {
             ConnectionState::Disconnected
@@ -72,6 +74,7 @@ impl WorkbenchView {
         let mut view = Self {
             config,
             demo_backend: None,
+            repo_loaded,
             connection,
             head_hex: None,
             changes: Vec::new(),
@@ -88,6 +91,7 @@ impl WorkbenchView {
     pub fn load_demo_repository(&mut self) {
         let demo = Arc::new(DemoRepoBackend::new());
         self.demo_backend = Some(Arc::clone(&demo));
+        self.repo_loaded = true;
         self.on_refresh = None;
         self.config.mode_label = "Demo".into();
         self.config.endpoint_label = Some("githunk/demo-playground".into());
@@ -114,13 +118,18 @@ impl WorkbenchView {
         self.demo_backend.is_some()
     }
 
+    pub fn has_loaded_repo(&self) -> bool {
+        self.repo_loaded
+    }
+
     pub fn set_connection_state(&mut self, state: ConnectionState) {
         self.connection = state;
     }
 
     pub fn set_repo_backend(&mut self, backend: Option<Arc<dyn RepoBackend>>) {
         self.demo_backend = None;
-        self.connection = if backend.is_some() {
+        self.repo_loaded = backend.is_some();
+        self.connection = if self.repo_loaded {
             ConnectionState::Connected
         } else {
             ConnectionState::Disconnected
@@ -146,6 +155,7 @@ impl WorkbenchView {
     /// Applies a pre-fetched repository snapshot (used by async browser
     /// WebSocket clients in `apps/web`).
     pub fn apply_repo_snapshot(&mut self, head_hex: Option<String>, changes: Vec<FileChange>) {
+        self.repo_loaded = true;
         self.head_hex = head_hex;
         self.changes = changes;
         self.last_error = None;
@@ -331,13 +341,22 @@ impl WorkbenchView {
 
     fn render_changes_panel(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let has_repo_source = self.config.repo_backend.is_some()
-            || self.head_hex.is_some()
-            || self.connection == ConnectionState::Connected;
+        let has_repo_source = self.repo_loaded || self.config.repo_backend.is_some();
 
         let body: AnyElement = if !has_repo_source {
+            let (heading, subtitle) = if self.connection == ConnectionState::Connected {
+                (
+                    "No Repository Open",
+                    "Connected to GitHunk Server. Create an in-memory demo repository below, or pass ?repo=<path> in the URL.",
+                )
+            } else {
+                (
+                    "Connect to a GitHunk Server",
+                    "Run `cargo web --root <path>` to browse repositories, or create an in-memory demo repository below.",
+                )
+            };
             v_flex()
-                .flex_1()
+                .size_full()
                 .items_center()
                 .justify_center()
                 .gap_3()
@@ -346,15 +365,13 @@ impl WorkbenchView {
                     div()
                         .text_base()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child("Connect to a GitHunk Server"),
+                        .child(heading),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(colors.muted_foreground)
-                        .child(
-                            "Run `cargo web --root <path>` to browse repositories, or create an in-memory demo repository below.",
-                        ),
+                        .child(subtitle),
                 )
                 .child(
                     Button::new("workbench-empty-create-demo")
@@ -369,7 +386,7 @@ impl WorkbenchView {
                 .into_any_element()
         } else if self.changes.is_empty() {
             v_flex()
-                .flex_1()
+                .size_full()
                 .items_center()
                 .justify_center()
                 .gap_2()
@@ -500,6 +517,7 @@ impl WorkbenchView {
         };
 
         v_flex()
+            .h_full()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -551,12 +569,17 @@ impl Render for WorkbenchView {
                 )
             })
             .child(
-                h_flex()
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_stretch()
+                    .w_full()
                     .flex_1()
                     .min_h_0()
                     .child(
                         v_flex()
                             .w(rems(16.0))
+                            .h_full()
                             .flex_shrink_0()
                             .p_3()
                             .gap_2()
@@ -674,5 +697,15 @@ mod tests {
 
         view.reset_demo_repository();
         assert_eq!(view.changes().len(), 5);
+    }
+
+    #[test]
+    fn connected_without_repo_does_not_mark_repo_loaded() {
+        let mut view = WorkbenchView::new(WorkbenchConfig::default());
+        view.set_connection_state(ConnectionState::Connected);
+        assert!(!view.has_loaded_repo());
+
+        view.apply_repo_snapshot(Some("1234567".to_owned()), Vec::new());
+        assert!(view.has_loaded_repo());
     }
 }

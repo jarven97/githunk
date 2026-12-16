@@ -3,7 +3,7 @@ use std::sync::Arc;
 use githunk_platform::NoopPlatformHost;
 use githunk_remote_client::RemoteClient;
 use githunk_workbench::{WorkbenchConfig, WorkbenchView};
-use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{App, AppContext, TaskExt, WindowOptions};
 
 /// Builds the default [`WorkbenchConfig`] used by the WebAssembly client.
 pub fn web_workbench_config(endpoint_label: Option<String>) -> WorkbenchConfig {
@@ -97,42 +97,59 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+#[cfg(target_family = "wasm")]
+const WEB_UI_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
+#[cfg(target_family = "wasm")]
+const WEB_MONO_FONT: &[u8] = include_bytes!("../assets/fonts/FiraMono-Medium.ttf");
+
+fn init_web_runtime(cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    {
+        use std::borrow::Cow;
+        let _ = cx.text_system().add_fonts(vec![
+            Cow::Borrowed(WEB_UI_FONT),
+            Cow::Borrowed(WEB_MONO_FONT),
+        ]);
+    }
+    gpui_kit::init(cx);
+    #[cfg(target_family = "wasm")]
+    {
+        let theme = cx.global_mut::<gpui_kit::component::Theme>();
+        theme.font_family = "Noto Sans".into();
+        theme.mono_font_family = "Fira Mono".into();
+    }
+}
+
 /// Launches the GitHunk Web workbench directly with an interactive in-memory
 /// demo repository (no backend server or URL parameters required).
 pub fn launch_demo_workbench() {
     let config = web_workbench_config(None);
-    gpui_kit::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1200.0), px(780.0)), cx);
-        let config = config.clone();
-        drop(cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |_window, cx| {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets::new(""))
+        .run(move |cx: &mut App| {
+            init_web_runtime(cx);
+            let config = config.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, move |_window, cx| {
                 cx.new(|_cx| {
                     let mut view = WorkbenchView::new(config.clone());
                     view.load_demo_repository();
                     view
                 })
-            },
-        ));
-    });
+            })
+            .detach_and_log_err(cx);
+        });
 }
 
 /// Launches the GitHunk Web workbench inside the active `gpui-kit` runtime.
 pub fn launch_web_workbench(endpoint_label: Option<String>) {
     let config = web_workbench_config(endpoint_label.clone());
-    gpui_kit::application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1200.0), px(780.0)), cx);
-        let config = config.clone();
-        let endpoint = endpoint_label.clone();
-        drop(cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |_window, cx| {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets::new(""))
+        .run(move |cx: &mut App| {
+            init_web_runtime(cx);
+            let config = config.clone();
+            let endpoint = endpoint_label.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, move |_window, cx| {
                 let view = cx.new(|_cx| WorkbenchView::new(config.clone()));
                 #[cfg(target_family = "wasm")]
                 if let Some(ws_url) = endpoint.clone() {
@@ -210,9 +227,9 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                 }
                 let _ = &endpoint;
                 view
-            },
-        ));
-    });
+            })
+            .detach_and_log_err(cx);
+        });
 }
 
 #[cfg(target_family = "wasm")]
