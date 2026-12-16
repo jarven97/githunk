@@ -6,19 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-githunk-activity = { path = "../activity" }
-githunk-backend = { path = "../backend" }
-githunk-executor = { path = "../executor" }
-githunk-external-apps = { path = "../external_apps" }
-githunk-file-tree = { path = "../file_tree" }
-githunk-git-core = { path = "../git_core" }
-githunk-logger = { path = "../logger" }
-githunk-pet = { path = "../pet" }
-githunk-review-ledger = { path = "../review_ledger" }
-githunk-review-model = { path = "../review_model" }
-githunk-terminal = { path = "../terminal" }
-githunk-updater = { path = "../updater" }
-gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
+githunk-activity = { path = "../../crates/activity" }
+githunk-backend = { path = "../../crates/backend" }
+githunk-executor = { path = "../../crates/executor" }
+githunk-external-apps = { path = "../../crates/external_apps" }
+githunk-file-tree = { path = "../../crates/file_tree" }
+githunk-git-core = { path = "../../crates/git_core" }
+githunk-logger = { path = "../../crates/logger" }
+githunk-pet = { path = "../../crates/pet" }
+githunk-platform = { path = "../../crates/platform" }
+githunk-review-ledger = { path = "../../crates/review_ledger" }
+githunk-review-model = { path = "../../crates/review_model" }
+githunk-terminal = { path = "../../crates/terminal" }
+githunk-updater = { path = "../../crates/updater" }
+githunk-workbench = { path = "../../crates/workbench" }
 lru.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
@@ -30,13 +31,19 @@ regex.workspace = true
 rust-i18n.workspace = true
 sys-locale = "0.3"
 image.workspace = true
+lsp-types.workspace = true
+raw-window-handle = "0.6"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui-kit = { workspace = true, features = ["tree-sitter-languages", "x11"] }
 tree-sitter.workspace = true
 arborium-vue.workspace = true
 arborium-scss.workspace = true
-lsp-types.workspace = true
 tray-icon = { version = "0.28", default-features = false }
 global-hotkey = "0.11"
-raw-window-handle = "0.6"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui-kit.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
@@ -51,8 +58,8 @@ embed-resource = "3"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
-githunk-terminal = { path = "../terminal", features = ["test-support"] }
-githunk-updater = { path = "../updater", features = ["test-support"] }
+githunk-terminal = { path = "../../crates/terminal", features = ["test-support"] }
+githunk-updater = { path = "../../crates/updater", features = ["test-support"] }
 
 [lints.rust]
 unsafe_code = "deny"

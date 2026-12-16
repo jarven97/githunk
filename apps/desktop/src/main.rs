@@ -17,6 +17,7 @@ mod keymap;
 mod open_in;
 mod pet_window;
 mod pet_window_platform;
+mod platform_host;
 mod resource_limits;
 mod settings;
 mod state;

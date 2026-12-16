@@ -1,0 +1,476 @@
+use std::sync::Arc;
+
+use githunk_backend::{ActivityBackend, RepoBackend, ReviewLedgerStore};
+use githunk_git_types::FileChange;
+use githunk_platform::{NoopPlatformHost, PlatformHost};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, Context, IntoElement, Render, SharedString, Window, div, rems};
+
+/// Configuration injected into the cross-platform [`WorkbenchView`] by each
+/// host application (`apps/desktop` or `apps/web`).
+#[derive(Clone)]
+pub struct WorkbenchConfig {
+    pub title: SharedString,
+    pub mode_label: SharedString,
+    pub endpoint_label: Option<SharedString>,
+    pub platform: Arc<dyn PlatformHost>,
+    pub repo_backend: Option<Arc<dyn RepoBackend>>,
+    pub activity_backend: Option<Arc<dyn ActivityBackend>>,
+    pub ledger_store: Option<Arc<dyn ReviewLedgerStore>>,
+}
+
+impl Default for WorkbenchConfig {
+    fn default() -> Self {
+        Self {
+            title: "GitHunk".into(),
+            mode_label: "Web".into(),
+            endpoint_label: None,
+            platform: Arc::new(NoopPlatformHost),
+            repo_backend: None,
+            activity_backend: None,
+            ledger_store: None,
+        }
+    }
+}
+
+/// Connection state displayed in the workbench header bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Error(String),
+}
+
+/// Cross-platform, WASM-safe workbench view shared between `apps/web` and
+/// `apps/desktop` remote-workspace previews.
+pub struct WorkbenchView {
+    config: WorkbenchConfig,
+    connection: ConnectionState,
+    head_hex: Option<String>,
+    changes: Vec<FileChange>,
+    last_error: Option<String>,
+    status_message: Option<String>,
+}
+
+impl WorkbenchView {
+    pub fn new(config: WorkbenchConfig) -> Self {
+        let connection = if config.repo_backend.is_some() {
+            ConnectionState::Connected
+        } else {
+            ConnectionState::Disconnected
+        };
+        let mut view = Self {
+            config,
+            connection,
+            head_hex: None,
+            changes: Vec::new(),
+            last_error: None,
+            status_message: None,
+        };
+        view.refresh_repo_state();
+        view
+    }
+
+    pub fn set_connection_state(&mut self, state: ConnectionState) {
+        self.connection = state;
+    }
+
+    pub fn set_repo_backend(&mut self, backend: Option<Arc<dyn RepoBackend>>) {
+        self.connection = if backend.is_some() {
+            ConnectionState::Connected
+        } else {
+            ConnectionState::Disconnected
+        };
+        self.config.repo_backend = backend;
+        self.refresh_repo_state();
+    }
+
+    pub fn set_status_message(&mut self, message: impl Into<String>) {
+        self.status_message = Some(message.into());
+    }
+
+    pub fn set_error(&mut self, error: impl Into<String>) {
+        let msg = error.into();
+        self.last_error = Some(msg.clone());
+        self.connection = ConnectionState::Error(msg);
+    }
+
+    pub fn changes(&self) -> &[FileChange] {
+        &self.changes
+    }
+
+    pub fn head_hex(&self) -> Option<&str> {
+        self.head_hex.as_deref()
+    }
+
+    pub fn connection_state(&self) -> &ConnectionState {
+        &self.connection
+    }
+
+    pub fn platform(&self) -> &dyn PlatformHost {
+        self.config.platform.as_ref()
+    }
+
+    /// Synchronously pulls `HEAD` and working-tree changes from the active
+    /// [`RepoBackend`] (used on native tests or fast in-memory backends).
+    pub fn refresh_repo_state(&mut self) {
+        let Some(backend) = self.config.repo_backend.clone() else {
+            self.head_hex = None;
+            self.changes.clear();
+            return;
+        };
+        match backend.head_hex() {
+            Ok(hex) => self.head_hex = hex,
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                return;
+            }
+        }
+        match backend.list_changes() {
+            Ok(changes) => {
+                self.changes = changes;
+                self.last_error = None;
+                self.connection = ConnectionState::Connected;
+            }
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn render_header(&self, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let conn_label = match &self.connection {
+            ConnectionState::Disconnected => "Disconnected",
+            ConnectionState::Connecting => "Connecting...",
+            ConnectionState::Connected => "Connected",
+            ConnectionState::Error(_) => "Error",
+        };
+        let head_short = self
+            .head_hex
+            .as_deref()
+            .map(|h| h.chars().take(7).collect::<String>());
+
+        h_flex()
+            .id("workbench-header")
+            .h_11()
+            .flex_shrink_0()
+            .px_4()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .bg(colors.sidebar)
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(self.config.title.clone()),
+                    )
+                    .child(
+                        Tag::secondary()
+                            .small()
+                            .child(self.config.mode_label.clone()),
+                    )
+                    .when_some(self.config.endpoint_label.clone(), |row, ep| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(ep),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .when_some(head_short, |row, short| {
+                        row.child(Tag::secondary().small().child(format!("HEAD {short}")))
+                    })
+                    .child(match &self.connection {
+                        ConnectionState::Connected => Tag::primary().small().child(conn_label),
+                        _ => Tag::secondary().small().child(conn_label),
+                    })
+                    .child(
+                        Button::new("workbench-refresh")
+                            .ghost()
+                            .small()
+                            .label("Refresh")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.refresh_repo_state();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_changes_panel(&self, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let has_backend = self.config.repo_backend.is_some();
+
+        let body: AnyElement = if !has_backend {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p_8()
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child("Connect to a GitHunk Server"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(
+                            "Run `githunk-server web --repo-root <path>` to browse and review repositories in WebAssembly.",
+                        ),
+                )
+                .into_any_element()
+        } else if self.changes.is_empty() {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .p_6()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .child("Working tree clean"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child("No staged, unstaged, or untracked changes."),
+                )
+                .into_any_element()
+        } else {
+            v_flex()
+                .id("workbench-changes-list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .p_3()
+                .gap_1()
+                .children(self.changes.iter().enumerate().map(|(ix, change)| {
+                    let path_text = change.path.display().to_string();
+                    let status_text = change
+                        .staged
+                        .or(change.unstaged)
+                        .map(|k| format!("{k:?}"))
+                        .unwrap_or_else(|| "Unknown".to_owned());
+                    let badge = match (change.is_staged(), change.is_unstaged()) {
+                        (true, true) => "Staged + Unstaged",
+                        (true, false) => "Staged",
+                        (false, true) => "Unstaged",
+                        (false, false) => "Other",
+                    };
+                    h_flex()
+                        .id(("workbench-change-row", ix))
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_3()
+                        .py_1p5()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.background)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .truncate()
+                                .child(path_text),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(Tag::secondary().small().child(badge))
+                                .child(Tag::secondary().small().child(status_text)),
+                        )
+                }))
+                .into_any_element()
+        };
+
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(body)
+            .into_any_element()
+    }
+}
+
+impl Render for WorkbenchView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let header = self.render_header(cx);
+        let main = self.render_changes_panel(cx);
+        let banner_error = self.last_error.clone();
+        let banner_status = self.status_message.clone();
+
+        v_flex()
+            .id("githunk-workbench")
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .child(header)
+            .when_some(banner_error, |col, err| {
+                col.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .text_xs()
+                        .text_color(colors.danger)
+                        .bg(colors.sidebar)
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(err),
+                )
+            })
+            .when_some(banner_status, |col, msg| {
+                col.child(
+                    div()
+                        .px_4()
+                        .py_1p5()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .bg(colors.sidebar)
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(msg),
+                )
+            })
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        v_flex()
+                            .w(rems(16.0))
+                            .flex_shrink_0()
+                            .p_3()
+                            .gap_2()
+                            .bg(colors.sidebar)
+                            .border_r_1()
+                            .border_color(colors.border)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(colors.muted_foreground)
+                                    .child("WORKSPACE"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.foreground)
+                                    .child(format!("Changes ({})", self.changes.len())),
+                            )
+                            .child(div().text_xs().text_color(colors.muted_foreground).child(
+                                if self.config.activity_backend.is_some() {
+                                    "Activity: Ready"
+                                } else {
+                                    "Activity: Offline"
+                                },
+                            ))
+                            .child(div().text_xs().text_color(colors.muted_foreground).child(
+                                if self.config.ledger_store.is_some() {
+                                    "Reviews: Ready"
+                                } else {
+                                    "Reviews: Offline"
+                                },
+                            )),
+                    )
+                    .child(main),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use githunk_backend::BackendError;
+    use githunk_git_types::{ChangeKind, RepoContext};
+    use std::path::{Path, PathBuf};
+
+    struct MockRepoBackend {
+        context: RepoContext,
+        changes: Vec<FileChange>,
+    }
+
+    impl RepoBackend for MockRepoBackend {
+        fn context(&self) -> &RepoContext {
+            &self.context
+        }
+
+        fn list_changes(&self) -> Result<Vec<FileChange>, BackendError> {
+            Ok(self.changes.clone())
+        }
+
+        fn head_hex(&self) -> Result<Option<String>, BackendError> {
+            Ok(Some("abcdef1234567890".to_owned()))
+        }
+
+        fn stage_file(&self, _path: &Path) -> Result<(), BackendError> {
+            Ok(())
+        }
+
+        fn unstage_file(&self, _path: &Path) -> Result<(), BackendError> {
+            Ok(())
+        }
+
+        fn commit(&self, _message: &str) -> Result<(), BackendError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn workbench_loads_repo_state_from_backend() {
+        let backend = Arc::new(MockRepoBackend {
+            context: RepoContext {
+                work_dir: PathBuf::from("/repo"),
+                git_dir: PathBuf::from("/repo/.git"),
+                common_dir: PathBuf::from("/repo/.git"),
+                parent_stack: Vec::new(),
+            },
+            changes: vec![FileChange {
+                path: PathBuf::from("src/main.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Modified),
+            }],
+        });
+
+        let view = WorkbenchView::new(WorkbenchConfig {
+            repo_backend: Some(backend),
+            ..Default::default()
+        });
+        assert_eq!(view.connection_state(), &ConnectionState::Connected);
+        assert_eq!(view.head_hex(), Some("abcdef1234567890"));
+        assert_eq!(view.changes().len(), 1);
+    }
+}

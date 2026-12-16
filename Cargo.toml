@@ -14,7 +14,8 @@ members = [
     "crates/file_tree",
     "crates/pet",
     "crates/activity",
-    "crates/app",
+    "crates/workbench",
+    "apps/desktop",
 ]
 resolver = "2"
 
