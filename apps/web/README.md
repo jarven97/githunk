@@ -2,15 +2,9 @@
 
 WebAssembly frontend shell powered by `gpui-kit` and `githunk-workbench`, communicating with `githunk-server web` over binary `postcard` WebSocket frames (`/ws`).
 
-## Prerequisites
-
-Install `wasm-bindgen-cli` matching the workspace `wasm-bindgen` version in `Cargo.lock`:
-
-```bash
-cargo install wasm-bindgen-cli --version 0.2.130
-```
-
 ## Quick Start (via Cargo aliases)
+
+`cargo web`, `cargo web-build`, and `scripts/bundle-web.sh` automatically read the locked `wasm-bindgen` version from `Cargo.lock` and install/update `wasm-bindgen-cli` if missing or mismatched.
 
 ```bash
 # Build wasm and start githunk-server web

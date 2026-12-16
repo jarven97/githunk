@@ -67,6 +67,37 @@ raise SystemExit("error: package githunk-web not found in cargo metadata")
 PY
 }
 
+read_wasm_bindgen_version() {
+  python3 - "$ROOT/Cargo.lock" <<'PY'
+import sys, tomllib
+with open(sys.argv[1], "rb") as stream:
+    lock = tomllib.load(stream)
+for pkg in lock.get("package", []):
+    if pkg.get("name") == "wasm-bindgen":
+        print(pkg["version"])
+        raise SystemExit(0)
+raise SystemExit("error: wasm-bindgen not found in Cargo.lock")
+PY
+}
+
+ensure_wasm_bindgen() {
+  local required installed
+  required="$(read_wasm_bindgen_version)"
+  installed=""
+  if command -v wasm-bindgen >/dev/null 2>&1; then
+    installed="$(wasm-bindgen --version | awk '{print $2}' || true)"
+  fi
+  if [[ "$installed" == "$required" ]]; then
+    return 0
+  fi
+  if [[ -n "$installed" ]]; then
+    echo "== wasm-bindgen-cli mismatch (found $installed, Cargo.lock requires $required); installing $required =="
+  else
+    echo "== Installing wasm-bindgen-cli@$required from Cargo.lock =="
+  fi
+  cargo install wasm-bindgen-cli --version "$required" --locked
+}
+
 VERSION="$(read_version)"
 if [[ "$PRINT_VERSION" -eq 1 ]]; then
   echo "$VERSION"
@@ -78,10 +109,7 @@ if [[ "$PROFILE" != "release" && "$PROFILE" != "dev" ]]; then
   exit 1
 fi
 
-if ! command -v wasm-bindgen >/dev/null 2>&1; then
-  echo "error: wasm-bindgen CLI not found; install it with 'cargo install wasm-bindgen-cli --version 0.2.130'" >&2
-  exit 1
-fi
+ensure_wasm_bindgen
 
 BUILD_ARGS=(build --target wasm32-unknown-unknown -p githunk-web)
 if [[ "$PROFILE" == "release" ]]; then

@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -31,23 +32,93 @@ Options (cargo web-bundle):
     );
 }
 
-fn ensure_wasm_bindgen() -> Result<(), String> {
-    let ok = Command::new("wasm-bindgen")
+fn parse_wasm_bindgen_version_from_lock(lock_contents: &str) -> Option<String> {
+    let mut in_wasm_bindgen = false;
+    for line in lock_contents.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[[package]]" {
+            in_wasm_bindgen = false;
+            continue;
+        }
+        if trimmed == r#"name = "wasm-bindgen""# {
+            in_wasm_bindgen = true;
+            continue;
+        }
+        if in_wasm_bindgen && let Some(rest) = trimmed.strip_prefix("version = ") {
+            let version = rest.trim_matches('"');
+            if !version.is_empty() {
+                return Some(version.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn locked_wasm_bindgen_version(root: &Path) -> Result<String, String> {
+    let lock_path = root.join("Cargo.lock");
+    let contents = fs::read_to_string(&lock_path)
+        .map_err(|e| format!("failed to read {}: {e}", lock_path.display()))?;
+    parse_wasm_bindgen_version_from_lock(&contents)
+        .ok_or_else(|| "wasm-bindgen version not found in Cargo.lock".to_owned())
+}
+
+fn parse_installed_version(stdout: &str) -> Option<String> {
+    let trimmed = stdout.trim();
+    trimmed
+        .strip_prefix("wasm-bindgen ")
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+fn installed_wasm_bindgen_version() -> Option<String> {
+    let output = Command::new("wasm-bindgen")
         .arg("--version")
-        .status()
-        .is_ok_and(|s| s.success());
-    if ok {
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_installed_version(&stdout)
+}
+
+fn ensure_wasm_bindgen(root: &Path) -> Result<(), String> {
+    let required = locked_wasm_bindgen_version(root)?;
+    let installed = installed_wasm_bindgen_version();
+    if installed.as_deref() == Some(required.as_str()) {
         return Ok(());
     }
-    Err(
-        "wasm-bindgen CLI not found. Install the version matching Cargo.lock with:\n  \
-         cargo install wasm-bindgen-cli --version 0.2.130"
-            .to_owned(),
-    )
+
+    match installed {
+        Some(found) => eprintln!(
+            "wasm-bindgen-cli version mismatch (found {found}, Cargo.lock requires {required}); installing {required}..."
+        ),
+        None => eprintln!(
+            "wasm-bindgen-cli not found; installing version {required} from Cargo.lock..."
+        ),
+    }
+
+    let status = Command::new("cargo")
+        .args([
+            "install",
+            "wasm-bindgen-cli",
+            "--version",
+            &required,
+            "--locked",
+        ])
+        .status()
+        .map_err(|e| format!("failed to execute cargo install wasm-bindgen-cli: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "failed to install wasm-bindgen-cli@{required}; install it manually with:\n  \
+             cargo install wasm-bindgen-cli --version {required} --locked"
+        ));
+    }
+    Ok(())
 }
 
 fn run_web_build(root: &Path, release: bool) -> Result<(), String> {
-    ensure_wasm_bindgen()?;
+    ensure_wasm_bindgen(root)?;
 
     let mut build = Command::new("cargo");
     build.current_dir(root).args([
@@ -204,5 +275,45 @@ fn main() -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_wasm_bindgen_version_from_cargo_lock() {
+        let sample = r#"
+[[package]]
+name = "serde"
+version = "1.0.230"
+
+[[package]]
+name = "wasm-bindgen"
+version = "0.2.130"
+source = "registry+example"
+
+[[package]]
+name = "wasm-bindgen-futures"
+version = "0.4.80"
+"#;
+        assert_eq!(
+            parse_wasm_bindgen_version_from_lock(sample).as_deref(),
+            Some("0.2.130")
+        );
+        assert_eq!(
+            parse_wasm_bindgen_version_from_lock("[[package]]\nname = \"other\"\nversion = \"1\""),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_installed_wasm_bindgen_version() {
+        assert_eq!(
+            parse_installed_version("wasm-bindgen 0.2.130\n").as_deref(),
+            Some("0.2.130")
+        );
+        assert_eq!(parse_installed_version("unexpected output"), None);
     }
 }
