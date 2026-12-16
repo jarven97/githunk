@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GitHunk Web</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0d1117;
+        color: #e6edf3;
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      #githunk-loading {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        opacity: 0.75;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="githunk-loading">Loading GitHunk WebAssembly workbench…</div>
+    <script type="module">
+      import init from "./pkg/githunk_web.js";
+      init()
+        .then(() => {
+          const el = document.getElementById("githunk-loading");
+          if (el) el.remove();
+        })
+        .catch((err) => {
+          console.error("Failed to initialize GitHunk Web:", err);
+          const el = document.getElementById("githunk-loading");
+          if (el) el.textContent = "Failed to load GitHunk WebAssembly module.";
+        });
+    </script>
+  </body>
+</html>

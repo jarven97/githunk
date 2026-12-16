@@ -2543,6 +2543,7 @@ dependencies = [
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
+ "githunk-remote-client",
  "githunk-review-ledger",
  "githunk-review-model",
  "githunk-terminal",
@@ -2747,6 +2748,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "githunk-web"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-platform",
+ "githunk-remote-client",
+ "githunk-workbench",
+ "gpui-kit",
+ "wasm-bindgen",
 ]
 
 [[package]]

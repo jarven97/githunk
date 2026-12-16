@@ -51,6 +51,38 @@ jobs:
       - name: Clippy
         run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
 
+  wasm32:
+    name: Check wasm32-unknown-unknown
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned Rust toolchain with wasm32 target
+        shell: bash
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain "$channel"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk-wasm32
+          cache-on-failure: true
+      - name: Check wasm32-compatible crates
+        run: >
+          cargo check --locked --target wasm32-unknown-unknown
+          -p githunk-git-types
+          -p githunk-review-model
+          -p githunk-review-ledger
+          -p githunk-backend
+          -p githunk-file-tree
+          -p githunk-pet
+          -p githunk-activity
+          -p githunk-platform
+          -p githunk-remote-proto
+          -p githunk-remote-client
+          -p githunk-workbench
+          -p githunk-web
+
   packaging:
     name: Validate release scripts
     runs-on: ubuntu-latest

@@ -15,6 +15,7 @@ githunk-git-core = { path = "../../crates/git_core" }
 githunk-logger = { path = "../../crates/logger" }
 githunk-pet = { path = "../../crates/pet" }
 githunk-platform = { path = "../../crates/platform" }
+githunk-remote-client = { path = "../../crates/remote_client" }
 githunk-review-ledger = { path = "../../crates/review_ledger" }
 githunk-review-model = { path = "../../crates/review_model" }
 githunk-terminal = { path = "../../crates/terminal" }
