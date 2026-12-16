@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_enforces_auth_read_only_and_path_safety() {
+    fn dispatch_enforces_session_auth_read_only_and_path_safety() {
         let root = temp_dir("githunk-server-root");
         let repo = root.join("repo");
         init_git_repo(&repo);
@@ -171,28 +171,51 @@ mod tests {
             read_only: true,
             auth_token: Some("secret-token".to_owned()),
         });
+        let session = state.new_session();
 
-        let bad_auth = state.handle_request(RequestEnvelope {
-            id: 1,
-            request: RpcRequest::Handshake {
-                protocol_version: PROTOCOL_VERSION,
-                client_name: "test".to_owned(),
-                auth_token: Some("wrong".to_owned()),
+        // Skipping Handshake must be rejected when auth_token is configured.
+        let unauth_open = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 0,
+                request: RpcRequest::OpenRepo {
+                    path: repo.to_string_lossy().into_owned(),
+                },
             },
-        });
+        );
+        assert_eq!(
+            unauth_open.result.unwrap_err().code,
+            RpcErrorCode::Unauthorized
+        );
+
+        let bad_auth = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    client_name: "test".to_owned(),
+                    auth_token: Some("wrong".to_owned()),
+                },
+            },
+        );
         assert_eq!(
             bad_auth.result.unwrap_err().code,
             RpcErrorCode::Unauthorized
         );
+        assert!(!session.is_authenticated());
 
-        let good_auth = state.handle_request(RequestEnvelope {
-            id: 2,
-            request: RpcRequest::Handshake {
-                protocol_version: PROTOCOL_VERSION,
-                client_name: "test".to_owned(),
-                auth_token: Some("secret-token".to_owned()),
+        let good_auth = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 2,
+                request: RpcRequest::Handshake {
+                    protocol_version: PROTOCOL_VERSION,
+                    client_name: "test".to_owned(),
+                    auth_token: Some("secret-token".to_owned()),
+                },
             },
-        });
+        );
         match good_auth.result.unwrap() {
             RpcResponse::Handshake(caps) => {
                 assert!(caps.read_only);
@@ -200,52 +223,68 @@ mod tests {
             }
             other => panic!("unexpected response: {other:?}"),
         }
+        assert!(session.is_authenticated());
 
-        let open = state.handle_request(RequestEnvelope {
-            id: 3,
-            request: RpcRequest::OpenRepo {
-                path: repo.to_string_lossy().into_owned(),
+        let open = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 3,
+                request: RpcRequest::OpenRepo {
+                    path: repo.to_string_lossy().into_owned(),
+                },
             },
-        });
+        );
         assert!(matches!(open.result.unwrap(), RpcResponse::RepoOpened(_)));
 
-        let changes = state.handle_request(RequestEnvelope {
-            id: 4,
-            request: RpcRequest::ListChanges {
-                repo_path: repo.to_string_lossy().into_owned(),
+        let changes = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 4,
+                request: RpcRequest::ListChanges {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                },
             },
-        });
+        );
         match changes.result.unwrap() {
             RpcResponse::Changes(list) => assert_eq!(list.len(), 1),
             other => panic!("unexpected response: {other:?}"),
         }
 
-        let head = state.handle_request(RequestEnvelope {
-            id: 5,
-            request: RpcRequest::HeadHex {
-                repo_path: repo.to_string_lossy().into_owned(),
+        let head = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 5,
+                request: RpcRequest::HeadHex {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                },
             },
-        });
+        );
         assert!(matches!(
             head.result.unwrap(),
             RpcResponse::HeadHex(Some(_))
         ));
 
-        let stage_ro = state.handle_request(RequestEnvelope {
-            id: 6,
-            request: RpcRequest::StageFile {
-                repo_path: repo.to_string_lossy().into_owned(),
-                relative_path: "hello.txt".to_owned(),
+        let stage_ro = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 6,
+                request: RpcRequest::StageFile {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                    relative_path: "hello.txt".to_owned(),
+                },
             },
-        });
+        );
         assert_eq!(stage_ro.result.unwrap_err().code, RpcErrorCode::ReadOnly);
 
-        let traversal = state.handle_request(RequestEnvelope {
-            id: 7,
-            request: RpcRequest::OpenRepo {
-                path: format!("{}/../etc", root.display()),
+        let traversal = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 7,
+                request: RpcRequest::OpenRepo {
+                    path: format!("{}/../etc", root.display()),
+                },
             },
-        });
+        );
         assert_eq!(
             traversal.result.unwrap_err().code,
             RpcErrorCode::InvalidPath
@@ -266,31 +305,41 @@ mod tests {
             read_only: false,
             auth_token: None,
         });
+        let session = state.new_session();
 
-        let stage = state.handle_request(RequestEnvelope {
-            id: 1,
-            request: RpcRequest::StageFile {
-                repo_path: repo.to_string_lossy().into_owned(),
-                relative_path: "hello.txt".to_owned(),
+        let stage = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::StageFile {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                    relative_path: "hello.txt".to_owned(),
+                },
             },
-        });
+        );
         assert!(matches!(stage.result.unwrap(), RpcResponse::Unit));
 
-        let commit = state.handle_request(RequestEnvelope {
-            id: 2,
-            request: RpcRequest::Commit {
-                repo_path: repo.to_string_lossy().into_owned(),
-                message: "update hello".to_owned(),
+        let commit = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 2,
+                request: RpcRequest::Commit {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                    message: "update hello".to_owned(),
+                },
             },
-        });
+        );
         assert!(matches!(commit.result.unwrap(), RpcResponse::Unit));
 
-        let changes = state.handle_request(RequestEnvelope {
-            id: 3,
-            request: RpcRequest::ListChanges {
-                repo_path: repo.to_string_lossy().into_owned(),
+        let changes = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 3,
+                request: RpcRequest::ListChanges {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                },
             },
-        });
+        );
         match changes.result.unwrap() {
             RpcResponse::Changes(list) => assert!(list.is_empty()),
             other => panic!("unexpected response: {other:?}"),
@@ -299,8 +348,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn web_http_handler_sets_coop_coep_headers_and_serves_static() {
+    #[tokio::test]
+    async fn web_http_handler_sets_security_headers_and_serves_static() {
         let root = temp_dir("githunk-server-web");
         std::fs::write(root.join("index.html"), "<html>ok</html>").unwrap();
 
@@ -310,23 +359,36 @@ mod tests {
             auth_token: Some("tok".to_owned()),
         });
 
-        let health = web::handle_http_request("GET", "/api/health", &state, Some(&root));
+        let health = web::handle_http_request("GET", "/api/health", &state, Some(&root)).await;
         assert_eq!(health.status, 200);
         let wire = String::from_utf8(health.to_wire_bytes()).unwrap();
         assert!(wire.contains("Cross-Origin-Opener-Policy: same-origin"));
         assert!(wire.contains("Cross-Origin-Embedder-Policy: require-corp"));
+        assert!(wire.contains("Cache-Control: no-store"));
         assert!(wire.contains("\"status\":\"ok\""));
         assert!(wire.contains("\"read_only\":true"));
         assert!(wire.contains("\"auth_required\":true"));
 
-        let index = web::handle_http_request("GET", "/", &state, Some(&root));
+        let index = web::handle_http_request("GET", "/", &state, Some(&root)).await;
         assert_eq!(index.status, 200);
         assert_eq!(index.content_type, "text/html; charset=utf-8");
+        assert_eq!(index.cache_control, "no-cache");
         assert_eq!(index.body, b"<html>ok</html>");
 
-        let traversal = web::handle_http_request("GET", "/../secret", &state, Some(&root));
+        let traversal = web::handle_http_request("GET", "/../secret", &state, Some(&root)).await;
         assert_eq!(traversal.status, 400);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn websocket_origin_validation_blocks_cross_origin() {
+        assert!(web::is_origin_allowed(None, Some("127.0.0.1:4173")));
+        let same_host = "git.example.com";
+        let same_origin = format!("{}://{same_host}", "https");
+        let evil_origin = format!("{}://evil.example.com", "https");
+        assert!(web::is_origin_allowed(Some(&same_origin), Some(same_host)));
+        assert!(!web::is_origin_allowed(Some(&evil_origin), Some(same_host)));
+        assert!(!web::is_origin_allowed(Some(&same_origin), None));
     }
 }

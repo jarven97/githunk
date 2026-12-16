@@ -1,26 +1,52 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
 use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
 use githunk_git_types::RepoContext;
 use githunk_remote_proto::{
     MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError,
-    RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireHeaderScanOutcome,
-    WireRepoContext, canonicalize_within_root, validate_repo_relative_path, validate_root_path,
+    RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireRepoContext,
+    canonicalize_within_root, validate_repo_relative_path, validate_root_path,
 };
 
 use crate::convert::{
-    activity_repo_entry_to_wire, branch_scope_from_wire, commit_detail_to_wire, dummy_cached_scan,
-    file_change_to_wire, header_scan_outcome_to_wire, line_stats_to_wire, repo_context_from_wire,
-    repo_context_to_wire,
+    activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
+    commit_detail_to_wire, file_change_to_wire, header_scan_outcome_to_wire, line_stats_to_wire,
+    repo_context_from_wire, repo_context_to_wire,
 };
+
+/// Maximum frame payload accepted before a connection completes authentication.
+pub const MAX_UNAUTH_FRAME_SIZE: usize = 64 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
     pub allowed_root: PathBuf,
     pub read_only: bool,
     pub auth_token: Option<String>,
+}
+
+/// Per-connection authentication state shared safely across concurrent RPC tasks.
+#[derive(Clone)]
+pub struct SessionAuth {
+    authenticated: Arc<AtomicBool>,
+}
+
+impl SessionAuth {
+    pub fn new(initially_authenticated: bool) -> Self {
+        Self {
+            authenticated: Arc::new(AtomicBool::new(initially_authenticated)),
+        }
+    }
+
+    pub fn is_authenticated(&self) -> bool {
+        self.authenticated.load(Ordering::Acquire)
+    }
+
+    pub fn mark_authenticated(&self) {
+        self.authenticated.store(true, Ordering::Release);
+    }
 }
 
 #[derive(Clone)]
@@ -41,6 +67,10 @@ impl ServerState {
         }
     }
 
+    pub fn new_session(&self) -> SessionAuth {
+        SessionAuth::new(self.config.auth_token.is_none())
+    }
+
     pub fn capabilities(&self) -> ServerCapabilities {
         ServerCapabilities {
             protocol_version: PROTOCOL_VERSION,
@@ -59,13 +89,32 @@ impl ServerState {
         }
     }
 
-    pub fn handle_request(&self, envelope: RequestEnvelope) -> ResponseEnvelope {
+    pub fn handle_request(
+        &self,
+        session: &SessionAuth,
+        envelope: RequestEnvelope,
+    ) -> ResponseEnvelope {
         let id = envelope.id;
-        let result = self.dispatch(envelope.request);
+        let result = self.dispatch(session, envelope.request);
         ResponseEnvelope { id, result }
     }
 
-    fn dispatch(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+    fn dispatch(
+        &self,
+        session: &SessionAuth,
+        request: RpcRequest,
+    ) -> Result<RpcResponse, RpcError> {
+        match &request {
+            RpcRequest::Handshake { .. } | RpcRequest::Ping => {}
+            _ if !session.is_authenticated() => {
+                return Err(RpcError::new(
+                    RpcErrorCode::Unauthorized,
+                    "authentication required; send Handshake first",
+                ));
+            }
+            _ => {}
+        }
+
         match request {
             RpcRequest::Handshake {
                 protocol_version,
@@ -86,6 +135,7 @@ impl ServerState {
                         "invalid or missing auth token",
                     ));
                 }
+                session.mark_authenticated();
                 Ok(RpcResponse::Handshake(self.capabilities()))
             }
             RpcRequest::Ping => Ok(RpcResponse::Pong),
@@ -175,8 +225,8 @@ impl ServerState {
             } => {
                 let ctx = self.validate_wire_context(&context)?;
                 let scope = branch_scope_from_wire(&scope);
-                let cached =
-                    cached_fingerprint.map(|fp| dummy_cached_scan(ctx.common_dir.clone(), fp));
+                let cached = cached_fingerprint
+                    .map(|fp| cached_scan_from_fingerprint(ctx.common_dir.clone(), fp));
                 let outcome = self
                     .activity
                     .scan_headers_incremental(&ctx, &scope, use_mailmap, cached.as_ref())
@@ -294,9 +344,4 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
         diff |= x ^ y;
     }
     diff == 0
-}
-
-#[allow(dead_code)]
-fn _keep_enum_variant_referenced(outcome: WireHeaderScanOutcome) -> bool {
-    matches!(outcome, WireHeaderScanOutcome::Unchanged)
 }

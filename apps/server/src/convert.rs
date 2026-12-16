@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
@@ -134,8 +133,10 @@ pub fn commit_detail_to_wire(detail: ActivityCommitDetail) -> WireActivityCommit
     }
 }
 
-#[allow(dead_code)]
-pub fn dummy_cached_scan(common_dir: PathBuf, refs_fingerprint: u64) -> RepoActivityHeaderScan {
+pub fn cached_scan_from_fingerprint(
+    common_dir: PathBuf,
+    refs_fingerprint: u64,
+) -> RepoActivityHeaderScan {
     RepoActivityHeaderScan {
         common_dir,
         refs_fingerprint,
@@ -143,9 +144,4 @@ pub fn dummy_cached_scan(common_dir: PathBuf, refs_fingerprint: u64) -> RepoActi
         authors: Vec::<RawActivityAuthor>::new(),
         commits: Vec::<ActivityCommitRecord>::new(),
     }
-}
-
-#[allow(dead_code)]
-pub fn _arc_str(s: String) -> Arc<str> {
-    Arc::from(s)
 }
