@@ -25,6 +25,74 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 - **终端内核**：`alacritty_terminal 0.26.0`
 - **许可证**：`Apache-2.0`（workspace 全局禁止 `unsafe` 代码）
 
+## 架构概览
+
+```mermaid
+flowchart TB
+    subgraph Apps["应用入口层 (apps/)"]
+        desktop["apps/desktop (githunk)<br/>macOS / Windows 原生桌面端"]
+        web["apps/web (githunk-web)<br/>wasm32 浏览器端 + Cookie 登录弹窗"]
+        server["apps/server (githunk-server)<br/>daemon (UDS) · proxy (SSH) · web (axum)"]
+    end
+
+    subgraph UI["UI 与工作台层 (gpui-kit 1.0.0)"]
+        workbench["crates/workbench<br/>跨平台共享工作台 (含 WASM)"]
+        desktop_ui["桌面扩展视图<br/>file_tree · activity · pet · terminal"]
+    end
+
+    subgraph Core["WASM 兼容核心抽象层"]
+        backend["crates/backend<br/>RepoBackend · ActivityBackend<br/>ReviewLedgerStore"]
+        demo["DemoRepoBackend<br/>纯内存演示仓库 (零服务端依赖)"]
+        platform["crates/platform<br/>PlatformHost · NoopPlatformHost"]
+        domain["领域模型<br/>git_types · review_model · review_ledger"]
+    end
+
+    subgraph Remote["远程协议与传输层"]
+        rclient["crates/remote_client<br/>Native (UDS/SSH) · WASM (WebSocket)"]
+        rproto["crates/remote_proto<br/>FrameDecoder · zstd/deflate<br/>RPC v1 · path_safety"]
+    end
+
+    subgraph Native["原生引擎与基础设施层"]
+        gitcore["crates/git_core<br/>gix 0.91 · GitCli::restricted() · notify"]
+        infra["基础支撑<br/>executor · external_apps · updater · logger"]
+        xtask["crates/xtask<br/>cargo web / web-build / web-bundle"]
+    end
+
+    desktop --> workbench
+    desktop --> desktop_ui
+    desktop --> backend
+    desktop --> platform
+    desktop --> gitcore
+    desktop --> rclient
+    desktop --> infra
+
+    web --> workbench
+    web --> backend
+    web --> demo
+    web --> platform
+    web --> rclient
+
+    workbench --> backend
+    workbench --> domain
+    desktop_ui --> domain
+    backend --> domain
+
+    rclient --> rproto
+    server --> rproto
+    server --> gitcore
+    server --> domain
+    server --> infra
+
+    rclient -. "SSH stdio -> proxy -> UDS (0600 + peer_cred)" .-> server
+    rclient -. "WebSocket /ws (HttpOnly Cookie + Origin 校验 + deflate)" .-> server
+```
+
+三条核心运行链路：
+
+1. **桌面本地模式**：`apps/desktop` 通过 `crates/git_core`（进程内 `gix` + `GitCli` + 事件驱动 `notify`）直接读写本地仓库，并驱动 `workbench`、`activity`、`pet`、`terminal` 等完整桌面视图。
+2. **桌面远程模式（SSH / UDS）**：`apps/desktop` 经 `remote_client`（强制 `StrictHostKeyChecking=yes`、`BatchMode=yes`）通过 SSH 启动远端 `githunk-server proxy`，以 stdin/stdout 桥接本机受限 UDS（`0700`/`0600` + `peer_cred().uid()`）与常驻 `daemon` 通信，远端不开放 TCP 端口，帧传输使用 `FrameDecoder` + `zstd`。
+3. **浏览器 Web 模式与演示仓库**：`githunk-server web`（`axum 0.8` + `tokio-tungstenite`）提供静态 WASM 资源、`/api/auth`（256-bit 令牌 + 限流 + `HttpOnly; SameSite=Strict` Cookie）及 `/ws`（CSWSH `Origin` 校验 + `SessionAuth` + `deflate` + `path_safety` + `GitCli::restricted()`）；浏览器内的 `apps/web` 可登录连接真实仓库，或直接切换至纯内存 `DemoRepoBackend` 本地运行演示仓库。
+
 ## Workspace 结构
 
 ### 应用入口（`apps/`）
