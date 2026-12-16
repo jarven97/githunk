@@ -2670,6 +2670,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-remote-client"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-backend",
+ "githunk-git-types",
+ "githunk-remote-proto",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "githunk-remote-proto"
 version = "0.0.1-beta.1"
 dependencies = [

@@ -1,0 +1,19 @@
+[package]
+name = "githunk-remote-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Remote RPC client backends (native UDS/SSH and wasm32 WebSocket) for GitHunk"
+
+[dependencies]
+githunk-backend = { path = "../backend" }
+githunk-git-types = { path = "../git_types" }
+githunk-remote-proto = { path = "../remote_proto" }
+thiserror.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+githunk-remote-proto = { path = "../remote_proto", features = ["compression"] }
+
+[lints]
+workspace = true
