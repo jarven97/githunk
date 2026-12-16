@@ -3,45 +3,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use githunk_remote_proto::{
-    FRAME_HEADER_LEN, MAX_FRAME_SIZE, MAX_IN_FLIGHT, RequestEnvelope, ResponseEnvelope,
-    decode_frame, encode_frame,
+    FrameDecoder, MAX_FRAME_SIZE, MAX_IN_FLIGHT, RequestEnvelope, ResponseEnvelope, encode_frame,
 };
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Semaphore, mpsc};
 
 use crate::dispatch::{MAX_UNAUTH_FRAME_SIZE, ServerState, SessionAuth};
-
-pub async fn read_frame_async<R: AsyncRead + Unpin, T: serde::de::DeserializeOwned>(
-    reader: &mut R,
-    max_frame_size: usize,
-) -> Result<Option<T>> {
-    let mut header = [0u8; FRAME_HEADER_LEN];
-    let mut read = 0;
-    while read < FRAME_HEADER_LEN {
-        let n = reader.read(&mut header[read..]).await?;
-        if n == 0 {
-            if read == 0 {
-                return Ok(None);
-            }
-            anyhow::bail!("truncated frame header ({read}/{FRAME_HEADER_LEN} bytes)");
-        }
-        read += n;
-    }
-
-    let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
-    let effective_limit = max_frame_size.min(MAX_FRAME_SIZE);
-    if len > effective_limit {
-        anyhow::bail!("frame payload {len} exceeds limit ({effective_limit})");
-    }
-
-    let mut full = Vec::with_capacity(FRAME_HEADER_LEN + len);
-    full.extend_from_slice(&header);
-    full.resize(FRAME_HEADER_LEN + len, 0);
-    reader.read_exact(&mut full[FRAME_HEADER_LEN..]).await?;
-
-    let value = decode_frame(&full).context("failed to decode RPC frame")?;
-    Ok(Some(value))
-}
 
 pub async fn write_frame_async<W: AsyncWrite + Unpin, T: serde::Serialize>(
     writer: &mut W,
@@ -171,29 +138,47 @@ async fn handle_connection(
         }
     });
 
-    loop {
-        let max_len = if session.is_authenticated() {
-            MAX_FRAME_SIZE
-        } else {
-            MAX_UNAUTH_FRAME_SIZE
-        };
-        let Some(request) = read_frame_async::<_, RequestEnvelope>(&mut reader, max_len).await?
-        else {
+    let mut decoder = FrameDecoder::with_capacity(8192);
+    let mut read_buf = [0u8; 8192];
+
+    'read: loop {
+        let n = reader.read(&mut read_buf).await?;
+        if n == 0 {
+            if decoder.has_pending_bytes() {
+                anyhow::bail!(
+                    "connection closed with {} trailing undecoded bytes",
+                    decoder.buffered_len()
+                );
+            }
             break;
-        };
-        let permit = in_flight
-            .clone()
-            .acquire_owned()
-            .await
-            .context("in-flight semaphore closed")?;
-        let state = state.clone();
-        let session = session.clone();
-        let tx = tx.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            let response = dispatch_blocking(state, session, request).await;
-            let _ = tx.send(response).await;
-        });
+        }
+        decoder.push(&read_buf[..n]);
+
+        loop {
+            let max_len = if session.is_authenticated() {
+                MAX_FRAME_SIZE
+            } else {
+                MAX_UNAUTH_FRAME_SIZE
+            };
+            let Some(request) = decoder
+                .try_decode_next::<RequestEnvelope>(max_len)
+                .context("failed to decode RPC frame")?
+            else {
+                break;
+            };
+            let permit = match in_flight.clone().acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => break 'read,
+            };
+            let state = state.clone();
+            let session = session.clone();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                let response = dispatch_blocking(state, session, request).await;
+                let _ = tx.send(response).await;
+            });
+        }
     }
 
     drop(tx);

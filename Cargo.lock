@@ -2688,6 +2688,8 @@ dependencies = [
 name = "githunk-remote-proto"
 version = "0.0.1-beta.1"
 dependencies = [
+ "flate2",
+ "githunk-git-types",
  "postcard",
  "serde",
  "thiserror 2.0.21",

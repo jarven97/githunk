@@ -16,8 +16,20 @@ pub const FRAME_HEADER_LEN: usize = 5;
 /// Flag bit indicating the payload is zstd-compressed postcard bytes.
 pub const FLAG_ZSTD: u8 = 0x01;
 
+/// Flag bit indicating the payload is raw-deflate-compressed postcard bytes
+/// (supported on both native and wasm32 WebSocket transports).
+pub const FLAG_DEFLATE: u8 = 0x02;
+
 /// Minimum serialized size before compression is attempted.
 pub const DEFAULT_COMPRESS_THRESHOLD: usize = 1024;
+
+/// Compression algorithm selection when encoding wire frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompressionMode {
+    None,
+    Zstd,
+    Deflate,
+}
 
 #[derive(Debug, Error)]
 pub enum FrameError {
@@ -42,27 +54,70 @@ pub enum FrameError {
 /// Encodes a serializable message into a framed binary buffer:
 /// `[u32 LE payload_len][u8 flags][payload...]`.
 pub fn encode_frame<T: Serialize>(value: &T, compress: bool) -> Result<Vec<u8>, FrameError> {
+    let mode = if compress {
+        CompressionMode::Zstd
+    } else {
+        CompressionMode::None
+    };
+    encode_frame_with(value, mode)
+}
+
+/// Encodes a serializable message into a framed binary buffer using the
+/// requested compression algorithm when payload size meets the threshold.
+pub fn encode_frame_with<T: Serialize>(
+    value: &T,
+    mode: CompressionMode,
+) -> Result<Vec<u8>, FrameError> {
     let raw = postcard::to_allocvec(value).map_err(|e| FrameError::Encode(e.to_string()))?;
     if raw.len() > MAX_FRAME_SIZE {
         return Err(FrameError::TooLarge { size: raw.len() });
     }
 
-    #[cfg(all(feature = "compression", not(target_family = "wasm")))]
-    let (flags, payload) = if compress && raw.len() >= DEFAULT_COMPRESS_THRESHOLD {
-        let compressed =
-            zstd::bulk::compress(&raw, 3).map_err(|e| FrameError::Compression(e.to_string()))?;
-        if compressed.len() < raw.len() {
-            (FLAG_ZSTD, compressed)
-        } else {
-            (0u8, raw)
+    let (flags, payload) = if raw.len() >= DEFAULT_COMPRESS_THRESHOLD {
+        match mode {
+            CompressionMode::None => (0u8, raw),
+            CompressionMode::Zstd => {
+                #[cfg(all(feature = "compression", not(target_family = "wasm")))]
+                {
+                    let compressed = zstd::bulk::compress(&raw, 3)
+                        .map_err(|e| FrameError::Compression(e.to_string()))?;
+                    if compressed.len() < raw.len() {
+                        (FLAG_ZSTD, compressed)
+                    } else {
+                        (0u8, raw)
+                    }
+                }
+                #[cfg(not(all(feature = "compression", not(target_family = "wasm"))))]
+                {
+                    (0u8, raw)
+                }
+            }
+            CompressionMode::Deflate => {
+                #[cfg(feature = "deflate")]
+                {
+                    let mut encoder = flate2::write::DeflateEncoder::new(
+                        Vec::with_capacity(raw.len() / 2),
+                        flate2::Compression::fast(),
+                    );
+                    encoder
+                        .write_all(&raw)
+                        .map_err(|e| FrameError::Compression(e.to_string()))?;
+                    let compressed = encoder
+                        .finish()
+                        .map_err(|e| FrameError::Compression(e.to_string()))?;
+                    if compressed.len() < raw.len() {
+                        (FLAG_DEFLATE, compressed)
+                    } else {
+                        (0u8, raw)
+                    }
+                }
+                #[cfg(not(feature = "deflate"))]
+                {
+                    (0u8, raw)
+                }
+            }
         }
     } else {
-        (0u8, raw)
-    };
-
-    #[cfg(not(all(feature = "compression", not(target_family = "wasm"))))]
-    let (flags, payload) = {
-        let _ = compress;
         (0u8, raw)
     };
 
@@ -79,14 +134,24 @@ pub fn encode_frame<T: Serialize>(value: &T, compress: bool) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-/// Decodes a single framed message from a complete byte slice.
+/// Decodes a single framed message from a complete byte slice using `MAX_FRAME_SIZE`.
 pub fn decode_frame<T: DeserializeOwned>(frame: &[u8]) -> Result<T, FrameError> {
+    decode_frame_with_limit(frame, MAX_FRAME_SIZE)
+}
+
+/// Decodes a single framed message from a complete byte slice while enforcing
+/// an upper payload limit (clamped to `MAX_FRAME_SIZE`).
+pub fn decode_frame_with_limit<T: DeserializeOwned>(
+    frame: &[u8],
+    max_frame_size: usize,
+) -> Result<T, FrameError> {
     if frame.len() < FRAME_HEADER_LEN {
         return Err(FrameError::TruncatedHeader { got: frame.len() });
     }
     let len = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
     let flags = frame[4];
-    if len > MAX_FRAME_SIZE {
+    let effective_limit = max_frame_size.min(MAX_FRAME_SIZE);
+    if len > effective_limit {
         return Err(FrameError::TooLarge { size: len });
     }
     let payload = &frame[FRAME_HEADER_LEN..];
@@ -96,19 +161,130 @@ pub fn decode_frame<T: DeserializeOwned>(frame: &[u8]) -> Result<T, FrameError> 
             got: payload.len(),
         });
     }
-    decode_payload(flags, payload)
+    decode_payload(flags, payload, effective_limit)
 }
 
-fn decode_payload<T: DeserializeOwned>(flags: u8, payload: &[u8]) -> Result<T, FrameError> {
+fn decode_payload<T: DeserializeOwned>(
+    flags: u8,
+    payload: &[u8],
+    max_decoded_size: usize,
+) -> Result<T, FrameError> {
     match flags {
         0 => postcard::from_bytes(payload).map_err(|e| FrameError::Decode(e.to_string())),
         #[cfg(all(feature = "compression", not(target_family = "wasm")))]
         FLAG_ZSTD => {
-            let decoded = zstd::bulk::decompress(payload, MAX_FRAME_SIZE)
+            let decoded = zstd::bulk::decompress(payload, max_decoded_size)
                 .map_err(|e| FrameError::Compression(e.to_string()))?;
             postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))
         }
-        other => Err(FrameError::UnsupportedFlags { flags: other }),
+        #[cfg(feature = "deflate")]
+        FLAG_DEFLATE => {
+            let decoder = flate2::read::DeflateDecoder::new(payload);
+            let mut decoded = Vec::new();
+            decoder
+                .take((max_decoded_size as u64).saturating_add(1))
+                .read_to_end(&mut decoded)
+                .map_err(|e| FrameError::Compression(e.to_string()))?;
+            if decoded.len() > max_decoded_size {
+                return Err(FrameError::TooLarge {
+                    size: decoded.len(),
+                });
+            }
+            postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))
+        }
+        other => {
+            let _ = max_decoded_size;
+            Err(FrameError::UnsupportedFlags { flags: other })
+        }
+    }
+}
+
+/// Reusable incremental frame decoder that buffers streaming reads and parses
+/// zero-copy frame slices without reallocating per message.
+#[derive(Debug, Default)]
+pub struct FrameDecoder {
+    buf: Vec<u8>,
+    read_pos: usize,
+}
+
+impl FrameDecoder {
+    const COMPACT_THRESHOLD: usize = 64 * 1024;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(capacity),
+            read_pos: 0,
+        }
+    }
+
+    /// Appends newly read stream bytes into the internal buffer.
+    pub fn push(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.buf.extend_from_slice(bytes);
+    }
+
+    /// Returns the number of unconsumed bytes currently buffered.
+    pub fn buffered_len(&self) -> usize {
+        self.buf.len().saturating_sub(self.read_pos)
+    }
+
+    /// Returns `true` if there are partial/unconsumed bytes in the buffer.
+    pub fn has_pending_bytes(&self) -> bool {
+        self.buffered_len() > 0
+    }
+
+    /// Attempts to decode the next complete frame from the buffer.
+    /// Returns `Ok(None)` if more bytes are needed.
+    pub fn try_decode_next<T: DeserializeOwned>(
+        &mut self,
+        max_frame_size: usize,
+    ) -> Result<Option<T>, FrameError> {
+        let available = self.buffered_len();
+        if available < FRAME_HEADER_LEN {
+            return Ok(None);
+        }
+        let header = &self.buf[self.read_pos..self.read_pos + FRAME_HEADER_LEN];
+        let len = u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let flags = header[4];
+        let effective_limit = max_frame_size.min(MAX_FRAME_SIZE);
+        if len > effective_limit {
+            return Err(FrameError::TooLarge { size: len });
+        }
+        let total = FRAME_HEADER_LEN
+            .checked_add(len)
+            .ok_or(FrameError::TooLarge { size: len })?;
+        if available < total {
+            return Ok(None);
+        }
+
+        let payload_start = self.read_pos + FRAME_HEADER_LEN;
+        let payload_end = payload_start + len;
+        let value = decode_payload(
+            flags,
+            &self.buf[payload_start..payload_end],
+            effective_limit,
+        )?;
+        self.read_pos = payload_end;
+        self.maybe_compact();
+        Ok(Some(value))
+    }
+
+    fn maybe_compact(&mut self) {
+        if self.read_pos == self.buf.len() {
+            self.buf.clear();
+            self.read_pos = 0;
+        } else if self.read_pos >= Self::COMPACT_THRESHOLD && self.read_pos * 2 >= self.buf.len() {
+            let remaining = self.buf.len() - self.read_pos;
+            self.buf.copy_within(self.read_pos.., 0);
+            self.buf.truncate(remaining);
+            self.read_pos = 0;
+        }
     }
 }
 
@@ -149,5 +325,5 @@ pub fn read_frame_from<R: Read, T: DeserializeOwned>(
     reader
         .read_exact(&mut payload)
         .map_err(|e| FrameError::Io(e.to_string()))?;
-    decode_payload(flags, &payload).map(Some)
+    decode_payload(flags, &payload, MAX_FRAME_SIZE).map(Some)
 }

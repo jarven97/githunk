@@ -23,6 +23,15 @@ fn framing_round_trips_uncompressed_and_compressed() {
         let decoded_zstd: RequestEnvelope = decode_frame(&zstd_frame).unwrap();
         assert_eq!(decoded_zstd, payload);
     }
+
+    #[cfg(feature = "deflate")]
+    {
+        let deflate_frame = encode_frame_with(&payload, CompressionMode::Deflate).unwrap();
+        assert_eq!(deflate_frame[4], FLAG_DEFLATE);
+        assert!(deflate_frame.len() < raw_frame.len());
+        let decoded_deflate: RequestEnvelope = decode_frame(&deflate_frame).unwrap();
+        assert_eq!(decoded_deflate, payload);
+    }
 }
 
 #[test]
@@ -66,4 +75,49 @@ fn framing_streams_through_read_write_cursor() {
     assert_eq!(got, Some(env));
     let eof: Option<ResponseEnvelope> = read_frame_from(&mut cursor).unwrap();
     assert_eq!(eof, None);
+}
+
+#[test]
+fn frame_decoder_handles_chunked_and_coalesced_frames() {
+    let first = RequestEnvelope {
+        id: 1,
+        request: RpcRequest::Ping,
+    };
+    let second = RequestEnvelope {
+        id: 2,
+        request: RpcRequest::OpenRepo {
+            path: "/workspace/repo".to_owned(),
+        },
+    };
+    let mut stream = encode_frame(&first, false).unwrap();
+    stream.extend_from_slice(&encode_frame(&second, false).unwrap());
+
+    let mut decoder = FrameDecoder::with_capacity(64);
+    let mut decoded = Vec::new();
+    for chunk in stream.chunks(3) {
+        decoder.push(chunk);
+        while let Some(msg) = decoder
+            .try_decode_next::<RequestEnvelope>(MAX_FRAME_SIZE)
+            .unwrap()
+        {
+            decoded.push(msg);
+        }
+    }
+    assert_eq!(decoded, vec![first, second]);
+    assert!(!decoder.has_pending_bytes());
+
+    // Enforces caller-supplied frame size limit.
+    let big = RequestEnvelope {
+        id: 3,
+        request: RpcRequest::Commit {
+            repo_path: "/repo".to_owned(),
+            message: "x".repeat(512),
+        },
+    };
+    let big_bytes = encode_frame(&big, false).unwrap();
+    decoder.push(&big_bytes);
+    assert!(matches!(
+        decoder.try_decode_next::<RequestEnvelope>(128),
+        Err(FrameError::TooLarge { .. })
+    ));
 }

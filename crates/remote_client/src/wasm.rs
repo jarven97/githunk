@@ -6,8 +6,8 @@ use futures::channel::oneshot;
 use githunk_backend::BackendError;
 use githunk_git_types::{FileChange, RepoContext};
 use githunk_remote_proto::{
-    PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest, RpcResponse,
-    ServerCapabilities, decode_frame, encode_frame,
+    CompressionMode, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest, RpcResponse,
+    ServerCapabilities, decode_frame, encode_frame_with,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -21,7 +21,7 @@ pub struct WebSocketCodec;
 
 impl WebSocketCodec {
     pub fn encode_request(request: &RequestEnvelope) -> Result<Vec<u8>, BackendError> {
-        encode_frame(request, false)
+        encode_frame_with(request, CompressionMode::Deflate)
             .map_err(|e| BackendError::Transport(format!("ws encode failed: {e}")))
     }
 

@@ -9,7 +9,7 @@ description = "Remote RPC client backends (native UDS/SSH and wasm32 WebSocket) 
 [dependencies]
 githunk-backend = { path = "../backend" }
 githunk-git-types = { path = "../git_types" }
-githunk-remote-proto = { path = "../remote_proto", features = ["git-types"] }
+githunk-remote-proto = { path = "../remote_proto", features = ["deflate", "git-types"] }
 thiserror.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

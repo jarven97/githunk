@@ -5,8 +5,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use githunk_remote_proto::{
-    MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
-    canonicalize_within_root, decode_frame, encode_frame, validate_repo_relative_path,
+    CompressionMode, MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope,
+    ResponseEnvelope, canonicalize_within_root, decode_frame_with_limit, encode_frame_with,
+    validate_repo_relative_path,
 };
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -347,7 +348,7 @@ async fn handle_ws_stream(
                     );
                     break;
                 }
-                let request: RequestEnvelope = match decode_frame(&bytes) {
+                let request: RequestEnvelope = match decode_frame_with_limit(&bytes, limit) {
                     Ok(req) => req,
                     Err(err) => {
                         log::warn!("invalid binary RPC frame over WebSocket: {err}");
@@ -365,7 +366,7 @@ async fn handle_ws_stream(
                     let _permit = permit;
                     let response: ResponseEnvelope =
                         dispatch_blocking(state, session, request).await;
-                    if let Ok(encoded) = encode_frame(&response, false) {
+                    if let Ok(encoded) = encode_frame_with(&response, CompressionMode::Deflate) {
                         let _ = tx.send(Message::Binary(encoded.into())).await;
                     }
                 });
