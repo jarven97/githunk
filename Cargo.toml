@@ -8,6 +8,7 @@ members = [
     "crates/git_types",
     "crates/backend",
     "crates/platform",
+    "crates/remote_proto",
     "crates/git_core",
     "crates/review_model",
     "crates/review_ledger",

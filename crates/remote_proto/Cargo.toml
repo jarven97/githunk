@@ -1,0 +1,21 @@
+[package]
+name = "githunk-remote-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+compression = ["dep:zstd"]
+
+[dependencies]
+postcard = { version = "1.2", default-features = false, features = ["alloc"] }
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+zstd = { version = "0.13", optional = true }
+
+[lints]
+workspace = true
