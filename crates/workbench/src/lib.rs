@@ -94,6 +94,19 @@ impl WorkbenchView {
         self.status_message = Some(message.into());
     }
 
+    pub fn set_endpoint_label(&mut self, label: Option<SharedString>) {
+        self.config.endpoint_label = label;
+    }
+
+    /// Applies a pre-fetched repository snapshot (used by async browser
+    /// WebSocket clients in `apps/web`).
+    pub fn apply_repo_snapshot(&mut self, head_hex: Option<String>, changes: Vec<FileChange>) {
+        self.head_hex = head_hex;
+        self.changes = changes;
+        self.last_error = None;
+        self.connection = ConnectionState::Connected;
+    }
+
     pub fn set_error(&mut self, error: impl Into<String>) {
         let msg = error.into();
         self.last_error = Some(msg.clone());

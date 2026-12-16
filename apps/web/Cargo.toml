@@ -10,6 +10,7 @@ description = "WebAssembly frontend shell for GitHunk powered by gpui-kit and gi
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+githunk-git-types = { path = "../../crates/git_types" }
 githunk-platform = { path = "../../crates/platform" }
 githunk-remote-client = { path = "../../crates/remote_client" }
 githunk-workbench = { path = "../../crates/workbench" }
@@ -17,6 +18,8 @@ gpui-kit.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Location", "Window"] }
 
 [lints]
 workspace = true

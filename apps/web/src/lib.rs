@@ -25,27 +25,210 @@ pub fn attach_remote_client(mut config: WorkbenchConfig, client: &RemoteClient) 
     config
 }
 
+/// Derives a WebSocket RPC URL from page location components.
+pub fn derive_ws_url(protocol: &str, host: &str) -> String {
+    let scheme = if protocol == "https:" { "wss" } else { "ws" };
+    format!("{scheme}://{host}/ws")
+}
+
+/// Extracts a raw query parameter value from a URL search string (e.g. `?repo=/path`).
+pub fn parse_query_param(search: &str, key: &str) -> Option<String> {
+    let query = search.strip_prefix('?').unwrap_or(search);
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+            && !v.is_empty()
+        {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        if bytes[i] == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Launches the GitHunk Web workbench inside the active `gpui-kit` runtime.
 pub fn launch_web_workbench(endpoint_label: Option<String>) {
-    let config = web_workbench_config(endpoint_label);
+    let config = web_workbench_config(endpoint_label.clone());
     gpui_kit::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1200.0), px(780.0)), cx);
         let config = config.clone();
+        let endpoint = endpoint_label.clone();
         drop(cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            move |_window, cx| cx.new(|_cx| WorkbenchView::new(config.clone())),
+            move |_window, cx| {
+                let view = cx.new(|_cx| WorkbenchView::new(config.clone()));
+                #[cfg(target_family = "wasm")]
+                if let Some(ws_url) = endpoint.clone() {
+                    let repo_param = current_repo_query_param();
+                    let auth_token = current_token_query_param();
+                    let weak = view.downgrade();
+                    view.update(cx, |v, _cx| {
+                        v.set_connection_state(githunk_workbench::ConnectionState::Connecting);
+                        v.set_status_message(format!("Connecting to {ws_url}..."));
+                    });
+                    cx.spawn(async move |cx| {
+                        let result =
+                            connect_and_load(&ws_url, repo_param.as_deref(), auth_token).await;
+                        let _ = weak.update(cx, |v, cx| {
+                            match result {
+                                Ok(ConnectOutcome::RepoLoaded {
+                                    repo_path,
+                                    head_hex,
+                                    changes,
+                                    read_only,
+                                    protocol_version,
+                                }) => {
+                                    let mode = if read_only { "read-only" } else { "read-write" };
+                                    v.set_endpoint_label(Some(repo_path.into()));
+                                    v.apply_repo_snapshot(head_hex, changes);
+                                    v.set_status_message(format!(
+                                        "Connected (RPC v{protocol_version}, {mode})"
+                                    ));
+                                }
+                                Ok(ConnectOutcome::ConnectedNoRepo {
+                                    read_only,
+                                    protocol_version,
+                                }) => {
+                                    let mode = if read_only { "read-only" } else { "read-write" };
+                                    v.set_connection_state(
+                                        githunk_workbench::ConnectionState::Connected,
+                                    );
+                                    v.set_status_message(format!(
+                                        "Connected (RPC v{protocol_version}, {mode}). Pass ?repo=<path> to open a repository."
+                                    ));
+                                }
+                                Err(err) => {
+                                    v.set_error(err);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+                let _ = &endpoint;
+                view
+            },
         ));
     });
 }
 
 #[cfg(target_family = "wasm")]
+enum ConnectOutcome {
+    RepoLoaded {
+        repo_path: String,
+        head_hex: Option<String>,
+        changes: Vec<githunk_git_types::FileChange>,
+        read_only: bool,
+        protocol_version: u32,
+    },
+    ConnectedNoRepo {
+        read_only: bool,
+        protocol_version: u32,
+    },
+}
+
+#[cfg(target_family = "wasm")]
+async fn connect_and_load(
+    ws_url: &str,
+    repo_path: Option<&str>,
+    auth_token: Option<String>,
+) -> Result<ConnectOutcome, String> {
+    let client = githunk_remote_client::WebSocketRpcClient::connect(ws_url)
+        .await
+        .map_err(|e| e.to_string())?;
+    let caps = client
+        .handshake("githunk-web", auth_token)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if let Some(repo) = repo_path {
+        let ctx = client.open_repo(repo).await.map_err(|e| e.to_string())?;
+        let canonical = ctx.work_dir.to_string_lossy().into_owned();
+        let head_hex = client
+            .head_hex(&canonical)
+            .await
+            .map_err(|e| e.to_string())?;
+        let changes = client
+            .list_changes(&canonical)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(ConnectOutcome::RepoLoaded {
+            repo_path: canonical,
+            head_hex,
+            changes,
+            read_only: caps.read_only,
+            protocol_version: caps.protocol_version,
+        })
+    } else {
+        Ok(ConnectOutcome::ConnectedNoRepo {
+            read_only: caps.read_only,
+            protocol_version: caps.protocol_version,
+        })
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn current_ws_url() -> String {
+    if let Some(window) = web_sys::window() {
+        let location = window.location();
+        if let (Ok(protocol), Ok(host)) = (location.protocol(), location.host()) {
+            return derive_ws_url(&protocol, &host);
+        }
+    }
+    "/ws".to_owned()
+}
+
+#[cfg(target_family = "wasm")]
+fn current_repo_query_param() -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    parse_query_param(&search, "repo")
+}
+
+#[cfg(target_family = "wasm")]
+fn current_token_query_param() -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    parse_query_param(&search, "token")
+}
+
+#[cfg(target_family = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    let _ = githunk_remote_client::WebSocketCodec;
-    launch_web_workbench(Some("/ws".to_owned()));
+    launch_web_workbench(Some(current_ws_url()));
 }
 
 #[cfg(test)]
@@ -54,10 +237,32 @@ mod tests {
 
     #[test]
     fn web_workbench_config_uses_web_mode_label() {
-        let cfg = web_workbench_config(Some("wss://example.com/ws".to_owned()));
+        let cfg = web_workbench_config(Some("/ws".to_owned()));
         assert_eq!(cfg.title.as_ref(), "GitHunk");
         assert_eq!(cfg.mode_label.as_ref(), "Web");
-        assert_eq!(cfg.endpoint_label.as_deref(), Some("wss://example.com/ws"));
+        assert_eq!(cfg.endpoint_label.as_deref(), Some("/ws"));
         assert!(!cfg.platform.is_desktop());
+    }
+
+    #[test]
+    fn derives_ws_url_and_parses_query_params() {
+        let http_host = "example.com";
+        assert_eq!(
+            derive_ws_url("http:", http_host),
+            format!("{}://{http_host}/ws", "ws")
+        );
+        assert_eq!(
+            derive_ws_url("https:", http_host),
+            format!("{}://{http_host}/ws", "wss")
+        );
+        assert_eq!(
+            parse_query_param("?repo=%2Fhome%2Fdev%2Fgithunk&token=abc", "repo"),
+            Some("/home/dev/githunk".to_owned())
+        );
+        assert_eq!(
+            parse_query_param("?repo=/a&token=abc", "token"),
+            Some("abc".to_owned())
+        );
+        assert_eq!(parse_query_param("?repo=", "repo"), None);
     }
 }

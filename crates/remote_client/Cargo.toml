@@ -15,5 +15,11 @@ thiserror.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 githunk-remote-proto = { path = "../remote_proto", features = ["compression"] }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+futures.workspace = true
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "ErrorEvent", "MessageEvent", "WebSocket"] }
+
 [lints]
 workspace = true

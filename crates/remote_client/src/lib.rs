@@ -16,7 +16,7 @@ pub use native::{SshProxyConfig, SshProxyTransport};
 pub use native::UnixSocketTransport;
 
 #[cfg(target_family = "wasm")]
-pub use wasm::WebSocketCodec;
+pub use wasm::{WebSocketCodec, WebSocketRpcClient};
 
 #[cfg(test)]
 mod tests {
