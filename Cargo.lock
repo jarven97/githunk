@@ -2445,6 +2445,7 @@ dependencies = [
  "embed-resource",
  "futures",
  "githunk-activity",
+ "githunk-backend",
  "githunk-executor",
  "githunk-external-apps",
  "githunk-file-tree",
@@ -2481,7 +2482,8 @@ version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "futures",
- "githunk-git-core",
+ "githunk-backend",
+ "githunk-git-types",
  "githunk-pet",
  "githunk-review-ledger",
  "gpui-kit",
@@ -2489,6 +2491,16 @@ dependencies = [
  "log",
  "rust-i18n",
  "sha2",
+]
+
+[[package]]
+name = "githunk-backend"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-git-types",
+ "githunk-review-ledger",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2518,6 +2530,7 @@ name = "githunk-git-core"
 version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
+ "githunk-backend",
  "githunk-executor",
  "githunk-git-types",
  "githunk-logger",

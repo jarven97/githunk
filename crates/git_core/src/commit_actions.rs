@@ -80,6 +80,7 @@ pub fn commit_worktree_files(
 
 #[cfg(test)]
 mod tests {
+    use crate::context::RepoContextExt;
     use std::path::{Path, PathBuf};
 
     use super::*;

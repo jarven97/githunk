@@ -1,4 +1,5 @@
 use super::*;
+use githunk_git_core::RepoContextExt;
 
 #[derive(Clone, Copy)]
 struct AutoRefreshProbe {

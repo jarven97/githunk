@@ -821,13 +821,8 @@ pub(super) fn prepare_ref_slot_with_mode(
         uncommitted_label = None;
     }
     if max_width
-        < decoration_width(
-            leading_icon,
-            show_local_icon,
-            show_remote_icon,
-            None,
-            None,
-        ) + min_text_width
+        < decoration_width(leading_icon, show_local_icon, show_remote_icon, None, None)
+            + min_text_width
     {
         show_local_icon = false;
         show_remote_icon = false;

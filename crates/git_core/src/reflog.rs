@@ -124,6 +124,7 @@ fn load_reflog_gix(context: &RepoContext, limit: usize) -> Option<Vec<ReflogEntr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::RepoContextExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 

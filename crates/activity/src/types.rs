@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use githunk_git_core::{ActivityBranchScope, GitCli};
+use std::sync::Arc;
+
+use githunk_backend::{ActivityBackend, ReviewLedgerStore};
+use githunk_git_types::ActivityBranchScope;
 use githunk_review_ledger::ReviewRecord;
 use gpui_kit::{App, Entity, SharedString, Window};
 
@@ -65,7 +68,8 @@ pub struct ActivityRepoSnapshotInput {
 }
 
 pub type RepoSourcesFn = Rc<dyn Fn(&App) -> ActivityRepoSnapshotInput>;
-pub type GitCliFn = Rc<dyn Fn(&App) -> GitCli>;
+pub type ActivityBackendFn = Rc<dyn Fn(&App) -> Arc<dyn ActivityBackend>>;
+pub type LedgerStoreFn = Rc<dyn Fn(&App) -> Option<Arc<dyn ReviewLedgerStore>>>;
 pub type OpenRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type RevealCommitFn = Rc<dyn Fn(PathBuf, [u8; 20], &mut Window, &mut App)>;
 pub type OpenReviewTargetFn = Rc<dyn Fn(ReviewRecord, Option<PathBuf>, &mut Window, &mut App)>;
@@ -85,7 +89,8 @@ pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, Str
 #[derive(Clone)]
 pub struct ActivityHost {
     pub repo_sources: RepoSourcesFn,
-    pub git_cli: GitCliFn,
+    pub activity_backend: ActivityBackendFn,
+    pub ledger_store: LedgerStoreFn,
     pub resolve_review_repo_name: ResolveReviewRepoNameFn,
     pub resolve_repo_id_for_path: ResolveRepoIdForPathFn,
     pub format_review_markdown: FormatReviewMarkdownFn,

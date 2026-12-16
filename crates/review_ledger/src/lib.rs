@@ -1,5 +1,6 @@
 pub mod markdown;
 pub mod model;
+#[cfg(not(target_family = "wasm"))]
 pub mod store;
 
 pub use markdown::{
@@ -9,13 +10,14 @@ pub use markdown::{
 };
 pub use model::{
     BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewComment,
-    ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewQuery, ReviewRecord,
-    ReviewRecordSource, ReviewSeverity, ReviewSource, ReviewStoreStats, ReviewTarget,
+    ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewLedgerStore, ReviewQuery,
+    ReviewRecord, ReviewRecordSource, ReviewSeverity, ReviewSource, ReviewStoreStats, ReviewTarget,
     ReviewVerdict, draft_key_for_commit, draft_key_for_range, new_ledger_id,
 };
+#[cfg(not(target_family = "wasm"))]
 pub use store::{LocalReviewStore, default_reviews_dir};
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;

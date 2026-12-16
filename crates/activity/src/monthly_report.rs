@@ -748,7 +748,7 @@ fn render_member_inline_detail(
                 v_flex()
                     .gap_1()
                     .children(row.large_commits.iter().map(|commit| {
-                        let hex = githunk_git_core::oid_hex(&commit.oid);
+                        let hex = githunk_git_types::oid_hex(&commit.oid);
                         let short = &hex[..7];
                         let work_dir = commit.repo_work_dir.clone();
                         let oid = commit.oid;

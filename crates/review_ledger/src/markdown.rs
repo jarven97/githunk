@@ -213,7 +213,10 @@ pub fn format_single_comment_markdown(
     out
 }
 
-pub fn suggested_review_markdown_filename(record: &ReviewRecord, repo_display_name: &str) -> String {
+pub fn suggested_review_markdown_filename(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+) -> String {
     let repo = sanitize_filename_segment(repo_display_name);
     let target = match &record.target {
         ReviewTarget::Commit { oid } => short_oid(oid).to_owned(),

@@ -1,4 +1,5 @@
 use super::*;
+use githunk_git_core::RepoContextExt;
 
 impl GitHunk {
     pub(crate) fn active_app_tab(&self) -> Option<&AppTab> {
@@ -805,12 +806,25 @@ impl GitHunk {
                     }
                 }
             }),
-            git_cli: std::rc::Rc::new({
+            activity_backend: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |cx| {
-                    app.upgrade()
+                    let cli = app
+                        .upgrade()
                         .map(|app| app.read(cx).cli.clone())
-                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    std::sync::Arc::new(githunk_git_core::LocalActivityBackend::new(cli))
+                }
+            }),
+            ledger_store: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.upgrade().map(|app| {
+                        std::sync::Arc::new(githunk_review_ledger::LocalReviewStore::new(
+                            app.read(cx).reviews_dir.clone(),
+                        ))
+                            as std::sync::Arc<dyn githunk_backend::ReviewLedgerStore>
+                    })
                 }
             }),
             resolve_review_repo_name: std::rc::Rc::new({

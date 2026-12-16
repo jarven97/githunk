@@ -1,4 +1,5 @@
 use super::*;
+use crate::context::RepoContextExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -3422,9 +3423,12 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
 
     // 1. Create submodule bare remote and seed commit.
     cli.run(&sub_seed, &["init", "-q", "-b", "main"]).unwrap();
-    cli.run(&sub_seed, &["config", "user.name", "GitHunk Test"]).unwrap();
-    cli.run(&sub_seed, &["config", "user.email", "test@example.com"]).unwrap();
-    cli.run(&sub_seed, &["config", "commit.gpgsign", "false"]).unwrap();
+    cli.run(&sub_seed, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&sub_seed, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&sub_seed, &["config", "commit.gpgsign", "false"])
+        .unwrap();
     std::fs::write(sub_seed.join("lib.txt"), "v1\n").unwrap();
     cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
     cli.run(&sub_seed, &["commit", "-qm", "sub v1"]).unwrap();
@@ -3446,13 +3450,18 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     .unwrap();
 
     // 2. Create parent repo with an initialized submodule (`vendor/lib`) and push to bare parent.
-    cli.run(&parent_seed, &["init", "-q", "-b", "main"]).unwrap();
-    cli.run(&parent_seed, &["config", "user.name", "GitHunk Test"]).unwrap();
-    cli.run(&parent_seed, &["config", "user.email", "test@example.com"]).unwrap();
-    cli.run(&parent_seed, &["config", "commit.gpgsign", "false"]).unwrap();
+    cli.run(&parent_seed, &["init", "-q", "-b", "main"])
+        .unwrap();
+    cli.run(&parent_seed, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&parent_seed, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&parent_seed, &["config", "commit.gpgsign", "false"])
+        .unwrap();
     std::fs::write(parent_seed.join("README.md"), "parent\n").unwrap();
     cli.run(&parent_seed, &["add", "README.md"]).unwrap();
-    cli.run(&parent_seed, &["commit", "-qm", "parent init"]).unwrap();
+    cli.run(&parent_seed, &["commit", "-qm", "parent init"])
+        .unwrap();
     cli.run(
         &parent_seed,
         &[
@@ -3465,7 +3474,8 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
         ],
     )
     .unwrap();
-    cli.run(&parent_seed, &["commit", "-qm", "add submodule"]).unwrap();
+    cli.run(&parent_seed, &["commit", "-qm", "add submodule"])
+        .unwrap();
     cli.run(
         &root,
         &[
@@ -3494,7 +3504,14 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     .unwrap();
     cli.run(
         &local_main,
-        &["worktree", "add", "-q", "-b", "feat/wt", linked_wt.to_str().unwrap()],
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat/wt",
+            linked_wt.to_str().unwrap(),
+        ],
     )
     .unwrap();
     cli.run(
@@ -3517,7 +3534,10 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     let existing_gm = std::fs::read_to_string(linked_wt.join(".gitmodules")).unwrap();
     std::fs::write(
         linked_wt.join(".gitmodules"),
-        format!("{existing_gm}\n[submodule \"vendor/uninit\"]\n\tpath = vendor/uninit\n\turl = {}\n", sub_bare.to_str().unwrap()),
+        format!(
+            "{existing_gm}\n[submodule \"vendor/uninit\"]\n\tpath = vendor/uninit\n\turl = {}\n",
+            sub_bare.to_str().unwrap()
+        ),
     )
     .unwrap();
 
@@ -3530,7 +3550,8 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     std::fs::write(sub_seed.join("lib.txt"), "v2\n").unwrap();
     cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
     cli.run(&sub_seed, &["commit", "-qm", "sub v2"]).unwrap();
-    cli.run(&sub_seed, &["push", "-q", "origin", "main"]).unwrap();
+    cli.run(&sub_seed, &["push", "-q", "origin", "main"])
+        .unwrap();
     let sub_v2 = String::from_utf8(
         cli.output(&sub_seed, &["rev-parse", "HEAD"], None)
             .unwrap()
@@ -3560,7 +3581,8 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     std::fs::write(sub_seed.join("lib.txt"), "v3\n").unwrap();
     cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
     cli.run(&sub_seed, &["commit", "-qm", "sub v3"]).unwrap();
-    cli.run(&sub_seed, &["push", "-q", "origin", "main"]).unwrap();
+    cli.run(&sub_seed, &["push", "-q", "origin", "main"])
+        .unwrap();
     let sub_v3 = String::from_utf8(
         cli.output(&sub_seed, &["rev-parse", "HEAD"], None)
             .unwrap()
@@ -3570,7 +3592,8 @@ fn fetch_all_and_background_fetch_sync_initialized_submodules_in_main_and_linked
     .trim()
     .to_owned();
 
-    cli.run(&local_main, &["remote", "remove", "origin"]).unwrap();
+    cli.run(&local_main, &["remote", "remove", "origin"])
+        .unwrap();
     assert!(!repo_has_remotes(&main_ctx));
     assert!(repo_has_fetchable_submodules(&main_ctx));
     fetch_all_background(&cli, &main_ctx).unwrap();
@@ -3607,8 +3630,7 @@ fn classify_worktree_removal_blocker_recognizes_changes_and_submodules() {
     let submodule_err = CliError::Failed {
         program: "git".to_string(),
         status: std::process::ExitStatus::default(),
-        stderr: "fatal: working trees containing submodules cannot be moved or removed"
-            .to_string(),
+        stderr: "fatal: working trees containing submodules cannot be moved or removed".to_string(),
     };
     assert_eq!(
         classify_worktree_removal_blocker(&submodule_err),
@@ -3631,7 +3653,14 @@ fn remove_worktree_requires_force_when_dirty_and_force_removes_it() {
     let head_oid = head(&repo, &cli);
 
     let worktree_path = repo.0.parent().unwrap().join("wt-dirty-remove");
-    add_worktree(&cli, &context, &worktree_path, Some("feature/dirty"), &head_oid).unwrap();
+    add_worktree(
+        &cli,
+        &context,
+        &worktree_path,
+        Some("feature/dirty"),
+        &head_oid,
+    )
+    .unwrap();
     assert!(worktree_path.exists());
 
     std::fs::write(worktree_path.join("untracked.txt"), "dirty\n").unwrap();

@@ -103,7 +103,8 @@ pub(crate) fn parse_global_hotkey(raw: &str) -> Result<(String, HotKey), HotkeyP
     }
 
     let key = key_token.ok_or(HotkeyParseError::Empty)?;
-    let code = parse_key_code(key).ok_or_else(|| HotkeyParseError::UnsupportedKey(key.to_owned()))?;
+    let code =
+        parse_key_code(key).ok_or_else(|| HotkeyParseError::UnsupportedKey(key.to_owned()))?;
     Ok((canonical, HotKey::new(Some(mods), code)))
 }
 
@@ -217,11 +218,7 @@ pub(crate) fn init(shortcut: Option<&str>, cx: &mut App) {
         match parse_global_hotkey(raw) {
             Ok((canonical, hotkey)) => match manager.register(hotkey) {
                 Ok(()) => {
-                    crate::app_log::info(
-                        "app",
-                        "global-hotkey",
-                        format!("registered {canonical}"),
-                    );
+                    crate::app_log::info("app", "global-hotkey", format!("registered {canonical}"));
                     registered = Some((canonical, hotkey));
                 }
                 Err(error) => {
@@ -323,7 +320,8 @@ mod tests {
         assert_eq!(hk_plus.mods, Modifiers::CONTROL | Modifiers::ALT);
         assert_eq!(hk_plus.key, Code::Space);
 
-        let (canon_cmd, hk_cmd) = parse_global_hotkey("cmd-shift-f12").expect("parse cmd-shift-f12");
+        let (canon_cmd, hk_cmd) =
+            parse_global_hotkey("cmd-shift-f12").expect("parse cmd-shift-f12");
         assert_eq!(canon_cmd, "shift-cmd-f12");
         assert_eq!(hk_cmd.mods, Modifiers::SHIFT | Modifiers::META);
         assert_eq!(hk_cmd.key, Code::F12);

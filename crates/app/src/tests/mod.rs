@@ -14,8 +14,7 @@ use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
 
 use super::{
     ActiveDiff, AppTabId, CommitGraphColumn, GitHunk, RepoTab, combine_change_diffs,
-    layout_history_graph, rems, repository_tab_label,
-    stage_all_changes, unstage_all_changes,
+    layout_history_graph, rems, repository_tab_label, stage_all_changes, unstage_all_changes,
 };
 use crate::state::repo_tab::CenterView;
 use crate::state::repo_tab::Comparison;

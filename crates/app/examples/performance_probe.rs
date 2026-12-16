@@ -1,3 +1,4 @@
+use githunk_git_core::RepoContextExt;
 use std::path::PathBuf;
 use std::time::Instant;
 

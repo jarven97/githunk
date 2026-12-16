@@ -286,7 +286,9 @@ mod tests {
         );
 
         let linux_exe = Path::new("/usr/bin/githunk");
-        assert!(render_linux_desktop_entry(linux_exe, false).contains("Exec=\"/usr/bin/githunk\"\n"));
+        assert!(
+            render_linux_desktop_entry(linux_exe, false).contains("Exec=\"/usr/bin/githunk\"\n")
+        );
         assert!(
             render_linux_desktop_entry(linux_exe, true)
                 .contains("Exec=\"/usr/bin/githunk\" --silent\n")

@@ -9,8 +9,8 @@ use chrono::{Datelike, Duration, Local, TimeZone, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::model::{
-    BranchReviewBookmark, ReviewLedgerError, ReviewQuery, ReviewRecord, ReviewRecordSource,
-    ReviewStoreStats, ReviewTarget,
+    BranchReviewBookmark, ReviewLedgerError, ReviewLedgerStore, ReviewQuery, ReviewRecord,
+    ReviewRecordSource, ReviewStoreStats, ReviewTarget,
 };
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
@@ -282,6 +282,57 @@ impl ReviewRecordSource for LocalReviewStore {
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(records)
+    }
+}
+
+impl ReviewLedgerStore for LocalReviewStore {
+    fn save_record(&self, record: &ReviewRecord) -> Result<(), ReviewLedgerError> {
+        LocalReviewStore::save_record(self, record)
+    }
+
+    fn delete_record(&self, id: &str, created_at: i64) -> Result<bool, ReviewLedgerError> {
+        LocalReviewStore::delete_record(self, id, created_at)
+    }
+
+    fn load_all_records(&self) -> Result<Vec<ReviewRecord>, ReviewLedgerError> {
+        LocalReviewStore::load_all_records(self)
+    }
+
+    fn find_latest_record_for_target(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+        target: &ReviewTarget,
+    ) -> Result<Option<ReviewRecord>, ReviewLedgerError> {
+        LocalReviewStore::find_latest_record_for_target(self, repo_id, submodule_path, target)
+    }
+
+    fn load_bookmarks(&self) -> Result<Vec<BranchReviewBookmark>, ReviewLedgerError> {
+        LocalReviewStore::load_bookmarks(self)
+    }
+
+    fn bookmark_for(
+        &self,
+        common_dir: &Path,
+        branch_ref: &str,
+    ) -> Result<Option<BranchReviewBookmark>, ReviewLedgerError> {
+        LocalReviewStore::bookmark_for(self, common_dir, branch_ref)
+    }
+
+    fn upsert_bookmark(&self, bookmark: BranchReviewBookmark) -> Result<(), ReviewLedgerError> {
+        LocalReviewStore::upsert_bookmark(self, bookmark)
+    }
+
+    fn remove_bookmark(
+        &self,
+        common_dir: &Path,
+        branch_ref: &str,
+    ) -> Result<bool, ReviewLedgerError> {
+        LocalReviewStore::remove_bookmark(self, common_dir, branch_ref)
+    }
+
+    fn stats(&self) -> ReviewStoreStats {
+        LocalReviewStore::stats(self)
     }
 }
 

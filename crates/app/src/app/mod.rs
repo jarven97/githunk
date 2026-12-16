@@ -48,18 +48,18 @@ use lru::LruCache;
 
 use githunk_git_core::{
     CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
-    ResetMode, Rewrite, VisibilityTarget, WatchEvent, abort_rebase as git_abort_rebase, add_remote,
-    add_submodule, add_worktree, apply_patch, checkout_branch, checkout_commit,
-    checkout_remote_branch, checkout_tag, cherry_pick_commit, commit, commit_branch_name,
-    commit_url_from_remote, create_branch, create_tag, delete_branch, delete_remote_branch,
-    delete_tag, edit_remote, fetch_remote, head_commit_message, load_commit_files,
-    load_commit_pair_files, load_commit_patch, load_history_at_head_with_visibility,
-    load_history_page_with_visibility, load_history_with_visibility,
-    load_working_tree_snapshot_with_options, merge_branch, pull, pull_branch, pull_with_mode, push,
-    WorktreeRemovalBlocker, classify_worktree_removal_blocker, push_branch, remove_remote,
-    remove_worktree, remove_worktree_force, rename_branch, reset_commit, revert_commit,
-    rewrite, set_upstream, spawn_watcher_with_callback, stage_file, stash_apply, stash_drop,
-    stash_pop, stash_push, unstage_file, update_submodule,
+    ResetMode, Rewrite, VisibilityTarget, WatchEvent, WorktreeRemovalBlocker,
+    abort_rebase as git_abort_rebase, add_remote, add_submodule, add_worktree, apply_patch,
+    checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
+    classify_worktree_removal_blocker, commit, commit_branch_name, commit_url_from_remote,
+    create_branch, create_tag, delete_branch, delete_remote_branch, delete_tag, edit_remote,
+    fetch_remote, head_commit_message, load_commit_files, load_commit_pair_files,
+    load_commit_patch, load_history_at_head_with_visibility, load_history_page_with_visibility,
+    load_history_with_visibility, load_working_tree_snapshot_with_options, merge_branch, pull,
+    pull_branch, pull_with_mode, push, push_branch, remove_remote, remove_worktree,
+    remove_worktree_force, rename_branch, reset_commit, revert_commit, rewrite, set_upstream,
+    spawn_watcher_with_callback, stage_file, stash_apply, stash_drop, stash_pop, stash_push,
+    unstage_file, update_submodule,
 };
 #[cfg(not(windows))]
 use githunk_git_core::{capture_login_shell_environment, fallback_shell_environment};

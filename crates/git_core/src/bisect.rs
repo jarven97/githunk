@@ -100,6 +100,7 @@ pub fn bisect_reset(cli: &GitCli, context: &RepoContext) -> Result<(), CliError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::RepoContextExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 

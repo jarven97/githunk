@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/logger", "crates/executor", "crates/terminal", "crates/updater", "crates/external_apps", "crates/git_types", "crates/git_core", "crates/review_model", "crates/review_ledger", "crates/file_tree", "crates/pet", "crates/activity", "crates/app"]
+members = ["crates/logger", "crates/executor", "crates/terminal", "crates/updater", "crates/external_apps", "crates/git_types", "crates/backend", "crates/git_core", "crates/review_model", "crates/review_ledger", "crates/file_tree", "crates/pet", "crates/activity", "crates/app"]
 resolver = "2"
 
 [workspace.package]
@@ -23,7 +23,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 jiff = "1.1.1"
 futures = "0.3"
 log = "0.4"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 regex = "1"
 sha2 = "0.11"

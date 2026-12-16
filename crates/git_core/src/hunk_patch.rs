@@ -383,7 +383,7 @@ pub fn build_line_selection_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GitCli, RepoContext, discard_patch, stage_patch, unstage_patch};
+    use crate::{GitCli, RepoContext, RepoContextExt, discard_patch, stage_patch, unstage_patch};
     use std::path::Path;
     use std::process::Command;
 

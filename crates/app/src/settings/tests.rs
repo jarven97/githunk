@@ -263,7 +263,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         highlight_commit_chain: false,
         launch_at_login: false,
         silent_start: false,
-                    global_hotkey: None,
+        global_hotkey: None,
         auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         pet: PetSettings::default(),
@@ -392,7 +392,6 @@ fn diff_mode_round_trips_and_unknown_values_fall_back() {
     assert_eq!(loaded.diff_mode, DiffMode::Unified);
     assert_eq!(loaded.theme, ThemePreference::Dark);
 }
-
 
 #[test]
 fn dock_settings_round_trip_and_sanitize_invalid_values() {
@@ -798,8 +797,10 @@ fn highlight_commit_chain_defaults_off_and_round_trips() {
     let defaults = AppSettings::default();
     assert!(!defaults.highlight_commit_chain);
 
-    let mut enabled = AppSettings::default();
-    enabled.highlight_commit_chain = true;
+    let enabled = AppSettings {
+        highlight_commit_chain: true,
+        ..Default::default()
+    };
     save(&path, &enabled).expect("save settings");
 
     let loaded = AppSettings::load(&path);
@@ -815,9 +816,11 @@ fn startup_settings_default_off_and_round_trip() {
     assert!(!defaults.launch_at_login);
     assert!(!defaults.silent_start);
 
-    let mut enabled = AppSettings::default();
-    enabled.launch_at_login = true;
-    enabled.silent_start = true;
+    let enabled = AppSettings {
+        launch_at_login: true,
+        silent_start: true,
+        ..Default::default()
+    };
     save(&path, &enabled).expect("save settings");
 
     let loaded = AppSettings::load(&path);
@@ -833,8 +836,10 @@ fn global_hotkey_defaults_none_and_round_trips() {
     let defaults = AppSettings::default();
     assert_eq!(defaults.global_hotkey, None);
 
-    let mut configured = AppSettings::default();
-    configured.global_hotkey = Some("alt-shift-g".to_owned());
+    let configured = AppSettings {
+        global_hotkey: Some("alt-shift-g".to_owned()),
+        ..Default::default()
+    };
     save(&path, &configured).expect("save settings");
 
     let loaded = AppSettings::load(&path);

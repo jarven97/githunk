@@ -229,8 +229,12 @@ pub(crate) fn scan_pet_activity_with_cache(
     PetActivityHeaderCache,
     usize,
 ) {
-    let batch =
-        githunk_activity::scanner::resolve_repos_and_self_emails(cli, open_paths, recent_paths);
+    let backend = githunk_git_core::LocalActivityBackend::new(cli.clone());
+    let batch = githunk_activity::scanner::resolve_repos_and_self_emails(
+        &backend,
+        open_paths,
+        recent_paths,
+    );
     let mut sorted_self_emails: Vec<String> = batch.self_emails.iter().cloned().collect();
     sorted_self_emails.sort_unstable();
     let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
@@ -283,7 +287,7 @@ pub(crate) fn scan_pet_activity_with_cache(
         }
 
         let outcome = githunk_activity::scanner::scan_repo_headers_or_cached(
-            cli,
+            &backend,
             cache_dir,
             &context,
             &prefs.branch_scope,

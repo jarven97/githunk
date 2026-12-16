@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_git_core::{ActivityRepoEntry, ActivityRepoStatus, CompiledSearchQuery, SearchOptions};
+use githunk_git_types::{
+    ActivityRepoEntry, ActivityRepoStatus, CompiledSearchQuery, SearchOptions,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{ElementExt as _, HandleEdge};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -1145,7 +1147,7 @@ fn contains_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_git_core::{ActivityRepoEntry, ActivityRepoStatus, RepoContext};
+    use githunk_git_types::{ActivityRepoEntry, ActivityRepoStatus, RepoContext};
 
     #[test]
     fn ascii_and_unicode_case_insensitive_search() {

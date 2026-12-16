@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike, Weekday};
-use githunk_git_core::{CommitLineStats, RepoActivityHeaderScan};
+use githunk_git_types::{CommitLineStats, RepoActivityHeaderScan};
 use githunk_pet::{PetActivityDay, PetActivitySummary};
 use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewVerdict};
 

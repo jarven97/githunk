@@ -3,7 +3,7 @@ use std::path::Path;
 use gix::bstr::ByteSlice as _;
 
 use crate::cli_runner::GitCli;
-use crate::context::RepoContext;
+use crate::context::{RepoContext, RepoContextExt};
 use crate::status::list_changes_smart;
 
 /// Active multi-step Git operation state detected from `.git/` sentinel files.

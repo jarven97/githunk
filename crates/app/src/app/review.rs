@@ -1,3 +1,4 @@
+use githunk_git_core::RepoContextExt;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -451,11 +452,7 @@ impl GitHunk {
         Self::review_total_files_for_tab(&tab, context, cx)
     }
 
-    fn review_total_files_for_tab(
-        tab: &Entity<RepoTab>,
-        context: &ReviewContext,
-        cx: &App,
-    ) -> u32 {
+    fn review_total_files_for_tab(tab: &Entity<RepoTab>, context: &ReviewContext, cx: &App) -> u32 {
         let tab_ref = tab.read(cx);
         if let Some(pair) = context.pair {
             tab_ref
@@ -1068,11 +1065,9 @@ impl GitHunk {
             record.submodule_path.as_deref(),
             cx,
         );
-        let resolved_work_dir = work_dir_override
-            .map(Path::to_path_buf)
-            .or_else(|| {
-                self.resolve_review_work_dir(&record.repo_id, record.submodule_path.as_deref(), cx)
-            });
+        let resolved_work_dir = work_dir_override.map(Path::to_path_buf).or_else(|| {
+            self.resolve_review_work_dir(&record.repo_id, record.submodule_path.as_deref(), cx)
+        });
         let excerpts = extract_excerpts_from_git(
             resolved_work_dir.as_deref(),
             &record.target,
@@ -1258,10 +1253,7 @@ impl GitHunk {
                 self.resolve_review_root_path(repo_id, cx)
                     .and_then(|path| self.tab_state.workspaces.workspace_for_repo(&path))
             });
-        (
-            ws.map(|ws| ws.id.clone()),
-            ws.map(|ws| ws.name.clone()),
-        )
+        (ws.map(|ws| ws.id.clone()), ws.map(|ws| ws.name.clone()))
     }
 
     fn collect_multi_repo_review_candidates(
@@ -1296,7 +1288,11 @@ impl GitHunk {
             let (record, display_name, work_dir) =
                 if let Some((tab, context)) = active_tab_by_key.get(&draft.key) {
                     let record = self.build_record_for_tab(tab, context, draft, cx);
-                    (record, context.repo_name.clone(), Some(context.work_dir.clone()))
+                    (
+                        record,
+                        context.repo_name.clone(),
+                        Some(context.work_dir.clone()),
+                    )
                 } else {
                     let work_dir = self.resolve_review_work_dir(
                         &draft.repo_id,
@@ -2960,11 +2956,51 @@ mod tests {
         };
 
         let raw = vec![
-            test_candidate("draft-old", "repo-1", None, commit_a.clone(), "App", Some("ws1"), 400),
-            test_candidate("draft-new", "repo-1", Some(""), commit_a, "App", Some("ws1"), 500),
-            test_candidate("draft-sub", "repo-1", Some("libs/core"), commit_b.clone(), "App / libs/core", Some("ws1"), 600),
-            test_candidate("draft-r2", "repo-2", None, range_c, "Backend", Some("ws1"), 700),
-            test_candidate("draft-r3", "repo-3", None, commit_b, "Infra", Some("ws2"), 300),
+            test_candidate(
+                "draft-old",
+                "repo-1",
+                None,
+                commit_a.clone(),
+                "App",
+                Some("ws1"),
+                400,
+            ),
+            test_candidate(
+                "draft-new",
+                "repo-1",
+                Some(""),
+                commit_a,
+                "App",
+                Some("ws1"),
+                500,
+            ),
+            test_candidate(
+                "draft-sub",
+                "repo-1",
+                Some("libs/core"),
+                commit_b.clone(),
+                "App / libs/core",
+                Some("ws1"),
+                600,
+            ),
+            test_candidate(
+                "draft-r2",
+                "repo-2",
+                None,
+                range_c,
+                "Backend",
+                Some("ws1"),
+                700,
+            ),
+            test_candidate(
+                "draft-r3",
+                "repo-3",
+                None,
+                commit_b,
+                "Infra",
+                Some("ws2"),
+                300,
+            ),
         ];
 
         let result = finalize_multi_repo_review_candidates(raw, Some("ws1"));

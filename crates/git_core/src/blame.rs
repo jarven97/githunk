@@ -199,6 +199,7 @@ fn hex_nibble(byte: u8) -> Result<u8, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::RepoContextExt;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 

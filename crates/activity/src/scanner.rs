@@ -2,16 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate, TimeZone};
-use githunk_git_core::{
+use githunk_backend::{ActivityBackend, ReviewLedgerStore};
+use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, CommitLineStats, GitCli, IncrementalHeaderScanOutcome,
-    RepoActivityHeaderScan, RepoContext, load_activity_commits_summary,
-    read_configured_user_emails, resolve_activity_repositories,
-    scan_repo_activity_headers_incremental, scan_repo_line_stats_for_oids,
-    scan_repo_line_stats_since,
+    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan,
+    RepoContext,
 };
-use githunk_review_ledger::{LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource};
+use githunk_review_ledger::{ReviewQuery, ReviewRecord};
 
+#[cfg(not(target_family = "wasm"))]
 use crate::cache::{
     load_headers_cache, load_line_stats_cache, save_headers_cache, save_line_stats_cache,
 };
@@ -62,7 +61,7 @@ pub fn scan_concurrency() -> usize {
 }
 
 pub fn resolve_repos_and_self_emails(
-    cli: &GitCli,
+    backend: &dyn ActivityBackend,
     open_paths: &[PathBuf],
     recent_paths: &[PathBuf],
 ) -> ResolvedRepositoriesBatch {
@@ -70,21 +69,27 @@ pub fn resolve_repos_and_self_emails(
     combined.extend(open_paths.iter().cloned());
     combined.extend(recent_paths.iter().cloned());
 
-    let open_set: HashSet<PathBuf> = open_paths
-        .iter()
-        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
-        .collect();
+    let canonicalize = |path: &PathBuf| -> PathBuf {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.clone())
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            path.clone()
+        }
+    };
 
-    let entries = resolve_activity_repositories(&combined);
+    let open_set: HashSet<PathBuf> = open_paths.iter().map(canonicalize).collect();
+
+    let entries = backend.resolve_repositories(&combined);
     let mut work_dirs = Vec::new();
     let mut open_common_dirs = HashSet::new();
     for entry in &entries {
         if let ActivityRepoStatus::Ready { context, .. } = &entry.status {
             work_dirs.push(context.work_dir.clone());
-            let canonical_input = std::fs::canonicalize(&entry.input_path)
-                .unwrap_or_else(|_| entry.input_path.clone());
-            let canonical_work = std::fs::canonicalize(&context.work_dir)
-                .unwrap_or_else(|_| context.work_dir.clone());
+            let canonical_input = canonicalize(&entry.input_path);
+            let canonical_work = canonicalize(&context.work_dir);
             if open_set.contains(&canonical_input)
                 || open_set.contains(&canonical_work)
                 || open_set.contains(&entry.input_path)
@@ -94,7 +99,7 @@ pub fn resolve_repos_and_self_emails(
         }
     }
 
-    let self_emails = read_configured_user_emails(&work_dirs, cli);
+    let self_emails = backend.read_configured_user_emails(&work_dirs);
     ResolvedRepositoriesBatch {
         entries,
         open_common_dirs,
@@ -103,43 +108,49 @@ pub fn resolve_repos_and_self_emails(
 }
 
 pub fn scan_repo_headers_or_cached(
-    cli: &GitCli,
+    backend: &dyn ActivityBackend,
     cache_dir: Option<&Path>,
     context: &RepoContext,
     scope: &ActivityBranchScope,
     use_mailmap: bool,
     cached_scan: Option<&RepoActivityHeaderScan>,
 ) -> RepoHeaderTaskOutcome {
+    #[cfg(not(target_family = "wasm"))]
     let disk_scan = if cached_scan.is_none() {
         cache_dir.and_then(|dir| load_headers_cache(dir, &context.common_dir, scope, use_mailmap))
     } else {
         None
     };
+    #[cfg(target_family = "wasm")]
+    let disk_scan: Option<RepoActivityHeaderScan> = {
+        let _ = cache_dir;
+        None
+    };
     let loaded_from_disk = disk_scan.is_some();
     let base_scan = cached_scan.or(disk_scan.as_ref());
 
-    let result =
-        match scan_repo_activity_headers_incremental(context, cli, scope, use_mailmap, base_scan) {
-            Ok(IncrementalHeaderScanOutcome::Unchanged) => {
-                if loaded_from_disk {
-                    Ok(disk_scan)
-                } else {
-                    Ok(None)
-                }
+    let result = match backend.scan_headers_incremental(context, scope, use_mailmap, base_scan) {
+        Ok(IncrementalHeaderScanOutcome::Unchanged) => {
+            if loaded_from_disk {
+                Ok(disk_scan)
+            } else {
+                Ok(None)
             }
-            Ok(IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
-                if let Some(dir) = cache_dir
-                    && let Err(error) = save_headers_cache(dir, scope, use_mailmap, &fresh_scan)
-                {
-                    log::warn!(
-                        "Failed to save activity headers cache for {}: {error}",
-                        context.common_dir.display()
-                    );
-                }
-                Ok(Some(fresh_scan))
+        }
+        Ok(IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(dir) = cache_dir
+                && let Err(error) = save_headers_cache(dir, scope, use_mailmap, &fresh_scan)
+            {
+                log::warn!(
+                    "Failed to save activity headers cache for {}: {error}",
+                    context.common_dir.display()
+                );
             }
-            Err(error) => Err(error.to_string()),
-        };
+            Ok(Some(fresh_scan))
+        }
+        Err(error) => Err(error.to_string()),
+    };
 
     RepoHeaderTaskOutcome {
         common_dir: context.common_dir.clone(),
@@ -167,7 +178,7 @@ pub fn collect_missing_line_stat_oids(
 }
 
 pub fn load_or_scan_repo_line_stats(
-    cli: &GitCli,
+    backend: &dyn ActivityBackend,
     cache_dir: &Path,
     context: &RepoContext,
     commits: &[ActivityCommitRecord],
@@ -185,9 +196,9 @@ pub fn load_or_scan_repo_line_stats(
         }
         let fetched = if missing_oids.len() > 2000 && window_start_ts.is_some() {
             let safe_since = window_start_ts.map(|ts| ts.saturating_sub(86_400));
-            scan_repo_line_stats_since(context, cli, scope, safe_since)
+            backend.scan_line_stats_since(context, scope, safe_since)
         } else {
-            scan_repo_line_stats_for_oids(context, cli, &missing_oids)
+            backend.scan_line_stats_for_oids(context, &missing_oids)
         };
         let mut delta = HashMap::new();
         let mut scan_error = None;
@@ -197,15 +208,21 @@ pub fn load_or_scan_repo_line_stats(
                 for oid in &missing_oids {
                     delta.entry(*oid).or_default();
                 }
-                let mut disk_map = load_line_stats_cache(cache_dir, &context.common_dir);
-                disk_map.extend(delta.iter().map(|(&k, &v)| (k, v)));
-                if let Err(error) = save_line_stats_cache(cache_dir, &context.common_dir, &disk_map)
+                #[cfg(not(target_family = "wasm"))]
                 {
-                    log::warn!(
-                        "Failed to save activity cache for {}: {error}",
-                        context.common_dir.display()
-                    );
+                    let mut disk_map = load_line_stats_cache(cache_dir, &context.common_dir);
+                    disk_map.extend(delta.iter().map(|(&k, &v)| (k, v)));
+                    if let Err(error) =
+                        save_line_stats_cache(cache_dir, &context.common_dir, &disk_map)
+                    {
+                        log::warn!(
+                            "Failed to save activity cache for {}: {error}",
+                            context.common_dir.display()
+                        );
+                    }
                 }
+                #[cfg(target_family = "wasm")]
+                let _ = cache_dir;
             }
             Err(error) => {
                 scan_error = Some(error.to_string());
@@ -218,7 +235,13 @@ pub fn load_or_scan_repo_line_stats(
         };
     }
 
+    #[cfg(not(target_family = "wasm"))]
     let mut stats_map = load_line_stats_cache(cache_dir, &context.common_dir);
+    #[cfg(target_family = "wasm")]
+    let mut stats_map: HashMap<[u8; 20], CommitLineStats> = {
+        let _ = cache_dir;
+        HashMap::new()
+    };
     let mut dirty = false;
     let mut missing_oids = Vec::new();
     for commit in commits {
@@ -240,9 +263,9 @@ pub fn load_or_scan_repo_line_stats(
     if !missing_oids.is_empty() {
         let fetched = if missing_oids.len() > 2000 && window_start_ts.is_some() {
             let safe_since = window_start_ts.map(|ts| ts.saturating_sub(86_400));
-            scan_repo_line_stats_since(context, cli, scope, safe_since)
+            backend.scan_line_stats_since(context, scope, safe_since)
         } else {
-            scan_repo_line_stats_for_oids(context, cli, &missing_oids)
+            backend.scan_line_stats_for_oids(context, &missing_oids)
         };
         match fetched {
             Ok(new_stats) => {
@@ -263,12 +286,15 @@ pub fn load_or_scan_repo_line_stats(
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     if dirty && let Err(error) = save_line_stats_cache(cache_dir, &context.common_dir, &stats_map) {
         log::warn!(
             "Failed to save activity cache for {}: {error}",
             context.common_dir.display()
         );
     }
+    #[cfg(target_family = "wasm")]
+    let _ = dirty;
 
     // Only keep commits inside the active time window in RAM; historical stats
     // stay on disk in the binary cache and are reloaded on demand if the user
@@ -301,7 +327,7 @@ pub struct LoadedDayCommitDetail {
 }
 
 pub fn load_day_commit_details(
-    cli: &GitCli,
+    backend: &dyn ActivityBackend,
     contexts: &HashMap<PathBuf, RepoContext>,
     refs: &[DayCommitRef],
     use_mailmap: bool,
@@ -320,7 +346,7 @@ pub fn load_day_commit_details(
             continue;
         };
         let oids = repo_refs.iter().map(|item| item.oid).collect::<Vec<_>>();
-        match load_activity_commits_summary(context, cli, &oids, use_mailmap) {
+        match backend.load_commits_summary(context, &oids, use_mailmap) {
             Ok(loaded) => {
                 for detail in loaded {
                     details_map.insert((common_dir.clone(), detail.oid), detail);
@@ -352,11 +378,10 @@ pub fn load_day_commit_details(
 }
 
 pub fn load_reviews_in_range(
-    reviews_dir: &Path,
+    store: &dyn ReviewLedgerStore,
     start_date: NaiveDate,
     end_date: NaiveDate,
 ) -> Vec<ReviewRecord> {
-    let store = LocalReviewStore::new(reviews_dir.to_path_buf());
     let (start, end) = if start_date <= end_date {
         (start_date, end_date)
     } else {
@@ -378,10 +403,7 @@ pub fn load_reviews_in_range(
     }) {
         Ok(records) => records,
         Err(error) => {
-            log::warn!(
-                "Failed to load review records from {}: {error}",
-                reviews_dir.display()
-            );
+            log::warn!("Failed to load review records: {error}");
             Vec::new()
         }
     }

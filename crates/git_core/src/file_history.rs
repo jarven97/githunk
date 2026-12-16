@@ -164,6 +164,7 @@ pub fn load_line_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context::RepoContextExt;
     use std::process::Command;
 
     struct TempDir(PathBuf);

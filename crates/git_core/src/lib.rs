@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod backend_impl;
 pub mod bisect;
 pub mod blame;
 pub mod cli_runner;
@@ -165,6 +166,7 @@ pub use activity::{
     scan_repo_activity_headers_incremental, scan_repo_line_stats_for_oids,
     scan_repo_line_stats_since,
 };
+pub use backend_impl::{LocalActivityBackend, LocalRepoBackend};
 pub use cli_runner::{
     CliError, GitCli, ShellEnvironment, capture_login_shell_environment,
     fallback_shell_environment, init_process_spawner,
@@ -184,7 +186,8 @@ pub use commit_store::{
     matching_commit_indexes, matching_commit_indexes_with_options, next_history_window, oid_hex,
 };
 pub use context::{
-    ContextError, RepoContext, RepoTargetKind, ResolvedRepoTarget, resolve_repository_target,
+    ContextError, RepoContext, RepoContextExt, RepoTargetKind, ResolvedRepoTarget,
+    resolve_repository_target,
 };
 pub use error::ActivityError;
 pub use fuzzy::{
@@ -200,28 +203,28 @@ pub use githunk_executor::{
 pub use operations::{
     BatchPullOutcome, BatchPullStrategy, DEFAULT_BACKGROUND_FETCH_TIMEOUT,
     MAX_BACKGROUND_FETCH_TIMEOUT, PullMode, ResetMode, SubmoduleConflictResolution,
-    abort_cherry_pick, abort_merge, abort_revert, add_remote, add_submodule, add_worktree,
-    annotate_tag, apply_patch, batch_pull_repository, checkout_branch, checkout_commit,
-    checkout_remote_branch, checkout_tag, cherry_pick_commit, clone_repository, commit,
-    commit_submodule, continue_cherry_pick, continue_merge, continue_revert, create_branch,
-    create_tag, delete_branch, delete_remote_branch, delete_remote_tag, delete_tag,
-    delete_worktree_file, discard_all_changes, discard_file_changes, discard_patch,
-    discard_submodule_changes, edit_remote, error_mentions_git_lfs, fetch_all,
-    fetch_all_background, fetch_all_background_with_timeout, fetch_remote, head_commit_message,
-    ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url, init_repository,
-    init_submodule, is_git_lfs_available, is_missing_git_lfs_error,
-    is_pull_no_tracking_information, is_push_no_upstream_branch, is_push_rejected_non_fast_forward,
+    WorktreeRemovalBlocker, abort_cherry_pick, abort_merge, abort_revert, add_remote,
+    add_submodule, add_worktree, annotate_tag, apply_patch, batch_pull_repository, checkout_branch,
+    checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
+    classify_worktree_removal_blocker, clone_repository, commit, commit_submodule,
+    continue_cherry_pick, continue_merge, continue_revert, create_branch, create_tag,
+    delete_branch, delete_remote_branch, delete_remote_tag, delete_tag, delete_worktree_file,
+    discard_all_changes, discard_file_changes, discard_patch, discard_submodule_changes,
+    edit_remote, error_mentions_git_lfs, fetch_all, fetch_all_background,
+    fetch_all_background_with_timeout, fetch_remote, head_commit_message, ignore_pattern,
+    ignore_patterns_for_path, infer_repo_name_from_url, init_repository, init_submodule,
+    is_git_lfs_available, is_missing_git_lfs_error, is_pull_no_tracking_information,
+    is_push_no_upstream_branch, is_push_rejected_non_fast_forward,
     is_push_upstream_branch_mismatch, list_repository_files, load_commit_template, merge_branch,
     pull, pull_branch, pull_from_remote_branch_and_track, pull_with_mode, push, push_branch,
     push_branch_force, push_force, push_tag, push_to_remote_branch_and_track, rebase_onto,
     remove_remote, remove_submodule, remove_worktree, remove_worktree_force, rename_branch,
-    WorktreeRemovalBlocker, classify_worktree_removal_blocker,
     repo_has_fetchable_submodules, repo_has_remotes, repo_is_missing_git_lfs, repo_uses_git_lfs,
-    reset_branch_to_remote, reset_commit,
-    resolve_head_hex, resolve_ref_hex, resolve_submodule_conflict, revert_commit, set_upstream,
-    stage_all_changes, stage_directory, stage_file, stage_patch, stash_apply, stash_directory,
-    stash_drop, stash_file, stash_pop, stash_push, tag_annotation, unstage_all_changes,
-    unstage_directory, unstage_file, unstage_patch, update_submodule, write_resolved_file,
+    reset_branch_to_remote, reset_commit, resolve_head_hex, resolve_ref_hex,
+    resolve_submodule_conflict, revert_commit, set_upstream, stage_all_changes, stage_directory,
+    stage_file, stage_patch, stash_apply, stash_directory, stash_drop, stash_file, stash_pop,
+    stash_push, tag_annotation, unstage_all_changes, unstage_directory, unstage_file,
+    unstage_patch, update_submodule, write_resolved_file,
 };
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use gix::bstr::ByteSlice;
 
 use crate::cli_runner::GitCli;
 use crate::commit_store::{oid_hex, parse_oid};
-use crate::context::RepoContext;
+use crate::context::{RepoContext, RepoContextExt};
 use crate::error::ActivityError;
 
 const HEADER_FORMAT_RAW: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x1e";
@@ -16,93 +16,11 @@ const DETAIL_FORMAT_RAW: &str = "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e";
 const DETAIL_FORMAT_MAILMAP: &str = "--format=%H%x1f%aN%x1f%aE%x1f%at%x1f%s%x1e";
 const OID_BATCH_SIZE: usize = 512;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ActivityBranchScope {
-    #[default]
-    LocalBranchesAndHead,
-    HeadOnly,
-    AllRefs,
-    SingleRef(String),
-}
-
-#[derive(Clone, Debug)]
-pub enum ActivityRepoStatus {
-    Ready {
-        context: RepoContext,
-        display_name: String,
-        local_branches: Vec<String>,
-    },
-    Missing,
-    Invalid(String),
-}
-
-#[derive(Clone, Debug)]
-pub struct ActivityRepoEntry {
-    pub input_path: PathBuf,
-    pub status: ActivityRepoStatus,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RawActivityAuthor {
-    pub name: Arc<str>,
-    pub email: Arc<str>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActivityCommitRecord {
-    pub oid: [u8; 20],
-    pub author_ix: u32,
-    pub authored_ts: i64,
-    pub committed_ts: i64,
-    pub is_merge: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CommitLineStats {
-    pub insertions: u32,
-    pub deletions: u32,
-    pub files_changed: u32,
-}
-
-#[derive(Clone, Debug)]
-pub struct RepoActivityHeaderScan {
-    pub common_dir: PathBuf,
-    pub refs_fingerprint: u64,
-    pub tip_oids: Vec<[u8; 20]>,
-    pub authors: Vec<RawActivityAuthor>,
-    pub commits: Vec<ActivityCommitRecord>,
-}
-
-#[derive(Clone, Debug)]
-pub enum IncrementalHeaderScanOutcome {
-    Unchanged,
-    Updated(RepoActivityHeaderScan),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActivityCommitDetail {
-    pub oid: [u8; 20],
-    pub author_name: String,
-    pub author_email: String,
-    pub authored_ts: i64,
-    pub subject: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RangeAuthorInfo {
-    pub name: String,
-    pub email: String,
-    pub commit_count: u32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RangeAuthorSummary {
-    pub commit_count: u32,
-    pub insertions: u64,
-    pub deletions: u64,
-    pub authors: Vec<RangeAuthorInfo>,
-    pub file_authors: HashMap<PathBuf, Vec<(String, String)>>,
-}
+pub use githunk_git_types::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
+    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
+    RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
+};
 
 pub fn resolve_activity_repositories(paths: &[PathBuf]) -> Vec<ActivityRepoEntry> {
     let mut entries = Vec::with_capacity(paths.len());

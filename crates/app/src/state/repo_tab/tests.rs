@@ -207,7 +207,6 @@ fn refreshes_do_not_discard_operation_results() {
     assert!(!tab.finish_operation(operation));
 }
 
-
 #[test]
 fn partially_staged_selection_keeps_the_requested_section_and_rejects_stale_results() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));

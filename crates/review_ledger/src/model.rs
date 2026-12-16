@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -231,6 +231,32 @@ pub trait ReviewRecordSource: Send + Sync {
     fn query_records(&self, query: &ReviewQuery) -> Result<Vec<ReviewRecord>, ReviewLedgerError>;
 }
 
+/// Abstract read/write persistence store for review records and branch bookmarks.
+pub trait ReviewLedgerStore: ReviewRecordSource {
+    fn save_record(&self, record: &ReviewRecord) -> Result<(), ReviewLedgerError>;
+    fn delete_record(&self, id: &str, created_at: i64) -> Result<bool, ReviewLedgerError>;
+    fn load_all_records(&self) -> Result<Vec<ReviewRecord>, ReviewLedgerError>;
+    fn find_latest_record_for_target(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+        target: &ReviewTarget,
+    ) -> Result<Option<ReviewRecord>, ReviewLedgerError>;
+    fn load_bookmarks(&self) -> Result<Vec<BranchReviewBookmark>, ReviewLedgerError>;
+    fn bookmark_for(
+        &self,
+        common_dir: &Path,
+        branch_ref: &str,
+    ) -> Result<Option<BranchReviewBookmark>, ReviewLedgerError>;
+    fn upsert_bookmark(&self, bookmark: BranchReviewBookmark) -> Result<(), ReviewLedgerError>;
+    fn remove_bookmark(
+        &self,
+        common_dir: &Path,
+        branch_ref: &str,
+    ) -> Result<bool, ReviewLedgerError>;
+    fn stats(&self) -> ReviewStoreStats;
+}
+
 pub fn new_ledger_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -240,11 +266,7 @@ pub fn new_ledger_id() -> String {
     format!("{nanos:x}-{}-{seq}", std::process::id())
 }
 
-pub fn draft_key_for_commit(
-    repo_id: &str,
-    submodule_path: Option<&str>,
-    oid_hex: &str,
-) -> String {
+pub fn draft_key_for_commit(repo_id: &str, submodule_path: Option<&str>, oid_hex: &str) -> String {
     match submodule_path {
         Some(sub) if !sub.is_empty() => format!("commit:{repo_id}:{sub}:{oid_hex}"),
         _ => format!("commit:{repo_id}:{oid_hex}"),

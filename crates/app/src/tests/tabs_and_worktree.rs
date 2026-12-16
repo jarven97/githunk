@@ -4374,12 +4374,8 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
     cx.update(|window, cx| window.render_frame(cx));
 
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    let label_before = cx.update(|window, _| {
-        window
-            .find(("repo-tab", tab_id))
-            .label()
-            .map(str::to_owned)
-    });
+    let label_before =
+        cx.update(|window, _| window.find(("repo-tab", tab_id)).label().map(str::to_owned));
     let duplicates = HashSet::from([expected_repo_name.clone()]);
 
     // Enter the linked worktree (whose directory name differs from the main repository).
@@ -4407,12 +4403,8 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
         );
     });
 
-    let label_in_worktree = cx.update(|window, _| {
-        window
-            .find(("repo-tab", tab_id))
-            .label()
-            .map(str::to_owned)
-    });
+    let label_in_worktree =
+        cx.update(|window, _| window.find(("repo-tab", tab_id)).label().map(str::to_owned));
     assert_eq!(
         label_in_worktree, label_before,
         "titlebar tab label must not change when entering a linked worktree"
@@ -4427,12 +4419,8 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
 
-    let renamed_label = cx.update(|window, _| {
-        window
-            .find(("repo-tab", tab_id))
-            .label()
-            .map(str::to_owned)
-    });
+    let renamed_label =
+        cx.update(|window, _| window.find(("repo-tab", tab_id)).label().map(str::to_owned));
     assert_eq!(
         renamed_label.as_deref(),
         Some(format!("Custom Repo Name: {}", canonical_main.display()).as_str()),
@@ -4447,12 +4435,8 @@ fn switching_to_linked_worktree_keeps_titlebar_tab_label_and_identity_unchanged(
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
 
-    let label_back_in_main = cx.update(|window, _| {
-        window
-            .find(("repo-tab", tab_id))
-            .label()
-            .map(str::to_owned)
-    });
+    let label_back_in_main =
+        cx.update(|window, _| window.find(("repo-tab", tab_id)).label().map(str::to_owned));
     assert_eq!(
         label_back_in_main, renamed_label,
         "custom display name must persist when switching back to the main worktree"
@@ -4748,9 +4732,7 @@ fn open_repository_and_lazy_validate_before_opening_tab_or_recording_workspace(
 }
 
 #[gpui_kit::test]
-fn remove_repository_from_hub_closes_active_and_parked_tabs(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn remove_repository_from_hub_closes_active_and_parked_tabs(cx: &mut gpui_kit::TestAppContext) {
     let repo_a = test_repo();
     let repo_b = test_repo();
 

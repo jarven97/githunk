@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use futures::stream::{self, StreamExt};
-use githunk_git_core::{
-    ActivityBranchScope, ActivityRepoEntry, ActivityRepoStatus, RepoContext, oid_hex,
+#[cfg(test)]
+use githunk_backend::ActivityBackend;
+use githunk_git_types::{
+    ActivityBranchScope, ActivityRepoEntry, ActivityRepoStatus, RepoActivityHeaderScan,
+    RepoContext, SearchOptions, oid_hex,
 };
 use githunk_review_ledger::ReviewRecord;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -77,7 +80,6 @@ struct CachedLeaderboard {
 pub struct ActivityView {
     prefs: ActivityPreferences,
     cache_dir: PathBuf,
-    reviews_dir: PathBuf,
     labels: ActivityLabels,
     host: ActivityHost,
 
@@ -138,7 +140,7 @@ pub struct ActivityView {
     _range_picker_subscription: Subscription,
     sidebar_search_input: Entity<InputState>,
     sidebar_search_query: String,
-    sidebar_search_options: githunk_git_core::SearchOptions,
+    sidebar_search_options: SearchOptions,
     _sidebar_search_subscription: Subscription,
     heatmap_focus_handle: FocusHandle,
     pet_growth_card: Option<Entity<githunk_pet::PetGrowthCardView>>,
@@ -154,7 +156,7 @@ impl ActivityView {
     pub fn new(
         prefs: ActivityPreferences,
         cache_dir: PathBuf,
-        reviews_dir: PathBuf,
+        _reviews_dir: PathBuf,
         host: ActivityHost,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -291,7 +293,6 @@ impl ActivityView {
         Self {
             prefs,
             cache_dir,
-            reviews_dir,
             labels,
             host,
             dimension: ActivityDimension::AllRepositories,
@@ -349,7 +350,7 @@ impl ActivityView {
             _range_picker_subscription,
             sidebar_search_input,
             sidebar_search_query: String::new(),
-            sidebar_search_options: githunk_git_core::SearchOptions::default(),
+            sidebar_search_options: SearchOptions::default(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
             pet_growth_card,
@@ -609,8 +610,11 @@ impl ActivityView {
 
     fn apply_pending_targets(&mut self) {
         if let Some(target_path) = &self.pending_target_repo {
+            #[cfg(not(target_family = "wasm"))]
             let target_canon =
                 std::fs::canonicalize(target_path).unwrap_or_else(|_| target_path.clone());
+            #[cfg(target_family = "wasm")]
+            let target_canon = target_path.clone();
             for entry in &self.repos {
                 if let ActivityRepoStatus::Ready { context, .. } = &entry.status
                     && (context.common_dir == *target_path
@@ -685,16 +689,16 @@ impl ActivityView {
         // callers like `GitHunk::open_activity` or `invalidate_activity_repo` never
         // trigger a re-entrant `entity.read(cx)` while `GitHunk` is being updated.
         cx.spawn(async move |_, cx| {
-            let Ok(Some((cli, sources))) = view_weak.update(cx, |view, cx| {
+            let Ok(Some((backend, sources))) = view_weak.update(cx, |view, cx| {
                 if view.scan_generation != scan_gen {
                     return None;
                 }
-                let cli = (view.host.git_cli)(cx);
+                let backend = (view.host.activity_backend)(cx);
                 let sources = (view.host.repo_sources)(cx);
                 view.last_repo_sources = Some(sources.clone());
                 view.scan_progress.total_repos =
                     sources.open_paths.len() + sources.recent_paths.len();
-                Some((cli, sources))
+                Some((backend, sources))
             }) else {
                 return;
             };
@@ -702,10 +706,10 @@ impl ActivityView {
             let batch = cx
                 .background_executor()
                 .spawn({
-                    let cli = cli.clone();
+                    let backend = backend.clone();
                     async move {
                         resolve_repos_and_self_emails(
-                            &cli,
+                            backend.as_ref(),
                             &sources.open_paths,
                             &sources.recent_paths,
                         )
@@ -748,25 +752,24 @@ impl ActivityView {
 
             // Phase A: Fast headers across repositories (bounded concurrency)
             let concurrency = scan_concurrency();
-            let cached_scans: HashMap<PathBuf, Arc<githunk_git_core::RepoActivityHeaderScan>> =
-                view_weak
-                    .update(cx, |view, _| {
-                        ready
-                            .iter()
-                            .filter_map(|(ctx, _)| {
-                                view.memory_cache
-                                    .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)
-                                    .map(|scan| (ctx.common_dir.clone(), scan))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+            let cached_scans: HashMap<PathBuf, Arc<RepoActivityHeaderScan>> = view_weak
+                .update(cx, |view, _| {
+                    ready
+                        .iter()
+                        .filter_map(|(ctx, _)| {
+                            view.memory_cache
+                                .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)
+                                .map(|scan| (ctx.common_dir.clone(), scan))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
 
             let bg = cx.background_executor().clone();
             let header_tasks = ready
                 .iter()
                 .map(|(context, _)| {
-                    let cli = cli.clone();
+                    let backend = backend.clone();
                     let cache_dir = cache_dir.clone();
                     let context = context.clone();
                     let scope = scope.clone();
@@ -775,7 +778,7 @@ impl ActivityView {
                     async move {
                         bg.spawn(async move {
                             scan_repo_headers_or_cached(
-                                &cli,
+                                backend.as_ref(),
                                 Some(cache_dir.as_path()),
                                 &context,
                                 &scope,
@@ -870,14 +873,14 @@ impl ActivityView {
             let stats_tasks = phase_b_inputs
                 .into_iter()
                 .map(|(context, scan, precomputed_missing)| {
-                    let cli = cli.clone();
+                    let backend = backend.clone();
                     let cache_dir = cache_dir.clone();
                     let scope = scope.clone();
                     let bg = bg.clone();
                     async move {
                         bg.spawn(async move {
                             load_or_scan_repo_line_stats(
-                                &cli,
+                                backend.as_ref(),
                                 &cache_dir,
                                 &context,
                                 &scan.commits,
@@ -977,8 +980,8 @@ impl ActivityView {
         let view_weak = cx.weak_entity();
         let concurrency = scan_concurrency();
         cx.spawn(async move |_, cx| {
-            let Ok(Some(cli)) = view_weak.update(cx, |view, cx| {
-                (view.backfill_generation == backfill_gen).then(|| (view.host.git_cli)(cx))
+            let Ok(Some(backend)) = view_weak.update(cx, |view, cx| {
+                (view.backfill_generation == backfill_gen).then(|| (view.host.activity_backend)(cx))
             }) else {
                 return;
             };
@@ -986,14 +989,14 @@ impl ActivityView {
             let tasks = inputs
                 .into_iter()
                 .map(|(context, scan, precomputed_missing)| {
-                    let cli = cli.clone();
+                    let backend = backend.clone();
                     let cache_dir = cache_dir.clone();
                     let scope = scope.clone();
                     let bg = bg.clone();
                     async move {
                         bg.spawn(async move {
                             load_or_scan_repo_line_stats(
-                                &cli,
+                                backend.as_ref(),
                                 &cache_dir,
                                 &context,
                                 &scan.commits,
@@ -1049,13 +1052,19 @@ impl ActivityView {
     fn load_monthly_reviews_async(&mut self, cx: &mut Context<Self>) {
         self.monthly_generation += 1;
         let monthly_gen = self.monthly_generation;
-        let reviews_dir = self.reviews_dir.clone();
         let (start_date, end_date) = self.time_range.resolve_bounds(Local::now().date_naive());
+        let Some(store) = (self.host.ledger_store)(cx) else {
+            self.monthly_reviews.clear();
+            self.monthly_reviews_loaded_for = Some((start_date, end_date));
+            self.recompute_aggregation_async(false, false, cx);
+            cx.notify();
+            return;
+        };
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let records = cx
                 .background_executor()
-                .spawn(async move { load_reviews_in_range(&reviews_dir, start_date, end_date) })
+                .spawn(async move { load_reviews_in_range(store.as_ref(), start_date, end_date) })
                 .await;
             let _ = view_weak.update(cx, |view, cx| {
                 let current_bounds = view.time_range.resolve_bounds(Local::now().date_naive());
@@ -1124,7 +1133,9 @@ impl ActivityView {
             owned_inputs
                 .iter()
                 .filter(|(common_dir, _, _, _, _)| selected_dirs.contains(common_dir))
-                .filter_map(|(_, work_dir, _, _, _)| (self.host.resolve_repo_id_for_path)(work_dir, cx))
+                .filter_map(|(_, work_dir, _, _, _)| {
+                    (self.host.resolve_repo_id_for_path)(work_dir, cx)
+                })
                 .collect::<HashSet<_>>()
         });
         let selected_authors = match dimension {
@@ -1370,15 +1381,17 @@ impl ActivityView {
         self.day_detail_loading = true;
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            let Ok(Some(cli)) = view_weak.update(cx, |view, cx| {
+            let Ok(Some(backend)) = view_weak.update(cx, |view, cx| {
                 (view.day_detail_generation == detail_gen && view.selected_date == Some(date))
-                    .then(|| (view.host.git_cli)(cx))
+                    .then(|| (view.host.activity_backend)(cx))
             }) else {
                 return;
             };
             let details = cx
                 .background_executor()
-                .spawn(async move { load_day_commit_details(&cli, &contexts, &refs, use_mailmap) })
+                .spawn(async move {
+                    load_day_commit_details(backend.as_ref(), &contexts, &refs, use_mailmap)
+                })
                 .await;
             let _ = view_weak.update(cx, |view, cx| {
                 if view.day_detail_generation != detail_gen || view.selected_date != Some(date) {
@@ -2117,9 +2130,9 @@ impl ActivityView {
                             if cfg!(test) {
                                 let deleted = view_delete
                                     .update(cx, |v, cx| {
-                                        let store = githunk_review_ledger::LocalReviewStore::new(
-                                            v.reviews_dir.clone(),
-                                        );
+                                        let Some(store) = (v.host.ledger_store)(cx) else {
+                                            return false;
+                                        };
                                         let ok =
                                             store.delete_record(&id, created_at).unwrap_or(false);
                                         if ok {
@@ -2134,8 +2147,10 @@ impl ActivityView {
                                     on_toast(deleted_msg, window, cx);
                                 }
                             } else {
-                                let Some(reviews_dir) =
-                                    view_delete.read_with(cx, |v, _| v.reviews_dir.clone()).ok()
+                                let Some(store) = view_delete
+                                    .read_with(cx, |v, cx| (v.host.ledger_store)(cx))
+                                    .ok()
+                                    .flatten()
                                 else {
                                     return;
                                 };
@@ -2146,10 +2161,6 @@ impl ActivityView {
                                     let ok = cx
                                         .background_executor()
                                         .spawn(async move {
-                                            let store =
-                                                githunk_review_ledger::LocalReviewStore::new(
-                                                    reviews_dir,
-                                                );
                                             store.delete_record(&id_bg, created_at).unwrap_or(false)
                                         })
                                         .await;
@@ -3299,13 +3310,70 @@ mod tests {
     use std::cell::Cell;
     use std::sync::Mutex;
 
+    struct TestActivityBackend;
+
+    impl ActivityBackend for TestActivityBackend {
+        fn resolve_repositories(&self, _roots: &[PathBuf]) -> Vec<ActivityRepoEntry> {
+            Vec::new()
+        }
+
+        fn read_configured_user_emails(&self, _repo_roots: &[PathBuf]) -> HashSet<String> {
+            HashSet::new()
+        }
+
+        fn scan_headers_incremental(
+            &self,
+            _context: &RepoContext,
+            _scope: &ActivityBranchScope,
+            _use_mailmap: bool,
+            _cached: Option<&RepoActivityHeaderScan>,
+        ) -> Result<githunk_git_types::IncrementalHeaderScanOutcome, githunk_backend::BackendError>
+        {
+            Err(githunk_backend::BackendError::Unsupported("test".into()))
+        }
+
+        fn scan_line_stats_for_oids(
+            &self,
+            _context: &RepoContext,
+            _oids: &[[u8; 20]],
+        ) -> Result<
+            HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
+            githunk_backend::BackendError,
+        > {
+            Ok(HashMap::new())
+        }
+
+        fn scan_line_stats_since(
+            &self,
+            _context: &RepoContext,
+            _scope: &ActivityBranchScope,
+            _since_ts: Option<i64>,
+        ) -> Result<
+            HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
+            githunk_backend::BackendError,
+        > {
+            Ok(HashMap::new())
+        }
+
+        fn load_commits_summary(
+            &self,
+            _context: &RepoContext,
+            _oids: &[[u8; 20]],
+            _use_mailmap: bool,
+        ) -> Result<Vec<githunk_git_types::ActivityCommitDetail>, githunk_backend::BackendError>
+        {
+            Ok(Vec::new())
+        }
+    }
+
     fn test_host(
         sources: Arc<Mutex<ActivityRepoSnapshotInput>>,
         pref_saves: Rc<Cell<usize>>,
     ) -> ActivityHost {
         ActivityHost {
             repo_sources: Rc::new(move |_| sources.lock().unwrap().clone()),
-            git_cli: Rc::new(|_| githunk_git_core::GitCli::default()),
+            activity_backend: Rc::new(|_| Arc::new(TestActivityBackend)),
+            ledger_store: Rc::new(|_| None),
             resolve_review_repo_name: Rc::new(|rec, _| rec.repo_id.clone()),
             resolve_repo_id_for_path: Rc::new(|path, _| Some(path.display().to_string())),
             format_review_markdown: Rc::new(|rec, _| {

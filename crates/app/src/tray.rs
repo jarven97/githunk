@@ -155,12 +155,7 @@ fn parse_recent_repo_id(id: &str) -> Option<usize> {
 fn build_menu(recent: &[RecentMenuEntry]) -> Result<Menu> {
     let menu = Menu::new();
 
-    let show_item = MenuItem::with_id(
-        "show-window",
-        TrayCommand::ShowWindow.label(),
-        true,
-        None,
-    );
+    let show_item = MenuItem::with_id("show-window", TrayCommand::ShowWindow.label(), true, None);
     menu.append(&show_item)
         .context("Could not add show window tray menu item")?;
 

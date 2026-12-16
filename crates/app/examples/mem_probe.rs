@@ -1,3 +1,4 @@
+use githunk_git_core::RepoContextExt;
 use std::collections::HashSet;
 use std::path::PathBuf;
 

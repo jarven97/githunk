@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::cli_runner::{CliError, GitCli};
-use crate::context::RepoContext;
+use crate::context::{RepoContext, RepoContextExt};
 
 pub fn stage_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
     cli.run(

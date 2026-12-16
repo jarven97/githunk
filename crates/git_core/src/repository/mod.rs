@@ -21,7 +21,7 @@ use refs::{
 use worktrees::{submodules, worktrees_with_options};
 
 use crate::cli_runner::GitCli;
-use crate::context::RepoContext;
+use crate::context::{RepoContext, RepoContextExt};
 use crate::status::FileChange;
 use crate::watcher::WatchScope;
 

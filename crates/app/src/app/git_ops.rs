@@ -4899,9 +4899,11 @@ impl GitHunk {
         let display_path = path.display().to_string();
         let title = t!("worktree_force_remove.title").to_string();
         let description = match pending.blocker {
-            WorktreeRemovalBlocker::Changes => {
-                t!("worktree_force_remove.description_changes", path = &display_path).to_string()
-            }
+            WorktreeRemovalBlocker::Changes => t!(
+                "worktree_force_remove.description_changes",
+                path = &display_path
+            )
+            .to_string(),
             WorktreeRemovalBlocker::Submodules => t!(
                 "worktree_force_remove.description_submodules",
                 path = &display_path

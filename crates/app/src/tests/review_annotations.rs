@@ -1198,10 +1198,17 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             let (first_id, first_created_at, markdown) = with_app(cx, |cx| {
                 let app = app.read(cx);
-                let records = app.review.store.load_all_records().expect("load all records");
+                let records = app
+                    .review
+                    .store
+                    .load_all_records()
+                    .expect("load all records");
                 assert_eq!(records.len(), 1, "first save should persist 1 record");
                 let record = &records[0];
-                assert_eq!(record.verdict, githunk_review_ledger::ReviewVerdict::Approved);
+                assert_eq!(
+                    record.verdict,
+                    githunk_review_ledger::ReviewVerdict::Approved
+                );
                 assert_eq!(record.comments.len(), 1);
 
                 // Verify compact JSON on disk has no code_excerpt / viewed_files and no drafts.json.
@@ -1211,7 +1218,10 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                     "drafts must remain in-memory only"
                 );
                 let mut json_files = Vec::new();
-                for entry in fs::read_dir(reviews_root).expect("read reviews dir").flatten() {
+                for entry in fs::read_dir(reviews_root)
+                    .expect("read reviews dir")
+                    .flatten()
+                {
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if name.starts_with("records-") && name.ends_with(".json") {
                         json_files.push(fs::read_to_string(entry.path()).expect("read shard"));
@@ -1251,7 +1261,11 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             with_app(cx, |cx| {
                 let app = app.read(cx);
-                let records = app.review.store.load_all_records().expect("load all records");
+                let records = app
+                    .review
+                    .store
+                    .load_all_records()
+                    .expect("load all records");
                 assert_eq!(
                     records.len(),
                     1,

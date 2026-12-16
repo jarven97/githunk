@@ -1507,12 +1507,7 @@ fn commit_author_filter_multiselects_and_clears_without_changing_graph() {
     );
 }
 
-
-
-
-
 #[cfg(unix)]
-
 #[test]
 fn first_page_graph_layout_matches_full_history_prefix() {
     let repo = test_repo();

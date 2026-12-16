@@ -4,6 +4,7 @@
 //! Run in Release mode:
 //!   cargo test --release --locked -p githunk-git-core --test stress_bench -- --ignored --nocapture
 
+use githunk_git_core::RepoContextExt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

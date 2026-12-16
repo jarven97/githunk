@@ -1,16 +1,20 @@
 pub use crate::error::ContextError;
+pub use githunk_git_types::{RepoContext, RepoTargetKind, ResolvedRepoTarget};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepoContext {
-    pub work_dir: PathBuf,
-    pub git_dir: PathBuf,
-    pub common_dir: PathBuf,
-    pub parent_stack: Vec<PathBuf>,
+pub trait RepoContextExt: Sized {
+    fn open(path: impl AsRef<Path>) -> Result<Self, ContextError>;
+    fn open_worktree(path: impl AsRef<Path>) -> Result<Self, ContextError>;
+    fn open_with_parents(
+        path: impl AsRef<Path>,
+        parent_stack: Vec<PathBuf>,
+    ) -> Result<Self, ContextError>;
+    fn enter_submodule(self, path: impl AsRef<Path>) -> Result<Self, ContextError>;
+    fn resolve_work_dir_from_common_dir(common_dir: &Path) -> Option<PathBuf>;
 }
 
-impl RepoContext {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, ContextError> {
+impl RepoContextExt for RepoContext {
+    fn open(path: impl AsRef<Path>) -> Result<Self, ContextError> {
         let path = path.as_ref();
         let repo = gix::discover(path).map_err(|source| ContextError::Open {
             path: path.to_path_buf(),
@@ -28,13 +32,13 @@ impl RepoContext {
         })
     }
 
-    pub fn open_worktree(path: impl AsRef<Path>) -> Result<Self, ContextError> {
+    fn open_worktree(path: impl AsRef<Path>) -> Result<Self, ContextError> {
         let mut context = Self::open(path)?;
         context.parent_stack.clear();
         Ok(context)
     }
 
-    pub fn open_with_parents(
+    fn open_with_parents(
         path: impl AsRef<Path>,
         parent_stack: Vec<PathBuf>,
     ) -> Result<Self, ContextError> {
@@ -43,7 +47,7 @@ impl RepoContext {
         Ok(context)
     }
 
-    pub fn enter_submodule(mut self, path: impl AsRef<Path>) -> Result<Self, ContextError> {
+    fn enter_submodule(mut self, path: impl AsRef<Path>) -> Result<Self, ContextError> {
         let submodule_path = self.work_dir.join(path);
         let child = Self::open(&submodule_path)?;
         self.parent_stack.push(self.work_dir);
@@ -53,7 +57,7 @@ impl RepoContext {
         Ok(self)
     }
 
-    pub fn resolve_work_dir_from_common_dir(common_dir: &Path) -> Option<PathBuf> {
+    fn resolve_work_dir_from_common_dir(common_dir: &Path) -> Option<PathBuf> {
         let config_path = common_dir.join("config");
         if config_path.is_file()
             && let Ok(config) =
@@ -83,32 +87,6 @@ impl RepoContext {
             return common_dir.parent().map(Path::to_path_buf);
         }
         None
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RepoTargetKind {
-    MainWorktree,
-    LinkedWorktree { main_work_dir: PathBuf },
-    Submodule,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResolvedRepoTarget {
-    pub root_work_dir: PathBuf,
-    pub active_worktree: PathBuf,
-    pub parent_stack: Vec<PathBuf>,
-    pub common_dir: PathBuf,
-    pub kind: RepoTargetKind,
-}
-
-impl ResolvedRepoTarget {
-    pub fn is_submodule(&self) -> bool {
-        matches!(self.kind, RepoTargetKind::Submodule)
-    }
-
-    pub fn is_linked_worktree(&self) -> bool {
-        matches!(self.kind, RepoTargetKind::LinkedWorktree { .. })
     }
 }
 
