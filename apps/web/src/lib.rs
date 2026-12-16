@@ -97,6 +97,29 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
+/// Launches the GitHunk Web workbench directly with an interactive in-memory
+/// demo repository (no backend server or URL parameters required).
+pub fn launch_demo_workbench() {
+    let config = web_workbench_config(None);
+    gpui_kit::application().run(move |cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1200.0), px(780.0)), cx);
+        let config = config.clone();
+        drop(cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            move |_window, cx| {
+                cx.new(|_cx| {
+                    let mut view = WorkbenchView::new(config.clone());
+                    view.load_demo_repository();
+                    view
+                })
+            },
+        ));
+    });
+}
+
 /// Launches the GitHunk Web workbench inside the active `gpui-kit` runtime.
 pub fn launch_web_workbench(endpoint_label: Option<String>) {
     let config = web_workbench_config(endpoint_label.clone());
@@ -124,6 +147,10 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                         let result =
                             connect_and_load(&ws_url, repo_param.as_deref(), auth_token).await;
                         let _ = weak.update(cx, |v, cx| {
+                            // Do not overwrite if the user already created a demo repo.
+                            if v.is_demo_mode() {
+                                return;
+                            }
                             match result {
                                 Ok(ConnectOutcome::RepoLoaded {
                                     client,
@@ -169,7 +196,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                         githunk_workbench::ConnectionState::Connected,
                                     );
                                     v.set_status_message(format!(
-                                        "Connected (RPC v{protocol_version}, {mode}). Pass ?repo=<path> to open a repository."
+                                        "Connected (RPC v{protocol_version}, {mode}). Click \"Create Demo Repo\" or pass ?repo=<path>."
                                     ));
                                 }
                                 Err(err) => {
@@ -290,9 +317,15 @@ fn take_token_query_param_and_scrub_url() -> Option<String> {
 }
 
 #[cfg(target_family = "wasm")]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
-pub fn start() {
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn start_web() {
     launch_web_workbench(Some(current_ws_url()));
+}
+
+#[cfg(target_family = "wasm")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn start_demo() {
+    launch_demo_workbench();
 }
 
 #[cfg(test)]

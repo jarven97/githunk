@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_backend::{ActivityBackend, RepoBackend, ReviewLedgerStore};
+use githunk_backend::{ActivityBackend, DemoRepoBackend, RepoBackend, ReviewLedgerStore};
 use githunk_git_types::FileChange;
 use githunk_platform::{NoopPlatformHost, PlatformHost};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -53,6 +53,7 @@ pub enum ConnectionState {
 /// `apps/desktop` remote-workspace previews.
 pub struct WorkbenchView {
     config: WorkbenchConfig,
+    demo_backend: Option<Arc<DemoRepoBackend>>,
     connection: ConnectionState,
     head_hex: Option<String>,
     changes: Vec<FileChange>,
@@ -70,6 +71,7 @@ impl WorkbenchView {
         };
         let mut view = Self {
             config,
+            demo_backend: None,
             connection,
             head_hex: None,
             changes: Vec::new(),
@@ -81,11 +83,43 @@ impl WorkbenchView {
         view
     }
 
+    /// Creates and activates an interactive in-memory demo repository inside
+    /// the workbench without requiring a live server or URL parameters.
+    pub fn load_demo_repository(&mut self) {
+        let demo = Arc::new(DemoRepoBackend::new());
+        self.demo_backend = Some(Arc::clone(&demo));
+        self.on_refresh = None;
+        self.config.mode_label = "Demo".into();
+        self.config.endpoint_label = Some("githunk/demo-playground".into());
+        self.config.repo_backend = Some(demo);
+        self.last_error = None;
+        self.status_message = Some(
+            "Demo repository created in memory — try Stage, Unstage, Commit Staged, or Reset Demo."
+                .to_owned(),
+        );
+        self.refresh_repo_state();
+    }
+
+    /// Resets the active in-memory demo repository back to its initial state.
+    pub fn reset_demo_repository(&mut self) {
+        if let Some(demo) = self.demo_backend.clone() {
+            demo.reset();
+            self.last_error = None;
+            self.status_message = Some("Demo repository reset to initial changes.".to_owned());
+            self.refresh_repo_state();
+        }
+    }
+
+    pub fn is_demo_mode(&self) -> bool {
+        self.demo_backend.is_some()
+    }
+
     pub fn set_connection_state(&mut self, state: ConnectionState) {
         self.connection = state;
     }
 
     pub fn set_repo_backend(&mut self, backend: Option<Arc<dyn RepoBackend>>) {
+        self.demo_backend = None;
         self.connection = if backend.is_some() {
             ConnectionState::Connected
         } else {
@@ -179,6 +213,9 @@ impl WorkbenchView {
             .head_hex
             .as_deref()
             .map(|h| h.chars().take(7).collect::<String>());
+        let is_demo = self.is_demo_mode();
+        let can_commit =
+            self.config.repo_backend.is_some() && self.changes.iter().any(|c| c.is_staged());
 
         h_flex()
             .id("workbench-header")
@@ -226,6 +263,54 @@ impl WorkbenchView {
                         ConnectionState::Connected => Tag::primary().small().child(conn_label),
                         _ => Tag::secondary().small().child(conn_label),
                     })
+                    .when(can_commit, |row| {
+                        row.child(
+                            Button::new("workbench-commit")
+                                .primary()
+                                .small()
+                                .label("Commit Staged")
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    if let Some(backend) = view.config.repo_backend.clone() {
+                                        match backend.commit("chore: commit staged changes") {
+                                            Ok(()) => {
+                                                view.refresh_repo_state();
+                                                view.set_status_message(
+                                                    "Committed staged changes.",
+                                                );
+                                            }
+                                            Err(err) => {
+                                                view.last_error = Some(err.to_string());
+                                            }
+                                        }
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
+                    .when(is_demo, |row| {
+                        row.child(
+                            Button::new("workbench-reset-demo")
+                                .ghost()
+                                .small()
+                                .label("Reset Demo")
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.reset_demo_repository();
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(!is_demo, |row| {
+                        row.child(
+                            Button::new("workbench-create-demo")
+                                .ghost()
+                                .small()
+                                .label("Create Demo Repo")
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.load_demo_repository();
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("workbench-refresh")
                             .ghost()
@@ -255,7 +340,7 @@ impl WorkbenchView {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap_2()
+                .gap_3()
                 .p_8()
                 .child(
                     div()
@@ -268,8 +353,18 @@ impl WorkbenchView {
                         .text_sm()
                         .text_color(colors.muted_foreground)
                         .child(
-                            "Run `cargo web -- --root <path>` to browse and review repositories in WebAssembly.",
+                            "Run `cargo web --root <path>` to browse repositories, or create an in-memory demo repository below.",
                         ),
+                )
+                .child(
+                    Button::new("workbench-empty-create-demo")
+                        .primary()
+                        .small()
+                        .label("Create Demo Repo")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.load_demo_repository();
+                            cx.notify();
+                        })),
                 )
                 .into_any_element()
         } else if self.changes.is_empty() {
@@ -277,7 +372,7 @@ impl WorkbenchView {
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .gap_1()
+                .gap_2()
                 .p_6()
                 .child(
                     div()
@@ -291,8 +386,21 @@ impl WorkbenchView {
                         .text_color(colors.muted_foreground)
                         .child("No staged, unstaged, or untracked changes."),
                 )
+                .when(self.is_demo_mode(), |col| {
+                    col.child(
+                        Button::new("workbench-clean-reset-demo")
+                            .ghost()
+                            .small()
+                            .label("Reset Demo Changes")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.reset_demo_repository();
+                                cx.notify();
+                            })),
+                    )
+                })
                 .into_any_element()
         } else {
+            let has_sync_backend = self.config.repo_backend.is_some();
             v_flex()
                 .id("workbench-changes-list")
                 .flex_1()
@@ -307,12 +415,16 @@ impl WorkbenchView {
                         .or(change.unstaged)
                         .map(|k| format!("{k:?}"))
                         .unwrap_or_else(|| "Unknown".to_owned());
-                    let badge = match (change.is_staged(), change.is_unstaged()) {
+                    let is_staged = change.is_staged();
+                    let is_unstaged = change.is_unstaged();
+                    let badge = match (is_staged, is_unstaged) {
                         (true, true) => "Staged + Unstaged",
                         (true, false) => "Staged",
                         (false, true) => "Unstaged",
                         (false, false) => "Other",
                     };
+                    let path_for_stage = change.path.clone();
+                    let path_for_unstage = change.path.clone();
                     h_flex()
                         .id(("workbench-change-row", ix))
                         .items_center()
@@ -337,7 +449,51 @@ impl WorkbenchView {
                                 .gap_2()
                                 .flex_shrink_0()
                                 .child(Tag::secondary().small().child(badge))
-                                .child(Tag::secondary().small().child(status_text)),
+                                .child(Tag::secondary().small().child(status_text))
+                                .when(has_sync_backend && is_unstaged, |row| {
+                                    row.child(
+                                        Button::new(("workbench-stage", ix))
+                                            .ghost()
+                                            .small()
+                                            .label("Stage")
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if let Some(backend) =
+                                                    view.config.repo_backend.clone()
+                                                {
+                                                    if let Err(err) =
+                                                        backend.stage_file(&path_for_stage)
+                                                    {
+                                                        view.last_error = Some(err.to_string());
+                                                    } else {
+                                                        view.refresh_repo_state();
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                })
+                                .when(has_sync_backend && is_staged, |row| {
+                                    row.child(
+                                        Button::new(("workbench-unstage", ix))
+                                            .ghost()
+                                            .small()
+                                            .label("Unstage")
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if let Some(backend) =
+                                                    view.config.repo_backend.clone()
+                                                {
+                                                    if let Err(err) =
+                                                        backend.unstage_file(&path_for_unstage)
+                                                    {
+                                                        view.last_error = Some(err.to_string());
+                                                    } else {
+                                                        view.refresh_repo_state();
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                }),
                         )
                 }))
                 .into_any_element()
@@ -502,5 +658,21 @@ mod tests {
         assert_eq!(view.connection_state(), &ConnectionState::Connected);
         assert_eq!(view.head_hex(), Some("abcdef1234567890"));
         assert_eq!(view.changes().len(), 1);
+    }
+
+    #[test]
+    fn workbench_creates_and_resets_demo_repository() {
+        let mut view = WorkbenchView::new(WorkbenchConfig::default());
+        assert!(!view.is_demo_mode());
+        assert_eq!(view.connection_state(), &ConnectionState::Disconnected);
+
+        view.load_demo_repository();
+        assert!(view.is_demo_mode());
+        assert_eq!(view.connection_state(), &ConnectionState::Connected);
+        assert_eq!(view.changes().len(), 5);
+        assert!(view.head_hex().is_some());
+
+        view.reset_demo_repository();
+        assert_eq!(view.changes().len(), 5);
     }
 }

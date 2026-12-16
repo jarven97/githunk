@@ -1,6 +1,9 @@
+pub mod demo;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+pub use demo::DemoRepoBackend;
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, FileChange,
     IncrementalHeaderScanOutcome, RepoActivityHeaderScan, RepoContext,

@@ -80,6 +80,15 @@
         font-weight: 600;
         cursor: pointer;
       }
+      .auth-card button.secondary {
+        margin-top: 10px;
+        background: #21262d;
+        border: 1px solid #30363d;
+        color: #c9d1d9;
+      }
+      .auth-card button.secondary:hover {
+        background: #30363d;
+      }
       .auth-card button:disabled {
         opacity: 0.6;
         cursor: default;
@@ -97,7 +106,7 @@
     <div id="githunk-auth-overlay">
       <form class="auth-card" id="githunk-auth-form">
         <h1>Connect to GitHunk</h1>
-        <p>Enter the connection token printed by <code>githunk-server web</code>. Authentication is stored in an <code>HttpOnly</code> session cookie.</p>
+        <p>Enter the connection token printed by <code>githunk-server web</code>, or create an in-memory demo repository right away.</p>
         <input
           id="githunk-token-input"
           type="password"
@@ -106,20 +115,22 @@
           required
         />
         <button id="githunk-auth-submit" type="submit">Sign in</button>
+        <button id="githunk-demo-btn" class="secondary" type="button">Create Demo Repository</button>
         <div id="githunk-auth-error" role="alert"></div>
       </form>
     </div>
     <script type="module">
-      import init from "./pkg/githunk_web.js";
+      import init, { start_demo, start_web } from "./pkg/githunk_web.js";
 
       const loadingEl = document.getElementById("githunk-loading");
       const overlayEl = document.getElementById("githunk-auth-overlay");
       const formEl = document.getElementById("githunk-auth-form");
       const inputEl = document.getElementById("githunk-token-input");
       const submitEl = document.getElementById("githunk-auth-submit");
+      const demoBtnEl = document.getElementById("githunk-demo-btn");
       const errorEl = document.getElementById("githunk-auth-error");
 
-      async function bootWasm() {
+      async function bootWasm(demoMode) {
         if (overlayEl) overlayEl.style.display = "none";
         if (loadingEl) {
           loadingEl.style.display = "flex";
@@ -127,6 +138,11 @@
         }
         try {
           await init();
+          if (demoMode) {
+            start_demo();
+          } else {
+            start_web();
+          }
           if (loadingEl) loadingEl.remove();
         } catch (err) {
           console.error("Failed to initialize GitHunk Web:", err);
@@ -151,7 +167,13 @@
         } catch (err) {
           console.warn("Health pre-check failed; proceeding to boot:", err);
         }
-        await bootWasm();
+        await bootWasm(false);
+      }
+
+      if (demoBtnEl) {
+        demoBtnEl.addEventListener("click", () => {
+          bootWasm(true);
+        });
       }
 
       if (formEl) {
@@ -170,7 +192,7 @@
             });
             if (resp.ok) {
               if (inputEl) inputEl.value = "";
-              await bootWasm();
+              await bootWasm(false);
               return;
             }
             const text = await resp.text();
