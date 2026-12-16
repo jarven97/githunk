@@ -17,6 +17,7 @@ members = [
     "crates/activity",
     "crates/workbench",
     "apps/desktop",
+    "apps/server",
 ]
 resolver = "2"
 
