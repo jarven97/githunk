@@ -19,12 +19,15 @@ fn print_usage() {
   cargo web-bundle [options]  Package GitHunk-<version>-web.tar.gz into dist/
 
 Options (cargo web):
-  --root <path>        Allowed repository root (default: current directory)
-  --listen <addr>      Listen address (default: 127.0.0.1:4173)
-  --read-only          Run githunk-server in read-only mode
-  --auth-token <tok>   Require handshake bearer token
-  --release            Build githunk-web and githunk-server in release mode
-  --skip-build         Start githunk-server without rebuilding wasm
+  --root <path>              Allowed repository root (default: current directory)
+  --listen <addr>            Listen address (default: 127.0.0.1:4173)
+  --read-only                Run githunk-server in read-only mode
+  --auth-token <tok>         Use an explicit connection token
+  --auth-token-file <path>   Read connection token from a file
+  --without-connection-token Disable token auth (loopback only)
+  --trust-repo-hooks         Allow repo-configured git hooks and fsmonitor
+  --release                  Build githunk-web and githunk-server in release mode
+  --skip-build               Start githunk-server without rebuilding wasm
 
 Options (cargo web-bundle):
   --out <dir>          Output directory (default: dist)
@@ -161,6 +164,9 @@ fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
     let mut listen = "127.0.0.1:4173".to_owned();
     let mut read_only = false;
     let mut auth_token: Option<String> = None;
+    let mut auth_token_file: Option<PathBuf> = None;
+    let mut without_connection_token = false;
+    let mut trust_repo_hooks = false;
     let mut release = false;
     let mut skip_build = false;
 
@@ -190,6 +196,15 @@ fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
                         .clone(),
                 );
             }
+            "--auth-token-file" => {
+                i += 1;
+                auth_token_file =
+                    Some(PathBuf::from(args.get(i).ok_or_else(|| {
+                        "missing value for --auth-token-file".to_owned()
+                    })?));
+            }
+            "--without-connection-token" => without_connection_token = true,
+            "--trust-repo-hooks" => trust_repo_hooks = true,
             "--release" => release = true,
             "--skip-build" => skip_build = true,
             "-h" | "--help" => {
@@ -222,6 +237,15 @@ fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
     }
     if let Some(tok) = auth_token {
         server.args(["--auth-token", &tok]);
+    }
+    if let Some(path) = auth_token_file {
+        server.arg("--auth-token-file").arg(path);
+    }
+    if without_connection_token {
+        server.arg("--without-connection-token");
+    }
+    if trust_repo_hooks {
+        server.arg("--trust-repo-hooks");
     }
 
     let status = server

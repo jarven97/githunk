@@ -25,22 +25,169 @@
         opacity: 0.75;
         pointer-events: none;
       }
+      #githunk-auth-overlay {
+        position: fixed;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(13, 17, 23, 0.96);
+        z-index: 10;
+      }
+      .auth-card {
+        width: 100%;
+        max-width: 380px;
+        padding: 24px;
+        border-radius: 10px;
+        background: #161b22;
+        border: 1px solid #30363d;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+      .auth-card h1 {
+        margin: 0 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .auth-card p {
+        margin: 0 0 16px;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #8b949e;
+      }
+      .auth-card input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        border-radius: 6px;
+        border: 1px solid #30363d;
+        background: #0d1117;
+        color: #e6edf3;
+        font-size: 14px;
+      }
+      .auth-card input:focus {
+        outline: none;
+        border-color: #58a6ff;
+      }
+      .auth-card button {
+        width: 100%;
+        padding: 10px 14px;
+        border: none;
+        border-radius: 6px;
+        background: #238636;
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .auth-card button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      #githunk-auth-error {
+        margin-top: 10px;
+        font-size: 12px;
+        color: #f85149;
+        min-height: 16px;
+      }
     </style>
   </head>
   <body>
     <div id="githunk-loading">Loading GitHunk WebAssembly workbench…</div>
+    <div id="githunk-auth-overlay">
+      <form class="auth-card" id="githunk-auth-form">
+        <h1>Connect to GitHunk</h1>
+        <p>Enter the connection token printed by <code>githunk-server web</code>. Authentication is stored in an <code>HttpOnly</code> session cookie.</p>
+        <input
+          id="githunk-token-input"
+          type="password"
+          placeholder="Connection token"
+          autocomplete="current-password"
+          required
+        />
+        <button id="githunk-auth-submit" type="submit">Sign in</button>
+        <div id="githunk-auth-error" role="alert"></div>
+      </form>
+    </div>
     <script type="module">
       import init from "./pkg/githunk_web.js";
-      init()
-        .then(() => {
-          const el = document.getElementById("githunk-loading");
-          if (el) el.remove();
-        })
-        .catch((err) => {
+
+      const loadingEl = document.getElementById("githunk-loading");
+      const overlayEl = document.getElementById("githunk-auth-overlay");
+      const formEl = document.getElementById("githunk-auth-form");
+      const inputEl = document.getElementById("githunk-token-input");
+      const submitEl = document.getElementById("githunk-auth-submit");
+      const errorEl = document.getElementById("githunk-auth-error");
+
+      async function bootWasm() {
+        if (overlayEl) overlayEl.style.display = "none";
+        if (loadingEl) {
+          loadingEl.style.display = "flex";
+          loadingEl.textContent = "Loading GitHunk WebAssembly workbench…";
+        }
+        try {
+          await init();
+          if (loadingEl) loadingEl.remove();
+        } catch (err) {
           console.error("Failed to initialize GitHunk Web:", err);
-          const el = document.getElementById("githunk-loading");
-          if (el) el.textContent = "Failed to load GitHunk WebAssembly module.";
+          if (loadingEl) {
+            loadingEl.textContent = "Failed to load GitHunk WebAssembly module.";
+          }
+        }
+      }
+
+      async function checkAuthAndBoot() {
+        try {
+          const resp = await fetch("/api/health", { credentials: "same-origin" });
+          if (resp.ok) {
+            const health = await resp.json();
+            if (health.auth_required && !health.authenticated) {
+              if (loadingEl) loadingEl.style.display = "none";
+              if (overlayEl) overlayEl.style.display = "flex";
+              if (inputEl) inputEl.focus();
+              return;
+            }
+          }
+        } catch (err) {
+          console.warn("Health pre-check failed; proceeding to boot:", err);
+        }
+        await bootWasm();
+      }
+
+      if (formEl) {
+        formEl.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const token = (inputEl?.value || "").trim();
+          if (!token) return;
+          if (submitEl) submitEl.disabled = true;
+          if (errorEl) errorEl.textContent = "";
+          try {
+            const resp = await fetch("/api/auth", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ token }),
+            });
+            if (resp.ok) {
+              if (inputEl) inputEl.value = "";
+              await bootWasm();
+              return;
+            }
+            const text = await resp.text();
+            if (errorEl) {
+              errorEl.textContent = text || `Authentication failed (${resp.status})`;
+            }
+          } catch (err) {
+            if (errorEl) {
+              errorEl.textContent = "Network error while authenticating.";
+            }
+          } finally {
+            if (submitEl) submitEl.disabled = false;
+          }
         });
+      }
+
+      checkAuthAndBoot();
     </script>
   </body>
 </html>
