@@ -1,0 +1,13 @@
+[package]
+name = "githunk-git-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

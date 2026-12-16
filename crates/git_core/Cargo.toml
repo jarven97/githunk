@@ -9,6 +9,7 @@ license.workspace = true
 chrono.workspace = true
 gix.workspace = true
 githunk-executor = { path = "../executor" }
+githunk-git-types = { path = "../git_types" }
 githunk-logger = { path = "../logger" }
 githunk-review-model = { path = "../review_model" }
 notify.workspace = true

@@ -2508,7 +2508,7 @@ version = "0.0.1-beta.1"
 name = "githunk-file-tree"
 version = "0.0.1-beta.1"
 dependencies = [
- "githunk-git-core",
+ "githunk-git-types",
  "gpui-kit",
  "rust-i18n",
 ]
@@ -2519,6 +2519,7 @@ version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "githunk-executor",
+ "githunk-git-types",
  "githunk-logger",
  "githunk-review-model",
  "gix",
@@ -2527,6 +2528,14 @@ dependencies = [
  "regex",
  "smallvec",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "githunk-git-types"
+version = "0.0.1-beta.1"
+dependencies = [
+ "regex",
+ "serde",
 ]
 
 [[package]]

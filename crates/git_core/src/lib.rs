@@ -8,7 +8,7 @@ pub mod context;
 pub mod diff_tree;
 pub mod error;
 pub mod file_history;
-pub mod fuzzy;
+pub use githunk_git_types::fuzzy;
 pub mod hunk_patch;
 pub mod operations;
 pub mod path_safety;

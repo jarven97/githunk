@@ -2243,12 +2243,7 @@ pub fn add_submodule(
     cli.run(&context.work_dir, &args)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SubmoduleConflictResolution {
-    Current,
-    Incoming,
-    WorkingTree,
-}
+pub use githunk_git_types::SubmoduleConflictResolution;
 
 pub fn resolve_submodule_conflict(
     cli: &GitCli,
@@ -2846,21 +2841,7 @@ pub fn stash_directory(
     cli.run(&context.work_dir, &args)
 }
 
-pub fn ignore_patterns_for_path(path: &Path) -> (String, Option<String>, Option<String>) {
-    let normalized = path.to_string_lossy().replace('\\', "/");
-    let exact = normalized.trim_start_matches('/').to_owned();
-    let ext = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .filter(|ext| !ext.is_empty())
-        .map(|ext| format!("*.{ext}"));
-    let dir = path.parent().and_then(|parent| {
-        let s = parent.to_string_lossy().replace('\\', "/");
-        let trimmed = s.trim_matches('/');
-        (!trimmed.is_empty()).then(|| format!("{trimmed}/"))
-    });
-    (exact, ext, dir)
-}
+pub use githunk_git_types::ignore_patterns_for_path;
 
 pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliError> {
     if pattern.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
