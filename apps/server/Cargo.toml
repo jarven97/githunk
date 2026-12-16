@@ -11,6 +11,7 @@ anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
+getrandom = "0.3"
 githunk-backend = { path = "../../crates/backend" }
 githunk-git-core = { path = "../../crates/git_core" }
 githunk-git-types = { path = "../../crates/git_types" }

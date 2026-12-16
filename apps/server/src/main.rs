@@ -1,3 +1,4 @@
+mod auth;
 mod daemon;
 mod dispatch;
 mod proxy;
@@ -39,6 +40,12 @@ enum Command {
         read_only: bool,
         #[arg(long)]
         auth_token: Option<String>,
+        /// Read the auth token from a file (keeps secrets out of process arguments).
+        #[arg(long)]
+        auth_token_file: Option<PathBuf>,
+        /// Allow repository-configured git hooks, fsmonitor, and sshCommand.
+        #[arg(long)]
+        trust_repo_hooks: bool,
     },
     /// Serve the Web frontend and binary WebSocket RPC endpoint.
     Web {
@@ -52,6 +59,15 @@ enum Command {
         read_only: bool,
         #[arg(long)]
         auth_token: Option<String>,
+        /// Read the connection token from a file (mirroring VS Code's --connection-token-file).
+        #[arg(long)]
+        auth_token_file: Option<PathBuf>,
+        /// Disable connection token authentication (loopback listen addresses only).
+        #[arg(long)]
+        without_connection_token: bool,
+        /// Allow repository-configured git hooks, fsmonitor, and sshCommand.
+        #[arg(long)]
+        trust_repo_hooks: bool,
     },
 }
 
@@ -65,11 +81,16 @@ async fn main() -> Result<()> {
             root,
             read_only,
             auth_token,
+            auth_token_file,
+            trust_repo_hooks,
         } => {
+            let resolved_token =
+                auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
             let state = ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,
-                auth_token,
+                auth_token: resolved_token,
+                trust_repo_hooks,
             });
             daemon::run_daemon(&socket, state).await
         }
@@ -79,11 +100,27 @@ async fn main() -> Result<()> {
             static_dir,
             read_only,
             auth_token,
+            auth_token_file,
+            without_connection_token,
+            trust_repo_hooks,
         } => {
+            let resolved = auth::resolve_web_auth_token(
+                listen,
+                auth_token,
+                auth_token_file.as_deref(),
+                without_connection_token,
+            )?;
+            if resolved.generated
+                && let Some(token) = resolved.token.as_deref()
+            {
+                eprintln!("GitHunk Web listening on {listen}");
+                eprintln!("Connection token (enter in browser sign-in prompt): {token}");
+            }
             let state = ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,
-                auth_token,
+                auth_token: resolved.token,
+                trust_repo_hooks,
             });
             web::run_web(listen, state, static_dir).await
         }
@@ -169,6 +206,7 @@ mod tests {
             allowed_root: root.clone(),
             read_only: true,
             auth_token: Some("secret-token".to_owned()),
+            trust_repo_hooks: false,
         });
         let session = state.new_session();
 
@@ -303,6 +341,7 @@ mod tests {
             allowed_root: root.clone(),
             read_only: false,
             auth_token: None,
+            trust_repo_hooks: false,
         });
         let session = state.new_session();
 
@@ -347,8 +386,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn web_auth_token_resolution_enforces_vscode_defaults() {
+        let loopback: SocketAddr = "127.0.0.1:4173".parse().unwrap();
+        let all_ifaces: SocketAddr = "0.0.0.0:4173".parse().unwrap();
+
+        // Default generates a 256-bit (64-hex-char) random token.
+        let generated = auth::resolve_web_auth_token(loopback, None, None, false).unwrap();
+        assert!(generated.generated);
+        let tok = generated.token.unwrap();
+        assert_eq!(tok.len(), 64);
+        assert!(tok.chars().all(|c| c.is_ascii_hexdigit()));
+
+        // Loopback allows --without-connection-token; non-loopback rejects it.
+        let no_tok = auth::resolve_web_auth_token(loopback, None, None, true).unwrap();
+        assert_eq!(no_tok.token, None);
+        assert!(!no_tok.generated);
+        assert!(auth::resolve_web_auth_token(all_ifaces, None, None, true).is_err());
+
+        // Token file loading works and trims trailing newline.
+        let dir = temp_dir("githunk-token-file");
+        let file = dir.join("token.txt");
+        std::fs::write(&file, "file-secret-token\n").unwrap();
+        let from_file = auth::resolve_web_auth_token(all_ifaces, None, Some(&file), false).unwrap();
+        assert_eq!(from_file.token.as_deref(), Some("file-secret-token"));
+        assert!(!from_file.generated);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
-    async fn web_http_handler_sets_security_headers_and_serves_static() {
+    async fn web_http_handler_sets_security_headers_cookie_auth_and_rate_limit() {
         use axum::body::Body;
         use axum::http::{Request, StatusCode};
         use http_body_util::BodyExt;
@@ -361,9 +428,11 @@ mod tests {
             allowed_root: root.clone(),
             read_only: true,
             auth_token: Some("tok".to_owned()),
+            trust_repo_hooks: false,
         });
         let app = web::build_router(state, Some(root.clone()));
 
+        // Unauthenticated /api/health reports auth_required=true, authenticated=false.
         let health_resp = app
             .clone()
             .oneshot(
@@ -398,7 +467,86 @@ mod tests {
         assert!(health_json.contains("\"status\":\"ok\""));
         assert!(health_json.contains("\"read_only\":true"));
         assert!(health_json.contains("\"auth_required\":true"));
+        assert!(health_json.contains("\"authenticated\":false"));
 
+        // POST /api/auth with valid token issues HttpOnly; SameSite=Strict cookie.
+        let auth_ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/auth")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"token":"tok"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(auth_ok.status(), StatusCode::OK);
+        let set_cookie = auth_ok
+            .headers()
+            .get("set-cookie")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(set_cookie.contains("githunk_session=tok"));
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("SameSite=Strict"));
+
+        // Subsequent /api/health with cookie reports authenticated=true.
+        let health_authed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .header("cookie", "githunk_session=tok")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let authed_bytes = health_authed
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        let authed_json = String::from_utf8(authed_bytes.to_vec()).unwrap();
+        assert!(authed_json.contains("\"authenticated\":true"));
+
+        // Brute-force wrong tokens trigger 429 Too Many Requests after 10 failures.
+        for _ in 0..10 {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/auth")
+                        .header("content-type", "application/json")
+                        .header("x-forwarded-for", "203.0.113.9")
+                        .body(Body::from(r#"{"token":"wrong"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+        let limited = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/auth")
+                    .header("content-type", "application/json")
+                    .header("x-forwarded-for", "203.0.113.9")
+                    .body(Body::from(r#"{"token":"tok"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Static file & path traversal checks.
         let index_resp = app
             .clone()
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())

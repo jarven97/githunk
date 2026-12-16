@@ -25,6 +25,7 @@ pub struct ServerConfig {
     pub allowed_root: PathBuf,
     pub read_only: bool,
     pub auth_token: Option<String>,
+    pub trust_repo_hooks: bool,
 }
 
 /// Per-connection authentication state shared safely across concurrent RPC tasks.
@@ -58,7 +59,11 @@ pub struct ServerState {
 
 impl ServerState {
     pub fn new(config: ServerConfig) -> Self {
-        let cli = GitCli::default();
+        let cli = if config.trust_repo_hooks {
+            GitCli::default()
+        } else {
+            GitCli::restricted()
+        };
         let activity = Arc::new(LocalActivityBackend::new(cli.clone()));
         Self {
             config: Arc::new(config),
@@ -129,7 +134,7 @@ impl ServerState {
                         ),
                     ));
                 }
-                if !self.is_authorized(auth_token.as_deref()) {
+                if !session.is_authenticated() && !self.is_authorized(auth_token.as_deref()) {
                     return Err(RpcError::new(
                         RpcErrorCode::Unauthorized,
                         "invalid or missing auth token",

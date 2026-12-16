@@ -5,15 +5,15 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Json, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONNECTION, CONTENT_TYPE, HOST, ORIGIN, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
-    SEC_WEBSOCKET_VERSION, UPGRADE,
+    CACHE_CONTROL, CONNECTION, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SEC_WEBSOCKET_ACCEPT,
+    SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, SET_COOKIE, UPGRADE,
 };
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 use githunk_remote_proto::{
     CompressionMode, MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope,
@@ -21,7 +21,7 @@ use githunk_remote_proto::{
     validate_repo_relative_path,
 };
 use hyper_util::rt::TokioIo;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
 use tokio_tungstenite::WebSocketStream;
@@ -29,6 +29,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 
+use crate::auth::{
+    AuthRateLimiter, SESSION_COOKIE_NAME, build_clear_session_cookie, build_session_cookie,
+    extract_cookie_value,
+};
 use crate::daemon::dispatch_blocking;
 use crate::dispatch::{MAX_UNAUTH_FRAME_SIZE, ServerState};
 
@@ -41,6 +45,17 @@ pub struct HealthPayload {
     pub protocol_version: u32,
     pub read_only: bool,
     pub auth_required: bool,
+    pub authenticated: bool,
+}
+
+#[derive(Deserialize)]
+struct AuthRequest {
+    token: String,
+}
+
+#[derive(Serialize)]
+struct AuthResponse {
+    authenticated: bool,
 }
 
 #[derive(Clone)]
@@ -48,6 +63,7 @@ struct WebAppState {
     server: ServerState,
     static_dir: Option<PathBuf>,
     in_flight: Arc<Semaphore>,
+    rate_limiter: AuthRateLimiter,
 }
 
 /// Validates that a WebSocket upgrade request originates from the same host
@@ -75,10 +91,13 @@ pub fn build_router(state: ServerState, static_dir: Option<PathBuf>) -> Router {
         server: state,
         static_dir,
         in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+        rate_limiter: AuthRateLimiter::default(),
     };
 
     Router::new()
         .route("/api/health", get(health_handler))
+        .route("/api/auth", post(auth_handler))
+        .route("/api/logout", post(logout_handler))
         .route("/ws", get(ws_upgrade_handler))
         .fallback(static_handler)
         .layer(middleware::from_fn(inject_security_headers))
@@ -102,13 +121,52 @@ async fn inject_security_headers(req: Request, next: Next) -> Response {
     resp
 }
 
-async fn health_handler(State(app): State<WebAppState>) -> Response {
+fn cookie_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(COOKIE)?.to_str().ok()?;
+    extract_cookie_value(raw, SESSION_COOKIE_NAME)
+}
+
+fn is_secure_request(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+        || headers
+            .get(ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("https://"))
+}
+
+fn client_rate_limit_key(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
+    if let Some(addr) = connect_info {
+        return addr.ip().to_string();
+    }
+    if let Some(forwarded) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return forwarded.to_owned();
+    }
+    "local".to_owned()
+}
+
+async fn health_handler(State(app): State<WebAppState>, headers: HeaderMap) -> Response {
     let caps = app.server.capabilities();
+    let auth_required = !app.server.is_authorized(None);
+    let authenticated = if !auth_required {
+        true
+    } else {
+        app.server.is_authorized(cookie_token(&headers))
+    };
     let payload = HealthPayload {
         status: "ok",
         protocol_version: PROTOCOL_VERSION,
         read_only: caps.read_only,
-        auth_required: !app.server.is_authorized(None),
+        auth_required,
+        authenticated,
     };
     let body = serde_json::to_vec(&payload).unwrap_or_default();
     (
@@ -116,6 +174,82 @@ async fn health_handler(State(app): State<WebAppState>) -> Response {
         [
             (CONTENT_TYPE, HeaderValue::from_static("application/json")),
             (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn auth_handler(
+    State(app): State<WebAppState>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Json(payload): Json<AuthRequest>,
+) -> Response {
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let key = client_rate_limit_key(&headers, peer);
+    if !app.rate_limiter.check_allowed(&key) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "too many failed authentication attempts; try again later",
+        )
+            .into_response();
+    }
+
+    let token = payload.token.trim();
+    if !app.server.is_authorized(Some(token)) {
+        app.rate_limiter.record_failure(&key);
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "invalid connection token",
+        )
+            .into_response();
+    }
+
+    app.rate_limiter.clear(&key);
+    let cookie = build_session_cookie(token, is_secure_request(&headers));
+    let Ok(cookie_header) = HeaderValue::from_str(&cookie) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let body = serde_json::to_vec(&AuthResponse {
+        authenticated: true,
+    })
+    .unwrap_or_default();
+    (
+        StatusCode::OK,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (SET_COOKIE, cookie_header),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn logout_handler(headers: HeaderMap) -> Response {
+    let cookie = build_clear_session_cookie(is_secure_request(&headers));
+    let Ok(cookie_header) = HeaderValue::from_str(&cookie) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let body = serde_json::to_vec(&AuthResponse {
+        authenticated: false,
+    })
+    .unwrap_or_default();
+    (
+        StatusCode::OK,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (SET_COOKIE, cookie_header),
         ],
         body,
     )
@@ -235,6 +369,8 @@ async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Request) -> Res
             .into_response();
     }
 
+    let cookie_authenticated = app.server.is_authorized(cookie_token(headers));
+
     let upgrade_ok = headers
         .get(UPGRADE)
         .and_then(|v| v.to_str().ok())
@@ -299,7 +435,7 @@ async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Request) -> Res
                     Some(ws_config),
                 )
                 .await;
-                serve_ws_stream(ws_stream, state, in_flight).await;
+                serve_ws_stream(ws_stream, state, in_flight, cookie_authenticated).await;
             }
             Err(err) => {
                 log::warn!("WebSocket HTTP upgrade failed: {err}");
@@ -320,11 +456,15 @@ async fn serve_ws_stream<S>(
     ws_stream: WebSocketStream<S>,
     state: ServerState,
     in_flight: Arc<Semaphore>,
+    pre_authenticated: bool,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let (mut sender, mut receiver) = ws_stream.split();
     let session = state.new_session();
+    if pre_authenticated {
+        session.mark_authenticated();
+    }
     let (tx, mut rx) = mpsc::channel::<Message>(MAX_IN_FLIGHT);
 
     let writer_task = tokio::spawn(async move {
@@ -427,11 +567,14 @@ pub async fn run_web(
         .with_context(|| format!("failed to bind web server on {listen}"))?;
     log::info!("githunk-server web listening on {listen}");
     let app = build_router(state, static_dir);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-            log::info!("githunk-server web shutting down");
-        })
-        .await
-        .context("web server failed")
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+        log::info!("githunk-server web shutting down");
+    })
+    .await
+    .context("web server failed")
 }
