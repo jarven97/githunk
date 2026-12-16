@@ -2,10 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_git_types::{
-    ActivityBranchScope, ActivityCommitRecord, CommitLineStats, RawActivityAuthor,
-    RepoActivityHeaderScan,
-};
+use githunk_git_types::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiskCacheSummary {
@@ -115,6 +112,7 @@ impl ActivityMemoryCache {
 #[cfg(not(target_family = "wasm"))]
 mod disk {
     use super::*;
+    use githunk_git_types::{ActivityCommitRecord, RawActivityAuthor};
     use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, ErrorKind, Read, Write};

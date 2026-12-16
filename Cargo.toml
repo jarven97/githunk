@@ -10,7 +10,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 alacritty_terminal = "0.26.0"
-gpui-kit = { version = "1.0.0" }
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 gix = { version = "=0.91.0", default-features = false, features = ["revision", "max-performance", "sha1", "status", "worktree-mutation", "blob-diff"] }
 gix-imara-diff = "0.3.4"
 notify = "9.0"
