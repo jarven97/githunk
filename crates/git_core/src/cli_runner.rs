@@ -407,11 +407,33 @@ pub struct ShellEnvironment(pub Arc<HashMap<String, String>>);
 #[derive(Clone, Debug, Default)]
 pub struct GitCli {
     environment: ShellEnvironment,
+    restricted: bool,
 }
 
 impl GitCli {
     pub fn with_environment(environment: ShellEnvironment) -> Self {
-        Self { environment }
+        Self {
+            environment,
+            restricted: false,
+        }
+    }
+
+    /// Returns a `GitCli` in restricted mode (similar to VS Code Workspace Trust),
+    /// disabling repository-controlled `core.fsmonitor`, `core.hooksPath`, and `core.sshCommand`.
+    pub fn restricted() -> Self {
+        Self {
+            environment: ShellEnvironment::default(),
+            restricted: true,
+        }
+    }
+
+    pub fn with_restricted(mut self, restricted: bool) -> Self {
+        self.restricted = restricted;
+        self
+    }
+
+    pub fn is_restricted(&self) -> bool {
+        self.restricted
     }
 
     pub fn environment(&self) -> &ShellEnvironment {
@@ -1038,6 +1060,20 @@ impl GitCli {
                 "-c",
                 "maintenance.auto=false",
             ]);
+            if self.restricted {
+                #[cfg(windows)]
+                const NULL_HOOKS_PATH: &str = "core.hooksPath=NUL";
+                #[cfg(not(windows))]
+                const NULL_HOOKS_PATH: &str = "core.hooksPath=/dev/null";
+                command.args([
+                    "-c",
+                    "core.fsmonitor=false",
+                    "-c",
+                    NULL_HOOKS_PATH,
+                    "-c",
+                    "core.sshCommand=false",
+                ]);
+            }
         }
         command
             .args(args)
@@ -1497,6 +1533,30 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn restricted_git_cli_disables_fsmonitor_hooks_and_ssh_command() {
+        let cli = GitCli::restricted();
+        assert!(cli.is_restricted());
+        let command = cli.command(Path::new("/"), &["status"]);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.iter().any(|arg| arg == "protocol.ext.allow=never"));
+        assert!(args.iter().any(|arg| arg == "core.fsmonitor=false"));
+        assert!(args.iter().any(|arg| arg == "core.sshCommand=false"));
+        assert!(args.iter().any(|arg| arg.starts_with("core.hooksPath=")));
+
+        let default_cli = GitCli::default();
+        assert!(!default_cli.is_restricted());
+        let default_args: Vec<String> = default_cli
+            .command(Path::new("/"), &["status"])
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!default_args.iter().any(|arg| arg == "core.fsmonitor=false"));
     }
 
     #[test]
