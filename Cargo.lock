@@ -2531,6 +2531,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-platform"
+version = "0.0.1-beta.1"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "githunk-review-ledger"
 version = "0.0.1-beta.1"
 dependencies = [
