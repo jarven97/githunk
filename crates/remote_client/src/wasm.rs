@@ -6,13 +6,14 @@ use futures::channel::oneshot;
 use githunk_backend::BackendError;
 use githunk_git_types::{FileChange, RepoContext};
 use githunk_remote_proto::{
-    PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,
-    RpcResponse, ServerCapabilities, decode_frame, encode_frame,
+    PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest, RpcResponse,
+    ServerCapabilities, decode_frame, encode_frame,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{BinaryType, CloseEvent, ErrorEvent, MessageEvent, WebSocket};
 
+use crate::client::map_rpc_error;
 use crate::convert::{file_change_from_wire, repo_context_from_wire};
 
 /// Frame encoding/decoding helper for browser WebSocket binary messages in `apps/web`.
@@ -286,20 +287,5 @@ impl WebSocketRpcClient {
                 "expected Unit response, got {other:?}"
             ))),
         }
-    }
-}
-
-fn map_rpc_error(error: RpcError) -> BackendError {
-    match error.code {
-        RpcErrorCode::InvalidRequest | RpcErrorCode::InvalidPath => {
-            BackendError::InvalidInput(error.message)
-        }
-        RpcErrorCode::ReadOnly | RpcErrorCode::Unauthorized => {
-            BackendError::Unsupported(error.message)
-        }
-        RpcErrorCode::ProtocolMismatch | RpcErrorCode::Internal => {
-            BackendError::Transport(error.message)
-        }
-        RpcErrorCode::NotFound | RpcErrorCode::GitError => BackendError::Git(error.message),
     }
 }

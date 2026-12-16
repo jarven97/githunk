@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_backend::{ActivityBackend, RepoBackend, ReviewLedgerStore};
@@ -9,6 +10,8 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, IntoElement, Render, SharedString, Window, div, rems};
+
+type RefreshCallback = Rc<dyn Fn(&mut Context<WorkbenchView>)>;
 
 /// Configuration injected into the cross-platform [`WorkbenchView`] by each
 /// host application (`apps/desktop` or `apps/web`).
@@ -55,6 +58,7 @@ pub struct WorkbenchView {
     changes: Vec<FileChange>,
     last_error: Option<String>,
     status_message: Option<String>,
+    on_refresh: Option<RefreshCallback>,
 }
 
 impl WorkbenchView {
@@ -71,6 +75,7 @@ impl WorkbenchView {
             changes: Vec::new(),
             last_error: None,
             status_message: None,
+            on_refresh: None,
         };
         view.refresh_repo_state();
         view
@@ -96,6 +101,12 @@ impl WorkbenchView {
 
     pub fn set_endpoint_label(&mut self, label: Option<SharedString>) {
         self.config.endpoint_label = label;
+    }
+
+    /// Registers an optional async refresh callback (used by `apps/web` to
+    /// trigger live WebSocket refreshes when the user clicks Refresh).
+    pub fn set_on_refresh(&mut self, callback: impl Fn(&mut Context<Self>) + 'static) {
+        self.on_refresh = Some(Rc::new(callback));
     }
 
     /// Applies a pre-fetched repository snapshot (used by async browser
@@ -221,8 +232,12 @@ impl WorkbenchView {
                             .small()
                             .label("Refresh")
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.refresh_repo_state();
-                                cx.notify();
+                                if let Some(callback) = view.on_refresh.clone() {
+                                    callback(cx);
+                                } else {
+                                    view.refresh_repo_state();
+                                    cx.notify();
+                                }
                             })),
                     ),
             )
@@ -231,9 +246,11 @@ impl WorkbenchView {
 
     fn render_changes_panel(&self, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let has_backend = self.config.repo_backend.is_some();
+        let has_repo_source = self.config.repo_backend.is_some()
+            || self.head_hex.is_some()
+            || self.connection == ConnectionState::Connected;
 
-        let body: AnyElement = if !has_backend {
+        let body: AnyElement = if !has_repo_source {
             v_flex()
                 .flex_1()
                 .items_center()
@@ -251,7 +268,7 @@ impl WorkbenchView {
                         .text_sm()
                         .text_color(colors.muted_foreground)
                         .child(
-                            "Run `githunk-server web --repo-root <path>` to browse and review repositories in WebAssembly.",
+                            "Run `cargo web -- --root <path>` to browse and review repositories in WebAssembly.",
                         ),
                 )
                 .into_any_element()

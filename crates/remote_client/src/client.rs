@@ -277,7 +277,7 @@ impl ActivityBackend for RemoteActivityBackend {
     }
 }
 
-fn map_rpc_error(error: RpcError) -> BackendError {
+pub(crate) fn map_rpc_error(error: RpcError) -> BackendError {
     match error.code {
         RpcErrorCode::InvalidRequest | RpcErrorCode::InvalidPath => {
             BackendError::InvalidInput(error.message)

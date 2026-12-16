@@ -45,6 +45,26 @@ pub fn parse_query_param(search: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Removes a sensitive query parameter (such as `token`) from a URL search string.
+pub fn strip_query_param(search: &str, key: &str) -> String {
+    let query = search.strip_prefix('?').unwrap_or(search);
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            if pair.is_empty() {
+                return false;
+            }
+            let name = pair.split_once('=').map_or(*pair, |(k, _)| k);
+            name != key
+        })
+        .collect();
+    if kept.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", kept.join("&"))
+    }
+}
+
 fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -94,7 +114,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                 #[cfg(target_family = "wasm")]
                 if let Some(ws_url) = endpoint.clone() {
                     let repo_param = current_repo_query_param();
-                    let auth_token = current_token_query_param();
+                    let auth_token = take_token_query_param_and_scrub_url();
                     let weak = view.downgrade();
                     view.update(cx, |v, _cx| {
                         v.set_connection_state(githunk_workbench::ConnectionState::Connecting);
@@ -106,6 +126,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                         let _ = weak.update(cx, |v, cx| {
                             match result {
                                 Ok(ConnectOutcome::RepoLoaded {
+                                    client,
                                     repo_path,
                                     head_hex,
                                     changes,
@@ -113,11 +134,31 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                     protocol_version,
                                 }) => {
                                     let mode = if read_only { "read-only" } else { "read-write" };
-                                    v.set_endpoint_label(Some(repo_path.into()));
+                                    v.set_endpoint_label(Some(repo_path.clone().into()));
                                     v.apply_repo_snapshot(head_hex, changes);
                                     v.set_status_message(format!(
                                         "Connected (RPC v{protocol_version}, {mode})"
                                     ));
+                                    let weak_refresh = cx.weak_entity();
+                                    v.set_on_refresh(move |cx| {
+                                        let client = std::rc::Rc::clone(&client);
+                                        let repo_path = repo_path.clone();
+                                        let weak_refresh = weak_refresh.clone();
+                                        cx.spawn(async move |_this, cx| {
+                                            let refreshed =
+                                                refresh_repo(&client, &repo_path).await;
+                                            let _ = weak_refresh.update(cx, |v, cx| {
+                                                match refreshed {
+                                                    Ok((head, changes)) => {
+                                                        v.apply_repo_snapshot(head, changes);
+                                                    }
+                                                    Err(err) => v.set_error(err),
+                                                }
+                                                cx.notify();
+                                            });
+                                        })
+                                        .detach();
+                                    });
                                 }
                                 Ok(ConnectOutcome::ConnectedNoRepo {
                                     read_only,
@@ -150,6 +191,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
 #[cfg(target_family = "wasm")]
 enum ConnectOutcome {
     RepoLoaded {
+        client: std::rc::Rc<githunk_remote_client::WebSocketRpcClient>,
         repo_path: String,
         head_hex: Option<String>,
         changes: Vec<githunk_git_types::FileChange>,
@@ -163,14 +205,32 @@ enum ConnectOutcome {
 }
 
 #[cfg(target_family = "wasm")]
+async fn refresh_repo(
+    client: &githunk_remote_client::WebSocketRpcClient,
+    repo_path: &str,
+) -> Result<(Option<String>, Vec<githunk_git_types::FileChange>), String> {
+    let head_hex = client
+        .head_hex(repo_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let changes = client
+        .list_changes(repo_path)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((head_hex, changes))
+}
+
+#[cfg(target_family = "wasm")]
 async fn connect_and_load(
     ws_url: &str,
     repo_path: Option<&str>,
     auth_token: Option<String>,
 ) -> Result<ConnectOutcome, String> {
-    let client = githunk_remote_client::WebSocketRpcClient::connect(ws_url)
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = std::rc::Rc::new(
+        githunk_remote_client::WebSocketRpcClient::connect(ws_url)
+            .await
+            .map_err(|e| e.to_string())?,
+    );
     let caps = client
         .handshake("githunk-web", auth_token)
         .await
@@ -179,15 +239,9 @@ async fn connect_and_load(
     if let Some(repo) = repo_path {
         let ctx = client.open_repo(repo).await.map_err(|e| e.to_string())?;
         let canonical = ctx.work_dir.to_string_lossy().into_owned();
-        let head_hex = client
-            .head_hex(&canonical)
-            .await
-            .map_err(|e| e.to_string())?;
-        let changes = client
-            .list_changes(&canonical)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (head_hex, changes) = refresh_repo(&client, &canonical).await?;
         Ok(ConnectOutcome::RepoLoaded {
+            client,
             repo_path: canonical,
             head_hex,
             changes,
@@ -220,9 +274,19 @@ fn current_repo_query_param() -> Option<String> {
 }
 
 #[cfg(target_family = "wasm")]
-fn current_token_query_param() -> Option<String> {
-    let search = web_sys::window()?.location().search().ok()?;
-    parse_query_param(&search, "token")
+fn take_token_query_param_and_scrub_url() -> Option<String> {
+    let window = web_sys::window()?;
+    let location = window.location();
+    let search = location.search().ok()?;
+    let token = parse_query_param(&search, "token")?;
+    let cleaned_search = strip_query_param(&search, "token");
+    if let (Ok(pathname), Ok(hash), Ok(history)) =
+        (location.pathname(), location.hash(), window.history())
+    {
+        let new_url = format!("{pathname}{cleaned_search}{hash}");
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&new_url));
+    }
+    Some(token)
 }
 
 #[cfg(target_family = "wasm")]
@@ -245,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn derives_ws_url_and_parses_query_params() {
+    fn derives_ws_url_parses_and_strips_query_params() {
         let http_host = "example.com";
         assert_eq!(
             derive_ws_url("http:", http_host),
@@ -263,6 +327,8 @@ mod tests {
             parse_query_param("?repo=/a&token=abc", "token"),
             Some("abc".to_owned())
         );
+        assert_eq!(strip_query_param("?repo=/a&token=abc", "token"), "?repo=/a");
+        assert_eq!(strip_query_param("?token=abc", "token"), "");
         assert_eq!(parse_query_param("?repo=", "repo"), None);
     }
 }
