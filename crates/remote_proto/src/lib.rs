@@ -1,3 +1,5 @@
+#[cfg(feature = "git-types")]
+pub mod convert;
 pub mod framing;
 pub mod messages;
 pub mod path_safety;

@@ -1,4 +1,3 @@
-mod convert;
 mod daemon;
 mod dispatch;
 mod proxy;

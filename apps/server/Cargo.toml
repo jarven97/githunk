@@ -13,7 +13,7 @@ futures-util = "0.3"
 githunk-backend = { path = "../../crates/backend" }
 githunk-git-core = { path = "../../crates/git_core" }
 githunk-git-types = { path = "../../crates/git_types" }
-githunk-remote-proto = { path = "../../crates/remote_proto", features = ["compression"] }
+githunk-remote-proto = { path = "../../crates/remote_proto", features = ["compression", "git-types"] }
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

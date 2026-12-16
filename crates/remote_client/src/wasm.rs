@@ -14,7 +14,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{BinaryType, CloseEvent, ErrorEvent, MessageEvent, WebSocket};
 
 use crate::client::map_rpc_error;
-use crate::convert::{file_change_from_wire, repo_context_from_wire};
+use githunk_remote_proto::convert::{file_change_from_wire, repo_context_from_wire};
 
 /// Frame encoding/decoding helper for browser WebSocket binary messages in `apps/web`.
 pub struct WebSocketCodec;
@@ -201,7 +201,7 @@ impl WebSocketRpcClient {
             })
             .await?
         {
-            RpcResponse::RepoOpened(ctx) => Ok(repo_context_from_wire(ctx)),
+            RpcResponse::RepoOpened(ctx) => Ok(repo_context_from_wire(&ctx)),
             other => Err(BackendError::Transport(format!(
                 "expected RepoOpened response, got {other:?}"
             ))),

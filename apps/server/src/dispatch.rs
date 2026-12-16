@@ -11,7 +11,7 @@ use githunk_remote_proto::{
     canonicalize_within_root, validate_repo_relative_path, validate_root_path,
 };
 
-use crate::convert::{
+use githunk_remote_proto::convert::{
     activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
     commit_detail_to_wire, file_change_to_wire, header_scan_outcome_to_wire, line_stats_to_wire,
     repo_context_from_wire, repo_context_to_wire,

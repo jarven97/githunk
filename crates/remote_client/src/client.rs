@@ -13,7 +13,7 @@ use githunk_remote_proto::{
     RpcResponse, ServerCapabilities,
 };
 
-use crate::convert::{
+use githunk_remote_proto::convert::{
     activity_repo_entry_from_wire, branch_scope_to_wire, commit_detail_from_wire,
     file_change_from_wire, header_scan_outcome_from_wire, line_stats_from_wire,
     repo_context_from_wire, repo_context_to_wire,
@@ -78,7 +78,7 @@ impl RemoteClient {
         match self.call(RpcRequest::OpenRepo {
             path: path.as_ref().to_string_lossy().into_owned(),
         })? {
-            RpcResponse::RepoOpened(ctx) => Ok(repo_context_from_wire(ctx)),
+            RpcResponse::RepoOpened(ctx) => Ok(repo_context_from_wire(&ctx)),
             other => Err(unexpected_response("RepoOpened", other)),
         }
     }

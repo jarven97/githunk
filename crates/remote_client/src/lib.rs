@@ -1,5 +1,4 @@
 pub mod client;
-pub mod convert;
 
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
