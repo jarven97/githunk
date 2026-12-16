@@ -1,0 +1,208 @@
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/xtask must live inside workspace root")
+        .to_path_buf()
+}
+
+fn print_usage() {
+    eprintln!(
+        "Usage:
+  cargo web [options]         Build githunk-web wasm and start githunk-server web
+  cargo web-build [options]   Build githunk-web wasm into apps/web/pkg
+  cargo web-bundle [options]  Package GitHunk-<version>-web.tar.gz into dist/
+
+Options (cargo web):
+  --root <path>        Allowed repository root (default: current directory)
+  --listen <addr>      Listen address (default: 127.0.0.1:4173)
+  --read-only          Run githunk-server in read-only mode
+  --auth-token <tok>   Require handshake bearer token
+  --release            Build githunk-web and githunk-server in release mode
+  --skip-build         Start githunk-server without rebuilding wasm
+
+Options (cargo web-bundle):
+  --out <dir>          Output directory (default: dist)
+  --profile <p>        Build profile: release or dev (default: release)"
+    );
+}
+
+fn ensure_wasm_bindgen() -> Result<(), String> {
+    let ok = Command::new("wasm-bindgen")
+        .arg("--version")
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        return Ok(());
+    }
+    Err(
+        "wasm-bindgen CLI not found. Install the version matching Cargo.lock with:\n  \
+         cargo install wasm-bindgen-cli --version 0.2.130"
+            .to_owned(),
+    )
+}
+
+fn run_web_build(root: &Path, release: bool) -> Result<(), String> {
+    ensure_wasm_bindgen()?;
+
+    let mut build = Command::new("cargo");
+    build.current_dir(root).args([
+        "build",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "githunk-web",
+    ]);
+    if release {
+        build.arg("--release");
+    }
+    if !build.status().map_err(|e| e.to_string())?.success() {
+        return Err("cargo build for githunk-web (wasm32-unknown-unknown) failed".to_owned());
+    }
+
+    let profile = if release { "release" } else { "debug" };
+    let wasm_path = root
+        .join("target")
+        .join("wasm32-unknown-unknown")
+        .join(profile)
+        .join("githunk_web.wasm");
+    let out_dir = root.join("apps").join("web").join("pkg");
+
+    let status = Command::new("wasm-bindgen")
+        .current_dir(root)
+        .args(["--target", "web", "--out-dir"])
+        .arg(&out_dir)
+        .arg(&wasm_path)
+        .status()
+        .map_err(|e| format!("failed to execute wasm-bindgen: {e}"))?;
+    if !status.success() {
+        return Err("wasm-bindgen failed".to_owned());
+    }
+    Ok(())
+}
+
+fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
+    let mut repo_root = env::current_dir().map_err(|e| e.to_string())?;
+    let mut listen = "127.0.0.1:4173".to_owned();
+    let mut read_only = false;
+    let mut auth_token: Option<String> = None;
+    let mut release = false;
+    let mut skip_build = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                i += 1;
+                repo_root = PathBuf::from(
+                    args.get(i)
+                        .ok_or_else(|| "missing value for --root".to_owned())?,
+                );
+            }
+            "--listen" => {
+                i += 1;
+                listen = args
+                    .get(i)
+                    .ok_or_else(|| "missing value for --listen".to_owned())?
+                    .clone();
+            }
+            "--read-only" => read_only = true,
+            "--auth-token" => {
+                i += 1;
+                auth_token = Some(
+                    args.get(i)
+                        .ok_or_else(|| "missing value for --auth-token".to_owned())?
+                        .clone(),
+                );
+            }
+            "--release" => release = true,
+            "--skip-build" => skip_build = true,
+            "-h" | "--help" => {
+                print_usage();
+                return Ok(());
+            }
+            other => return Err(format!("unknown option for `cargo web`: {other}")),
+        }
+        i += 1;
+    }
+
+    if !skip_build {
+        run_web_build(root, release)?;
+    }
+
+    let mut server = Command::new("cargo");
+    server
+        .current_dir(root)
+        .args(["run", "-p", "githunk-server"]);
+    if release {
+        server.arg("--release");
+    }
+    server
+        .args(["--", "web", "--listen", &listen, "--root"])
+        .arg(&repo_root)
+        .arg("--static-dir")
+        .arg(root.join("apps").join("web"));
+    if read_only {
+        server.arg("--read-only");
+    }
+    if let Some(tok) = auth_token {
+        server.args(["--auth-token", &tok]);
+    }
+
+    let status = server
+        .status()
+        .map_err(|e| format!("failed to launch githunk-server: {e}"))?;
+    if !status.success() {
+        return Err("githunk-server exited with non-zero status".to_owned());
+    }
+    Ok(())
+}
+
+fn run_web_bundle(root: &Path, args: &[String]) -> Result<(), String> {
+    let status = Command::new("bash")
+        .current_dir(root)
+        .arg(root.join("scripts").join("bundle-web.sh"))
+        .args(args)
+        .status()
+        .map_err(|e| format!("failed to execute scripts/bundle-web.sh: {e}"))?;
+    if !status.success() {
+        return Err("scripts/bundle-web.sh failed".to_owned());
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(cmd) = args.first().map(String::as_str) else {
+        print_usage();
+        return ExitCode::FAILURE;
+    };
+    let root = workspace_root();
+    let rest = &args[1..];
+
+    let result = match cmd {
+        "web" => run_web(&root, rest),
+        "web-build" => {
+            let release = rest.iter().any(|a| a == "--release");
+            run_web_build(&root, release)
+        }
+        "web-bundle" => run_web_bundle(&root, rest),
+        "-h" | "--help" => {
+            print_usage();
+            Ok(())
+        }
+        other => Err(format!("unknown xtask command: {other}")),
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}

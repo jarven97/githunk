@@ -17,6 +17,7 @@ members = [
     "crates/pet",
     "crates/activity",
     "crates/workbench",
+    "crates/xtask",
     "apps/desktop",
     "apps/server",
     "apps/web",

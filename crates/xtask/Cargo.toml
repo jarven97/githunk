@@ -1,0 +1,10 @@
+[package]
+name = "githunk-xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Cargo automation commands for building, running, and packaging GitHunk Web"
+
+[lints]
+workspace = true

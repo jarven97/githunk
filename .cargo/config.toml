@@ -1,0 +1,4 @@
+[alias]
+web = "run --package githunk-xtask -- web"
+web-build = "run --package githunk-xtask -- web-build"
+web-bundle = "run --package githunk-xtask -- web-bundle"

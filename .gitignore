@@ -1,4 +1,6 @@
 /target
+/dist
+/apps/web/pkg
 *.log
 .DS_Store
 .env

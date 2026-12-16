@@ -2,25 +2,30 @@
 
 WebAssembly frontend shell powered by `gpui-kit` and `githunk-workbench`, communicating with `githunk-server web` over binary `postcard` WebSocket frames (`/ws`).
 
-## Check compilation
+## Prerequisites
+
+Install `wasm-bindgen-cli` matching the workspace `wasm-bindgen` version in `Cargo.lock`:
 
 ```bash
-cargo check --target wasm32-unknown-unknown -p githunk-web
+cargo install wasm-bindgen-cli --version 0.2.130
 ```
 
-## Build & serve locally
+## Quick Start (via Cargo aliases)
 
 ```bash
-# 1. Build the wasm package into apps/web/pkg
-cargo build --release --target wasm32-unknown-unknown -p githunk-web
-wasm-bindgen --target web --out-dir apps/web/pkg \
-  target/wasm32-unknown-unknown/release/githunk_web.wasm
+# Build wasm and start githunk-server web
+cargo web -- --root /path/to/your/repos
 
-# 2. Serve static files (with COOP/COEP headers) + /ws RPC endpoint
-cargo run -p githunk-server -- web \
-  --listen 127.0.0.1:4173 \
-  --root /path/to/your/repos \
-  --static-dir apps/web
+# With read-only mode, auth token, or release build
+cargo web -- --root /path/to/your/repos --listen 127.0.0.1:4173 --read-only --auth-token <tok> --release
+
+# Build wasm bundle only (outputs to apps/web/pkg)
+cargo web-build
+cargo web-build -- --release
+
+# Package GitHunk-<version>-web.tar.gz into dist/ for GitHub Releases
+cargo web-bundle
 ```
 
-Then open the configured `--listen` address in a browser supporting WebAssembly.
+Open the configured `--listen` address in a browser supporting WebAssembly.
+Pass `?repo=/absolute/path/to/repo` (and `&token=<tok>` when `--auth-token` is enabled) to load a repository immediately.

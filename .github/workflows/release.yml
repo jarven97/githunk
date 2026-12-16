@@ -228,9 +228,106 @@ jobs:
             out/*.exe
           if-no-files-found: error
 
+  build-web:
+    name: Build web bundle
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install pinned Rust toolchain and wasm32 target
+        shell: bash
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add wasm32-unknown-unknown --toolchain "$channel"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk-wasm32
+          cache-on-failure: true
+      - name: Install matching wasm-bindgen-cli
+        shell: bash
+        run: |
+          wb_version="$(python3 - <<'PY'
+          import tomllib
+          lock = tomllib.load(open("Cargo.lock", "rb"))
+          for pkg in lock.get("package", []):
+              if pkg.get("name") == "wasm-bindgen":
+                  print(pkg["version"])
+                  raise SystemExit(0)
+          raise SystemExit("wasm-bindgen not found in Cargo.lock")
+          PY
+          )"
+          echo "Installing wasm-bindgen-cli@$wb_version"
+          cargo install wasm-bindgen-cli --version "$wb_version" --locked
+      - name: Package Web bundle
+        run: |
+          bash scripts/bundle-web.sh --out out --profile release
+          test -s "out/GitHunk-${VERSION}-web.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: out/GitHunk-*-web.tar.gz
+          if-no-files-found: error
+
+  build-server:
+    name: Build server (${{ matrix.key }})
+    needs: [prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - key: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - key: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NAME: githunk-server-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install pinned Rust toolchain and target
+        shell: bash
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add "${{ matrix.target }}" --toolchain "$channel"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk-server
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - name: Build and archive githunk-server
+        shell: bash
+        run: |
+          cargo build --release --locked --target "${{ matrix.target }}" -p githunk-server
+          mkdir -p stage out
+          cp "target/${{ matrix.target }}/release/githunk-server" stage/
+          cp LICENSE stage/
+          tar -czf "out/${NAME}.tar.gz" -C stage .
+          test -s "out/${NAME}.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-${{ matrix.key }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+
   release:
     name: Publish release
-    needs: [prepare, build-macos, build-windows]
+    needs: [prepare, build-macos, build-windows, build-web, build-server]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}

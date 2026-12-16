@@ -156,8 +156,8 @@ class PackagingTests(unittest.TestCase):
         fake_bin = self.directory / "bin"
         fake_bin.mkdir()
         cargo = fake_bin / "cargo"
-        scripts = ["bundle-macos.sh", "package-macos.sh", "bundle-windows.sh"]
-        cargo.write_text('#!/usr/bin/env python3\nprint(\'{"packages":[{"name":"githunk","version":"9.8.7-beta.1"}]}\')\n')
+        scripts = ["bundle-macos.sh", "package-macos.sh", "bundle-windows.sh", "bundle-web.sh"]
+        cargo.write_text('#!/usr/bin/env python3\nprint(\'{"packages":[{"name":"githunk","version":"9.8.7-beta.1"},{"name":"githunk-web","version":"9.8.7-beta.1"}]}\')\n')
         cargo.chmod(0o755)
         environment = dict(os.environ, PATH=f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
         for script in scripts:
@@ -172,6 +172,14 @@ class PackagingTests(unittest.TestCase):
         for script in scripts:
             result = subprocess.run(["bash", str(SCRIPTS / script), "--version"], env=environment, capture_output=True)
             self.assertNotEqual(result.returncode, 0, script)
+
+    def test_release_workflow_packages_web_and_server(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        self.assertIn("build-web:", workflow)
+        self.assertIn("scripts/bundle-web.sh", workflow)
+        self.assertIn("build-server:", workflow)
+        self.assertIn("githunk-server", workflow)
+        self.assertIn("needs: [prepare, build-macos, build-windows, build-web, build-server]", workflow)
 
 
 if __name__ == "__main__":
