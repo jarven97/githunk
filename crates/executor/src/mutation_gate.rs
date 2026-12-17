@@ -73,6 +73,9 @@ impl MutationGate {
     fn lock_for(&self, common_dir: &Path) -> Arc<RwLock<()>> {
         let key = self.canonical_key(common_dir);
         let mut guard = self.locks.lock();
+        if !guard.contains_key(&key) && guard.len() >= CANONICAL_PATH_CACHE_CAP {
+            guard.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
         Arc::clone(
             guard
                 .entry(key)

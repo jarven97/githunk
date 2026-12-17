@@ -68,7 +68,9 @@ pub fn read_optional_utf8(path: &Path) -> io::Result<Option<String>> {
 }
 
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)?;
     }
     let tmp_id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
@@ -77,15 +79,52 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .and_then(|n| n.to_str())
         .unwrap_or("githunk");
     let tmp_path = path.with_file_name(format!(".{file_name}.{}.{tmp_id}.tmp", std::process::id()));
-    let mut file = File::create(&tmp_path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    if let Err(err) = fs::rename(&tmp_path, path) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
+    {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Err(err) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(err) = fs::rename(&tmp_path, path) {
+            if !path.exists() {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+            let backup =
+                path.with_file_name(format!(".{file_name}.{}.{tmp_id}.bak", std::process::id()));
+            let _ = fs::remove_file(&backup);
+            fs::rename(path, &backup)?;
+            match fs::rename(&tmp_path, path) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                }
+                Err(replace_err) => {
+                    let _ = fs::rename(&backup, path);
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(replace_err);
+                }
+            }
+        }
     }
     Ok(())
+}
+
+fn entry_is_within_root(entry: &Value, allowed_root: &Path) -> bool {
+    entry
+        .get("path")
+        .and_then(Value::as_str)
+        .is_some_and(|p| canonicalize_within_root(allowed_root, Path::new(p)).is_ok())
 }
 
 /// Filters Desktop's `workspaces.json` so only repositories inside
@@ -105,10 +144,7 @@ pub fn filter_workspaces_json_within_root(
         .and_then(Value::as_array_mut)
     {
         repos.retain(|entry| {
-            let Some(path) = entry.get("path").and_then(Value::as_str) else {
-                return false;
-            };
-            if canonicalize_within_root(allowed_root, Path::new(path)).is_ok() {
+            if entry_is_within_root(entry, allowed_root) {
                 if let Some(id) = entry.get("id").and_then(Value::as_str) {
                     allowed_ids.insert(id.to_owned());
                 }
@@ -156,6 +192,155 @@ pub fn filter_workspaces_json_within_root(
     }
 
     serde_json::to_string_pretty(&doc).map_err(|e| format!("failed to serialize workspaces: {e}"))
+}
+
+/// Merges an incoming remote/web `workspaces.json` payload with an existing
+/// `workspaces.json` on disk so repositories, workspaces, and tabs outside
+/// `allowed_root` are preserved instead of wiped.
+pub fn merge_workspaces_json_within_root(
+    existing_raw: Option<&str>,
+    incoming_raw: &str,
+    allowed_root: &Path,
+) -> Result<String, String> {
+    let filtered_incoming_str = filter_workspaces_json_within_root(incoming_raw, allowed_root)?;
+    let Some(existing_str) = existing_raw else {
+        return Ok(filtered_incoming_str);
+    };
+    let Ok(mut existing_doc) = serde_json::from_str::<Value>(existing_str) else {
+        return Ok(filtered_incoming_str);
+    };
+    let Some(existing_obj) = existing_doc.as_object_mut() else {
+        return Ok(filtered_incoming_str);
+    };
+    let incoming_doc: Value = serde_json::from_str(&filtered_incoming_str)
+        .map_err(|e| format!("invalid filtered workspaces json: {e}"))?;
+    let Some(incoming_obj) = incoming_doc.as_object() else {
+        return Ok(filtered_incoming_str);
+    };
+
+    let mut outside_repo_ids = HashSet::new();
+    let mut preserved_repos = Vec::new();
+    if let Some(repos) = existing_obj.get("repositories").and_then(Value::as_array) {
+        for entry in repos {
+            if !entry_is_within_root(entry, allowed_root) {
+                if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    outside_repo_ids.insert(id.to_owned());
+                }
+                preserved_repos.push(entry.clone());
+            }
+        }
+    }
+    let mut merged_repos = preserved_repos;
+    if let Some(in_repos) = incoming_obj.get("repositories").and_then(Value::as_array) {
+        for entry in in_repos {
+            if let Some(id) = entry.get("id").and_then(Value::as_str)
+                && outside_repo_ids.contains(id)
+            {
+                continue;
+            }
+            merged_repos.push(entry.clone());
+        }
+    }
+    existing_obj.insert("repositories".to_owned(), Value::Array(merged_repos));
+
+    // Merge workspaces: preserve existing workspaces whose root_path is outside
+    // allowed_root or that still contain non-root repository IDs, and merge
+    // incoming workspace updates.
+    let existing_workspaces = existing_obj
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let incoming_workspaces = incoming_obj
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut merged_workspaces = Vec::new();
+    let mut seen_ws_ids = HashSet::new();
+    for in_ws in &incoming_workspaces {
+        let mut ws_val = in_ws.clone();
+        if let Some(ws_id) = ws_val.get("id").and_then(Value::as_str).map(str::to_owned) {
+            seen_ws_ids.insert(ws_id.clone());
+            if let Some(prev_ws) = existing_workspaces
+                .iter()
+                .find(|w| w.get("id").and_then(Value::as_str) == Some(ws_id.as_str()))
+            {
+                // Preserve any outside root_path and outside repo IDs on this workspace.
+                if let (Some(ws_obj), Some(prev_obj)) =
+                    (ws_val.as_object_mut(), prev_ws.as_object())
+                {
+                    if !ws_obj.contains_key("root_path")
+                        && let Some(prev_root) = prev_obj.get("root_path")
+                    {
+                        ws_obj.insert("root_path".to_owned(), prev_root.clone());
+                    }
+                    if let Some(prev_ids) = prev_obj.get("repositories").and_then(Value::as_array) {
+                        let mut combined_ids: Vec<Value> = prev_ids
+                            .iter()
+                            .filter(|id| id.as_str().is_some_and(|s| outside_repo_ids.contains(s)))
+                            .cloned()
+                            .collect();
+                        if let Some(in_ids) = ws_obj.get("repositories").and_then(Value::as_array) {
+                            for id in in_ids {
+                                if !combined_ids.contains(id) {
+                                    combined_ids.push(id.clone());
+                                }
+                            }
+                        }
+                        ws_obj.insert("repositories".to_owned(), Value::Array(combined_ids));
+                    }
+                }
+            }
+        }
+        merged_workspaces.push(ws_val);
+    }
+    for prev_ws in existing_workspaces {
+        let ws_id = prev_ws.get("id").and_then(Value::as_str);
+        if ws_id.is_some_and(|id| seen_ws_ids.contains(id)) {
+            continue;
+        }
+        let has_outside_root = prev_ws
+            .get("root_path")
+            .and_then(Value::as_str)
+            .is_some_and(|rp| canonicalize_within_root(allowed_root, Path::new(rp)).is_err());
+        let mut kept = prev_ws.clone();
+        if let Some(ws_obj) = kept.as_object_mut()
+            && let Some(ids) = ws_obj.get_mut("repositories").and_then(Value::as_array_mut)
+        {
+            ids.retain(|id| id.as_str().is_some_and(|s| outside_repo_ids.contains(s)));
+            if ids.is_empty() && !has_outside_root {
+                continue;
+            }
+        } else if !has_outside_root {
+            continue;
+        }
+        merged_workspaces.push(kept);
+    }
+    existing_obj.insert("workspaces".to_owned(), Value::Array(merged_workspaces));
+
+    // Preserve existing outside-root tabs while merging incoming tabs.
+    let mut merged_tabs: Vec<Value> = existing_obj
+        .get("tabs")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter(|t| t.as_str().is_some_and(|s| outside_repo_ids.contains(s)))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(in_tabs) = incoming_obj.get("tabs").and_then(Value::as_array) {
+        for tab in in_tabs {
+            if !merged_tabs.contains(tab) {
+                merged_tabs.push(tab.clone());
+            }
+        }
+    }
+    existing_obj.insert("tabs".to_owned(), Value::Array(merged_tabs));
+
+    serde_json::to_string_pretty(&existing_doc)
+        .map_err(|e| format!("failed to serialize merged workspaces: {e}"))
 }
 
 fn repo_cache_key_prefix(common_dir: &Path) -> String {
@@ -333,7 +518,7 @@ mod tests {
         fs::create_dir_all(&repo_dir).unwrap();
 
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: false,
             auth_token: None,
             trust_repo_hooks: false,
@@ -376,7 +561,7 @@ mod tests {
         );
 
         let ro_state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: true,
             auth_token: None,
             trust_repo_hooks: false,
@@ -397,5 +582,71 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn merge_workspaces_json_preserves_outside_repos_and_tabs() {
+        let root = make_temp_dir("merge-root");
+        let inside = root.join("repo-in");
+        let outside = make_temp_dir("merge-outside");
+        fs::create_dir_all(&inside).unwrap();
+
+        let existing = serde_json::json!({
+            "version": 2,
+            "repositories": [
+                { "id": "r-in", "path": inside.display().to_string(), "display_name": "OldIn" },
+                { "id": "r-out", "path": outside.display().to_string(), "display_name": "KeepOut" }
+            ],
+            "workspaces": [
+                {
+                    "id": "w1",
+                    "name": "Main",
+                    "root_path": outside.display().to_string(),
+                    "repositories": ["r-out", "r-in"]
+                }
+            ],
+            "tabs": ["hub", "r-out", "r-in"]
+        })
+        .to_string();
+
+        let incoming = serde_json::json!({
+            "version": 2,
+            "repositories": [
+                { "id": "r-in", "path": inside.display().to_string(), "display_name": "UpdatedIn" }
+            ],
+            "workspaces": [
+                {
+                    "id": "w1",
+                    "name": "Main",
+                    "repositories": ["r-in"]
+                }
+            ],
+            "tabs": ["hub", "r-in"]
+        })
+        .to_string();
+
+        let merged = merge_workspaces_json_within_root(Some(&existing), &incoming, &root).unwrap();
+        let doc: Value = serde_json::from_str(&merged).unwrap();
+        let repos = doc["repositories"].as_array().unwrap();
+        assert_eq!(repos.len(), 2);
+        assert!(
+            repos
+                .iter()
+                .any(|r| r["id"] == "r-out" && r["display_name"] == "KeepOut")
+        );
+        assert!(
+            repos
+                .iter()
+                .any(|r| r["id"] == "r-in" && r["display_name"] == "UpdatedIn")
+        );
+        let ws_ids = doc["workspaces"][0]["repositories"].as_array().unwrap();
+        assert!(ws_ids.contains(&Value::from("r-out")));
+        assert!(ws_ids.contains(&Value::from("r-in")));
+        let tabs = doc["tabs"].as_array().unwrap();
+        assert!(tabs.contains(&Value::from("r-out")));
+        assert!(tabs.contains(&Value::from("r-in")));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 }

@@ -136,7 +136,7 @@ fn resolve_cli_path(path: &Path, cwd: &Path) -> PathBuf {
 
 /// Spawns the current executable in detached foreground mode so the invoking
 /// terminal returns immediately.
-pub(crate) fn spawn_detached_gui(paths: &[PathBuf]) -> std::io::Result<()> {
+pub(crate) fn spawn_detached_gui(paths: &[PathBuf], silent: bool) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
     cmd.arg("--foreground")
@@ -144,6 +144,9 @@ pub(crate) fn spawn_detached_gui(paths: &[PathBuf]) -> std::io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if silent {
+        cmd.arg("--silent");
+    }
     if !paths.is_empty() {
         cmd.arg("--");
         for path in paths {
@@ -164,6 +167,8 @@ pub(crate) fn spawn_detached_gui(paths: &[PathBuf]) -> std::io::Result<()> {
 // Single-instance IPC
 // ---------------------------------------------------------------------------
 
+const MAX_IPC_MESSAGE_BYTES: u64 = 64 * 1024;
+
 pub(crate) struct IpcServerGuard {
     cleanup_path: PathBuf,
 }
@@ -174,17 +179,41 @@ impl Drop for IpcServerGuard {
     }
 }
 
+fn read_bounded_ipc_line<R: Read>(stream: R) -> Option<String> {
+    let mut line = String::new();
+    let mut reader = BufReader::new(stream.take(MAX_IPC_MESSAGE_BYTES + 1));
+    if reader.read_line(&mut line).is_err() {
+        return None;
+    }
+    if line.is_empty() || line.len() as u64 > MAX_IPC_MESSAGE_BYTES || !line.ends_with('\n') {
+        return None;
+    }
+    Some(line)
+}
+
 fn send_ipc_request_on<S: Read + Write>(stream: &mut S, request: &IpcRequest) -> bool {
     let Ok(mut payload) = serde_json::to_string(request) else {
         return false;
     };
     payload.push('\n');
+    if payload.len() as u64 > MAX_IPC_MESSAGE_BYTES {
+        return false;
+    }
     if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
         return false;
     }
-    let mut reader = BufReader::new(stream);
-    let mut response = String::new();
-    reader.read_line(&mut response).is_ok() && response.trim() == "OK"
+    read_bounded_ipc_line(&mut *stream).is_some_and(|response| response.trim() == "OK")
+}
+
+fn ct_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&a, &b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
 }
 
 fn handle_ipc_connection<S: Read + Write>(
@@ -192,16 +221,11 @@ fn handle_ipc_connection<S: Read + Write>(
     expected_token: Option<&str>,
     on_request: &impl Fn(IpcRequest),
 ) {
-    let mut line = String::new();
-    let read_ok = {
-        let mut reader = BufReader::new(&mut *stream);
-        reader.read_line(&mut line).is_ok()
-    };
-    if !read_ok {
+    let Some(line) = read_bounded_ipc_line(&mut *stream) else {
         return;
-    }
+    };
     if let Ok(req) = serde_json::from_str::<IpcRequest>(line.trim())
-        && expected_token.is_none_or(|token| req.token == token)
+        && expected_token.is_none_or(|token| ct_eq(req.token.as_bytes(), token.as_bytes()))
     {
         on_request(req);
         let _ = stream.write_all(b"OK\n");
@@ -217,16 +241,56 @@ pub(crate) fn default_ipc_endpoint() -> PathBuf {
     } else {
         std::env::temp_dir()
     };
-    base.join(format!("githunk-ipc-{uid}.sock"))
+    base.join(format!("githunk-ipc-{uid}")).join("ipc.sock")
+}
+
+#[cfg(unix)]
+fn verify_ipc_dir_owner(dir: &Path) -> std::io::Result<std::fs::Metadata> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "IPC directory path is not a regular directory",
+        ));
+    }
+    if meta.uid() != rustix::process::getuid().as_raw() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "IPC directory is not owned by the current user",
+        ));
+    }
+    Ok(meta)
+}
+
+#[cfg(unix)]
+fn ensure_secure_ipc_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+
+    match verify_ipc_dir_owner(dir) {
+        Ok(_) => {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            return Ok(());
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let _ = verify_ipc_dir_owner(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
 #[cfg(windows)]
-pub(crate) fn default_ipc_endpoint() -> PathBuf {
+pub(crate) fn default_ipc_endpoint() -> Option<PathBuf> {
     settings::default_path()
         .parent()
         .map(Path::to_path_buf)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("githunk-ipc.json")
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("GitHunk")))
+        .map(|dir| dir.join("githunk-ipc.json"))
 }
 
 #[cfg(unix)]
@@ -237,6 +301,12 @@ pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
 #[cfg(unix)]
 pub(crate) fn try_forward_to_unix_socket(socket_path: &Path, paths: &[PathBuf]) -> bool {
     use std::os::unix::net::UnixStream;
+
+    if let Some(parent) = socket_path.parent()
+        && verify_ipc_dir_owner(parent).is_err()
+    {
+        return false;
+    }
 
     let Ok(mut stream) = UnixStream::connect(socket_path) else {
         return false;
@@ -265,10 +335,27 @@ pub(crate) fn start_unix_ipc_server(
     socket_path: PathBuf,
     on_request: impl Fn(IpcRequest) + Send + 'static,
 ) -> Option<IpcServerGuard> {
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
     use std::os::unix::net::{UnixListener, UnixStream};
 
-    if socket_path.exists() {
+    if let Some(parent) = socket_path.parent()
+        && let Err(error) = ensure_secure_ipc_dir(parent)
+    {
+        log::warn!(
+            "refusing to bind single-instance IPC socket in {}: {error}",
+            parent.display()
+        );
+        return None;
+    }
+
+    if let Ok(meta) = std::fs::symlink_metadata(&socket_path) {
+        if !meta.file_type().is_socket() {
+            log::warn!(
+                "refusing to remove non-socket path at {}",
+                socket_path.display()
+            );
+            return None;
+        }
         if UnixStream::connect(&socket_path).is_ok() {
             // Another instance is already serving this socket.
             return None;
@@ -320,28 +407,24 @@ struct WindowsIpcEndpoint {
 }
 
 #[cfg(windows)]
-fn generate_ipc_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher as _, Hasher as _};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u32(std::process::id());
-    if let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) {
-        hasher.write_u128(duration.as_nanos());
+fn generate_ipc_token() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).ok()?;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
     }
-    let a = hasher.finish();
-    let mut hasher2 = RandomState::new().build_hasher();
-    hasher2.write_u64(a);
-    let b = hasher2.finish();
-    format!("{a:016x}{b:016x}")
+    Some(out)
 }
 
 #[cfg(windows)]
 pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
     use std::net::{SocketAddr, TcpStream};
 
-    let endpoint_path = default_ipc_endpoint();
+    let Some(endpoint_path) = default_ipc_endpoint() else {
+        return false;
+    };
     let Ok(contents) = std::fs::read_to_string(&endpoint_path) else {
         return false;
     };
@@ -361,16 +444,7 @@ pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
         paths: paths.to_vec(),
         activate: true,
     };
-    let Ok(mut payload) = serde_json::to_string(&request) else {
-        return false;
-    };
-    payload.push('\n');
-    if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
-        return false;
-    }
-    let mut reader = BufReader::new(stream);
-    let mut response = String::new();
-    reader.read_line(&mut response).is_ok() && response.trim() == "OK"
+    send_ipc_request_on(&mut stream, &request)
 }
 
 #[cfg(windows)]
@@ -379,10 +453,10 @@ pub(crate) fn start_ipc_server(
 ) -> Option<IpcServerGuard> {
     use std::net::TcpListener;
 
-    let endpoint_path = default_ipc_endpoint();
+    let endpoint_path = default_ipc_endpoint()?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).ok()?;
     let port = listener.local_addr().ok()?.port();
-    let token = generate_ipc_token();
+    let token = generate_ipc_token()?;
     if let Some(parent) = endpoint_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -403,21 +477,7 @@ pub(crate) fn start_ipc_server(
                 let timeout = Some(Duration::from_millis(1500));
                 let _ = stream.set_read_timeout(timeout);
                 let _ = stream.set_write_timeout(timeout);
-                let mut line = String::new();
-                let read_ok = {
-                    let mut reader = BufReader::new(&stream);
-                    reader.read_line(&mut line).is_ok()
-                };
-                if !read_ok {
-                    continue;
-                }
-                if let Ok(req) = serde_json::from_str::<IpcRequest>(line.trim())
-                    && req.token == token
-                {
-                    on_request(req);
-                    let _ = stream.write_all(b"OK\n");
-                    let _ = stream.flush();
-                }
+                handle_ipc_connection(&mut stream, Some(&token), &on_request);
             }
         });
     if let Err(error) = spawn_result {
@@ -472,33 +532,26 @@ fn fallback_cli_wrapper_path() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn ensure_unix_wrapper_script(exe_path: &Path) -> std::io::Result<PathBuf> {
+fn ensure_unix_wrapper_script_with_fallback(
+    exe_path: &Path,
+    fallback_path: &Path,
+) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let script = build_unix_wrapper_script(exe_path);
-
     #[cfg(target_os = "macos")]
-    if let Some(bundle_script) = app_bundle_cli_wrapper_path(exe_path) {
-        if bundle_script.is_file() {
-            return Ok(bundle_script);
-        }
-        if let Some(parent) = bundle_script.parent()
-            && std::fs::create_dir_all(parent).is_ok()
-            && std::fs::write(&bundle_script, &script).is_ok()
-            && std::fs::set_permissions(&bundle_script, std::fs::Permissions::from_mode(0o755))
-                .is_ok()
-        {
-            return Ok(bundle_script);
-        }
+    if let Some(bundle_script) = app_bundle_cli_wrapper_path(exe_path)
+        && bundle_script.is_file()
+    {
+        return Ok(bundle_script);
     }
 
-    let fallback = fallback_cli_wrapper_path();
-    if let Some(parent) = fallback.parent() {
+    let script = build_unix_wrapper_script(exe_path);
+    if let Some(parent) = fallback_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&fallback, script)?;
-    std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o755))?;
-    Ok(fallback)
+    std::fs::write(fallback_path, script)?;
+    std::fs::set_permissions(fallback_path, std::fs::Permissions::from_mode(0o755))?;
+    Ok(fallback_path.to_path_buf())
 }
 
 #[cfg(unix)]
@@ -563,7 +616,16 @@ fn run_macos_admin_shell(shell_command: &str) -> Result<(), String> {
 
 #[cfg(unix)]
 pub(crate) fn install_cli_at(exe_path: &Path, target: &Path) -> Result<PathBuf, String> {
-    let wrapper = ensure_unix_wrapper_script(exe_path)
+    install_cli_at_with_fallback(exe_path, target, &fallback_cli_wrapper_path())
+}
+
+#[cfg(unix)]
+fn install_cli_at_with_fallback(
+    exe_path: &Path,
+    target: &Path,
+    fallback_path: &Path,
+) -> Result<PathBuf, String> {
+    let wrapper = ensure_unix_wrapper_script_with_fallback(exe_path, fallback_path)
         .map_err(|error| format!("failed to prepare githunk CLI wrapper: {error}"))?;
 
     if let CliInstallStatus::Conflict { existing, .. } = cli_install_status_at(target) {
@@ -646,11 +708,23 @@ fn windows_exe_dir() -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
+fn windows_powershell_exe() -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    PathBuf::from(root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe")
+}
+
+#[cfg(windows)]
 fn read_windows_user_path() -> Result<String, String> {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let output = Command::new("powershell")
+    let output = Command::new(windows_powershell_exe())
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -671,7 +745,7 @@ fn write_windows_user_path(new_path: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let output = Command::new("powershell")
+    let output = Command::new(windows_powershell_exe())
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -825,31 +899,55 @@ mod tests {
         assert_eq!(received, request);
 
         // When the host environment permits AF_UNIX bind, also exercise the full
-        // UnixListener + connect + guard cleanup lifecycle.
-        let socket_path = PathBuf::from(format!(
-            "/tmp/gh-ipc-{}-{}.sock",
+        // UnixListener + connect + guard cleanup lifecycle inside a per-test dir.
+        let socket_dir = PathBuf::from(format!(
+            "/tmp/gh-ipc-t-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .subsec_nanos()
         ));
+        let socket_path = socket_dir.join("ipc.sock");
         let (tx2, rx2) = mpsc::channel();
         if let Some(guard) = start_unix_ipc_server(socket_path.clone(), move |req| {
             let _ = tx2.send(req);
         }) {
-            assert!(try_forward_to_unix_socket(
-                &socket_path,
-                &[PathBuf::from("/tmp/example-repo")]
-            ));
-            let received = rx2
-                .recv_timeout(Duration::from_secs(2))
-                .expect("receive IPC request from unix socket");
-            assert!(received.activate);
-            assert_eq!(received.paths, vec![PathBuf::from("/tmp/example-repo")]);
+            let can_connect = match UnixStream::connect(&socket_path) {
+                Ok(_) => true,
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => false,
+                Err(_) => true,
+            };
+            if can_connect {
+                assert!(try_forward_to_unix_socket(
+                    &socket_path,
+                    &[PathBuf::from("/tmp/example-repo")]
+                ));
+                let received = rx2
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("receive IPC request from unix socket");
+                assert!(received.activate);
+                assert_eq!(received.paths, vec![PathBuf::from("/tmp/example-repo")]);
+            }
             drop(guard);
             assert!(!socket_path.exists());
         }
+        let _ = std::fs::remove_dir_all(&socket_dir);
+
+        // Oversized IPC frames exceeding MAX_IPC_MESSAGE_BYTES must be rejected.
+        let (mut big_client, mut big_server) = UnixStream::pair().expect("create unix socketpair");
+        let (tx3, rx3) = mpsc::channel();
+        let big_handle = std::thread::spawn(move || {
+            handle_ipc_connection(&mut big_server, None, &|req| {
+                let _ = tx3.send(req);
+            });
+        });
+        let huge = format!("{}\n", "a".repeat((MAX_IPC_MESSAGE_BYTES as usize) + 64));
+        let _ = big_client.write_all(huge.as_bytes());
+        let _ = big_client.flush();
+        drop(big_client);
+        big_handle.join().expect("join oversized ipc thread");
+        assert!(rx3.try_recv().is_err());
     }
 
     #[cfg(unix)]
@@ -860,6 +958,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let target = base.join("githunk");
+        let fallback = base.join("fallback-bin/githunk");
         let fake_exe = base.join("GitHunk.app/Contents/MacOS/githunk");
         std::fs::create_dir_all(fake_exe.parent().unwrap()).unwrap();
         std::fs::write(&fake_exe, b"").unwrap();
@@ -871,8 +970,15 @@ mod tests {
             }
         );
 
-        let installed = install_cli_at(&fake_exe, &target).expect("install symlink");
+        let installed =
+            install_cli_at_with_fallback(&fake_exe, &target, &fallback).expect("install symlink");
         assert_eq!(installed, target);
+        assert!(fallback.is_file());
+        assert!(
+            !base
+                .join("GitHunk.app/Contents/Resources/bin/githunk")
+                .exists()
+        );
         assert_eq!(
             cli_install_status_at(&target),
             CliInstallStatus::Installed {

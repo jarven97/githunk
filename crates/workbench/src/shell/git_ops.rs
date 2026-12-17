@@ -598,16 +598,20 @@ impl AppShell {
         let current = self
             .active_tab()
             .is_some_and(|active| active.read(cx).id == scope.0);
-        tab.update(cx, |tab, cx| {
+        let updated = tab.update(cx, |tab, cx| {
             if !current || tab.active_worktree != scope.1 || tab.generation != scope.2 {
-                return;
+                return false;
             }
             tab.select_commit_single(oid);
             tab.compare_commit_with_worktree(oid);
             tab.error = None;
             tab.notice = None;
             cx.notify();
+            true
         });
+        if !updated {
+            return;
+        }
         let target = Comparison::Worktree { oid };
         self.sync_commit_file_tree(cx);
         self.load_comparison_files(tab.clone(), target, cx);
@@ -987,6 +991,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1015,6 +1020,7 @@ impl AppShell {
                                 return false;
                             }
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1023,8 +1029,9 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
-                } else {
+                } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1081,6 +1088,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1109,6 +1117,7 @@ impl AppShell {
                                 return false;
                             }
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1117,8 +1126,9 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
-                } else {
+                } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1188,6 +1198,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1212,6 +1223,7 @@ impl AppShell {
                                 return false;
                             }
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1220,8 +1232,9 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
-                } else {
+                } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1240,7 +1253,7 @@ impl AppShell {
             if !amend {
                 return None;
             }
-            if !tab.can_amend() {
+            if !tab.is_amendable() {
                 tab.error = Some(t!("commit.amend_no_head").to_string());
                 cx.notify();
                 return None;
@@ -1294,7 +1307,7 @@ impl AppShell {
         };
         let Some((id, context, message, no_verify, amend, push_after_commit, worktree)) = tab
             .update(cx, |tab, _| {
-                if tab.busy.is_some() || !tab.can_commit() {
+                if tab.busy.is_some() || !tab.is_committable() {
                     return None;
                 }
                 Some((
@@ -1547,6 +1560,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1577,6 +1591,7 @@ impl AppShell {
                                 started,
                             );
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1585,8 +1600,9 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
-                } else {
+                } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1654,6 +1670,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1684,6 +1701,7 @@ impl AppShell {
                                 started,
                             );
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1692,8 +1710,9 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
-                } else {
+                } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1734,6 +1753,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1757,6 +1777,7 @@ impl AppShell {
                         }
                         Err(error) => {
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1766,6 +1787,8 @@ impl AppShell {
                     app.suppress_watcher_after_internal_op();
                     app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1846,6 +1869,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -1869,6 +1893,7 @@ impl AppShell {
                         }
                         Err(error) => {
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -1878,6 +1903,8 @@ impl AppShell {
                     app.suppress_watcher_after_internal_op();
                     app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })
@@ -1888,16 +1915,28 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (tab_id, context, worktree) = {
-            let tab_ref = tab.read(cx);
-            let Some(context) = tab_ref.snapshot.as_ref().map(|s| s.context.clone()) else {
-                return;
-            };
-            (tab_ref.id, context, tab_ref.active_worktree.clone())
+        let Some((tab_id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
         };
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("files.ignore").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.write.ignore_pattern(context, pattern.clone()).await;
@@ -1905,25 +1944,36 @@ impl AppShell {
                 let Some(current) = app.repository_tab(tab_id, cx) else {
                     return;
                 };
-                if current.read(cx).active_worktree != worktree {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        current.update(cx, |tab, cx| {
+                let mut failed = false;
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    if !tab.finish_operation(operation_generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
                             tab.notice =
                                 Some(t!("files.ignored_pattern", pattern = pattern).to_string());
                             cx.notify();
-                        });
-                        app.suppress_watcher_after_internal_op();
-                        app.refresh_tab(current, cx);
-                    }
-                    Err(error) => {
-                        current.update(cx, |tab, cx| {
+                            true
+                        }
+                        Err(error) => {
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
-                        });
+                            false
+                        }
                     }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
             })
             .ok();
@@ -1973,16 +2023,28 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (tab_id, context, worktree) = {
-            let tab_ref = tab.read(cx);
-            let Some(context) = tab_ref.snapshot.as_ref().map(|s| s.context.clone()) else {
-                return;
-            };
-            (tab_ref.id, context, tab_ref.active_worktree.clone())
+        let Some((tab_id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
         };
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("files.delete_file").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let result = bundle.write.delete_worktree_file(context, path).await;
@@ -1990,24 +2052,35 @@ impl AppShell {
                 let Some(current) = app.repository_tab(tab_id, cx) else {
                     return;
                 };
-                if current.read(cx).active_worktree != worktree {
-                    return;
-                }
-                match result {
-                    Ok(()) => {
-                        current.update(cx, |tab, cx| {
+                let mut failed = false;
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    if !tab.finish_operation(operation_generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
                             tab.notice = Some(t!("files.deleted_file").to_string());
                             cx.notify();
-                        });
-                        app.suppress_watcher_after_internal_op();
-                        app.refresh_tab(current, cx);
-                    }
-                    Err(error) => {
-                        current.update(cx, |tab, cx| {
+                            true
+                        }
+                        Err(error) => {
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
-                        });
+                            false
+                        }
                     }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
             })
             .ok();
@@ -4618,6 +4691,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
                         return false;
@@ -4638,6 +4712,7 @@ impl AppShell {
                         }
                         Err(error) => {
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -4647,8 +4722,9 @@ impl AppShell {
                     app.suppress_watcher_after_internal_op();
                     app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
                     app.refresh_tab(current, cx);
-                } else {
+                } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
+                    app.refresh_tab_after_failure(current, cx);
                 }
                 cx.notify();
             });

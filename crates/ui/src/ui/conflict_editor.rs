@@ -180,7 +180,11 @@ impl ThreeWayConflictModel {
                 i += 1;
                 while i < raw_lines.len() {
                     let l = &raw_lines[i];
-                    if phase == ParsePhase::Current && l.starts_with("|||||||") {
+                    if l.starts_with("<<<<<<<") {
+                        // A nested/stray start marker means the previous `<<<<<<<` block was
+                        // unclosed; abort it as plain common lines so the valid hunk at `i` parses.
+                        break;
+                    } else if phase == ParsePhase::Current && l.starts_with("|||||||") {
                         base_label = Some(l.trim_start_matches('|').trim().to_owned());
                         base_lines = Some(Vec::new());
                         phase = ParsePhase::Base;
@@ -331,11 +335,11 @@ impl ThreeWayConflictModel {
         self.redo_stack.clear();
     }
 
-    pub fn can_undo(&self) -> bool {
+    pub fn has_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
 
-    pub fn can_redo(&self) -> bool {
+    pub fn has_redo(&self) -> bool {
         !self.redo_stack.is_empty()
     }
 
@@ -539,6 +543,7 @@ impl ThreeWayConflictModel {
         text.lines().any(|line| {
             let l = line.strip_suffix('\r').unwrap_or(line);
             l.starts_with("<<<<<<<")
+                || l.starts_with("|||||||")
                 || (l.starts_with("=======") && l.trim_start_matches('=').trim().is_empty())
                 || l.starts_with(">>>>>>>")
         })
@@ -551,6 +556,7 @@ impl ThreeWayConflictModel {
         let line_is_marker = |line: &str| {
             let l = line.strip_suffix('\r').unwrap_or(line);
             l.starts_with("<<<<<<<")
+                || l.starts_with("|||||||")
                 || (l.starts_with("=======") && l.trim_start_matches('=').trim().is_empty())
                 || l.starts_with(">>>>>>>")
         };
@@ -3009,10 +3015,10 @@ fn extract_word_at_offset(text: &str, byte_offset: usize) -> Option<(usize, Stri
     {
         cursor = Some(anchor);
     } else if anchor > 0
-        && let Some((prev_idx, ch)) = text[..anchor].char_indices().next_back()
+        && let Some((prev_ix, ch)) = text[..anchor].char_indices().next_back()
         && is_word(ch)
     {
-        cursor = Some(prev_idx);
+        cursor = Some(prev_ix);
     }
     let idx = cursor?;
     let mut start = idx;
@@ -3603,13 +3609,13 @@ mod tests {
         };
         let working = "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\nbottom\n";
         let mut model = ThreeWayConflictModel::parse(working, None);
-        assert!(!model.can_undo());
-        assert!(!model.can_redo());
+        assert!(!model.has_undo());
+        assert!(!model.has_redo());
 
         model.toggle_side(0, ConflictSide::Current);
         assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Current));
-        assert!(model.can_undo());
-        assert!(!model.can_redo());
+        assert!(model.has_undo());
+        assert!(!model.has_redo());
 
         model.set_choice(0, ConflictHunkChoice::BothCurrentFirst);
         assert_eq!(
@@ -3620,11 +3626,11 @@ mod tests {
 
         assert!(model.undo());
         assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Current));
-        assert!(model.can_redo());
+        assert!(model.has_redo());
 
         assert!(model.undo());
         assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Unresolved));
-        assert!(!model.can_undo());
+        assert!(!model.has_undo());
 
         assert!(model.redo());
         assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Current));
@@ -3632,7 +3638,7 @@ mod tests {
         // New edit clears redo history.
         model.apply_all(ConflictHunkChoice::Incoming);
         assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Incoming));
-        assert!(!model.can_redo());
+        assert!(!model.has_redo());
 
         // Clearing manual override is undoable.
         model.manual_override = Some("custom\n".to_owned());
@@ -3896,5 +3902,50 @@ mod tests {
             step_sorted_line_numbers(&incoming_lines, Some(5), 1),
             Some(5)
         );
+    }
+
+    #[test]
+    fn parser_recovers_after_stray_open_marker_and_blocks_diff3_base_marker() {
+        let working = concat!(
+            "<<<<<<< stray unclosed header\n",
+            "plain text line\n",
+            "<<<<<<< HEAD\n",
+            "ours\n",
+            "||||||| base\n",
+            "ancestor\n",
+            "=======\n",
+            "theirs\n",
+            ">>>>>>> feature\n",
+        );
+        let mut model = ThreeWayConflictModel::parse(working, None);
+        assert_eq!(model.total_conflicts(), 1);
+        let hunks: Vec<&ConflictHunk> = model
+            .segments
+            .iter()
+            .filter_map(|seg| match seg {
+                ConflictSegment::Conflict(hunk) => Some(hunk),
+                ConflictSegment::Common { .. } => None,
+            })
+            .collect();
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].current_lines, vec!["ours"]);
+        assert_eq!(
+            hunks[0].base_lines.as_deref(),
+            Some(&["ancestor".to_owned()][..])
+        );
+        assert_eq!(hunks[0].incoming_lines, vec!["theirs"]);
+
+        assert!(ThreeWayConflictModel::has_conflict_markers(
+            "||||||| base\n"
+        ));
+        model.set_choice(0, ConflictHunkChoice::Current);
+        assert!(
+            !model.is_ready_to_save(),
+            "stray <<<<<<< in common must block save"
+        );
+        model.manual_override = Some("clean\n||||||| leftover\n".to_owned());
+        assert!(!model.is_ready_to_save());
+        model.manual_override = Some("clean\n".to_owned());
+        assert!(model.is_ready_to_save());
     }
 }

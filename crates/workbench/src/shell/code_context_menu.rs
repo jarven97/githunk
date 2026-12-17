@@ -307,11 +307,22 @@ impl AppShell {
             }
         }
 
-        let worktree_file_exists = tab
-            .read(cx)
-            .snapshot
-            .as_ref()
-            .is_some_and(|s| s.context.work_dir.join(&path_buf).exists());
+        let safe_rel = !path_buf.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        });
+        let tab_ref = tab.read(cx);
+        let worktree_file_exists = safe_rel
+            && tab_ref.origin.is_local()
+            && self.host.capabilities().can_open_in_external_app
+            && tab_ref
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| self.host.path_exists(&s.context.work_dir.join(&path_buf)));
 
         Some(DiffContextMenuSnapshot {
             path: Some(path),
@@ -499,10 +510,15 @@ impl AppShell {
                     ),
                 };
                 let app = app_weak.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
                     let patch = patch.clone();
-                    app.update(cx, |app, cx| app.apply_partial_patch(patch, kind, cx))
-                        .ok();
+                    app.update(cx, |app, cx| match kind {
+                        PartialPatchKind::Discard => app.confirm_discard_patch(patch, window, cx),
+                        PartialPatchKind::Stage | PartialPatchKind::Unstage => {
+                            app.apply_partial_patch(patch, kind, cx);
+                        }
+                    })
+                    .ok();
                 }));
             }
         }

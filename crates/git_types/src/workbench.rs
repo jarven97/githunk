@@ -29,7 +29,7 @@ pub struct StashEntry {
 
 /// Summary of a linked or main Git worktree.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorktreeInfo {
+pub struct WorkbenchWorktreeEntry {
     pub path: String,
     pub branch: Option<String>,
     pub head_oid: Option<String>,

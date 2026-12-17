@@ -237,6 +237,16 @@ pub struct WireTerminalOutput {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireReflogEntry {
+    pub oid: [u8; 20],
+    pub short_oid: String,
+    pub selector: String,
+    pub action: String,
+    pub subject: String,
+    pub timestamp: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireBatchFileDiffTarget {
     Worktree {
         relative_path: String,
@@ -251,6 +261,38 @@ pub enum WireBatchFileDiffTarget {
         target_oid: String,
         relative_path: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireVisibilityTarget {
+    LocalBranch(String),
+    RemoteBranch(String),
+    Remote(String),
+    Tag(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireHistoryVisibility {
+    pub solo: Vec<WireVisibilityTarget>,
+    pub hidden: Vec<WireVisibilityTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCommitInfo {
+    pub oid: [u8; 20],
+    pub parents: Vec<[u8; 20]>,
+    pub author_name: String,
+    pub author_email: String,
+    pub authored_at: String,
+    pub subject: String,
+    pub refs: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCommitHistory {
+    pub head: Option<[u8; 20]>,
+    pub commits: Vec<WireCommitInfo>,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -507,6 +549,445 @@ pub enum RpcRequest {
         repo_path: String,
         targets: Vec<WireBatchFileDiffTarget>,
     },
+    ListReflog {
+        repo_path: String,
+        limit: u32,
+    },
+    LoadHistory {
+        repo_path: String,
+        known_head: Option<[u8; 20]>,
+        limit: Option<u32>,
+        visibility: WireHistoryVisibility,
+        first_page_fast: bool,
+    },
+    // --- Full snapshot, discovery, and stamp parity ---
+    DiscoverWorkspaceRepos {
+        root: String,
+    },
+    ResolveRepoTarget {
+        path: String,
+    },
+    LoadSnapshotHeadOnly {
+        path: String,
+    },
+    LoadLocalRefs {
+        context: WireRepoContext,
+    },
+    LoadRemoteAndTagRefs {
+        context: WireRepoContext,
+    },
+    LoadWorkingTreeSnapshot {
+        snapshot_bytes: Vec<u8>,
+        scan_other_worktrees: bool,
+    },
+    LoadSnapshotWithParents {
+        path: String,
+        parent_stack: Vec<String>,
+    },
+    RefreshSnapshotScoped {
+        previous_bytes: Vec<u8>,
+        scope_bits: u8,
+        scan_other_worktrees: bool,
+    },
+    GitMetadataStamp {
+        context: WireRepoContext,
+    },
+    GitIndexAndMetadataStamp {
+        context: WireRepoContext,
+    },
+    InspectRepoBadgeStatus {
+        path: String,
+    },
+    // --- Rich diffs, file tree, and auxiliary reads ---
+    CommitWorktreeFiles {
+        context: WireRepoContext,
+        oid: [u8; 20],
+    },
+    LoadCommitPatch {
+        context: WireRepoContext,
+        oid: [u8; 20],
+        kind_bytes: Vec<u8>,
+    },
+    LoadCommitBody {
+        context: WireRepoContext,
+        oid: [u8; 20],
+    },
+    LoadWorktreeFileDiffs {
+        context: WireRepoContext,
+        changes_bytes: Vec<u8>,
+        staged: bool,
+    },
+    LoadCommitFileDiffs {
+        context: WireRepoContext,
+        oid: [u8; 20],
+        changes_bytes: Vec<u8>,
+    },
+    LoadCommitPairFileDiffs {
+        context: WireRepoContext,
+        base_oid: [u8; 20],
+        target_oid: [u8; 20],
+        changes_bytes: Vec<u8>,
+    },
+    LoadCommitWorktreeFileDiffs {
+        context: WireRepoContext,
+        oid: [u8; 20],
+        changes_bytes: Vec<u8>,
+    },
+    LoadSubmoduleConflictDiff {
+        context: WireRepoContext,
+        relative_path: String,
+    },
+    LoadRepoFileContent {
+        context: WireRepoContext,
+        relative_path: String,
+    },
+    ListRepositoryFiles {
+        context: WireRepoContext,
+    },
+    HeadCommitMessage {
+        context: WireRepoContext,
+    },
+    LoadCommitTemplate {
+        context: WireRepoContext,
+    },
+    LoadMergeMessage {
+        context: WireRepoContext,
+    },
+    ReadGitUserIdentity {
+        context: WireRepoContext,
+    },
+    ResolveRefHex {
+        context: WireRepoContext,
+        reference: String,
+    },
+    TagAnnotation {
+        context: WireRepoContext,
+        tag: String,
+    },
+    MergeBaseOid {
+        context: WireRepoContext,
+        left: String,
+        right: String,
+    },
+    IsAncestorOid {
+        context: WireRepoContext,
+        ancestor: [u8; 20],
+        descendant: [u8; 20],
+    },
+    LoadRangeAuthorSummary {
+        context: WireRepoContext,
+        base_oid: [u8; 20],
+        target_oid: [u8; 20],
+        use_mailmap: bool,
+    },
+    RepoHasRemotes {
+        context: WireRepoContext,
+    },
+    RepoHasFetchableSubmodules {
+        context: WireRepoContext,
+    },
+    RepoUsesGitLfs {
+        context: WireRepoContext,
+    },
+    IsGitLfsAvailable {
+        context: WireRepoContext,
+    },
+    EvictRepoCache {
+        work_dir: String,
+        common_dir: Option<String>,
+    },
+    // --- Full write operations ---
+    StageDirectory {
+        repo_path: String,
+        relative_dir: String,
+    },
+    UnstageDirectory {
+        repo_path: String,
+        relative_dir: String,
+    },
+    DiscardSubmoduleChanges {
+        repo_path: String,
+        relative_path: String,
+    },
+    DeleteWorktreeFile {
+        repo_path: String,
+        relative_path: String,
+    },
+    ResolveSubmoduleConflict {
+        repo_path: String,
+        relative_path: String,
+        resolution_bytes: Vec<u8>,
+    },
+    IgnorePattern {
+        repo_path: String,
+        pattern: String,
+    },
+    CommitSubmodule {
+        repo_path: String,
+        relative_path: String,
+        message: String,
+    },
+    CheckoutRemoteBranch {
+        repo_path: String,
+        remote_branch: String,
+        local_branch: String,
+        create_tracking: bool,
+    },
+    RestoreFileFromRevision {
+        repo_path: String,
+        revision: String,
+        relative_path: String,
+    },
+    CheckoutTag {
+        repo_path: String,
+        tag: String,
+    },
+    DeleteRemoteBranch {
+        repo_path: String,
+        remote: String,
+        branch: String,
+    },
+    SetUpstream {
+        repo_path: String,
+        tracking: String,
+        branch: String,
+    },
+    ResetBranchToRemote {
+        repo_path: String,
+        remote_branch: String,
+        local_branch: String,
+    },
+    AnnotateTag {
+        repo_path: String,
+        tag: String,
+        message: String,
+    },
+    DeleteRemoteTag {
+        repo_path: String,
+        remote: String,
+        tag: String,
+    },
+    PushTag {
+        repo_path: String,
+        remote: String,
+        tag: String,
+    },
+    StashFile {
+        repo_path: String,
+        relative_path: String,
+    },
+    StashDirectory {
+        repo_path: String,
+        relative_dir: String,
+        message: Option<String>,
+        include_untracked: bool,
+    },
+    FetchRemote {
+        repo_path: String,
+        name: String,
+    },
+    PullBranch {
+        repo_path: String,
+        remote: String,
+        remote_branch: String,
+        local_branch: String,
+    },
+    PullFromRemoteBranchAndTrack {
+        repo_path: String,
+        mode: WirePullMode,
+        remote: String,
+        remote_branch: String,
+        local_branch: Option<String>,
+    },
+    BatchPullRepository {
+        path: String,
+        strategy_bytes: Vec<u8>,
+    },
+    PushBranch {
+        repo_path: String,
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+        force: bool,
+    },
+    PushToRemoteBranchAndTrack {
+        repo_path: String,
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+    },
+    AddRemote {
+        repo_path: String,
+        name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+    },
+    EditRemote {
+        repo_path: String,
+        current_name: String,
+        new_name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+    },
+    RemoveRemote {
+        repo_path: String,
+        name: String,
+    },
+    AddWorktree {
+        repo_path: String,
+        worktree_path: String,
+        branch: Option<String>,
+        start: String,
+    },
+    RemoveWorktree {
+        repo_path: String,
+        worktree_path: String,
+        force: bool,
+    },
+    AddSubmodule {
+        repo_path: String,
+        url: String,
+        path: Option<String>,
+    },
+    InitSubmodule {
+        repo_path: String,
+        relative_path: String,
+    },
+    UpdateSubmodule {
+        repo_path: String,
+        relative_path: String,
+    },
+    RemoveSubmodule {
+        repo_path: String,
+        relative_path: String,
+    },
+    // --- Full advanced Git operations ---
+    LoadFileBlame {
+        repo_path: String,
+        rev: Option<String>,
+        relative_path: String,
+    },
+    LoadFileHistory {
+        repo_path: String,
+        relative_path: String,
+        limit: u32,
+    },
+    LoadLineHistory {
+        repo_path: String,
+        relative_path: String,
+        start_line: u32,
+        end_line: u32,
+        limit: u32,
+    },
+    AbortMerge {
+        repo_path: String,
+    },
+    ContinueMerge {
+        repo_path: String,
+    },
+    AbortCherryPick {
+        repo_path: String,
+    },
+    ContinueCherryPick {
+        repo_path: String,
+    },
+    AbortRevert {
+        repo_path: String,
+    },
+    ContinueRevert {
+        repo_path: String,
+    },
+    ApplyPatch {
+        repo_path: String,
+        patch: Vec<u8>,
+    },
+    RewriteCommit {
+        repo_path: String,
+        oid: String,
+        operation_bytes: Vec<u8>,
+        message: Option<String>,
+    },
+    LoadRebasePlan {
+        repo_path: String,
+        base_oid: String,
+    },
+    ExecuteInteractiveRebase {
+        repo_path: String,
+        base_oid: Option<String>,
+        plan_bytes: Vec<u8>,
+    },
+    AbortRebase {
+        repo_path: String,
+    },
+    ContinueRebase {
+        repo_path: String,
+    },
+    SkipRebase {
+        repo_path: String,
+    },
+    BisectStatus {
+        repo_path: String,
+    },
+    BisectStart {
+        repo_path: String,
+        bad_rev: String,
+        good_rev: String,
+    },
+    BisectMark {
+        repo_path: String,
+        mark_bytes: Vec<u8>,
+    },
+    BisectReset {
+        repo_path: String,
+    },
+    CloneRepository {
+        url: String,
+        destination: String,
+        branch: Option<String>,
+        recursive: bool,
+    },
+    InitRepository {
+        path: String,
+        initial_branch: Option<String>,
+    },
+    // --- Review Ledger persistence ---
+    ReviewQueryRecords {
+        query_json: String,
+    },
+    ReviewSaveRecord {
+        record_json: String,
+    },
+    ReviewDeleteRecord {
+        id: String,
+        created_at: i64,
+    },
+    ReviewLoadAllRecords,
+    ReviewFindLatestForTarget {
+        repo_id: String,
+        submodule_path: Option<String>,
+        target_json: String,
+    },
+    ReviewLoadBookmarks,
+    ReviewBookmarkFor {
+        common_dir: String,
+        branch_ref: String,
+    },
+    ReviewUpsertBookmark {
+        bookmark_json: String,
+    },
+    ReviewRemoveBookmark {
+        common_dir: String,
+        branch_ref: String,
+    },
+    ReviewStats,
+    // --- Real-time file watching ---
+    WatchSubscribe {
+        subscription_id: u64,
+        paths: Vec<String>,
+    },
+    WatchUnsubscribe {
+        subscription_id: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,10 +1020,17 @@ pub enum RpcResponse {
     JsonDocument(Option<String>),
     ConflictStages(WireConflictStages),
     TerminalOutput(WireTerminalOutput),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ServerEvent {
-    RepoChanged { repo_path: String },
-    Notice { message: String },
+    Reflog(Vec<WireReflogEntry>),
+    CommitHistory(WireCommitHistory),
+    Bytes(Vec<u8>),
+    Text(String),
+    OptionalText(Option<String>),
+    OptionalU64(Option<u64>),
+    OptionalOid(Option<[u8; 20]>),
+    Bool(bool),
+    Paths(Vec<String>),
+    WatchEvent {
+        subscription_id: u64,
+        event_bytes: Vec<u8>,
+    },
 }

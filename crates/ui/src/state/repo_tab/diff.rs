@@ -153,7 +153,7 @@ impl RepoTab {
         self.review().amend
     }
 
-    pub fn can_amend(&self) -> bool {
+    pub fn is_amendable(&self) -> bool {
         self.busy.is_none()
             && self
                 .snapshot
@@ -164,11 +164,11 @@ impl RepoTab {
     pub fn set_amend(&mut self, amend: bool) -> bool {
         self.operation_generation += 1;
         self.review_mut().amend = amend;
-        amend && self.commit_message().trim().is_empty() && self.can_amend()
+        amend && self.commit_message().trim().is_empty() && self.is_amendable()
     }
 
     pub fn begin_amend_message_load(&mut self) -> Option<u64> {
-        if !self.amend() || !self.can_amend() || !self.commit_message().trim().is_empty() {
+        if !self.amend() || !self.is_amendable() || !self.commit_message().trim().is_empty() {
             return None;
         }
         Some(self.begin_operation())
@@ -257,7 +257,7 @@ impl RepoTab {
         self.changes().iter().any(FileChange::is_staged)
     }
 
-    pub fn can_commit(&self) -> bool {
+    pub fn is_committable(&self) -> bool {
         if self.busy.is_some() || self.commit_message().trim().is_empty() {
             return false;
         }

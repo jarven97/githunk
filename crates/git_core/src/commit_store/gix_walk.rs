@@ -109,7 +109,7 @@ fn finalize_decorations(decorations: HashMap<[u8; 20], Vec<(u8, String)>>) -> De
 
 fn collect_refs_and_tips(
     repo: &gix::Repository,
-    head: [u8; 20],
+    head: Option<[u8; 20]>,
     visibility: &HistoryVisibility,
     local_branches_only: bool,
     stash_entries: &[(String, [u8; 20], String)],
@@ -130,22 +130,24 @@ fn collect_refs_and_tips(
             .map(|branch| branch.to_str_lossy().into_owned())
     });
 
-    if let Some(ref branch) = attached_branch {
-        push_decoration(&mut decorations, head, 0, format!("HEAD -> {branch}"));
-    } else {
-        push_decoration(&mut decorations, head, 0, "HEAD".to_owned());
-    }
+    if let Some(head) = head {
+        if let Some(ref branch) = attached_branch {
+            push_decoration(&mut decorations, head, 0, format!("HEAD -> {branch}"));
+        } else {
+            push_decoration(&mut decorations, head, 0, "HEAD".to_owned());
+        }
 
-    let head_hidden = attached_branch.as_ref().is_some_and(|branch| {
-        visibility
-            .hidden
-            .contains(&VisibilityTarget::LocalBranch(branch.clone()))
-    });
+        let head_hidden = attached_branch.as_ref().is_some_and(|branch| {
+            visibility
+                .hidden
+                .contains(&VisibilityTarget::LocalBranch(branch.clone()))
+        });
 
-    if visibility.solo.is_empty() && !head_hidden {
-        let head_id = gix::ObjectId::from(head);
-        if is_commit_object(repo, head_id) {
-            push_tip(head_id);
+        if visibility.solo.is_empty() && !head_hidden {
+            let head_id = gix::ObjectId::from(head);
+            if is_commit_object(repo, head_id) {
+                push_tip(head_id);
+            }
         }
     }
 
@@ -351,17 +353,11 @@ pub(super) fn load_history_limited_gix(
     local_branches_only: bool,
 ) -> Result<CommitHistory, HistoryError> {
     let repo = crate::open_repo_cached(&context.work_dir)?;
-    let head = match known_head {
-        Some(head) => head,
-        None => match repo
-            .head_id()
+    let head = known_head.or_else(|| {
+        repo.head_id()
             .ok()
             .and_then(|id| oid_to_bytes20(&id.detach()))
-        {
-            Some(head) => head,
-            None => return Ok(CommitHistory::default()),
-        },
-    };
+    });
 
     let stash_entries = if visibility.solo.is_empty() {
         load_stash_reflog_entries(context)
@@ -371,17 +367,20 @@ pub(super) fn load_history_limited_gix(
 
     let (tips, decorations) =
         collect_refs_and_tips(&repo, head, visibility, local_branches_only, &stash_entries)?;
+    if tips.is_empty() {
+        return Ok(CommitHistory::default());
+    }
     let (mut raw_commits, truncated) = walk_commits_gix(&repo, tips, limit, &decorations)?;
 
     if !stash_entries.is_empty() {
         attach_stash_refs(&mut raw_commits, &stash_entries);
     }
-    let commits = normalize_stash_commits(raw_commits, Some(head));
+    let commits = normalize_stash_commits(raw_commits, head);
     let mut ordered = topologically_order(commits);
     ordered.shrink_to_fit();
 
     Ok(CommitHistory {
-        head: Some(head),
+        head,
         commits: ordered,
         truncated,
     })
@@ -393,13 +392,10 @@ pub(super) fn load_history_single_ref_gix(
     reference: &str,
 ) -> Result<CommitHistory, HistoryError> {
     let repo = crate::open_repo_cached(&context.work_dir)?;
-    let Some(head) = repo
+    let head = repo
         .head_id()
         .ok()
-        .and_then(|id| oid_to_bytes20(&id.detach()))
-    else {
-        return Ok(CommitHistory::default());
-    };
+        .and_then(|id| oid_to_bytes20(&id.detach()));
 
     let spec = repo.rev_parse_single(reference)?;
     let commit = spec.object()?.peel_to_commit()?;
@@ -409,12 +405,12 @@ pub(super) fn load_history_single_ref_gix(
     let (_, decorations) = collect_refs_and_tips(&repo, head, &empty, false, &[])?;
     let (raw_commits, truncated) = walk_commits_gix(&repo, vec![target_id], limit, &decorations)?;
 
-    let commits = normalize_stash_commits(raw_commits, Some(head));
+    let commits = normalize_stash_commits(raw_commits, head);
     let mut ordered = topologically_order(commits);
     ordered.shrink_to_fit();
 
     Ok(CommitHistory {
-        head: Some(head),
+        head,
         commits: ordered,
         truncated,
     })

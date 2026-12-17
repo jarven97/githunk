@@ -22,6 +22,14 @@ fn framing_round_trips_uncompressed_and_compressed() {
         assert!(zstd_frame.len() < raw_frame.len());
         let decoded_zstd: RequestEnvelope = decode_frame(&zstd_frame).unwrap();
         assert_eq!(decoded_zstd, payload);
+
+        let large_bytes = vec![0x41u8; 8192];
+        let large_zstd = encode_frame(&large_bytes, true).unwrap();
+        assert!(large_zstd.len() < 1024);
+        assert!(matches!(
+            decode_frame_with_limit::<Vec<u8>>(&large_zstd, 1024),
+            Err(FrameError::TooLarge { .. })
+        ));
     }
 
     #[cfg(feature = "deflate")]

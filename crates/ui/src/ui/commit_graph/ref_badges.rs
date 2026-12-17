@@ -136,11 +136,11 @@ pub fn compute_commit_branch_owners(
             continue;
         };
         if let Some(first_parent) = commit.parents.first()
-            && let Some(&parent_idx) = oid_to_index.get(first_parent)
-            && !layout.rows.get(parent_idx).is_some_and(|row| row.is_stash)
-            && owners[parent_idx].is_none()
+            && let Some(&parent_ix) = oid_to_index.get(first_parent)
+            && !layout.rows.get(parent_ix).is_some_and(|row| row.is_stash)
+            && owners[parent_ix].is_none()
         {
-            owners[parent_idx] = Some(owner);
+            owners[parent_ix] = Some(owner);
         }
     }
 
@@ -153,11 +153,11 @@ pub fn compute_commit_branch_owners(
             continue;
         };
         for parent in &commit.parents {
-            if let Some(&parent_idx) = oid_to_index.get(parent)
-                && !layout.rows.get(parent_idx).is_some_and(|row| row.is_stash)
-                && owners[parent_idx].is_none()
+            if let Some(&parent_ix) = oid_to_index.get(parent)
+                && !layout.rows.get(parent_ix).is_some_and(|row| row.is_stash)
+                && owners[parent_ix].is_none()
             {
-                owners[parent_idx] = Some(owner);
+                owners[parent_ix] = Some(owner);
             }
         }
     }

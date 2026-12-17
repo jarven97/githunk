@@ -1,3 +1,4 @@
+mod full_parity;
 mod host;
 mod terminal;
 mod validation;
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use githunk_backend::{ActivityBackend, RepoBackend};
+use githunk_backend::{ActivityBackend, LocalReviewStore, RepoBackend};
 use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
 use githunk_git_types::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
 use githunk_remote_proto::{
@@ -18,10 +19,11 @@ use githunk_remote_proto::{
 
 use githunk_remote_proto::convert::{
     activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
-    commit_detail_to_wire, commit_summary_to_wire, conflict_stages_to_wire, file_change_to_wire,
-    file_diff_data_to_wire, header_scan_outcome_to_wire, line_stats_to_wire, pull_mode_from_wire,
-    ref_info_to_wire, repo_context_from_wire, repo_context_to_wire, repo_summary_to_wire,
-    reset_mode_from_wire, stash_entry_to_wire, submodule_info_to_wire, worktree_info_to_wire,
+    commit_detail_to_wire, commit_history_to_wire, commit_summary_to_wire, conflict_stages_to_wire,
+    file_change_to_wire, file_diff_data_to_wire, header_scan_outcome_to_wire,
+    history_visibility_from_wire, line_stats_to_wire, pull_mode_from_wire, ref_info_to_wire,
+    reflog_entry_to_wire, repo_context_to_wire, repo_summary_to_wire, reset_mode_from_wire,
+    stash_entry_to_wire, submodule_info_to_wire, worktree_info_to_wire,
 };
 
 use self::host::{open_path_in_editor_on_host, reveal_path_on_host};
@@ -38,7 +40,7 @@ const MAX_BATCH_DIFF_TARGETS: usize = 256;
 
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
-    pub allowed_root: PathBuf,
+    pub allowed_root: Option<PathBuf>,
     pub read_only: bool,
     pub auth_token: Option<String>,
     pub trust_repo_hooks: bool,
@@ -121,8 +123,10 @@ pub struct ServerState {
     config: Arc<ServerConfig>,
     cli: GitCli,
     activity: Arc<LocalActivityBackend>,
+    review_store: Arc<LocalReviewStore>,
     data_dir: Arc<PathBuf>,
     line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
+    workspaces_write_lock: Arc<Mutex<()>>,
 }
 
 impl ServerState {
@@ -133,17 +137,22 @@ impl ServerState {
             GitCli::restricted()
         };
         let activity = Arc::new(LocalActivityBackend::new(cli.clone()));
+        let data_dir = crate::storage::default_data_dir();
+        let review_store = Arc::new(LocalReviewStore::new(data_dir.join("reviews")));
         Self {
             config: Arc::new(config),
             cli,
             activity,
-            data_dir: Arc::new(crate::storage::default_data_dir()),
+            review_store,
+            data_dir: Arc::new(data_dir),
             line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
+            workspaces_write_lock: Arc::new(Mutex::new(())),
         }
     }
 
     #[cfg(test)]
     pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.review_store = Arc::new(LocalReviewStore::new(data_dir.join("reviews")));
         self.data_dir = Arc::new(data_dir);
         self
     }
@@ -486,19 +495,21 @@ impl ServerState {
                         .scan_line_stats_for_oids(&ctx, &missing)
                         .map_err(map_backend_error)?;
                     if !scanned.is_empty() {
-                        cached.extend(scanned);
-                        if !self.config.read_only {
-                            let _ = crate::storage::save_line_stats_cache(
-                                &cache_dir,
-                                &ctx.common_dir,
-                                &cached,
-                            );
-                        }
                         let mut lru = self
                             .line_stats_lru
                             .lock()
                             .unwrap_or_else(|e| e.into_inner());
-                        lru.insert(ctx.common_dir.clone(), cached.clone());
+                        let mut latest = lru.get_or_load(&cache_dir, &ctx.common_dir);
+                        latest.extend(scanned);
+                        if !self.config.read_only {
+                            let _ = crate::storage::save_line_stats_cache(
+                                &cache_dir,
+                                &ctx.common_dir,
+                                &latest,
+                            );
+                        }
+                        cached = latest.clone();
+                        lru.insert(ctx.common_dir.clone(), latest);
                     }
                 }
                 let results = oids
@@ -520,20 +531,14 @@ impl ServerState {
                     .map_err(map_backend_error)?;
                 if !self.config.read_only && !map.is_empty() {
                     let cache_dir = crate::storage::activity_cache_dir(&self.data_dir);
-                    let mut cached = {
-                        let mut lru = self
-                            .line_stats_lru
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        lru.get_or_load(&cache_dir, &ctx.common_dir)
-                    };
-                    cached.extend(map.iter().map(|(&oid, &stats)| (oid, stats)));
-                    let _ =
-                        crate::storage::save_line_stats_cache(&cache_dir, &ctx.common_dir, &cached);
                     let mut lru = self
                         .line_stats_lru
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
+                    let mut cached = lru.get_or_load(&cache_dir, &ctx.common_dir);
+                    cached.extend(map.iter().map(|(&oid, &stats)| (oid, stats)));
+                    let _ =
+                        crate::storage::save_line_stats_cache(&cache_dir, &ctx.common_dir, &cached);
                     lru.insert(ctx.common_dir.clone(), cached);
                 }
                 Ok(RpcResponse::LineStats(
@@ -596,27 +601,41 @@ impl ServerState {
                         format!("read workspaces failed: {e}"),
                     )
                 })?;
-                let filtered = match raw {
-                    Some(text) => Some(
-                        crate::storage::filter_workspaces_json_within_root(
-                            &text,
-                            &self.config.allowed_root,
-                        )
-                        .map_err(|e| RpcError::new(RpcErrorCode::Internal, e))?,
+                let result = match (raw, self.config.allowed_root.as_deref()) {
+                    (Some(text), Some(root)) => Some(
+                        crate::storage::filter_workspaces_json_within_root(&text, root)
+                            .map_err(|e| RpcError::new(RpcErrorCode::Internal, e))?,
                     ),
-                    None => None,
+                    (raw, None) => raw,
+                    (None, Some(_)) => None,
                 };
-                Ok(RpcResponse::JsonDocument(filtered))
+                Ok(RpcResponse::JsonDocument(result))
             }
             RpcRequest::SaveWorkspaces { json } => {
                 self.ensure_writable()?;
-                let filtered = crate::storage::filter_workspaces_json_within_root(
-                    &json,
-                    &self.config.allowed_root,
-                )
-                .map_err(|e| RpcError::new(RpcErrorCode::InvalidRequest, e))?;
                 let path = crate::storage::workspaces_path(&self.data_dir);
-                crate::storage::write_atomic_bytes(&path, filtered.as_bytes()).map_err(|e| {
+                let _guard = self
+                    .workspaces_write_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let payload = if let Some(root) = self.config.allowed_root.as_deref() {
+                    let existing = crate::storage::read_optional_utf8(&path).map_err(|e| {
+                        RpcError::new(
+                            RpcErrorCode::Internal,
+                            format!("read workspaces failed: {e}"),
+                        )
+                    })?;
+                    crate::storage::merge_workspaces_json_within_root(
+                        existing.as_deref(),
+                        &json,
+                        root,
+                    )
+                    .map_err(|e| RpcError::new(RpcErrorCode::InvalidRequest, e))?
+                } else {
+                    validate_json_object(&json, "workspaces")?;
+                    json
+                };
+                crate::storage::write_atomic_bytes(&path, payload.as_bytes()).map_err(|e| {
                     RpcError::new(
                         RpcErrorCode::Internal,
                         format!("save workspaces failed: {e}"),
@@ -985,17 +1004,77 @@ impl ServerState {
                 self.ensure_terminal_allowed()?;
                 let canonical_cwd = self.validate_and_canonicalize_dir(&cwd)?;
                 let output = terminal::run_terminal_command(
-                    &self.config.allowed_root,
+                    self.config.allowed_root.as_deref(),
                     &canonical_cwd,
                     &command,
                 )?;
                 Ok(RpcResponse::TerminalOutput(output))
             }
+            RpcRequest::ListReflog { repo_path, limit } => {
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let clamped = (limit as usize).clamp(1, 500);
+                let entries = githunk_git_core::load_reflog(&ctx, &self.cli, clamped)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Reflog(
+                    entries.into_iter().map(reflog_entry_to_wire).collect(),
+                ))
+            }
+            RpcRequest::LoadHistory {
+                repo_path,
+                known_head,
+                limit,
+                visibility,
+                first_page_fast,
+            } => {
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let vis = history_visibility_from_wire(&visibility);
+                let history = if first_page_fast
+                    && let (Some(head), Some(lim)) = (known_head, limit)
+                {
+                    githunk_git_core::load_history_first_page_fast(
+                        &ctx,
+                        &self.cli,
+                        head,
+                        lim as usize,
+                        &vis,
+                    )
+                } else {
+                    match (known_head, limit) {
+                        (Some(head), Some(lim)) => githunk_git_core::load_history_page_at_head(
+                            &ctx,
+                            &self.cli,
+                            head,
+                            lim as usize,
+                            &vis,
+                        ),
+                        (None, Some(lim)) => githunk_git_core::load_history_page_with_visibility(
+                            &ctx,
+                            &self.cli,
+                            lim as usize,
+                            &vis,
+                        ),
+                        (Some(head), None) => {
+                            githunk_git_core::load_history_at_head_with_visibility(
+                                &ctx, &self.cli, head, &vis,
+                            )
+                        }
+                        (None, None) => {
+                            githunk_git_core::load_history_with_visibility(&ctx, &self.cli, &vis)
+                        }
+                    }
+                }
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::CommitHistory(commit_history_to_wire(history)))
+            }
+            other => self.dispatch_full_parity(other),
         }
     }
 
     fn discover_repos_under_root(&self) -> Vec<RepoSummary> {
-        let Ok(root) = std::fs::canonicalize(&self.config.allowed_root) else {
+        let Some(allowed_root) = self.config.allowed_root.as_deref() else {
+            return Vec::new();
+        };
+        let Ok(root) = std::fs::canonicalize(allowed_root) else {
             return Vec::new();
         };
         let mut results = Vec::new();
@@ -1031,7 +1110,9 @@ impl ServerState {
             return None;
         }
         let ctx = RepoContext::open(dir).ok()?;
-        let canonical = canonicalize_within_root(&self.config.allowed_root, &ctx.work_dir).ok()?;
+        let canonical = self.canonicalize_allowed_path(&ctx.work_dir).ok()?;
+        self.canonicalize_allowed_path(&ctx.git_dir).ok()?;
+        self.canonicalize_allowed_path(&ctx.common_dir).ok()?;
         let name = canonical
             .file_name()
             .and_then(|n| n.to_str())
@@ -1073,18 +1154,47 @@ impl ServerState {
         }
     }
 
-    fn validate_and_canonicalize_dir(&self, raw: &str) -> Result<PathBuf, RpcError> {
+    fn canonicalize_allowed_path(&self, path: &Path) -> Result<PathBuf, RpcError> {
+        match self.config.allowed_root.as_deref() {
+            Some(root) => canonicalize_within_root(root, path).map_err(map_path_error),
+            None => std::fs::canonicalize(path).map_err(|e| {
+                RpcError::new(
+                    RpcErrorCode::InvalidPath,
+                    format!("cannot resolve path {}: {e}", path.display()),
+                )
+            }),
+        }
+    }
+
+    pub(crate) fn validate_and_canonicalize_dir(&self, raw: &str) -> Result<PathBuf, RpcError> {
         validate_root_path(raw).map_err(map_path_error)?;
-        canonicalize_within_root(&self.config.allowed_root, Path::new(raw)).map_err(map_path_error)
+        let canonical = self.canonicalize_allowed_path(Path::new(raw))?;
+        if !canonical.is_dir() {
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidPath,
+                format!("path is not a directory: {}", canonical.display()),
+            ));
+        }
+        Ok(canonical)
     }
 
     fn resolve_allowed_repo(&self, raw: &str) -> Result<RepoContext, RpcError> {
         let canonical = self.validate_and_canonicalize_dir(raw)?;
         let ctx = RepoContext::open(&canonical)
             .map_err(|e| RpcError::new(RpcErrorCode::NotFound, format!("cannot open repo: {e}")))?;
-        canonicalize_within_root(&self.config.allowed_root, &ctx.work_dir)
-            .map_err(map_path_error)?;
-        Ok(ctx)
+        let work_dir = self.canonicalize_allowed_path(&ctx.work_dir)?;
+        let git_dir = self.canonicalize_allowed_path(&ctx.git_dir)?;
+        let common_dir = self.canonicalize_allowed_path(&ctx.common_dir)?;
+        let mut parent_stack = Vec::with_capacity(ctx.parent_stack.len());
+        for parent in &ctx.parent_stack {
+            parent_stack.push(self.canonicalize_allowed_path(parent)?);
+        }
+        Ok(RepoContext {
+            work_dir,
+            git_dir,
+            common_dir,
+            parent_stack,
+        })
     }
 
     fn open_repo_backend(&self, raw: &str) -> Result<LocalRepoBackend, RpcError> {
@@ -1106,10 +1216,19 @@ impl ServerState {
     }
 
     fn validate_wire_context(&self, wire: &WireRepoContext) -> Result<RepoContext, RpcError> {
-        let _ = self.validate_and_canonicalize_dir(&wire.work_dir)?;
-        let _ = self.validate_and_canonicalize_dir(&wire.git_dir)?;
-        let _ = self.validate_and_canonicalize_dir(&wire.common_dir)?;
-        Ok(repo_context_from_wire(wire))
+        let work_dir = self.validate_and_canonicalize_dir(&wire.work_dir)?;
+        let git_dir = self.validate_and_canonicalize_dir(&wire.git_dir)?;
+        let common_dir = self.validate_and_canonicalize_dir(&wire.common_dir)?;
+        let mut parent_stack = Vec::with_capacity(wire.parent_stack.len());
+        for parent in &wire.parent_stack {
+            parent_stack.push(self.validate_and_canonicalize_dir(parent)?);
+        }
+        Ok(RepoContext {
+            work_dir,
+            git_dir,
+            common_dir,
+            parent_stack,
+        })
     }
 }
 
@@ -1144,7 +1263,7 @@ fn build_commit_pair_file_diff(
 fn read_git_blob(cli: &GitCli, work_dir: &Path, oid: &str, relative_path: &str) -> Option<Vec<u8>> {
     let spec = format!("{oid}:{relative_path}");
     let out = cli
-        .output_unchecked(work_dir, &["show", &spec], None)
+        .output_unchecked(work_dir, &["cat-file", "blob", "--", &spec], None)
         .ok()?;
     out.status.success().then_some(out.stdout)
 }

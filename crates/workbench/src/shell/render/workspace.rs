@@ -346,21 +346,43 @@ impl AppShell {
             1u8.hash(&mut h);
             target.hash(&mut h);
             let files = tab_ref.comparison_files(target).unwrap_or_default();
-            (files.as_ptr() as usize).hash(&mut h);
             files.len().hash(&mut h);
+            for file in files {
+                file.path.hash(&mut h);
+                file.staged
+                    .as_ref()
+                    .map(std::mem::discriminant)
+                    .hash(&mut h);
+                file.unstaged
+                    .as_ref()
+                    .map(std::mem::discriminant)
+                    .hash(&mut h);
+            }
             tab_ref.comparison_files_loading(target).hash(&mut h);
         } else if let Some(oid) = tab_ref.selected_commit() {
             2u8.hash(&mut h);
             oid.hash(&mut h);
             let files = tab_ref.commit_files(oid).unwrap_or_default();
-            (files.as_ptr() as usize).hash(&mut h);
             files.len().hash(&mut h);
+            for file in files {
+                file.path.hash(&mut h);
+                file.staged
+                    .as_ref()
+                    .map(std::mem::discriminant)
+                    .hash(&mut h);
+                file.unstaged
+                    .as_ref()
+                    .map(std::mem::discriminant)
+                    .hash(&mut h);
+            }
             tab_ref.commit_files_loading(oid).hash(&mut h);
         } else {
             0u8.hash(&mut h);
         }
         std::mem::discriminant(&self.file_tree_diff.commit_file_tree_view).hash(&mut h);
-        (Arc::as_ptr(&self.file_tree_diff.commit_files_statuses) as usize).hash(&mut h);
+        self.file_tree_diff
+            .commit_files_statuses_revision
+            .hash(&mut h);
         self.file_tree_diff.commit_files_statuses.len().hash(&mut h);
         let theme = cx.theme();
         std::mem::discriminant(&theme.mode).hash(&mut h);
@@ -577,8 +599,8 @@ impl AppShell {
             model.id.hash(&mut h);
             model.active_hunk.hash(&mut h);
             model.is_ready_to_save().hash(&mut h);
-            model.can_undo().hash(&mut h);
-            model.can_redo().hash(&mut h);
+            model.has_undo().hash(&mut h);
+            model.has_redo().hash(&mut h);
             model
                 .manual_override
                 .as_ref()
@@ -661,6 +683,7 @@ impl AppShell {
         theme.colors.background.l.to_bits().hash(&mut h);
         githunk_ui::i18n::current().hash(&mut h);
         current_ui_zoom(cx).to_bits().hash(&mut h);
+        base_code_diff_font_size_f32(cx).to_bits().hash(&mut h);
         f32::from(window.rem_size()).to_bits().hash(&mut h);
 
         h.finish()
@@ -807,6 +830,7 @@ impl AppShell {
         theme.colors.background.l.to_bits().hash(&mut h);
         githunk_ui::i18n::current().hash(&mut h);
         current_ui_zoom(cx).to_bits().hash(&mut h);
+        base_code_diff_font_size_f32(cx).to_bits().hash(&mut h);
         f32::from(window.rem_size()).to_bits().hash(&mut h);
 
         h.finish()
@@ -832,7 +856,7 @@ impl AppShell {
             Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
             _ => None,
         };
-        let (tab_id, active_diff, submodule_exists, busy, active_op) = {
+        let (_tab_id, active_diff, submodule_exists, busy, active_op) = {
             let tab_ref = tab.read(cx);
             let active_diff = match target.as_ref() {
                 Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
@@ -901,10 +925,6 @@ impl AppShell {
             .iter()
             .filter(|c| c.is_conflict())
             .count();
-        if is_text_conflict && let Some(diff) = active_diff.as_ref() {
-            let worktree = tab.read(cx).active_worktree.clone();
-            self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
-        }
         let showing_structured_conflict =
             is_text_conflict && self.file_tree_diff.conflict_model.is_some();
         let (span_highlights, mut decorations, search_overlays, search_open) =
@@ -1558,10 +1578,10 @@ impl AppShell {
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
         let working_tree_loading = tab_ref.is_working_tree_loading();
-        let can_commit = tab_ref.can_commit();
+        let can_commit = tab_ref.is_committable();
         let no_verify = tab_ref.no_verify();
         let amend = tab_ref.amend();
-        let can_amend = tab_ref.can_amend();
+        let can_amend = tab_ref.is_amendable();
         let push_after_commit = tab_ref.push_after_commit();
         let index = Arc::clone(&self.file_tree_diff.changed_files_index);
         let staged = index.staged_count;

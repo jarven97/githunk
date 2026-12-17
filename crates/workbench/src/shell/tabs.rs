@@ -96,10 +96,7 @@ impl ActivityHostState {
         submodule_path: Option<&str>,
     ) -> Option<PathBuf> {
         let root = self.resolve_review_root_path(repo_id)?;
-        match submodule_path.map(str::trim).filter(|sub| !sub.is_empty()) {
-            Some(sub) => Some(root.join(sub)),
-            None => Some(root),
-        }
+        super::review::join_safe_submodule_dir(&root, submodule_path)
     }
 
     pub fn format_review_record_markdown(
@@ -756,60 +753,96 @@ impl AppShell {
         let Some(bundle) = self.bundle_for_origin(&origin) else {
             return;
         };
-        let Some(Ok(resolved)) = bundle.read.try_resolve_repository_target_sync(&path) else {
-            app_log::warn(
-                "repo",
-                "open-repository-lazy-invalid",
-                path.display().to_string(),
-            );
-            return;
-        };
-        if self.repository_tabs().any(|tab| {
-            let state = tab.read(cx);
-            state.owns_origin_and_worktree(&origin, &resolved.root_work_dir)
-                || state.owns_origin_and_repository(&origin, &resolved.common_dir)
-        }) || self
-            .tab_state
-            .pending_repositories
-            .contains(&(origin_key, resolved.active_worktree.clone()))
-        {
-            return;
-        }
-        let canonical_root = self.normalize_path_for_origin(&origin, &resolved.root_work_dir);
-        let host = Arc::clone(&self.host);
-        let session_id = self.tab_state.workspaces.record_repository_with_origin(
-            origin.clone(),
-            &canonical_root,
-            None,
-            |p| {
-                if origin.is_local() {
-                    host.normalize_path(p)
-                } else {
-                    githunk_platform::normalize_lexical_path(p)
-                }
-            },
-        );
-        let id = self.tab_state.next_tab_id;
-        self.tab_state.next_tab_id += 1;
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-        let load_target = resolved.active_worktree;
-        let tab = cx.new(|_| {
-            let mut tab = RepoTab::new_with_origin(id, origin, load_target.clone());
-            tab.set_session_id(session_id);
-            tab.set_resolved_root(canonical_root);
-            tab.parent_stack = resolved.parent_stack;
-            tab.common_dir = Some(resolved.common_dir);
-            tab.mark_session_confirmed();
-            tab.set_sidebar_collapsed(sidebar_collapsed);
-            tab
-        });
-        self.tab_state.tabs.push(AppTab::repository(id, tab));
-        self.tab_state.restored_tabs.insert(id);
-        app_log::info(
-            "repo",
-            "open-repository-lazy",
-            load_target.display().to_string(),
-        );
+        match bundle.read.try_resolve_repository_target_sync(&path) {
+            Some(Ok(resolved)) => {
+                if self.repository_tabs().any(|tab| {
+                    let state = tab.read(cx);
+                    state.owns_origin_and_worktree(&origin, &resolved.root_work_dir)
+                        || state.owns_origin_and_repository(&origin, &resolved.common_dir)
+                }) || self
+                    .tab_state
+                    .pending_repositories
+                    .contains(&(origin_key, resolved.active_worktree.clone()))
+                {
+                    return;
+                }
+                let canonical_root =
+                    self.normalize_path_for_origin(&origin, &resolved.root_work_dir);
+                let host = Arc::clone(&self.host);
+                let session_id = self.tab_state.workspaces.record_repository_with_origin(
+                    origin.clone(),
+                    &canonical_root,
+                    None,
+                    |p| {
+                        if origin.is_local() {
+                            host.normalize_path(p)
+                        } else {
+                            githunk_platform::normalize_lexical_path(p)
+                        }
+                    },
+                );
+                let id = self.tab_state.next_tab_id;
+                self.tab_state.next_tab_id += 1;
+                let load_target = resolved.active_worktree;
+                let tab = cx.new(|_| {
+                    let mut tab = RepoTab::new_with_origin(id, origin, load_target.clone());
+                    tab.set_session_id(session_id);
+                    tab.set_resolved_root(canonical_root);
+                    tab.parent_stack = resolved.parent_stack;
+                    tab.common_dir = Some(resolved.common_dir);
+                    tab.mark_session_confirmed();
+                    tab.set_sidebar_collapsed(sidebar_collapsed);
+                    tab
+                });
+                self.tab_state.tabs.push(AppTab::repository(id, tab));
+                self.tab_state.restored_tabs.insert(id);
+                app_log::info(
+                    "repo",
+                    "open-repository-lazy",
+                    load_target.display().to_string(),
+                );
+            }
+            Some(Err(_)) => {
+                app_log::warn(
+                    "repo",
+                    "open-repository-lazy-invalid",
+                    path.display().to_string(),
+                );
+            }
+            None => {
+                let host = Arc::clone(&self.host);
+                let session_id = self.tab_state.workspaces.record_repository_with_origin(
+                    origin.clone(),
+                    &path,
+                    None,
+                    |p| {
+                        if origin.is_local() {
+                            host.normalize_path(p)
+                        } else {
+                            githunk_platform::normalize_lexical_path(p)
+                        }
+                    },
+                );
+                let id = self.tab_state.next_tab_id;
+                self.tab_state.next_tab_id += 1;
+                let load_target = path;
+                let tab = cx.new(|_| {
+                    let mut tab = RepoTab::new_with_origin(id, origin, load_target.clone());
+                    tab.set_session_id(session_id);
+                    tab.mark_session_confirmed();
+                    tab.set_sidebar_collapsed(sidebar_collapsed);
+                    tab
+                });
+                self.tab_state.tabs.push(AppTab::repository(id, tab));
+                self.tab_state.restored_tabs.insert(id);
+                app_log::info(
+                    "repo",
+                    "open-repository-lazy-async",
+                    load_target.display().to_string(),
+                );
+            }
+        }
     }
 
     pub fn dismiss_restore_hub(&mut self) {
@@ -883,8 +916,16 @@ impl AppShell {
                     let Some(entry) = self.tab_state.workspaces.repo_entry(&tab_id).cloned() else {
                         continue;
                     };
+                    if !self.host.capabilities().can_connect_ssh
+                        && matches!(
+                            entry.origin,
+                            githunk_git_types::RepoOrigin::RemoteSsh { .. }
+                        )
+                    {
+                        continue;
+                    }
                     // A recorded local tab whose directory is gone would only come back
-                    // as a strip entry that fails the moment it is clicked. Remote SSH
+                    // as a strip entry that fails the moment it is clicked. Remote
                     // entries cannot be probed via the local filesystem.
                     if entry.origin.is_local() && !self.host.path_exists(&entry.path) {
                         missing_paths.push(entry.path);
@@ -1314,38 +1355,14 @@ impl AppShell {
                 let app = app_weak.clone();
                 let host = self.host.clone();
                 move |filename, bytes, _, cx| {
-                    let initial_dir = host
-                        .default_export_dir()
-                        .unwrap_or_else(|| PathBuf::from("."));
-                    let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
-                    let app_for_write = app.clone();
-                    let host_for_write = host.clone();
-                    cx.spawn(async move |cx| {
-                        let Ok(Ok(Some(dest))) = receiver.await else {
-                            return;
-                        };
-                        let write_path = dest.clone();
-                        let res = cx
-                            .background_executor()
-                            .spawn(async move {
-                                host_for_write.write_exported_file(&write_path, &bytes)
-                            })
-                            .await;
-                        match res {
-                            Ok(()) => {
-                                app_log::info("activity", "export", dest.display().to_string());
-                            }
-                            Err(error) => {
-                                app_log::warn(
-                                    "activity",
-                                    "export-failed",
-                                    format!("{}: {error}", dest.display()),
-                                );
-                            }
-                        }
-                        let _ = app_for_write.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
+                    super::review::export_file_bytes_with_host(
+                        "activity",
+                        filename,
+                        bytes,
+                        host.clone(),
+                        cx,
+                    );
+                    let _ = app.update(cx, |_, cx| cx.notify());
                 }
             }),
             on_preview_markdown: std::rc::Rc::new({
@@ -1715,6 +1732,18 @@ impl AppShell {
         cx.notify();
     }
 
+    fn has_unsaved_conflict_override_for_tab(&self, tab_id: u64) -> bool {
+        self.file_tree_diff
+            .conflict_model_key
+            .as_ref()
+            .is_some_and(|key| key.0 == tab_id)
+            && self
+                .file_tree_diff
+                .conflict_model
+                .as_ref()
+                .is_some_and(|model| model.manual_override.is_some())
+    }
+
     /// Evicts per-tab UI/diff/combobox caches without closing terminal sessions.
     fn evict_tab_ui_caches(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
@@ -1776,6 +1805,7 @@ impl AppShell {
             .conflict_model_key
             .as_ref()
             .is_some_and(|key| key.0 == tab_id)
+            && !self.has_unsaved_conflict_override_for_tab(tab_id)
         {
             self.clear_conflict_editor_state();
         }
@@ -1826,12 +1856,15 @@ impl AppShell {
     /// Parks a single idle inactive repository tab, releasing its snapshot and
     /// caches while marking it for transparent lazy reload on next activation.
     pub fn park_repository_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) -> bool {
+        if self.has_unsaved_conflict_override_for_tab(tab_id) {
+            return false;
+        }
         let Some(tab) = self.repository_tab(tab_id, cx) else {
             return false;
         };
         let (origin, worktree_path, common_dir) = {
             let state = tab.read(cx);
-            if !state.can_park() {
+            if !state.is_parkable() {
                 return false;
             }
             (
@@ -2123,7 +2156,6 @@ impl AppShell {
         self.sync_recent_repositories(cx);
         self.sync_remote_connection_badge(cx);
         self.sync_terminal_visibility(cx);
-        self.sync_remote_connection_badge(cx);
         cx.notify();
     }
 
@@ -2167,25 +2199,26 @@ impl AppShell {
         active_worktree: &std::path::Path,
         path: &std::path::Path,
     ) -> Option<PathBuf> {
+        if path.as_os_str().is_empty() {
+            return None;
+        }
         if origin.is_local() {
-            if path.is_absolute() {
-                let canonical = host.normalize_path(path);
-                return host.is_dir(&canonical).then_some(canonical);
-            }
-            if path.as_os_str().is_empty()
-                || path.components().any(|component| {
+            let canonical_worktree = host.normalize_path(active_worktree);
+            let canonical = if path.is_absolute() {
+                host.normalize_path(path)
+            } else {
+                if path.components().any(|component| {
                     matches!(
                         component,
                         std::path::Component::ParentDir
                             | std::path::Component::RootDir
                             | std::path::Component::Prefix(_)
                     )
-                })
-            {
-                return None;
-            }
-            let canonical_worktree = host.normalize_path(active_worktree);
-            let canonical = host.normalize_path(&canonical_worktree.join(path));
+                }) {
+                    return None;
+                }
+                host.normalize_path(&canonical_worktree.join(path))
+            };
             return (host.is_dir(&canonical)
                 && canonical != canonical_worktree
                 && canonical.starts_with(&canonical_worktree)
@@ -2193,23 +2226,22 @@ impl AppShell {
             .then_some(canonical);
         }
 
-        if path.is_absolute() {
-            return Some(githunk_platform::normalize_lexical_path(path));
-        }
-        if path.as_os_str().is_empty()
-            || path.components().any(|component| {
+        let norm_worktree = githunk_platform::normalize_lexical_path(active_worktree);
+        let norm_target = if path.is_absolute() {
+            githunk_platform::normalize_lexical_path(path)
+        } else {
+            if path.components().any(|component| {
                 matches!(
                     component,
                     std::path::Component::ParentDir
                         | std::path::Component::RootDir
                         | std::path::Component::Prefix(_)
                 )
-            })
-        {
-            return None;
-        }
-        let norm_worktree = githunk_platform::normalize_lexical_path(active_worktree);
-        let norm_target = githunk_platform::normalize_lexical_path(&norm_worktree.join(path));
+            }) {
+                return None;
+            }
+            githunk_platform::normalize_lexical_path(&norm_worktree.join(path))
+        };
         (norm_target != norm_worktree && norm_target.starts_with(&norm_worktree))
             .then_some(norm_target)
     }
@@ -2524,7 +2556,26 @@ impl AppShell {
             return false;
         }
         let snapshot = self.tab_state.workspaces.clone();
-        let json = match serde_json::to_string_pretty(&snapshot) {
+        let persisted = if self.tab_state.workspaces_path.is_none() {
+            let default_origin = self.default_origin();
+            if matches!(
+                default_origin,
+                githunk_git_types::RepoOrigin::RemoteWeb { .. }
+            ) {
+                let mut normalized = snapshot.clone();
+                for entry in normalized.repositories_mut() {
+                    if entry.origin == default_origin {
+                        entry.origin = githunk_git_types::RepoOrigin::Local;
+                    }
+                }
+                normalized
+            } else {
+                snapshot.clone()
+            }
+        } else {
+            snapshot.clone()
+        };
+        let json = match serde_json::to_string_pretty(&persisted) {
             Ok(json) => json,
             Err(error) => {
                 log::warn!("Could not serialize workspaces: {error}");
@@ -3343,6 +3394,8 @@ impl AppShell {
                                     path,
                                     (ui::HubRepoBadgeState::Loaded(status), completed_at),
                                 );
+                            } else {
+                                app.tab_state.hub_repo_statuses.remove(&path);
                             }
                         }
                         cx.notify();

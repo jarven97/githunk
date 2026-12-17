@@ -13,5 +13,10 @@ githunk-review-ledger = { path = "../review_ledger" }
 serde.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+chrono.workspace = true
+log.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true

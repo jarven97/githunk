@@ -446,11 +446,11 @@ impl RepoTab {
         self.review().redo_stack.last()
     }
 
-    pub fn can_undo(&self) -> bool {
+    pub fn has_undo(&self) -> bool {
         !self.review().undo_stack.is_empty()
     }
 
-    pub fn can_redo(&self) -> bool {
+    pub fn has_redo(&self) -> bool {
         !self.review().redo_stack.is_empty()
     }
 }
@@ -708,7 +708,7 @@ impl RepoTab {
     /// Safety guard before parking an inactive tab: only park idle tabs with a
     /// loaded snapshot, no in-flight Git operation or load, and no unsaved
     /// commit message draft.
-    pub fn can_park(&self) -> bool {
+    pub fn is_parkable(&self) -> bool {
         self.snapshot.is_some()
             && self.busy.is_none()
             && !self.loading
@@ -1475,6 +1475,7 @@ mod tests {
             stashes: Vec::new(),
             worktrees: Vec::new(),
             submodules: Vec::new(),
+            initialized_submodules: Vec::new(),
             changes: Vec::new(),
         }
     }

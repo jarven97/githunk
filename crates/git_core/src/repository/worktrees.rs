@@ -24,8 +24,21 @@ pub(super) fn worktrees_with_options(
     let repo = crate::open_repo_cached(work_dir)?;
     let current = std::fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
     let mut worktrees = Vec::new();
-    for worktree in repo.worktrees_including_main()? {
-        let worktree = worktree?;
+    let proxies = match repo.worktrees_including_main() {
+        Ok(list) => list,
+        Err(err) => {
+            githunk_logger::app_log::warn(
+                "git",
+                "worktrees-list",
+                format!("failed listing worktrees in {}: {err}", work_dir.display()),
+            );
+            return Ok(Vec::new());
+        }
+    };
+    for worktree in proxies {
+        let Ok(worktree) = worktree else {
+            continue;
+        };
         let Some(path) = worktree.workdir() else {
             continue;
         };
@@ -41,8 +54,20 @@ pub(super) fn worktrees_with_options(
                     .unwrap_or_else(|_| worktree.common_dir().to_path_buf());
                 git_dir == common_dir
             });
-        let branch = branch_name(&worktree)?;
-        let branch = (branch != "HEAD").then_some(branch);
+        let branch = match branch_name(&worktree) {
+            Ok(name) => (name != "HEAD").then_some(name),
+            Err(err) => {
+                githunk_logger::app_log::warn(
+                    "git",
+                    "worktree-branch",
+                    format!(
+                        "failed reading worktree branch at {}: {err}",
+                        path.display()
+                    ),
+                );
+                None
+            }
+        };
         worktrees.push((path, is_current, is_main, branch));
     }
 
@@ -65,8 +90,10 @@ pub(super) fn worktrees_with_options(
                             0
                         } else if scan_other_worktrees {
                             match opened.as_ref() {
-                                Ok(repo) => crate::status::count_tracked_changes(repo)
-                                    .unwrap_or_else(|_| count_tracked_changes_cli(cli, path)),
+                                Ok(repo) => {
+                                    crate::status::count_tracked_changes_with_cli(repo, cli)
+                                        .unwrap_or_else(|_| count_tracked_changes_cli(cli, path))
+                                }
                                 Err(_) => count_tracked_changes_cli(cli, path),
                             }
                         } else {
@@ -151,4 +178,104 @@ pub(super) fn submodules(dir: &std::path::Path) -> Result<Vec<String>, SnapshotE
     paths.sort();
     paths.dedup();
     Ok(paths)
+}
+
+pub(super) fn submodules_with_init(
+    dir: &std::path::Path,
+) -> Result<(Vec<String>, Vec<String>), SnapshotError> {
+    let paths = submodules(dir)?;
+    let initialized = initialized_submodules(dir, &paths);
+    Ok((paths, initialized))
+}
+
+fn is_safe_submodule_relative(relative: &std::path::Path) -> bool {
+    !relative.as_os_str().is_empty()
+        && !relative.is_absolute()
+        && !relative.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::Prefix(_)
+                    | std::path::Component::RootDir
+                    | std::path::Component::ParentDir
+            )
+        })
+}
+
+fn initialized_submodules(dir: &std::path::Path, paths: &[String]) -> Vec<String> {
+    let Ok(work_dir) = std::fs::canonicalize(dir) else {
+        return Vec::new();
+    };
+    paths
+        .iter()
+        .filter(|relative| {
+            let rel_path = std::path::Path::new(relative.as_str());
+            if !is_safe_submodule_relative(rel_path) {
+                return false;
+            }
+            let candidate = work_dir.join(rel_path);
+            let Ok(canonical) = std::fs::canonicalize(&candidate) else {
+                return false;
+            };
+            canonical != work_dir
+                && canonical.starts_with(&work_dir)
+                && canonical.join(".git").exists()
+        })
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::submodules_with_init;
+
+    struct TempDirGuard(std::path::PathBuf);
+
+    impl TempDirGuard {
+        fn new(prefix: &str) -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "githunk-worktrees-{prefix}-{}-{id}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn submodules_with_init_tracks_initialized_and_skips_uninitialized_and_traversal() {
+        let dir = TempDirGuard::new("submodules-init");
+        std::fs::write(
+            dir.path().join(".gitmodules"),
+            concat!(
+                "[submodule \"init-sub\"]\n\tpath = libs/init-sub\n\turl = https://example.com/a.git\n",
+                "[submodule \"empty-sub\"]\n\tpath = libs/empty-sub\n\turl = https://example.com/b.git\n",
+                "[submodule \"escape\"]\n\tpath = ../escape\n\turl = https://example.com/c.git\n",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("libs/init-sub")).unwrap();
+        std::fs::write(
+            dir.path().join("libs/init-sub/.git"),
+            "gitdir: ../../.git/modules/init-sub\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("libs/empty-sub")).unwrap();
+
+        let (paths, initialized) = submodules_with_init(dir.path()).unwrap();
+        assert_eq!(paths, vec!["../escape", "libs/empty-sub", "libs/init-sub"]);
+        assert_eq!(initialized, vec!["libs/init-sub"]);
+    }
 }

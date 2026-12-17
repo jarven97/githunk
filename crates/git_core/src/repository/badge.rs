@@ -14,6 +14,10 @@ pub use githunk_git_types::repo::{RepoBadgeStatus, RepoOperationBadge};
 /// Uses [`crate::open_repo_uncached`] so scanning many Workbench repositories
 /// never evicts active repository tabs from the shared MRU packfile cache.
 pub fn inspect_repo_badge_status(path: impl AsRef<Path>) -> RepoBadgeStatus {
+    inspect_repo_badge_status_with_cli(path, &GitCli::default())
+}
+
+pub fn inspect_repo_badge_status_with_cli(path: impl AsRef<Path>, cli: &GitCli) -> RepoBadgeStatus {
     let path = path.as_ref();
     if !path.exists() {
         return RepoBadgeStatus {
@@ -69,8 +73,7 @@ pub fn inspect_repo_badge_status(path: impl AsRef<Path>) -> RepoBadgeStatus {
         status.behind = behind;
     }
 
-    let cli = GitCli::default();
-    if let Ok(changes) = list_changes_smart(&repo, &cli, &context.work_dir) {
+    if let Ok(changes) = list_changes_smart(&repo, cli, &context.work_dir) {
         for change in changes {
             if change.is_conflict() {
                 status.conflicted += 1;

@@ -4,7 +4,10 @@ mod worktrees;
 
 pub use crate::error::SnapshotError;
 pub use crate::remote::RemoteInfo;
-pub use badge::{RepoBadgeStatus, RepoOperationBadge, inspect_repo_badge_status};
+pub use badge::{
+    RepoBadgeStatus, RepoOperationBadge, inspect_repo_badge_status,
+    inspect_repo_badge_status_with_cli,
+};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,7 +21,7 @@ use refs::{
     branch_name, compute_snapshot_refs_fingerprint, git_remote_and_tag_refs_stamp,
     load_local_refs_gix, parse_oid_hex, remotes, sidebar_fingerprint, sidebar_refs, stashes,
 };
-use worktrees::{submodules, worktrees_with_options};
+use worktrees::{submodules_with_init, worktrees_with_options};
 
 use crate::cli_runner::GitCli;
 use crate::context::{RepoContext, RepoContextExt};
@@ -89,6 +92,7 @@ pub fn load_snapshot_head_only(
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),
+        initialized_submodules: Vec::new(),
         changes: Vec::new(),
     };
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
@@ -99,25 +103,7 @@ pub fn load_snapshot_head_only(
 /// Merges a freshly loaded [`LocalRefsSnapshot`] into an existing [`RepoSnapshot`]
 /// while preserving any remote branches, tags, or working-tree state already present.
 pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
-    let remote_set: std::collections::HashSet<&str> =
-        snapshot.remote_branches.iter().map(Arc::as_ref).collect();
-    let mut merged_tips: Vec<(Arc<str>, [u8; 20])> = snapshot
-        .branch_tips
-        .iter()
-        .filter(|(name, _)| remote_set.contains(name.as_ref()))
-        .cloned()
-        .collect();
-    merged_tips.extend(local.branch_tips);
-    merged_tips.sort_unstable();
-    merged_tips.dedup();
-
-    let mut branches = local.branches;
-    if !branches.iter().any(|b| b.as_ref() == snapshot.branch) {
-        branches.insert(0, Arc::from(snapshot.branch.as_str()));
-    }
-    snapshot.branches = branches;
-    snapshot.branch_tips = merged_tips;
-    snapshot.branch_upstreams = local.branch_upstreams;
+    githunk_git_types::apply_local_refs(snapshot, local);
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
 }
@@ -128,22 +114,7 @@ pub fn apply_remote_and_tag_refs(
     snapshot: &mut RepoSnapshot,
     remote_tags: RemoteAndTagRefsSnapshot,
 ) {
-    let local_set: std::collections::HashSet<&str> =
-        snapshot.branches.iter().map(Arc::as_ref).collect();
-    let mut merged_tips: Vec<(Arc<str>, [u8; 20])> = snapshot
-        .branch_tips
-        .iter()
-        .filter(|(name, _)| local_set.contains(name.as_ref()))
-        .cloned()
-        .collect();
-    merged_tips.extend(remote_tags.remote_branch_tips);
-    merged_tips.sort_unstable();
-    merged_tips.dedup();
-
-    snapshot.remote_branches = remote_tags.remote_branches;
-    snapshot.branch_tips = merged_tips;
-    snapshot.tags = remote_tags.tags;
-    snapshot.tag_tips = remote_tags.tag_tips;
+    githunk_git_types::apply_remote_and_tag_refs(snapshot, remote_tags);
     snapshot.remote_and_tag_refs_stamp = git_remote_and_tag_refs_stamp(&snapshot.context);
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
@@ -153,19 +124,7 @@ pub fn apply_remote_and_tag_refs(
 /// `submodules`, `merge_head`, `remote_url`) from `working_tree` into `target`
 /// so concurrently loaded refs are never overwritten.
 pub fn merge_working_tree_into(target: &mut RepoSnapshot, working_tree: RepoSnapshot) {
-    target.merge_head = working_tree.merge_head;
-    target.cherry_pick_head = working_tree.cherry_pick_head;
-    target.revert_head = working_tree.revert_head;
-    target.rebase_in_progress = working_tree.rebase_in_progress;
-    target.bisect_in_progress = working_tree.bisect_in_progress;
-    target.changes = working_tree.changes;
-    if target.remote_url.is_none() {
-        target.remote_url = working_tree.remote_url;
-    }
-    target.stashes = working_tree.stashes;
-    target.worktrees = working_tree.worktrees;
-    target.submodules = working_tree.submodules;
-    target.sidebar_fingerprint = sidebar_fingerprint(target);
+    githunk_git_types::merge_working_tree_into(target, working_tree);
 }
 
 pub fn load_snapshot_fast(
@@ -265,7 +224,7 @@ fn load_working_tree_snapshot_with_timings(
         });
         let submodule_list = scope.spawn(|| {
             let t = Instant::now();
-            let res = submodules(&work_dir)?;
+            let res = submodules_with_init(&work_dir)?;
             Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
         });
         let worktree_dir = work_dir.clone();
@@ -324,7 +283,8 @@ fn load_working_tree_snapshot_with_timings(
     }
     snapshot.stashes = stash_list;
     snapshot.worktrees = worktree_list;
-    snapshot.submodules = submodule_list;
+    snapshot.submodules = submodule_list.0;
+    snapshot.initialized_submodules = submodule_list.1;
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
     let timings = SnapshotRefreshTimings {
         full_reload: false,
@@ -416,6 +376,7 @@ pub fn refresh_snapshot_scoped_with_timings(
         fresh.stashes = previous.stashes.clone();
         fresh.worktrees = previous.worktrees.clone();
         fresh.submodules = previous.submodules.clone();
+        fresh.initialized_submodules = previous.initialized_submodules.clone();
         fresh.changes = previous.changes.clone();
         fresh
     } else {
@@ -457,7 +418,7 @@ pub fn refresh_snapshot_scoped_with_timings(
         let submodule_handle = refresh_submodules.then(|| {
             scope.spawn(|| {
                 let t = Instant::now();
-                let res = submodules(&work_dir)?;
+                let res = submodules_with_init(&work_dir)?;
                 Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
             })
         });
@@ -530,8 +491,9 @@ pub fn refresh_snapshot_scoped_with_timings(
     if let Some(stash_list) = stash_list {
         snapshot.stashes = stash_list;
     }
-    if let Some(submodule_list) = submodule_list {
+    if let Some((submodule_list, initialized_submodules)) = submodule_list {
         snapshot.submodules = submodule_list;
+        snapshot.initialized_submodules = initialized_submodules;
     }
     if let Some(worktree_list) = worktree_list {
         snapshot.worktrees = worktree_list;
@@ -605,6 +567,7 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),
+        initialized_submodules: Vec::new(),
         changes: Vec::new(),
     };
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
@@ -672,6 +635,7 @@ fn snapshot_local_refs_preserving_remote_and_tags(
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),
+        initialized_submodules: Vec::new(),
         changes: Vec::new(),
     };
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);

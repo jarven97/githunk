@@ -1,4 +1,5 @@
 mod assets;
+mod pet_canvas;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -14,14 +15,46 @@ use githunk_backend::{
 };
 use githunk_git_types::RepoOrigin;
 use githunk_git_types::workspace::WorkspaceStore;
-use githunk_platform::{AppHost, HostCapabilities};
+use std::path::Path;
+
+use githunk_platform::{AppHost, HostCapabilities, PlatformError};
 use githunk_remote_client::DemoAsyncGitService;
 use githunk_ui::ShellPlatformCallbacks;
 use githunk_ui::keymap::KeymapStore;
 use githunk_ui::settings::{AppSettings, LanguagePreference, ThemePreference};
 use githunk_workbench::AppShell;
 use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
-use gpui_kit::{App, AppContext, TaskExt, WindowOptions};
+use gpui_kit::{
+    App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, StyleRefinement, Styled, TaskExt, Window,
+    WindowOptions, div,
+};
+
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+fn is_safe_external_url(url: &str) -> bool {
+    if url.chars().any(char::is_control) {
+        return false;
+    }
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+fn mime_type_for_export_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("md" | "markdown") => "text/markdown;charset=utf-8",
+        Some("csv") => "text/csv;charset=utf-8",
+        Some("json") => "application/json;charset=utf-8",
+        Some("txt") => "text/plain;charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
 
 /// Browser/WASM [`AppHost`] exposing Web-safe capabilities without local OS calls.
 #[derive(Clone, Copy, Debug, Default)]
@@ -30,6 +63,102 @@ pub struct WebAppHost;
 impl AppHost for WebAppHost {
     fn capabilities(&self) -> HostCapabilities {
         HostCapabilities::web()
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), PlatformError> {
+        if !is_safe_external_url(url) {
+            return Err(PlatformError::Failed(
+                "refusing to open non-http(s) URL".to_owned(),
+            ));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let window = web_sys::window()
+                .ok_or_else(|| PlatformError::Failed("browser window unavailable".to_owned()))?;
+            window
+                .open_with_url_and_target_and_features(url.trim(), "_blank", "noopener,noreferrer")
+                .map_err(|err| PlatformError::Failed(format!("window.open failed: {err:?}")))?;
+            Ok(())
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            Err(PlatformError::Unsupported(format!("open_url({url})")))
+        }
+    }
+
+    fn write_exported_file(&self, path: &Path, contents: &[u8]) -> Result<(), PlatformError> {
+        #[cfg(target_family = "wasm")]
+        {
+            use wasm_bindgen::JsCast;
+
+            let window = web_sys::window()
+                .ok_or_else(|| PlatformError::Failed("browser window unavailable".to_owned()))?;
+            let document = window
+                .document()
+                .ok_or_else(|| PlatformError::Failed("browser document unavailable".to_owned()))?;
+            let array = js_sys::Uint8Array::from(contents);
+            let parts = js_sys::Array::of1(&array.into());
+            let opts = web_sys::BlobPropertyBag::new();
+            opts.set_type(mime_type_for_export_path(path));
+            let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts)
+                .map_err(|err| PlatformError::Failed(format!("Blob::new failed: {err:?}")))?;
+            let object_url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|err| {
+                PlatformError::Failed(format!("URL.createObjectURL failed: {err:?}"))
+            })?;
+
+            let filename = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "export.bin".to_owned());
+            let element = document.create_element("a").map_err(|err| {
+                let _ = web_sys::Url::revoke_object_url(&object_url);
+                PlatformError::Failed(format!("createElement('a') failed: {err:?}"))
+            })?;
+            let anchor: web_sys::HtmlAnchorElement = element.dyn_into().map_err(|_| {
+                let _ = web_sys::Url::revoke_object_url(&object_url);
+                PlatformError::Failed("anchor cast failed".to_owned())
+            })?;
+            let body = document.body().ok_or_else(|| {
+                let _ = web_sys::Url::revoke_object_url(&object_url);
+                PlatformError::Failed("document body unavailable".to_owned())
+            })?;
+            anchor.set_href(&object_url);
+            anchor.set_download(&filename);
+            let html_el: &web_sys::HtmlElement = anchor.as_ref();
+            let _ = html_el.style().set_property("display", "none");
+            let node: &web_sys::Node = anchor.as_ref();
+            if let Err(err) = body.append_child(node) {
+                let _ = web_sys::Url::revoke_object_url(&object_url);
+                return Err(PlatformError::Failed(format!(
+                    "appendChild failed: {err:?}"
+                )));
+            }
+            html_el.click();
+            let _ = body.remove_child(node);
+            // Defer blob URL revocation so Safari/Firefox/Chromium start the download
+            // stream before the object URL becomes invalid.
+            let url_for_revoke = object_url.clone();
+            let cleanup = wasm_bindgen::closure::Closure::once_into_js(move || {
+                let _ = web_sys::Url::revoke_object_url(&url_for_revoke);
+            });
+            if let Some(func) = cleanup.dyn_ref::<js_sys::Function>()
+                && window
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(func, 5_000)
+                    .is_err()
+            {
+                let _ = web_sys::Url::revoke_object_url(&object_url);
+            }
+            Ok(())
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let _ = contents;
+            Err(PlatformError::Unsupported(format!(
+                "write_exported_file({})",
+                path.display()
+            )))
+        }
     }
 }
 
@@ -425,6 +554,200 @@ fn web_application() -> gpui_kit::Application {
     }
 }
 
+/// Full-window Web host that wraps `AppShell` in a cached container and mounts
+/// the free-roaming pet overlay as a sibling (backed by an independent Canvas 2D
+/// DOM overlay on WebAssembly so pet animation never triggers full-window redraws).
+struct WebShellHost {
+    content: Entity<AppShell>,
+    pet_controller: Entity<githunk_pet::PetController>,
+    pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+    context_menu_host: Entity<pet_canvas::WebPetContextMenuHost>,
+    #[cfg(target_family = "wasm")]
+    _pet_canvas_host: Option<Rc<pet_canvas::WebPetCanvasHost>>,
+    #[cfg(target_family = "wasm")]
+    _subscriptions: Vec<gpui_kit::Subscription>,
+}
+
+impl WebShellHost {
+    fn wrap(shell: Entity<AppShell>, window: &Window, cx: &mut App) -> Entity<Self> {
+        let (pet_controller, pet_overlay) = {
+            let app = shell.read(cx);
+            (
+                app.pet_controller.clone(),
+                app.pet_roam_overlay_view.clone(),
+            )
+        };
+        let context_menu_host =
+            cx.new(|_| pet_canvas::WebPetContextMenuHost::new(pet_controller.clone()));
+
+        #[cfg(target_family = "wasm")]
+        {
+            pet_overlay.update(cx, |ov, cx| {
+                ov.set_floating_window_active(true, cx);
+                ov.set_external_handles_toy(true, cx);
+            });
+            let (cmd_tx, mut cmd_rx) = futures::channel::mpsc::unbounded();
+            let canvas_host = pet_canvas::WebPetCanvasHost::mount(cmd_tx).map(Rc::new);
+            let window_handle = window.window_handle();
+            cx.new(|cx| {
+                let mut subscriptions = Vec::new();
+                if let Some(host) = canvas_host.as_ref() {
+                    if let Some(visible) = web_sys::window()
+                        .and_then(|w| w.document())
+                        .map(|d| !d.hidden())
+                    {
+                        pet_controller.update(cx, |ctrl, cx| {
+                            ctrl.set_window_visible(visible, cx);
+                        });
+                    }
+                    host.sync(&pet_controller, &context_menu_host, cx);
+
+                    let host_ctrl = Rc::clone(host);
+                    let menu_ctrl = context_menu_host.clone();
+                    subscriptions.push(cx.observe(&pet_controller, move |_, pet_ctrl, cx| {
+                        host_ctrl.sync(&pet_ctrl, &menu_ctrl, cx);
+                    }));
+
+                    let host_menu = Rc::clone(host);
+                    let pet_for_menu = pet_controller.clone();
+                    subscriptions.push(cx.observe(&context_menu_host, move |_, menu_host, cx| {
+                        host_menu.sync(&pet_for_menu, &menu_host, cx);
+                    }));
+
+                    let host_cmds = Rc::clone(host);
+                    let pet_for_cmds = pet_controller.clone();
+                    let menu_for_cmds = context_menu_host.clone();
+                    cx.spawn(async move |_, cx| {
+                        use futures::StreamExt as _;
+                        while let Some(cmd) = cmd_rx.next().await {
+                            let updated = window_handle.update(cx, |_, window, cx| {
+                                pet_canvas::apply_dom_command(
+                                    cmd,
+                                    &pet_for_cmds,
+                                    &menu_for_cmds,
+                                    &host_cmds,
+                                    window,
+                                    cx,
+                                );
+                            });
+                            if updated.is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                }
+
+                Self {
+                    content: shell,
+                    pet_controller,
+                    pet_overlay,
+                    context_menu_host,
+                    _pet_canvas_host: canvas_host,
+                    _subscriptions: subscriptions,
+                }
+            })
+        }
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let _ = window;
+            cx.new(|_| Self {
+                content: shell,
+                pet_controller,
+                pet_overlay,
+                context_menu_host,
+            })
+        }
+    }
+
+    fn handle_pet_mouse_move(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor = (f32::from(position.x), f32::from(position.y));
+        let viewport = window.viewport_size();
+        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        let should_track = {
+            let ctrl = self.pet_controller.read(cx);
+            let roaming = ctrl.settings.species.is_visible()
+                && ctrl.runtime.habitat == githunk_pet::PetHabitatMode::FreeRoam;
+            if ctrl.runtime.is_pointer_tracking() || ctrl.runtime.cursor_chase {
+                true
+            } else if roaming {
+                let rem_scale = ctrl.rem_scale.clamp(0.5, 4.0);
+                let pet_size = (
+                    (githunk_pet::ROAM_PET_BASE_W_PX * rem_scale)
+                        .round()
+                        .max(1.0),
+                    (githunk_pet::ROAM_PET_BASE_H_PX * rem_scale)
+                        .round()
+                        .max(1.0),
+                );
+                let (px_left, px_top) = ctrl.runtime.clamped_pixel_pos(win_size, pet_size);
+                let cx_pet = px_left + pet_size.0 * 0.5;
+                let cy_pet = px_top + pet_size.1 * 0.5;
+                let dx = cursor.0 - cx_pet;
+                let dy = cursor.1 - cy_pet;
+                let max_radius = githunk_pet::CURSOR_LOOK_RADIUS_PX * rem_scale;
+                dx * dx + dy * dy <= max_radius * max_radius
+                    || ctrl.runtime.physics.has_cursor_look_target()
+            } else {
+                false
+            }
+        };
+        if !should_track {
+            return;
+        }
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_window_mouse_move(cursor, win_size, cx);
+        });
+    }
+
+    fn handle_pet_mouse_up(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.pet_controller.read(cx).runtime.is_pointer_tracking() {
+            return;
+        }
+        let cursor = (f32::from(position.x), f32::from(position.y));
+        let viewport = window.viewport_size();
+        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_window_mouse_up(cursor, win_size, cx);
+        });
+    }
+}
+
+impl Render for WebShellHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .relative()
+            .child(
+                self.content
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.handle_pet_mouse_move(event.position, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.handle_pet_mouse_up(event.position, window, cx);
+                }),
+            )
+            .child(self.pet_overlay.clone())
+            .child(self.context_menu_host.clone())
+    }
+}
+
 /// Launches the GitHunk Web shell directly with an interactive in-memory
 /// demo repository (no backend server or URL parameters required).
 pub fn launch_demo_workbench() {
@@ -450,7 +773,8 @@ pub fn launch_demo_workbench() {
                     app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
                     app
                 });
-                cx.new(|cx| gpui_kit::component::Root::new(shell, window, cx))
+                let host_view = WebShellHost::wrap(shell, window, cx);
+                cx.new(|cx| gpui_kit::component::Root::new(host_view, window, cx))
             })
             .detach_and_log_err(cx);
         });
@@ -523,7 +847,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                 githunk_remote_client::WebSocketAsyncGitService::new(
                                                     origin_for_connect.clone(),
                                                     Rc::clone(&session.client),
-                                                    GitBackendCapabilities::remote_basic(
+                                                    GitBackendCapabilities::remote_full(
                                                         session.read_only,
                                                     ),
                                                 ),
@@ -539,6 +863,12 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                     Rc::clone(&session.client),
                                                 ),
                                             ));
+                                            app.services.review_store = Rc::new(
+                                                githunk_remote_client::WebSocketAsyncReviewStore::new(
+                                                    Rc::clone(&session.client),
+                                                    session.read_only,
+                                                ),
+                                            );
                                             app.services.persistence = Rc::new(
                                                 githunk_remote_client::WebSocketAsyncPersistenceStore::new(
                                                     Rc::clone(&session.client),
@@ -602,14 +932,27 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                     cx,
                                                 );
 
-                                                let target_repo =
-                                                    repo_param.clone().or_else(|| {
-                                                        session
-                                                            .discovered_repos
-                                                            .first()
-                                                            .map(|r| r.path.clone())
-                                                    });
-                                                if let Some(repo) = target_repo {
+                                                let has_saved_tabs =
+                                                    !app.tab_state.workspaces.tabs().is_empty();
+                                                if has_saved_tabs {
+                                                    app.restore_repositories(cx);
+                                                } else {
+                                                    app.tab_state.session_restored = true;
+                                                }
+
+                                                if let Some(repo) = repo_param.clone() {
+                                                    app.open_repository_for_origin(
+                                                        origin_for_connect.clone(),
+                                                        PathBuf::from(repo),
+                                                        true,
+                                                        cx,
+                                                    );
+                                                } else if !has_saved_tabs
+                                                    && let Some(repo) = session
+                                                        .discovered_repos
+                                                        .first()
+                                                        .map(|r| r.path.clone())
+                                                {
                                                     app.open_repository_for_origin(
                                                         origin_for_connect.clone(),
                                                         PathBuf::from(repo),
@@ -675,7 +1018,8 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                 }
 
                 let _ = &endpoint;
-                cx.new(|cx| gpui_kit::component::Root::new(shell, window, cx))
+                let host_view = WebShellHost::wrap(shell, window, cx);
+                cx.new(|cx| gpui_kit::component::Root::new(host_view, window, cx))
             })
             .detach_and_log_err(cx);
         });
@@ -759,6 +1103,7 @@ fn take_token_query_param_and_scrub_url() -> Option<String> {
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_web() {
     gpui_kit::platform::web_init();
+    log::set_max_level(log::LevelFilter::Info);
     launch_web_workbench(Some(current_ws_url()));
 }
 
@@ -766,6 +1111,7 @@ pub fn start_web() {
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_demo() {
     gpui_kit::platform::web_init();
+    log::set_max_level(log::LevelFilter::Info);
     launch_demo_workbench();
 }
 
@@ -840,6 +1186,44 @@ mod tests {
         assert_eq!(strip_query_param("?repo=/a&token=abc", "token"), "?repo=/a");
         assert_eq!(strip_query_param("?token=abc", "token"), "");
         assert_eq!(parse_query_param("?repo=", "repo"), None);
+    }
+
+    #[test]
+    fn open_url_allows_only_http_and_https_without_controls() {
+        assert!(is_safe_external_url("https://github.com/org/repo"));
+        assert!(is_safe_external_url("http://localhost:4173"));
+        assert!(!is_safe_external_url("javascript:alert(1)"));
+        assert!(!is_safe_external_url("data:text/html,<h1>x</h1>"));
+        assert!(!is_safe_external_url("file:///etc/passwd"));
+        assert!(!is_safe_external_url("https://example.com/\n"));
+    }
+
+    #[test]
+    fn export_mime_types_match_expected_extensions() {
+        assert_eq!(
+            mime_type_for_export_path(Path::new("review.md")),
+            "text/markdown;charset=utf-8"
+        );
+        assert_eq!(
+            mime_type_for_export_path(Path::new("REPORT.MARKDOWN")),
+            "text/markdown;charset=utf-8"
+        );
+        assert_eq!(
+            mime_type_for_export_path(Path::new("report.csv")),
+            "text/csv;charset=utf-8"
+        );
+        assert_eq!(
+            mime_type_for_export_path(Path::new("settings.json")),
+            "application/json;charset=utf-8"
+        );
+        assert_eq!(
+            mime_type_for_export_path(Path::new("notes.txt")),
+            "text/plain;charset=utf-8"
+        );
+        assert_eq!(
+            mime_type_for_export_path(Path::new("archive.bin")),
+            "application/octet-stream"
+        );
     }
 
     #[test]

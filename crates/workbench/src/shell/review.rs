@@ -58,7 +58,6 @@ pub struct BranchReviewContext {
 }
 
 /// Snapshot the inspector review bar and top banner render from.
-#[allow(dead_code)]
 pub struct ReviewPanelState {
     pub verdict: ReviewVerdict,
     pub summary_input: Entity<TextareaState>,
@@ -156,6 +155,29 @@ pub fn submodule_relative_path(
     (!rel_str.is_empty()).then_some(rel_str)
 }
 
+pub(super) fn join_safe_submodule_dir(
+    root: &Path,
+    submodule_path: Option<&str>,
+) -> Option<PathBuf> {
+    match submodule_path.map(str::trim).filter(|sub| !sub.is_empty()) {
+        Some(sub) => {
+            let rel = Path::new(sub);
+            if rel.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            }) {
+                return None;
+            }
+            Some(root.join(rel))
+        }
+        None => Some(root.to_path_buf()),
+    }
+}
+
 impl AppShell {
     fn resolve_review_root_path(&self, repo_id: &str, cx: &App) -> Option<PathBuf> {
         self.tab_state
@@ -217,10 +239,7 @@ impl AppShell {
         cx: &App,
     ) -> Option<PathBuf> {
         let root = self.resolve_review_root_path(repo_id, cx)?;
-        match submodule_path.map(str::trim).filter(|sub| !sub.is_empty()) {
-            Some(sub) => Some(root.join(sub)),
-            None => Some(root),
-        }
+        join_safe_submodule_dir(&root, submodule_path)
     }
 
     pub fn review_context(&self, cx: &App) -> Option<ReviewContext> {
@@ -545,13 +564,11 @@ impl AppShell {
         cx.notify();
     }
 
-    #[allow(dead_code)]
     pub fn set_finish_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.review.finish_popover_open = open;
         cx.notify();
     }
 
-    #[allow(dead_code)]
     pub fn set_comment_filter(&mut self, filter: ReviewCommentFilter, cx: &mut Context<Self>) {
         self.review.comment_filter = filter;
         cx.notify();
@@ -774,7 +791,6 @@ impl AppShell {
         cx.notify();
     }
 
-    #[allow(dead_code)]
     pub fn begin_edit_review_comment(
         &mut self,
         id: String,
@@ -911,7 +927,6 @@ impl AppShell {
         cx.notify();
     }
 
-    #[allow(dead_code)]
     pub fn toggle_review_comment_resolved(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(context) = self.review_context(cx) else {
             return;
@@ -1017,7 +1032,7 @@ impl AppShell {
         let Some(bundle) = self
             .active_tab()
             .and_then(|tab| self.bundle_for_tab(&tab, cx))
-            .or_else(|| self.bundle_for_origin(&githunk_git_types::RepoOrigin::Local))
+            .or_else(|| self.bundle_for_origin(&self.services.router.default_origin()))
         else {
             return;
         };
@@ -1076,7 +1091,7 @@ impl AppShell {
         let Some(bundle) = self
             .active_tab()
             .and_then(|tab| self.bundle_for_tab(&tab, cx))
-            .or_else(|| self.bundle_for_origin(&githunk_git_types::RepoOrigin::Local))
+            .or_else(|| self.bundle_for_origin(&self.services.router.default_origin()))
         else {
             return;
         };
@@ -1120,7 +1135,7 @@ impl AppShell {
         let Some(bundle) = self
             .active_tab()
             .and_then(|tab| self.bundle_for_tab(&tab, cx))
-            .or_else(|| self.bundle_for_origin(&githunk_git_types::RepoOrigin::Local))
+            .or_else(|| self.bundle_for_origin(&self.services.router.default_origin()))
         else {
             return;
         };
@@ -1161,7 +1176,7 @@ impl AppShell {
         let Some(bundle) = self
             .active_tab()
             .and_then(|tab| self.bundle_for_tab(&tab, cx))
-            .or_else(|| self.bundle_for_origin(&githunk_git_types::RepoOrigin::Local))
+            .or_else(|| self.bundle_for_origin(&self.services.router.default_origin()))
         else {
             return;
         };
@@ -1338,8 +1353,13 @@ impl AppShell {
                     bundle,
                 )
             } else {
-                let Some(bundle) = self.bundle_for_origin(&githunk_git_types::RepoOrigin::Local)
-                else {
+                let origin = self
+                    .tab_state
+                    .workspaces
+                    .repo_entry(&draft.repo_id)
+                    .map(|entry| entry.origin.clone())
+                    .unwrap_or_else(|| self.services.router.default_origin());
+                let Some(bundle) = self.bundle_for_origin(&origin) else {
                     continue;
                 };
                 let work_dir = self.resolve_review_work_dir(
@@ -1915,14 +1935,14 @@ impl AppShell {
             None
         };
 
-        self.review.saving_review = true;
         let Some(bundle) = self
             .active_tab()
             .and_then(|tab| self.bundle_for_tab(&tab, cx))
-            .or_else(|| self.bundle_for_origin(&githunk_git_types::RepoOrigin::Local))
+            .or_else(|| self.bundle_for_origin(&self.services.router.default_origin()))
         else {
             return;
         };
+        self.review.saving_review = true;
         let review_store = self.services.review_store.clone();
         let context_key = context.key;
         let window_handle = window.window_handle();
@@ -2710,12 +2730,32 @@ pub fn extract_code_excerpt_from_rows(
     }
 }
 
-pub fn export_markdown_bytes_to_downloads(
+pub(super) fn export_file_bytes_with_host(
+    log_scope: &'static str,
     filename: String,
     bytes: Vec<u8>,
     host: Arc<dyn githunk_platform::AppHost>,
     cx: &mut App,
 ) {
+    if !host.capabilities().can_pick_local_paths {
+        // Browser hosts trigger downloads via DOM APIs on the UI thread and do
+        // not support native save-path pickers.
+        let dest = PathBuf::from(&filename);
+        match host.write_exported_file(&dest, &bytes) {
+            Ok(()) => {
+                githunk_logger::app_log::info(log_scope, "export", dest.display().to_string());
+            }
+            Err(error) => {
+                githunk_logger::app_log::warn(
+                    log_scope,
+                    "export-failed",
+                    format!("{}: {error}", dest.display()),
+                );
+            }
+        }
+        return;
+    }
+
     let initial_dir = host
         .default_export_dir()
         .unwrap_or_else(|| PathBuf::from("."));
@@ -2731,22 +2771,27 @@ pub fn export_markdown_bytes_to_downloads(
             .await;
         match result {
             Ok(()) => {
-                githunk_logger::app_log::info(
-                    "review",
-                    "export-markdown",
-                    dest.display().to_string(),
-                );
+                githunk_logger::app_log::info(log_scope, "export", dest.display().to_string());
             }
             Err(error) => {
                 githunk_logger::app_log::warn(
-                    "review",
-                    "export-markdown-failed",
+                    log_scope,
+                    "export-failed",
                     format!("{}: {error}", dest.display()),
                 );
             }
         }
     })
     .detach();
+}
+
+pub fn export_markdown_bytes_to_downloads(
+    filename: String,
+    bytes: Vec<u8>,
+    host: Arc<dyn githunk_platform::AppHost>,
+    cx: &mut App,
+) {
+    export_file_bytes_with_host("review", filename, bytes, host, cx);
 }
 
 pub fn open_markdown_preview_dialog(
@@ -3310,5 +3355,46 @@ mod tests {
             None,
         );
         assert!(no_ws.iter().all(|c| c.selected));
+    }
+
+    #[gpui_kit::test]
+    fn export_writes_directly_when_host_cannot_pick_local_paths(cx: &mut gpui_kit::TestAppContext) {
+        use std::path::PathBuf;
+        use std::sync::{Arc, Mutex};
+
+        struct RecordingWebLikeHost(Mutex<Vec<(PathBuf, Vec<u8>)>>);
+
+        impl githunk_platform::AppHost for RecordingWebLikeHost {
+            fn capabilities(&self) -> githunk_platform::HostCapabilities {
+                githunk_platform::HostCapabilities::web()
+            }
+
+            fn write_exported_file(
+                &self,
+                path: &std::path::Path,
+                contents: &[u8],
+            ) -> Result<(), githunk_platform::PlatformError> {
+                self.0
+                    .lock()
+                    .expect("lock exported files")
+                    .push((path.to_path_buf(), contents.to_vec()));
+                Ok(())
+            }
+        }
+
+        let host = Arc::new(RecordingWebLikeHost(Mutex::new(Vec::new())));
+        let host_dyn: Arc<dyn githunk_platform::AppHost> = host.clone();
+        cx.update(|cx| {
+            super::export_markdown_bytes_to_downloads(
+                "review-demo.md".to_owned(),
+                b"# Review".to_vec(),
+                host_dyn,
+                cx,
+            );
+        });
+        let recorded = host.0.lock().expect("lock exported files");
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].0, PathBuf::from("review-demo.md"));
+        assert_eq!(recorded[0].1, b"# Review");
     }
 }

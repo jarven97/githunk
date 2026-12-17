@@ -210,7 +210,10 @@ fn render_entry_header_row(
             ..
         } => {
             let (label, color) = if *running {
-                ("running".to_string(), colors.warning)
+                (
+                    crate::t!("log_panel.status_running").to_string(),
+                    colors.warning,
+                )
             } else if *succeeded {
                 (crate::t!("log_panel.status_ok").to_string(), colors.success)
             } else if let Some(code) = exit_code {

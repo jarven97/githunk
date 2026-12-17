@@ -4,7 +4,7 @@ use std::sync::Mutex;
 
 use githunk_git_types::{
     ChangeKind, CommitSummary, FileChange, FileDiffData, RefInfo, RefKind, RepoContext, StashEntry,
-    SubmoduleInfo, WorktreeInfo,
+    SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 
 use crate::{BackendError, RepoBackend};
@@ -25,7 +25,7 @@ struct DemoState {
     changes: Vec<FileChange>,
     refs: Vec<RefInfo>,
     stashes: Vec<StashEntry>,
-    worktrees: Vec<WorktreeInfo>,
+    worktrees: Vec<WorkbenchWorktreeEntry>,
     submodules: Vec<SubmoduleInfo>,
     commits: Vec<CommitSummary>,
     working_diffs: HashMap<String, (Option<String>, Option<String>)>,
@@ -413,13 +413,13 @@ fn initial_state() -> DemoState {
             },
         ],
         worktrees: vec![
-            WorktreeInfo {
+            WorkbenchWorktreeEntry {
                 path: "/demo/githunk-playground".to_owned(),
                 branch: Some("main".to_owned()),
                 head_oid: Some(OID_C8.to_owned()),
                 is_main: true,
             },
-            WorktreeInfo {
+            WorkbenchWorktreeEntry {
                 path: "/demo/githunk-playground/.worktrees/web-ui".to_owned(),
                 branch: Some("feat/web-workbench".to_owned()),
                 head_oid: Some(OID_C7.to_owned()),
@@ -597,7 +597,7 @@ impl RepoBackend for DemoRepoBackend {
         Ok(guard.stashes.clone())
     }
 
-    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, BackendError> {
+    fn list_worktrees(&self) -> Result<Vec<WorkbenchWorktreeEntry>, BackendError> {
         let guard = self
             .state
             .lock()
@@ -671,7 +671,7 @@ impl RepoBackend for DemoRepoBackend {
                     Some(format!("// Previous version of {key}\n")),
                     Some(format!(
                         "// Updated in commit {}\n",
-                        &oid[..oid.len().min(7)]
+                        oid.chars().take(7).collect::<String>()
                     )),
                 )
             });

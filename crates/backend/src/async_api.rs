@@ -204,6 +204,27 @@ impl GitBackendCapabilities {
         }
     }
 
+    pub const fn remote_full(read_only: bool) -> Self {
+        Self {
+            is_readonly: read_only,
+            supports_watch: true,
+            supports_blame: true,
+            supports_file_history: true,
+            supports_reflog: true,
+            supports_interactive_rebase: true,
+            supports_bisect: true,
+            supports_partial_patch: true,
+            supports_conflict_stages: true,
+            supports_worktree_ops: true,
+            supports_submodule_ops: true,
+            supports_remote_crud: true,
+            supports_clone_init: true,
+            supports_review_ledger: true,
+            supports_oplog: true,
+            supports_lfs_check: true,
+        }
+    }
+
     pub const fn demo() -> Self {
         Self {
             is_readonly: false,

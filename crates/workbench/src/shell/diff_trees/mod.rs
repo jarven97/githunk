@@ -966,6 +966,10 @@ impl AppShell {
             self.file_tree_diff.commit_file_tree_revision = None;
             self.file_tree_diff.commit_file_tree_last_revealed = None;
             self.file_tree_diff.commit_files_statuses = Arc::default();
+            self.file_tree_diff.commit_files_statuses_revision = self
+                .file_tree_diff
+                .commit_files_statuses_revision
+                .wrapping_add(1);
             self.file_tree_diff.commit_files_all_expanded = false;
             self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
                 tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
@@ -1029,6 +1033,10 @@ impl AppShell {
         };
         if let Some(statuses) = new_statuses {
             self.file_tree_diff.commit_files_statuses = statuses;
+            self.file_tree_diff.commit_files_statuses_revision = self
+                .file_tree_diff
+                .commit_files_statuses_revision
+                .wrapping_add(1);
         }
         if let Some(all_expanded) = new_all_expanded {
             self.file_tree_diff.commit_files_all_expanded = all_expanded;

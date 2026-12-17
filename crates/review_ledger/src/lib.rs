@@ -1,7 +1,5 @@
 pub mod markdown;
 pub mod model;
-#[cfg(not(target_family = "wasm"))]
-pub mod store;
 
 pub use markdown::{
     ReviewMarkdownInput, format_multi_repo_review_markdown, format_review_markdown,
@@ -14,44 +12,14 @@ pub use model::{
     ReviewRecord, ReviewRecordSource, ReviewSeverity, ReviewSource, ReviewStoreStats, ReviewTarget,
     ReviewVerdict, draft_key_for_commit, draft_key_for_range, new_ledger_id,
 };
-#[cfg(not(target_family = "wasm"))]
-pub use store::{LocalReviewStore, default_reviews_dir};
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::collections::HashMap;
 
     use chrono::{Local, TimeZone};
 
     use super::*;
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(label: &str) -> Self {
-            static COUNTER: AtomicU64 = AtomicU64::new(0);
-            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let ts = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!(
-                "githunk-review-ledger-{label}-{}-{ts}-{id}",
-                std::process::id()
-            ));
-            std::fs::create_dir_all(&path).expect("create temp dir");
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn sample_author(name: &str, email: &str) -> ReviewAuthorRef {
         ReviewAuthorRef {
@@ -110,74 +78,6 @@ mod tests {
             created_at,
             updated_at: created_at,
         }
-    }
-
-    #[test]
-    fn saves_upserts_queries_across_monthly_shards_and_deletes_records() {
-        let dir = TempDir::new("records");
-        let store = LocalReviewStore::new(&dir.0);
-
-        let nov_ts = Local
-            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp();
-        let oct_ts = Local
-            .with_ymd_and_hms(2026, 12, 15, 10, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp();
-
-        let mut rec_nov = sample_record("r-nov", "repo-githunk", nov_ts);
-        let rec_oct = sample_record("r-oct", "repo-other", oct_ts);
-        store.save_record(&rec_nov).unwrap();
-        store.save_record(&rec_oct).unwrap();
-
-        // Compact JSON: no pretty-printing newlines
-        let raw_shard = std::fs::read_to_string(dir.0.join("records-2027-01.json")).unwrap();
-        assert!(!raw_shard.contains('\n'));
-        assert!(!raw_shard.contains("\"resolved\":false"));
-        assert!(!raw_shard.contains("submodule_path"));
-
-        // Upsert existing record in same shard
-        rec_nov.summary = "updated".to_owned();
-        store.save_record(&rec_nov).unwrap();
-
-        let all = store.load_all_records().unwrap();
-        assert_eq!(all.len(), 2);
-        assert_eq!(all[0].id, "r-nov");
-        assert_eq!(all[0].summary, "updated");
-
-        let counts = all[0].issue_counts();
-        assert_eq!(counts.blockers, 1);
-        assert_eq!(counts.notes, 1);
-        assert_eq!(counts.total_issues(), 1);
-
-        let mut repo_ids = HashSet::new();
-        repo_ids.insert("repo-githunk".to_owned());
-        let queried = store
-            .query_records(&ReviewQuery {
-                since_ts: Some(nov_ts - 3600),
-                until_ts: Some(nov_ts + 3600),
-                repo_ids: Some(repo_ids),
-            })
-            .unwrap();
-        assert_eq!(queried.len(), 1);
-        assert_eq!(queried[0].id, "r-nov");
-
-        // find_latest_record_for_target distinguishes submodule_path
-        let found = store
-            .find_latest_record_for_target("repo-githunk", None, &rec_nov.target)
-            .unwrap();
-        assert_eq!(found.as_ref().map(|r| r.id.as_str()), Some("r-nov"));
-        let found_sub = store
-            .find_latest_record_for_target("repo-githunk", Some("crates/sub"), &rec_nov.target)
-            .unwrap();
-        assert!(found_sub.is_none());
-
-        assert!(store.delete_record("r-oct", oct_ts).unwrap());
-        assert!(!store.delete_record("r-oct", oct_ts).unwrap());
-        assert_eq!(store.load_all_records().unwrap().len(), 1);
     }
 
     #[test]
@@ -241,37 +141,6 @@ mod tests {
         }
         let decoded: ReviewRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, minimal);
-    }
-
-    #[test]
-    fn bookmarks_persist_and_remove_cleanly() {
-        let dir = TempDir::new("bookmarks");
-        let store = LocalReviewStore::new(&dir.0);
-        let common_dir = PathBuf::from("/repos/githunk/.git");
-
-        let bookmark = BranchReviewBookmark {
-            repo_common_dir: common_dir.clone(),
-            branch_ref: "refs/heads/feat-pay".to_owned(),
-            last_reviewed_oid: "b8f12c90".to_owned(),
-            base_branch: Some("main".to_owned()),
-            last_review_id: "r1".to_owned(),
-            updated_at: 200,
-        };
-        store.upsert_bookmark(bookmark.clone()).unwrap();
-        assert_eq!(
-            store
-                .bookmark_for(&common_dir, "refs/heads/feat-pay")
-                .unwrap(),
-            Some(bookmark)
-        );
-        assert_eq!(store.stats().total_bookmarks, 1);
-
-        assert!(
-            store
-                .remove_bookmark(&common_dir, "refs/heads/feat-pay")
-                .unwrap()
-        );
-        assert_eq!(store.stats().total_bookmarks, 0);
     }
 
     #[test]
@@ -350,48 +219,6 @@ mod tests {
         excerpts.insert("c1".to_owned(), "- item one\n- item two".to_owned());
         let markdown_md = format_review_markdown(&record, "githunk", &excerpts);
         assert!(markdown_md.contains("   - item one\n   - item two\n"));
-    }
-
-    #[test]
-    fn corrupt_shard_refuses_overwrite_and_preserves_original_bytes() {
-        let dir = TempDir::new("corrupt-shard");
-        let store = LocalReviewStore::new(&dir.0);
-        let ts = Local
-            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp();
-        let shard = dir.0.join("records-2027-01.json");
-        let corrupt = "{not valid json";
-        std::fs::write(&shard, corrupt).unwrap();
-
-        let rec = sample_record("r-new", "repo-githunk", ts);
-        assert!(matches!(
-            store.save_record(&rec),
-            Err(ReviewLedgerError::Json(_))
-        ));
-        assert_eq!(std::fs::read_to_string(&shard).unwrap(), corrupt);
-    }
-
-    #[test]
-    fn concurrent_saves_preserve_all_records() {
-        let dir = TempDir::new("concurrent-records");
-        let store = LocalReviewStore::new(&dir.0);
-        let ts = Local
-            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
-            .single()
-            .unwrap()
-            .timestamp();
-        std::thread::scope(|scope| {
-            for i in 0..8 {
-                let store = store.clone();
-                scope.spawn(move || {
-                    let rec = sample_record(&format!("r-{i}"), "repo-githunk", ts);
-                    store.save_record(&rec).unwrap();
-                });
-            }
-        });
-        assert_eq!(store.load_all_records().unwrap().len(), 8);
     }
 
     #[test]
@@ -514,5 +341,48 @@ mod tests {
         let filename = suggested_multi_repo_review_markdown_filename(&records, None);
         assert!(filename.starts_with("review-multi-repo-2repos-"));
         assert!(filename.ends_with(".md"));
+    }
+
+    #[test]
+    fn markdown_export_handles_backticks_and_pipes() {
+        let mut rec = sample_record("r-esc", "repo|one", 1_700_000_000);
+        rec.target = ReviewTarget::CommitRange {
+            base_oid: "1111111".to_owned(),
+            target_oid: "2222222".to_owned(),
+            branch_name: Some("feat|branch\nline".to_owned()),
+        };
+        let comment = ReviewComment {
+            id: "c-fence".to_owned(),
+            path: "README.md".to_owned(),
+            side: Some("modified".to_owned()),
+            start_line: Some(1),
+            end_line: Some(3),
+            severity: ReviewSeverity::Note,
+            category: ReviewCategory::General,
+            body: "Nested fence test".to_owned(),
+            target_author: None,
+            resolved: false,
+            created_at: 1_700_000_000,
+        };
+        rec.comments = vec![comment.clone()];
+        let md = format_single_comment_markdown(
+            "repo|one",
+            &rec.target,
+            &comment,
+            Some("```rust\nfn main() {}\n```"),
+        );
+        assert!(md.contains("````markdown"));
+        assert!(md.contains("````\n"));
+
+        let empty_excerpts = HashMap::new();
+        let multi = format_multi_repo_review_markdown(
+            &[ReviewMarkdownInput {
+                record: &rec,
+                repo_display_name: "repo|one",
+                excerpts: &empty_excerpts,
+            }],
+            None,
+        );
+        assert!(multi.contains("| `repo\\|one` | `feat\\|branch line`"));
     }
 }

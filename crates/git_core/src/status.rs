@@ -330,10 +330,16 @@ pub fn list_tracked_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, S
 /// `git status --porcelain=v1 -uno | wc -l`) without spawning a git subprocess
 /// or walking untracked directories.
 pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusError> {
+    count_tracked_changes_with_cli(repo, &crate::cli_runner::GitCli::default())
+}
+
+pub fn count_tracked_changes_with_cli(
+    repo: &gix::Repository,
+    cli: &crate::cli_runner::GitCli,
+) -> Result<usize, StatusError> {
     if repo_uses_clean_smudge_filters(repo)
         && let Some(work_dir) = repo.workdir()
-        && let Some(changes) =
-            list_changes_porcelain_v2(&crate::cli_runner::GitCli::default(), work_dir)
+        && let Some(changes) = list_changes_porcelain_v2(cli, work_dir)
     {
         return Ok(changes
             .into_iter()
@@ -366,10 +372,13 @@ pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusErro
 /// O(1) short-circuiting dirty check for tracked files (used for submodule
 /// dirty badges without spawning `git status --porcelain`).
 pub fn is_dirty_tracked(repo: &gix::Repository) -> bool {
+    is_dirty_tracked_with_cli(repo, &crate::cli_runner::GitCli::default())
+}
+
+pub fn is_dirty_tracked_with_cli(repo: &gix::Repository, cli: &crate::cli_runner::GitCli) -> bool {
     if repo_uses_clean_smudge_filters(repo)
         && let Some(work_dir) = repo.workdir()
-        && let Some(changes) =
-            list_changes_porcelain_v2(&crate::cli_runner::GitCli::default(), work_dir)
+        && let Some(changes) = list_changes_porcelain_v2(cli, work_dir)
     {
         return changes.iter().any(|change| !change.is_untracked());
     }

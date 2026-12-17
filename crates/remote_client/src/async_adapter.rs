@@ -3,28 +3,36 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use githunk_backend::{
-    AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWriteService, BackendError, BoxFuture,
-    DemoRepoBackend, GitBackendCapabilities, NoopRepoWatchService, RepoBackend, RepoServiceBundle,
-    UnsupportedAdvancedService,
+    AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWatchService, AsyncRepoWriteService,
+    AsyncReviewStore, BackendError, BoxFuture, DemoRepoBackend, GitBackendCapabilities,
+    GitUserIdentity, NoopRepoWatchService, RepoBackend, RepoServiceBundle,
+    UnsupportedAdvancedService, WatchSubscription,
 };
+use githunk_executor::CancellationToken;
 use githunk_git_types::{
-    CommitHistory, CommitInfo, CommitPair, CommitRefs, CompactAuthor, CompactBody, CompactSubject,
-    CompactTimestamp, ConflictStages, FileChange, FileDiff, FileDiffData, HistoryVisibility,
-    LocalRefsSnapshot, PullMode, RefInfo, RefKind, RemoteAndTagRefsSnapshot, RemoteInfo,
-    RepoBadgeStatus, RepoContext, RepoOrigin, RepoSnapshot, RepoSummary, RepoTargetKind,
-    RepoWorktreeInfo, ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, StashEntry, StashInfo,
-    SubmoduleInfo, WorktreeInfo, compute_snapshot_refs_fingerprint, oid_hex, parse_oid,
+    BatchPullOutcome, BatchPullStrategy, BisectMark, BisectStatus, CommitHistory, CommitInfo,
+    CommitLineStats, CommitPair, CommitPatchKind, CommitRefs, CompactAuthor, CompactBody,
+    CompactSubject, CompactTimestamp, ConflictStages, FileBlame, FileChange, FileDiff,
+    FileDiffData, FileHistoryEntry, HistoryVisibility, LocalRefsSnapshot, PullMode,
+    RangeAuthorSummary, RebasePlanItem, RefInfo, RefKind, ReflogEntry, RemoteAndTagRefsSnapshot,
+    RemoteInfo, RepoBadgeStatus, RepoContext, RepoFilePreview, RepoOrigin, RepoSnapshot,
+    RepoSummary, RepoTargetKind, RepoWorktreeInfo, ResetMode, ResolvedRepoTarget, Rewrite,
+    SnapshotRefreshTimings, StashEntry, StashInfo, SubmoduleConflictResolution, SubmoduleInfo,
+    WatchScope, WorkbenchWorktreeEntry, compute_snapshot_refs_fingerprint, oid_hex, parse_oid,
     sidebar_fingerprint,
 };
 use githunk_remote_proto::convert::{
-    commit_summary_from_wire, conflict_stages_from_wire, file_change_from_wire,
-    file_diff_data_from_wire, pull_mode_to_wire, ref_info_from_wire, repo_context_from_wire,
-    repo_summary_from_wire, reset_mode_to_wire, stash_entry_from_wire, submodule_info_from_wire,
-    worktree_info_from_wire,
+    commit_history_from_wire, conflict_stages_from_wire, file_change_from_wire,
+    history_visibility_to_wire, line_stats_from_wire, pull_mode_to_wire, reflog_entry_from_wire,
+    repo_context_from_wire, repo_context_to_wire, repo_summary_from_wire, reset_mode_to_wire,
 };
-use githunk_remote_proto::{RpcRequest, RpcResponse, WireBatchFileDiffTarget};
+use githunk_remote_proto::{RpcRequest, RpcResponse, decode_payload, encode_payload};
+use githunk_review_ledger::{
+    BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewStoreStats, ReviewTarget,
+};
 use githunk_review_model::diff_blobs_with_presence;
 use githunk_review_model::diff_engine::skipped_file_diff;
 
@@ -34,12 +42,9 @@ use {
     githunk_backend::{AsyncActivityBackend, AsyncDeliveryRunner},
     githunk_executor::{GitExecutor, GitExecutorPool},
     githunk_git_types::{
-        ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
-        IncrementalHeaderScanOutcome,
+        ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, IncrementalHeaderScanOutcome,
     },
 };
-
-const BATCH_FILE_DIFF_CHUNK_SIZE: usize = 128;
 
 pub fn parse_oid_hex_str(hex: &str) -> Option<[u8; 20]> {
     parse_oid(hex.trim())
@@ -116,7 +121,7 @@ pub fn build_remote_snapshot(
     head_hex: Option<String>,
     refs: Vec<RefInfo>,
     stashes: Vec<StashEntry>,
-    worktrees: Vec<WorktreeInfo>,
+    worktrees: Vec<WorkbenchWorktreeEntry>,
     submodules: Vec<SubmoduleInfo>,
     changes: Vec<FileChange>,
 ) -> RepoSnapshot {
@@ -156,6 +161,11 @@ pub fn build_remote_snapshot(
         })
         .collect();
 
+    let initialized_submodules = submodules
+        .iter()
+        .filter(|sub| sub.status != "uninitialized")
+        .map(|sub| sub.path.clone())
+        .collect();
     let submodules = submodules.into_iter().map(|sub| sub.path).collect();
 
     let mut seen_remotes = HashSet::new();
@@ -196,6 +206,7 @@ pub fn build_remote_snapshot(
         stashes,
         worktrees,
         submodules,
+        initialized_submodules,
         changes,
     };
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
@@ -410,6 +421,256 @@ pub fn build_repo_badge_status(
 /// Web (WebSocket) `AsyncRepo*Service` implementations.
 pub trait AsyncRpcCaller: Clone + 'static {
     fn call(&self, request: RpcRequest) -> BoxFuture<'static, Result<RpcResponse, BackendError>>;
+
+    fn subscribe_watch(
+        &self,
+        _paths: Vec<PathBuf>,
+    ) -> BoxFuture<'static, Result<WatchSubscription, BackendError>> {
+        Box::pin(async { Ok(WatchSubscription::empty()) })
+    }
+}
+
+fn encode_rpc_payload<T: serde::Serialize>(val: &T) -> Result<Vec<u8>, BackendError> {
+    encode_payload(val)
+        .map_err(|e| BackendError::Transport(format!("encode rpc payload failed: {e}")))
+}
+
+fn decode_rpc_payload<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    label: &str,
+) -> Result<T, BackendError> {
+    decode_payload(bytes)
+        .map_err(|e| BackendError::Transport(format!("decode {label} failed: {e}")))
+}
+
+fn encode_rpc_json<T: serde::Serialize>(val: &T) -> Result<String, BackendError> {
+    serde_json::to_string(val)
+        .map_err(|e| BackendError::Transport(format!("encode rpc json failed: {e}")))
+}
+
+fn decode_rpc_json<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    label: &str,
+) -> Result<T, BackendError> {
+    serde_json::from_str(raw)
+        .map_err(|e| BackendError::Transport(format!("decode {label} json failed: {e}")))
+}
+
+fn rpc_command_log_info(request: &RpcRequest) -> Option<(PathBuf, String)> {
+    match request {
+        RpcRequest::ListChanges { repo_path } => Some((PathBuf::from(repo_path), "status".into())),
+        RpcRequest::HeadHex { repo_path } => {
+            Some((PathBuf::from(repo_path), "rev-parse HEAD".into()))
+        }
+        RpcRequest::ListRefs { repo_path } => {
+            Some((PathBuf::from(repo_path), "for-each-ref".into()))
+        }
+        RpcRequest::ListStashes { repo_path } => {
+            Some((PathBuf::from(repo_path), "stash list".into()))
+        }
+        RpcRequest::ListWorktrees { repo_path } => {
+            Some((PathBuf::from(repo_path), "worktree list".into()))
+        }
+        RpcRequest::ListSubmodules { repo_path } => {
+            Some((PathBuf::from(repo_path), "submodule status".into()))
+        }
+        RpcRequest::ListCommits { repo_path, limit } => {
+            Some((PathBuf::from(repo_path), format!("log --all -n{limit}")))
+        }
+        RpcRequest::LoadHistory {
+            repo_path, limit, ..
+        } => {
+            let args = match limit {
+                Some(n) => format!("log --all -n{n}"),
+                None => "log --all".into(),
+            };
+            Some((PathBuf::from(repo_path), args))
+        }
+        RpcRequest::ListReflog { repo_path, limit } => {
+            Some((PathBuf::from(repo_path), format!("reflog -n {limit}")))
+        }
+        RpcRequest::CommitChanges { repo_path, oid } => {
+            Some((PathBuf::from(repo_path), format!("diff-tree --root {oid}")))
+        }
+        RpcRequest::CommitPairChanges {
+            repo_path,
+            base_oid,
+            target_oid,
+        } => Some((
+            PathBuf::from(repo_path),
+            format!("diff --name-status {base_oid} {target_oid}"),
+        )),
+        RpcRequest::BatchFileDiffs { repo_path, targets } => Some((
+            PathBuf::from(repo_path),
+            format!("diff ({} file(s))", targets.len()),
+        )),
+        RpcRequest::ConflictStages {
+            repo_path,
+            relative_path,
+        } => Some((
+            PathBuf::from(repo_path),
+            format!("show conflict stages -- {relative_path}"),
+        )),
+        RpcRequest::StageFile {
+            repo_path,
+            relative_path,
+        } => Some((PathBuf::from(repo_path), format!("add -- {relative_path}"))),
+        RpcRequest::UnstageFile {
+            repo_path,
+            relative_path,
+        } => Some((
+            PathBuf::from(repo_path),
+            format!("reset HEAD -- {relative_path}"),
+        )),
+        RpcRequest::DiscardFile {
+            repo_path,
+            relative_path,
+        } => Some((
+            PathBuf::from(repo_path),
+            format!("checkout -- {relative_path}"),
+        )),
+        RpcRequest::StageAll { repo_path } => Some((PathBuf::from(repo_path), "add -A".into())),
+        RpcRequest::UnstageAll { repo_path } => {
+            Some((PathBuf::from(repo_path), "reset HEAD".into()))
+        }
+        RpcRequest::DiscardAll { repo_path } => {
+            Some((PathBuf::from(repo_path), "checkout -- .".into()))
+        }
+        RpcRequest::StagePatch { repo_path, .. } => {
+            Some((PathBuf::from(repo_path), "apply --cached".into()))
+        }
+        RpcRequest::UnstagePatch { repo_path, .. } => {
+            Some((PathBuf::from(repo_path), "apply --cached -R".into()))
+        }
+        RpcRequest::DiscardPatch { repo_path, .. } => {
+            Some((PathBuf::from(repo_path), "apply -R".into()))
+        }
+        RpcRequest::CheckoutRef {
+            repo_path,
+            ref_name,
+        } => Some((PathBuf::from(repo_path), format!("checkout {ref_name}"))),
+        RpcRequest::Commit { repo_path, .. } => Some((PathBuf::from(repo_path), "commit".into())),
+        RpcRequest::CommitWithOptions {
+            repo_path,
+            no_verify,
+            amend,
+            ..
+        } => {
+            let mut args = String::from("commit");
+            if *amend {
+                args.push_str(" --amend");
+            }
+            if *no_verify {
+                args.push_str(" --no-verify");
+            }
+            Some((PathBuf::from(repo_path), args))
+        }
+        RpcRequest::Fetch { repo_path } => Some((PathBuf::from(repo_path), "fetch --all".into())),
+        RpcRequest::Pull { repo_path } => Some((PathBuf::from(repo_path), "pull".into())),
+        RpcRequest::PullWithMode { repo_path, mode } => {
+            Some((PathBuf::from(repo_path), format!("pull ({mode:?})")))
+        }
+        RpcRequest::Push { repo_path } => Some((PathBuf::from(repo_path), "push".into())),
+        RpcRequest::PushForce { repo_path } => {
+            Some((PathBuf::from(repo_path), "push --force-with-lease".into()))
+        }
+        RpcRequest::CreateBranch {
+            repo_path,
+            name,
+            checkout,
+            ..
+        } => {
+            let cmd = if *checkout {
+                format!("checkout -b {name}")
+            } else {
+                format!("branch {name}")
+            };
+            Some((PathBuf::from(repo_path), cmd))
+        }
+        RpcRequest::DeleteBranch { repo_path, name } => {
+            Some((PathBuf::from(repo_path), format!("branch -d {name}")))
+        }
+        RpcRequest::RenameBranch {
+            repo_path,
+            from,
+            to,
+        } => Some((PathBuf::from(repo_path), format!("branch -m {from} {to}"))),
+        RpcRequest::CreateTag {
+            repo_path, name, ..
+        } => Some((PathBuf::from(repo_path), format!("tag {name}"))),
+        RpcRequest::DeleteTag { repo_path, name } => {
+            Some((PathBuf::from(repo_path), format!("tag -d {name}")))
+        }
+        RpcRequest::StashPush { repo_path, .. } => {
+            Some((PathBuf::from(repo_path), "stash push".into()))
+        }
+        RpcRequest::StashPop {
+            repo_path,
+            reference,
+        } => Some((
+            PathBuf::from(repo_path),
+            match reference {
+                Some(r) => format!("stash pop {r}"),
+                None => "stash pop".into(),
+            },
+        )),
+        RpcRequest::StashApply {
+            repo_path,
+            reference,
+        } => Some((PathBuf::from(repo_path), format!("stash apply {reference}"))),
+        RpcRequest::StashDrop {
+            repo_path,
+            reference,
+        } => Some((PathBuf::from(repo_path), format!("stash drop {reference}"))),
+        RpcRequest::MergeBranch { repo_path, branch } => {
+            Some((PathBuf::from(repo_path), format!("merge {branch}")))
+        }
+        RpcRequest::RebaseOnto { repo_path, target } => {
+            Some((PathBuf::from(repo_path), format!("rebase {target}")))
+        }
+        RpcRequest::CherryPick { repo_path, oid } => {
+            Some((PathBuf::from(repo_path), format!("cherry-pick {oid}")))
+        }
+        RpcRequest::RevertCommit { repo_path, oid } => {
+            Some((PathBuf::from(repo_path), format!("revert {oid}")))
+        }
+        RpcRequest::ResetCommit {
+            repo_path,
+            oid,
+            mode,
+        } => Some((PathBuf::from(repo_path), format!("reset --{mode:?} {oid}"))),
+        RpcRequest::WriteResolvedFile {
+            repo_path,
+            relative_path,
+            ..
+        } => Some((
+            PathBuf::from(repo_path),
+            format!("add (resolved) -- {relative_path}"),
+        )),
+        _ => None,
+    }
+}
+
+async fn call_logged<C: AsyncRpcCaller>(
+    caller: &C,
+    request: RpcRequest,
+) -> Result<RpcResponse, BackendError> {
+    let log_info = rpc_command_log_info(&request);
+    let started = web_time::Instant::now();
+    let result = caller.call(request).await;
+    if let Some((dir, args)) = log_info {
+        let elapsed = started.elapsed().as_millis();
+        match &result {
+            Ok(_) => {
+                githunk_logger::oplog::record_command(&dir, "git", &args, elapsed, true, "", "")
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                githunk_logger::oplog::record_command(&dir, "git", &args, elapsed, false, "", &msg);
+            }
+        }
+    }
+    result
 }
 
 fn unexpected_rpc_response(expected: &str, got: RpcResponse) -> BackendError {
@@ -420,7 +681,7 @@ async fn rpc_open_repo<C: AsyncRpcCaller>(
     caller: &C,
     path: String,
 ) -> Result<RepoContext, BackendError> {
-    match caller.call(RpcRequest::OpenRepo { path }).await? {
+    match call_logged(caller, RpcRequest::OpenRepo { path }).await? {
         RpcResponse::RepoOpened(ctx) => Ok(repo_context_from_wire(&ctx)),
         other => Err(unexpected_rpc_response("RepoOpened", other)),
     }
@@ -430,131 +691,36 @@ async fn rpc_head_hex<C: AsyncRpcCaller>(
     caller: &C,
     repo_path: String,
 ) -> Result<Option<String>, BackendError> {
-    match caller.call(RpcRequest::HeadHex { repo_path }).await? {
+    match call_logged(caller, RpcRequest::HeadHex { repo_path }).await? {
         RpcResponse::HeadHex(hex) => Ok(hex),
         other => Err(unexpected_rpc_response("HeadHex", other)),
     }
 }
 
-async fn rpc_list_refs<C: AsyncRpcCaller>(
+async fn rpc_load_history<C: AsyncRpcCaller>(
     caller: &C,
     repo_path: String,
-) -> Result<Vec<RefInfo>, BackendError> {
-    match caller.call(RpcRequest::ListRefs { repo_path }).await? {
-        RpcResponse::Refs(list) => Ok(list.into_iter().map(ref_info_from_wire).collect()),
-        other => Err(unexpected_rpc_response("Refs", other)),
-    }
-}
-
-async fn rpc_list_stashes<C: AsyncRpcCaller>(
-    caller: &C,
-    repo_path: String,
-) -> Result<Vec<StashEntry>, BackendError> {
-    match caller.call(RpcRequest::ListStashes { repo_path }).await? {
-        RpcResponse::Stashes(list) => Ok(list.into_iter().map(stash_entry_from_wire).collect()),
-        other => Err(unexpected_rpc_response("Stashes", other)),
-    }
-}
-
-async fn rpc_list_worktrees<C: AsyncRpcCaller>(
-    caller: &C,
-    repo_path: String,
-) -> Result<Vec<WorktreeInfo>, BackendError> {
-    match caller.call(RpcRequest::ListWorktrees { repo_path }).await? {
-        RpcResponse::Worktrees(list) => Ok(list.into_iter().map(worktree_info_from_wire).collect()),
-        other => Err(unexpected_rpc_response("Worktrees", other)),
-    }
-}
-
-async fn rpc_list_submodules<C: AsyncRpcCaller>(
-    caller: &C,
-    repo_path: String,
-) -> Result<Vec<SubmoduleInfo>, BackendError> {
-    match caller
-        .call(RpcRequest::ListSubmodules { repo_path })
-        .await?
-    {
-        RpcResponse::Submodules(list) => {
-            Ok(list.into_iter().map(submodule_info_from_wire).collect())
-        }
-        other => Err(unexpected_rpc_response("Submodules", other)),
-    }
-}
-
-async fn rpc_list_changes<C: AsyncRpcCaller>(
-    caller: &C,
-    repo_path: String,
-) -> Result<Vec<FileChange>, BackendError> {
-    match caller.call(RpcRequest::ListChanges { repo_path }).await? {
-        RpcResponse::Changes(list) => Ok(list.into_iter().map(file_change_from_wire).collect()),
-        other => Err(unexpected_rpc_response("Changes", other)),
-    }
-}
-
-async fn rpc_list_commits<C: AsyncRpcCaller>(
-    caller: &C,
-    repo_path: String,
-    limit: usize,
-) -> Result<Vec<githunk_git_types::CommitSummary>, BackendError> {
-    let limit_u32 = u32::try_from(limit).unwrap_or(u32::MAX);
-    match caller
-        .call(RpcRequest::ListCommits {
+    known_head: Option<[u8; 20]>,
+    limit: Option<usize>,
+    visibility: HistoryVisibility,
+    first_page_fast: bool,
+) -> Result<CommitHistory, BackendError> {
+    let limit_u32 = limit.map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    match call_logged(
+        caller,
+        RpcRequest::LoadHistory {
             repo_path,
+            known_head,
             limit: limit_u32,
-        })
-        .await?
+            visibility: history_visibility_to_wire(&visibility),
+            first_page_fast,
+        },
+    )
+    .await?
     {
-        RpcResponse::Commits(list) => Ok(list.into_iter().map(commit_summary_from_wire).collect()),
-        other => Err(unexpected_rpc_response("Commits", other)),
+        RpcResponse::CommitHistory(history) => Ok(commit_history_from_wire(history)),
+        other => Err(unexpected_rpc_response("CommitHistory", other)),
     }
-}
-
-async fn rpc_load_full_snapshot<C: AsyncRpcCaller>(
-    caller: &C,
-    context: RepoContext,
-) -> Result<RepoSnapshot, BackendError> {
-    let repo_path = context.work_dir.to_string_lossy().into_owned();
-    let (head_hex, refs, stashes, worktrees, submodules, changes) = futures::try_join!(
-        rpc_head_hex(caller, repo_path.clone()),
-        rpc_list_refs(caller, repo_path.clone()),
-        rpc_list_stashes(caller, repo_path.clone()),
-        rpc_list_worktrees(caller, repo_path.clone()),
-        rpc_list_submodules(caller, repo_path.clone()),
-        rpc_list_changes(caller, repo_path),
-    )?;
-    Ok(build_remote_snapshot(
-        context, head_hex, refs, stashes, worktrees, submodules, changes,
-    ))
-}
-
-async fn rpc_batch_file_diffs<C: AsyncRpcCaller>(
-    caller: &C,
-    repo_path: String,
-    targets: Vec<WireBatchFileDiffTarget>,
-) -> Result<Vec<FileDiff>, BackendError> {
-    if targets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut diffs = Vec::with_capacity(targets.len());
-    for chunk in targets.chunks(BATCH_FILE_DIFF_CHUNK_SIZE) {
-        match caller
-            .call(RpcRequest::BatchFileDiffs {
-                repo_path: repo_path.clone(),
-                targets: chunk.to_vec(),
-            })
-            .await?
-        {
-            RpcResponse::BatchFileDiffs(wire_list) => {
-                diffs.extend(
-                    wire_list
-                        .into_iter()
-                        .map(|w| build_file_diff(file_diff_data_from_wire(w))),
-                );
-            }
-            other => return Err(unexpected_rpc_response("BatchFileDiffs", other)),
-        }
-    }
-    Ok(diffs)
 }
 
 /// Unified asynchronous RPC Git service shared between Native (SSH/UDS) and
@@ -573,8 +739,8 @@ impl<C: AsyncRpcCaller> RpcAsyncGitService<C> {
             capabilities: self.capabilities,
             read: Rc::clone(&self) as Rc<dyn AsyncRepoReadService>,
             write: Rc::clone(&self) as Rc<dyn AsyncRepoWriteService>,
-            advanced: self as Rc<dyn AsyncRepoAdvancedService>,
-            watch: Rc::new(NoopRepoWatchService),
+            advanced: Rc::clone(&self) as Rc<dyn AsyncRepoAdvancedService>,
+            watch: self as Rc<dyn AsyncRepoWatchService>,
         })
     }
 
@@ -596,11 +762,127 @@ impl<C: AsyncRpcCaller> RpcAsyncGitService<C> {
         }
         let caller = self.caller.clone();
         Box::pin(async move {
-            match caller.call(request).await? {
+            match call_logged(&caller, request).await? {
                 RpcResponse::Unit => Ok(()),
                 other => Err(unexpected_rpc_response("Unit", other)),
             }
         })
+    }
+
+    fn call_bytes<T: serde::de::DeserializeOwned + 'static>(
+        &self,
+        request: RpcRequest,
+        label: &'static str,
+    ) -> BoxFuture<'static, Result<T, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::Bytes(bytes) => decode_rpc_payload(&bytes, label),
+                other => Err(unexpected_rpc_response("Bytes", other)),
+            }
+        })
+    }
+
+    fn call_write_bytes<T: serde::de::DeserializeOwned + 'static>(
+        &self,
+        request: RpcRequest,
+        label: &'static str,
+    ) -> BoxFuture<'static, Result<T, BackendError>> {
+        if let Some(err) = self.ensure_writable() {
+            return err;
+        }
+        self.call_bytes(request, label)
+    }
+
+    fn call_bool(&self, request: RpcRequest) -> BoxFuture<'static, Result<bool, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::Bool(v) => Ok(v),
+                other => Err(unexpected_rpc_response("Bool", other)),
+            }
+        })
+    }
+
+    fn call_optional_text(
+        &self,
+        request: RpcRequest,
+    ) -> BoxFuture<'static, Result<Option<String>, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::OptionalText(v) => Ok(v),
+                other => Err(unexpected_rpc_response("OptionalText", other)),
+            }
+        })
+    }
+
+    fn call_optional_u64(
+        &self,
+        request: RpcRequest,
+    ) -> BoxFuture<'static, Result<Option<u64>, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::OptionalU64(v) => Ok(v),
+                other => Err(unexpected_rpc_response("OptionalU64", other)),
+            }
+        })
+    }
+
+    fn call_optional_oid(
+        &self,
+        request: RpcRequest,
+    ) -> BoxFuture<'static, Result<Option<[u8; 20]>, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::OptionalOid(v) => Ok(v),
+                other => Err(unexpected_rpc_response("OptionalOid", other)),
+            }
+        })
+    }
+
+    fn call_text(&self, request: RpcRequest) -> BoxFuture<'static, Result<String, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::Text(v) => Ok(v),
+                other => Err(unexpected_rpc_response("Text", other)),
+            }
+        })
+    }
+
+    fn call_write_text(
+        &self,
+        request: RpcRequest,
+    ) -> BoxFuture<'static, Result<String, BackendError>> {
+        if let Some(err) = self.ensure_writable() {
+            return err;
+        }
+        self.call_text(request)
+    }
+
+    fn call_paths(
+        &self,
+        request: RpcRequest,
+    ) -> BoxFuture<'static, Result<Vec<PathBuf>, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match call_logged(&caller, request).await? {
+                RpcResponse::Paths(paths) => Ok(paths.into_iter().map(PathBuf::from).collect()),
+                other => Err(unexpected_rpc_response("Paths", other)),
+            }
+        })
+    }
+}
+
+impl<C: AsyncRpcCaller> AsyncRepoWatchService for RpcAsyncGitService<C> {
+    fn subscribe(
+        &self,
+        paths: Vec<PathBuf>,
+    ) -> BoxFuture<'_, Result<WatchSubscription, BackendError>> {
+        self.caller.subscribe_watch(paths)
     }
 }
 
@@ -617,22 +899,25 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         })
     }
 
+    fn discover_workspace_repositories(
+        &self,
+        root: PathBuf,
+    ) -> BoxFuture<'_, Result<Vec<PathBuf>, BackendError>> {
+        self.call_paths(RpcRequest::DiscoverWorkspaceRepos {
+            root: root.to_string_lossy().into_owned(),
+        })
+    }
+
     fn resolve_repository_target(
         &self,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<ResolvedRepoTarget, BackendError>> {
-        let caller = self.caller.clone();
-        let path_str = path.to_string_lossy().into_owned();
-        Box::pin(async move {
-            let ctx = rpc_open_repo(&caller, path_str).await?;
-            Ok(ResolvedRepoTarget {
-                kind: RepoTargetKind::MainWorktree,
-                root_work_dir: ctx.work_dir.clone(),
-                active_worktree: ctx.work_dir,
-                common_dir: ctx.common_dir,
-                parent_stack: ctx.parent_stack,
-            })
-        })
+        self.call_bytes(
+            RpcRequest::ResolveRepoTarget {
+                path: path.to_string_lossy().into_owned(),
+            },
+            "ResolvedRepoTarget",
+        )
     }
 
     fn open_repo_context(&self, path: PathBuf) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
@@ -645,94 +930,53 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         &self,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
-        let caller = self.caller.clone();
-        let path_str = path.to_string_lossy().into_owned();
-        Box::pin(async move {
-            let ctx = rpc_open_repo(&caller, path_str).await?;
-            let repo_path = ctx.work_dir.to_string_lossy().into_owned();
-            let (head_hex, refs) = futures::try_join!(
-                rpc_head_hex(&caller, repo_path.clone()),
-                rpc_list_refs(&caller, repo_path),
-            )?;
-            Ok(build_remote_snapshot(
-                ctx,
-                head_hex,
-                refs,
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-            ))
-        })
+        self.call_bytes(
+            RpcRequest::LoadSnapshotHeadOnly {
+                path: path.to_string_lossy().into_owned(),
+            },
+            "RepoSnapshot",
+        )
     }
 
     fn load_local_refs(
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<LocalRefsSnapshot, BackendError>> {
-        let caller = self.caller.clone();
-        let repo_path = context.work_dir.to_string_lossy().into_owned();
-        Box::pin(async move {
-            let refs = rpc_list_refs(&caller, repo_path).await?;
-            let mut local = LocalRefsSnapshot::default();
-            for r in refs {
-                if r.kind == RefKind::LocalBranch {
-                    let name: Arc<str> = Arc::from(r.name.as_str());
-                    if let Some(oid) = parse_oid_hex_str(&r.target_oid) {
-                        local.branch_tips.push((Arc::clone(&name), oid));
-                    }
-                    if let Some(upstream) = r.upstream {
-                        local
-                            .branch_upstreams
-                            .push((Arc::clone(&name), Arc::from(upstream.as_str())));
-                    }
-                    local.branches.push(name);
-                }
-            }
-            Ok(local)
-        })
+        self.call_bytes(
+            RpcRequest::LoadLocalRefs {
+                context: repo_context_to_wire(&context),
+            },
+            "LocalRefsSnapshot",
+        )
     }
 
     fn load_remote_and_tag_refs(
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<RemoteAndTagRefsSnapshot, BackendError>> {
-        let caller = self.caller.clone();
-        let repo_path = context.work_dir.to_string_lossy().into_owned();
-        Box::pin(async move {
-            let refs = rpc_list_refs(&caller, repo_path).await?;
-            let mut out = RemoteAndTagRefsSnapshot::default();
-            for r in refs {
-                match r.kind {
-                    RefKind::LocalBranch => {}
-                    RefKind::RemoteBranch => {
-                        let name: Arc<str> = Arc::from(r.name.as_str());
-                        if let Some(oid) = parse_oid_hex_str(&r.target_oid) {
-                            out.remote_branch_tips.push((Arc::clone(&name), oid));
-                        }
-                        out.remote_branches.push(name);
-                    }
-                    RefKind::Tag => {
-                        let name: Arc<str> = Arc::from(r.name.as_str());
-                        if let Some(oid) = parse_oid_hex_str(&r.target_oid) {
-                            out.tag_tips.push((Arc::clone(&name), oid));
-                        }
-                        out.tags.push(name);
-                    }
-                }
-            }
-            Ok(out)
-        })
+        self.call_bytes(
+            RpcRequest::LoadRemoteAndTagRefs {
+                context: repo_context_to_wire(&context),
+            },
+            "RemoteAndTagRefsSnapshot",
+        )
     }
 
     fn load_working_tree_snapshot(
         &self,
         snapshot: RepoSnapshot,
-        _scan_other_worktrees: bool,
+        scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
-        let caller = self.caller.clone();
-        let context = snapshot.context;
-        Box::pin(async move { rpc_load_full_snapshot(&caller, context).await })
+        match encode_rpc_payload(&snapshot) {
+            Ok(snapshot_bytes) => self.call_bytes(
+                RpcRequest::LoadWorkingTreeSnapshot {
+                    snapshot_bytes,
+                    scan_other_worktrees,
+                },
+                "RepoSnapshot",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
     }
 
     fn load_snapshot_with_parents(
@@ -740,41 +984,52 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         path: PathBuf,
         parent_stack: Vec<PathBuf>,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
-        let caller = self.caller.clone();
-        let path_str = path.to_string_lossy().into_owned();
-        Box::pin(async move {
-            let mut ctx = rpc_open_repo(&caller, path_str).await?;
-            if !parent_stack.is_empty() {
-                ctx.parent_stack = parent_stack;
-            }
-            let snapshot = rpc_load_full_snapshot(&caller, ctx).await?;
-            Ok((
-                snapshot,
-                SnapshotRefreshTimings {
-                    full_reload: true,
-                    ..SnapshotRefreshTimings::default()
-                },
-            ))
-        })
+        self.call_bytes(
+            RpcRequest::LoadSnapshotWithParents {
+                path: path.to_string_lossy().into_owned(),
+                parent_stack: parent_stack
+                    .into_iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect(),
+            },
+            "RepoSnapshotWithTimings",
+        )
     }
 
     fn refresh_snapshot_scoped(
         &self,
         previous: RepoSnapshot,
-        _scope: githunk_git_types::WatchScope,
-        _scan_other_worktrees: bool,
+        scope: WatchScope,
+        scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
-        let caller = self.caller.clone();
-        let context = previous.context;
-        Box::pin(async move {
-            let snapshot = rpc_load_full_snapshot(&caller, context).await?;
-            Ok((
-                snapshot,
-                SnapshotRefreshTimings {
-                    full_reload: true,
-                    ..SnapshotRefreshTimings::default()
+        match encode_rpc_payload(&previous) {
+            Ok(previous_bytes) => self.call_bytes(
+                RpcRequest::RefreshSnapshotScoped {
+                    previous_bytes,
+                    scope_bits: scope.bits(),
+                    scan_other_worktrees,
                 },
-            ))
+                "RepoSnapshotWithTimings",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn git_metadata_stamp(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<Option<u64>, BackendError>> {
+        self.call_optional_u64(RpcRequest::GitMetadataStamp {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn git_index_and_metadata_stamp(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<Option<u64>, BackendError>> {
+        self.call_optional_u64(RpcRequest::GitIndexAndMetadataStamp {
+            context: repo_context_to_wire(&context),
         })
     }
 
@@ -782,23 +1037,12 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         &self,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoBadgeStatus, BackendError>> {
-        let caller = self.caller.clone();
-        let path_str = path.to_string_lossy().into_owned();
-        Box::pin(async move {
-            let ctx = rpc_open_repo(&caller, path_str).await?;
-            let repo_path = ctx.work_dir.to_string_lossy().into_owned();
-            let (head_hex, refs, changes) = futures::try_join!(
-                rpc_head_hex(&caller, repo_path.clone()),
-                rpc_list_refs(&caller, repo_path.clone()),
-                rpc_list_changes(&caller, repo_path),
-            )?;
-            Ok(build_repo_badge_status(
-                &ctx,
-                head_hex.as_deref(),
-                &refs,
-                &changes,
-            ))
-        })
+        self.call_bytes(
+            RpcRequest::InspectRepoBadgeStatus {
+                path: path.to_string_lossy().into_owned(),
+            },
+            "RepoBadgeStatus",
+        )
     }
 
     fn load_history_first_page_fast(
@@ -806,16 +1050,20 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         context: RepoContext,
         head: [u8; 20],
         limit: usize,
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
         Box::pin(async move {
-            let (summaries, refs) = futures::try_join!(
-                rpc_list_commits(&caller, repo_path.clone(), limit),
-                rpc_list_refs(&caller, repo_path),
-            )?;
-            Ok(build_commit_history(Some(head), summaries, &refs, limit))
+            rpc_load_history(
+                &caller,
+                repo_path,
+                Some(head),
+                Some(limit),
+                visibility,
+                true,
+            )
+            .await
         })
     }
 
@@ -823,18 +1071,12 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         &self,
         context: RepoContext,
         limit: usize,
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
         Box::pin(async move {
-            let (head_hex, summaries, refs) = futures::try_join!(
-                rpc_head_hex(&caller, repo_path.clone()),
-                rpc_list_commits(&caller, repo_path.clone(), limit),
-                rpc_list_refs(&caller, repo_path),
-            )?;
-            let head = head_hex.as_deref().and_then(parse_oid_hex_str);
-            Ok(build_commit_history(head, summaries, &refs, limit))
+            rpc_load_history(&caller, repo_path, None, Some(limit), visibility, false).await
         })
     }
 
@@ -843,11 +1085,11 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         context: RepoContext,
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        self.load_history_page_with_visibility(
-            context,
-            githunk_git_types::HISTORY_INITIAL_WINDOW,
-            visibility,
-        )
+        let caller = self.caller.clone();
+        let repo_path = context.work_dir.to_string_lossy().into_owned();
+        Box::pin(async move {
+            rpc_load_history(&caller, repo_path, None, None, visibility, false).await
+        })
     }
 
     fn load_history_at_head_with_visibility(
@@ -856,12 +1098,11 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         head: [u8; 20],
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        self.load_history_first_page_fast(
-            context,
-            head,
-            githunk_git_types::HISTORY_INITIAL_WINDOW,
-            visibility,
-        )
+        let caller = self.caller.clone();
+        let repo_path = context.work_dir.to_string_lossy().into_owned();
+        Box::pin(async move {
+            rpc_load_history(&caller, repo_path, Some(head), None, visibility, false).await
+        })
     }
 
     fn load_history_page_at_head(
@@ -871,7 +1112,19 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         limit: usize,
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        self.load_history_first_page_fast(context, head, limit, visibility)
+        let caller = self.caller.clone();
+        let repo_path = context.work_dir.to_string_lossy().into_owned();
+        Box::pin(async move {
+            rpc_load_history(
+                &caller,
+                repo_path,
+                Some(head),
+                Some(limit),
+                visibility,
+                false,
+            )
+            .await
+        })
     }
 
     fn load_commit_files(
@@ -883,76 +1136,19 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         let repo_path = context.work_dir.to_string_lossy().into_owned();
         let oid_str = oid_hex(&oid);
         Box::pin(async move {
-            match caller
-                .call(RpcRequest::CommitChanges {
+            match call_logged(
+                &caller,
+                RpcRequest::CommitChanges {
                     repo_path,
                     oid: oid_str,
-                })
-                .await?
+                },
+            )
+            .await?
             {
                 RpcResponse::Changes(list) => {
                     Ok(list.into_iter().map(file_change_from_wire).collect())
                 }
                 other => Err(unexpected_rpc_response("Changes", other)),
-            }
-        })
-    }
-
-    fn load_worktree_file_diffs(
-        &self,
-        context: RepoContext,
-        changes: Vec<FileChange>,
-        staged: bool,
-    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
-        let caller = self.caller.clone();
-        let repo_path = context.work_dir.to_string_lossy().into_owned();
-        let targets: Vec<WireBatchFileDiffTarget> = changes
-            .into_iter()
-            .map(|c| WireBatchFileDiffTarget::Worktree {
-                relative_path: c.path.to_string_lossy().into_owned(),
-                staged,
-            })
-            .collect();
-        Box::pin(async move { rpc_batch_file_diffs(&caller, repo_path, targets).await })
-    }
-
-    fn load_commit_file_diffs(
-        &self,
-        context: RepoContext,
-        oid: [u8; 20],
-        changes: Vec<FileChange>,
-    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
-        let caller = self.caller.clone();
-        let repo_path = context.work_dir.to_string_lossy().into_owned();
-        let oid_str = oid_hex(&oid);
-        let targets: Vec<WireBatchFileDiffTarget> = changes
-            .into_iter()
-            .map(|c| WireBatchFileDiffTarget::Commit {
-                oid: oid_str.clone(),
-                relative_path: c.path.to_string_lossy().into_owned(),
-            })
-            .collect();
-        Box::pin(async move { rpc_batch_file_diffs(&caller, repo_path, targets).await })
-    }
-
-    fn load_conflict_stages(
-        &self,
-        context: RepoContext,
-        path: PathBuf,
-    ) -> BoxFuture<'_, Result<ConflictStages, BackendError>> {
-        let caller = self.caller.clone();
-        let repo_path = context.work_dir.to_string_lossy().into_owned();
-        let relative_path = path.to_string_lossy().into_owned();
-        Box::pin(async move {
-            match caller
-                .call(RpcRequest::ConflictStages {
-                    repo_path,
-                    relative_path,
-                })
-                .await?
-            {
-                RpcResponse::ConflictStages(stages) => Ok(conflict_stages_from_wire(stages)),
-                other => Err(unexpected_rpc_response("ConflictStages", other)),
             }
         })
     }
@@ -967,13 +1163,15 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         let base_oid = oid_hex(&pair.base);
         let target_oid = oid_hex(&pair.target);
         Box::pin(async move {
-            match caller
-                .call(RpcRequest::CommitPairChanges {
+            match call_logged(
+                &caller,
+                RpcRequest::CommitPairChanges {
                     repo_path,
                     base_oid,
                     target_oid,
-                })
-                .await?
+                },
+            )
+            .await?
             {
                 RpcResponse::Changes(list) => {
                     Ok(list.into_iter().map(file_change_from_wire).collect())
@@ -983,25 +1181,234 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         })
     }
 
+    fn commit_worktree_files(
+        &self,
+        context: RepoContext,
+        oid: [u8; 20],
+    ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
+        self.call_bytes(
+            RpcRequest::CommitWorktreeFiles {
+                context: repo_context_to_wire(&context),
+                oid,
+            },
+            "Vec<FileChange>",
+        )
+    }
+
+    fn load_commit_patch(
+        &self,
+        context: RepoContext,
+        oid: [u8; 20],
+        kind: CommitPatchKind,
+    ) -> BoxFuture<'_, Result<String, BackendError>> {
+        match encode_rpc_payload(&kind) {
+            Ok(kind_bytes) => self.call_text(RpcRequest::LoadCommitPatch {
+                context: repo_context_to_wire(&context),
+                oid,
+                kind_bytes,
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn load_commit_body(
+        &self,
+        context: RepoContext,
+        oid: [u8; 20],
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.call_optional_text(RpcRequest::LoadCommitBody {
+            context: repo_context_to_wire(&context),
+            oid,
+        })
+    }
+
+    fn load_worktree_file_diffs(
+        &self,
+        context: RepoContext,
+        changes: Vec<FileChange>,
+        staged: bool,
+    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        if changes.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        match encode_rpc_payload(&changes) {
+            Ok(changes_bytes) => self.call_bytes(
+                RpcRequest::LoadWorktreeFileDiffs {
+                    context: repo_context_to_wire(&context),
+                    changes_bytes,
+                    staged,
+                },
+                "Vec<FileDiff>",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn load_commit_file_diffs(
+        &self,
+        context: RepoContext,
+        oid: [u8; 20],
+        changes: Vec<FileChange>,
+    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        if changes.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        match encode_rpc_payload(&changes) {
+            Ok(changes_bytes) => self.call_bytes(
+                RpcRequest::LoadCommitFileDiffs {
+                    context: repo_context_to_wire(&context),
+                    oid,
+                    changes_bytes,
+                },
+                "Vec<FileDiff>",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
     fn load_commit_pair_file_diffs(
         &self,
         context: RepoContext,
         pair: CommitPair,
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        if changes.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        match encode_rpc_payload(&changes) {
+            Ok(changes_bytes) => self.call_bytes(
+                RpcRequest::LoadCommitPairFileDiffs {
+                    context: repo_context_to_wire(&context),
+                    base_oid: pair.base,
+                    target_oid: pair.target,
+                    changes_bytes,
+                },
+                "Vec<FileDiff>",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn load_commit_worktree_file_diffs(
+        &self,
+        context: RepoContext,
+        oid: [u8; 20],
+        changes: Vec<FileChange>,
+    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        if changes.is_empty() {
+            return Box::pin(async { Ok(Vec::new()) });
+        }
+        match encode_rpc_payload(&changes) {
+            Ok(changes_bytes) => self.call_bytes(
+                RpcRequest::LoadCommitWorktreeFileDiffs {
+                    context: repo_context_to_wire(&context),
+                    oid,
+                    changes_bytes,
+                },
+                "Vec<FileDiff>",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn load_submodule_conflict_diff(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<Option<FileDiff>, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadSubmoduleConflictDiff {
+                context: repo_context_to_wire(&context),
+                relative_path: path.to_string_lossy().into_owned(),
+            },
+            "Option<FileDiff>",
+        )
+    }
+
+    fn load_conflict_stages(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<ConflictStages, BackendError>> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
-        let base_oid = oid_hex(&pair.base);
-        let target_oid = oid_hex(&pair.target);
-        let targets: Vec<WireBatchFileDiffTarget> = changes
-            .into_iter()
-            .map(|c| WireBatchFileDiffTarget::CommitPair {
-                base_oid: base_oid.clone(),
-                target_oid: target_oid.clone(),
-                relative_path: c.path.to_string_lossy().into_owned(),
-            })
-            .collect();
-        Box::pin(async move { rpc_batch_file_diffs(&caller, repo_path, targets).await })
+        let relative_path = path.to_string_lossy().into_owned();
+        Box::pin(async move {
+            match call_logged(
+                &caller,
+                RpcRequest::ConflictStages {
+                    repo_path,
+                    relative_path,
+                },
+            )
+            .await?
+            {
+                RpcResponse::ConflictStages(stages) => Ok(conflict_stages_from_wire(stages)),
+                other => Err(unexpected_rpc_response("ConflictStages", other)),
+            }
+        })
+    }
+
+    fn load_repo_file_content(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<RepoFilePreview, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadRepoFileContent {
+                context: repo_context_to_wire(&context),
+                relative_path: path.to_string_lossy().into_owned(),
+            },
+            "RepoFilePreview",
+        )
+    }
+
+    fn list_repository_files(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<Vec<PathBuf>, BackendError>> {
+        self.call_paths(RpcRequest::ListRepositoryFiles {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn head_commit_message(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.call_optional_text(RpcRequest::HeadCommitMessage {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn load_commit_template(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.call_optional_text(RpcRequest::LoadCommitTemplate {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn load_merge_message(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.call_optional_text(RpcRequest::LoadMergeMessage {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn read_git_user_identity(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<GitUserIdentity, BackendError>> {
+        self.call_bytes(
+            RpcRequest::ReadGitUserIdentity {
+                context: repo_context_to_wire(&context),
+            },
+            "GitUserIdentity",
+        )
     }
 
     fn resolve_head_hex(
@@ -1011,6 +1418,128 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
         Box::pin(async move { rpc_head_hex(&caller, repo_path).await })
+    }
+
+    fn resolve_ref_hex(
+        &self,
+        context: RepoContext,
+        reference: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.call_optional_text(RpcRequest::ResolveRefHex {
+            context: repo_context_to_wire(&context),
+            reference,
+        })
+    }
+
+    fn tag_annotation(
+        &self,
+        context: RepoContext,
+        tag: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.call_optional_text(RpcRequest::TagAnnotation {
+            context: repo_context_to_wire(&context),
+            tag,
+        })
+    }
+
+    fn merge_base_oid(
+        &self,
+        context: RepoContext,
+        left: String,
+        right: String,
+    ) -> BoxFuture<'_, Result<Option<[u8; 20]>, BackendError>> {
+        self.call_optional_oid(RpcRequest::MergeBaseOid {
+            context: repo_context_to_wire(&context),
+            left,
+            right,
+        })
+    }
+
+    fn is_ancestor_oid(
+        &self,
+        context: RepoContext,
+        ancestor: [u8; 20],
+        descendant: [u8; 20],
+    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.call_bool(RpcRequest::IsAncestorOid {
+            context: repo_context_to_wire(&context),
+            ancestor,
+            descendant,
+        })
+    }
+
+    fn load_range_author_summary(
+        &self,
+        context: RepoContext,
+        base_oid: [u8; 20],
+        target_oid: [u8; 20],
+        use_mailmap: bool,
+    ) -> BoxFuture<'_, Result<RangeAuthorSummary, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadRangeAuthorSummary {
+                context: repo_context_to_wire(&context),
+                base_oid,
+                target_oid,
+                use_mailmap,
+            },
+            "RangeAuthorSummary",
+        )
+    }
+
+    fn scan_repo_line_stats_for_oids(
+        &self,
+        context: RepoContext,
+        oids: Vec<[u8; 20]>,
+    ) -> BoxFuture<'_, Result<HashMap<[u8; 20], CommitLineStats>, BackendError>> {
+        let caller = self.caller.clone();
+        let wire_ctx = repo_context_to_wire(&context);
+        Box::pin(async move {
+            match call_logged(
+                &caller,
+                RpcRequest::ActivityScanLineStatsForOids {
+                    context: wire_ctx,
+                    oids,
+                },
+            )
+            .await?
+            {
+                RpcResponse::LineStats(pairs) => Ok(pairs
+                    .into_iter()
+                    .map(|(oid, stats)| (oid, line_stats_from_wire(stats)))
+                    .collect()),
+                other => Err(unexpected_rpc_response("LineStats", other)),
+            }
+        })
+    }
+
+    fn repo_has_remotes(&self, context: RepoContext) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.call_bool(RpcRequest::RepoHasRemotes {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn repo_has_fetchable_submodules(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.call_bool(RpcRequest::RepoHasFetchableSubmodules {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn repo_uses_git_lfs(&self, context: RepoContext) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.call_bool(RpcRequest::RepoUsesGitLfs {
+            context: repo_context_to_wire(&context),
+        })
+    }
+
+    fn is_git_lfs_available(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.call_bool(RpcRequest::IsGitLfsAvailable {
+            context: repo_context_to_wire(&context),
+        })
     }
 }
 
@@ -1026,6 +1555,34 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         })
     }
 
+    fn stage_directory(
+        &self,
+        context: RepoContext,
+        dir: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StageDirectory {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_dir: dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn stage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StageAll {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn stage_patch(
+        &self,
+        context: RepoContext,
+        patch: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StagePatch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            patch,
+        })
+    }
+
     fn unstage_file(
         &self,
         context: RepoContext,
@@ -1034,6 +1591,34 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::UnstageFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn unstage_directory(
+        &self,
+        context: RepoContext,
+        dir: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::UnstageDirectory {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_dir: dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn unstage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::UnstageAll {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn unstage_patch(
+        &self,
+        context: RepoContext,
+        patch: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::UnstagePatch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            patch,
         })
     }
 
@@ -1046,6 +1631,85 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::DiscardFile {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn discard_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DiscardAll {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn discard_patch(
+        &self,
+        context: RepoContext,
+        patch: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DiscardPatch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            patch,
+        })
+    }
+
+    fn discard_submodule_changes(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DiscardSubmoduleChanges {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn delete_worktree_file(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DeleteWorktreeFile {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn write_resolved_file(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        content: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::WriteResolvedFile {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+            content,
+        })
+    }
+
+    fn resolve_submodule_conflict(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        resolution: SubmoduleConflictResolution,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        match encode_rpc_payload(&resolution) {
+            Ok(resolution_bytes) => self.call_unit(RpcRequest::ResolveSubmoduleConflict {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                relative_path: path.to_string_lossy().into_owned(),
+                resolution_bytes,
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn ignore_pattern(
+        &self,
+        context: RepoContext,
+        pattern: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::IgnorePattern {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            pattern,
         })
     }
 
@@ -1069,6 +1733,19 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         }
     }
 
+    fn commit_submodule(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        message: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::CommitSubmodule {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+            message,
+        })
+    }
+
     fn checkout_branch(
         &self,
         context: RepoContext,
@@ -1077,6 +1754,21 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::CheckoutRef {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             ref_name: branch,
+        })
+    }
+
+    fn checkout_remote_branch(
+        &self,
+        context: RepoContext,
+        remote_branch: String,
+        local_branch: String,
+        create_tracking: bool,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::CheckoutRemoteBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote_branch,
+            local_branch,
+            create_tracking,
         })
     }
 
@@ -1091,6 +1783,30 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         })
     }
 
+    fn restore_file_from_revision(
+        &self,
+        context: RepoContext,
+        revision: String,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RestoreFileFromRevision {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            revision,
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn checkout_tag(
+        &self,
+        context: RepoContext,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::CheckoutTag {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            tag,
+        })
+    }
+
     fn create_branch(
         &self,
         context: RepoContext,
@@ -1102,6 +1818,69 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
             name,
             start_point: (!oid.trim().is_empty()).then_some(oid),
             checkout: false,
+        })
+    }
+
+    fn delete_branch(
+        &self,
+        context: RepoContext,
+        name: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DeleteBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            name,
+        })
+    }
+
+    fn delete_remote_branch(
+        &self,
+        context: RepoContext,
+        remote: String,
+        branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DeleteRemoteBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            branch,
+        })
+    }
+
+    fn rename_branch(
+        &self,
+        context: RepoContext,
+        from: String,
+        to: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RenameBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            from,
+            to,
+        })
+    }
+
+    fn set_upstream(
+        &self,
+        context: RepoContext,
+        tracking: String,
+        branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::SetUpstream {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            tracking,
+            branch,
+        })
+    }
+
+    fn reset_branch_to_remote(
+        &self,
+        context: RepoContext,
+        remote_branch: String,
+        local_branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::ResetBranchToRemote {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote_branch,
+            local_branch,
         })
     }
 
@@ -1120,155 +1899,16 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         })
     }
 
-    fn stash_push(
+    fn annotate_tag(
         &self,
         context: RepoContext,
-        message: Option<String>,
+        tag: String,
+        message: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::StashPush {
+        self.call_unit(RpcRequest::AnnotateTag {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
+            tag,
             message,
-        })
-    }
-
-    fn stash_pop(
-        &self,
-        context: RepoContext,
-        reference: Option<String>,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::StashPop {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            reference,
-        })
-    }
-
-    fn fetch_all(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::Fetch {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn fetch_all_background(
-        &self,
-        context: RepoContext,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.fetch_all(context)
-    }
-
-    fn pull(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::Pull {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn pull_with_mode(
-        &self,
-        context: RepoContext,
-        mode: PullMode,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::PullWithMode {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            mode: pull_mode_to_wire(mode),
-        })
-    }
-
-    fn push(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::Push {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn push_force(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::PushForce {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn stage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::StageAll {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn unstage_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::UnstageAll {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn discard_all_changes(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::DiscardAll {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-        })
-    }
-
-    fn stage_patch(
-        &self,
-        context: RepoContext,
-        patch: Vec<u8>,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::StagePatch {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            patch,
-        })
-    }
-
-    fn unstage_patch(
-        &self,
-        context: RepoContext,
-        patch: Vec<u8>,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::UnstagePatch {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            patch,
-        })
-    }
-
-    fn discard_patch(
-        &self,
-        context: RepoContext,
-        patch: Vec<u8>,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::DiscardPatch {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            patch,
-        })
-    }
-
-    fn write_resolved_file(
-        &self,
-        context: RepoContext,
-        path: PathBuf,
-        content: String,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::WriteResolvedFile {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            relative_path: path.to_string_lossy().into_owned(),
-            content,
-        })
-    }
-
-    fn delete_branch(
-        &self,
-        context: RepoContext,
-        name: String,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::DeleteBranch {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            name,
-        })
-    }
-
-    fn rename_branch(
-        &self,
-        context: RepoContext,
-        from: String,
-        to: String,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::RenameBranch {
-            repo_path: context.work_dir.to_string_lossy().into_owned(),
-            from,
-            to,
         })
     }
 
@@ -1280,6 +1920,80 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::DeleteTag {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             name: tag,
+        })
+    }
+
+    fn delete_remote_tag(
+        &self,
+        context: RepoContext,
+        remote: String,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::DeleteRemoteTag {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            tag,
+        })
+    }
+
+    fn push_tag(
+        &self,
+        context: RepoContext,
+        remote: String,
+        tag: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PushTag {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            tag,
+        })
+    }
+
+    fn stash_push(
+        &self,
+        context: RepoContext,
+        message: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StashPush {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            message,
+        })
+    }
+
+    fn stash_file(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StashFile {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn stash_directory(
+        &self,
+        context: RepoContext,
+        dir: PathBuf,
+        message: Option<String>,
+        include_untracked: bool,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StashDirectory {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_dir: dir.to_string_lossy().into_owned(),
+            message,
+            include_untracked,
+        })
+    }
+
+    fn stash_pop(
+        &self,
+        context: RepoContext,
+        reference: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::StashPop {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            reference,
         })
     }
 
@@ -1304,9 +2018,373 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
             reference,
         })
     }
+
+    fn fetch_all(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::Fetch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn fetch_all_background(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.fetch_all(context)
+    }
+
+    fn fetch_all_background_with_timeout(
+        &self,
+        context: RepoContext,
+        _timeout: Duration,
+        _cancel: Option<CancellationToken>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.fetch_all(context)
+    }
+
+    fn fetch_remote(
+        &self,
+        context: RepoContext,
+        name: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::FetchRemote {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            name,
+        })
+    }
+
+    fn pull(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::Pull {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn pull_with_mode(
+        &self,
+        context: RepoContext,
+        mode: PullMode,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PullWithMode {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            mode: pull_mode_to_wire(mode),
+        })
+    }
+
+    fn pull_branch(
+        &self,
+        context: RepoContext,
+        remote: String,
+        remote_branch: String,
+        local_branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PullBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            remote_branch,
+            local_branch,
+        })
+    }
+
+    fn pull_from_remote_branch_and_track(
+        &self,
+        context: RepoContext,
+        mode: PullMode,
+        remote: String,
+        remote_branch: String,
+        local_branch: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PullFromRemoteBranchAndTrack {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            mode: pull_mode_to_wire(mode),
+            remote,
+            remote_branch,
+            local_branch,
+        })
+    }
+
+    fn batch_pull_repository(
+        &self,
+        path: PathBuf,
+        strategy: BatchPullStrategy,
+    ) -> BoxFuture<'_, Result<(BatchPullOutcome, RepoBadgeStatus), BackendError>> {
+        match encode_rpc_payload(&strategy) {
+            Ok(strategy_bytes) => self.call_write_bytes(
+                RpcRequest::BatchPullRepository {
+                    path: path.to_string_lossy().into_owned(),
+                    strategy_bytes,
+                },
+                "BatchPullOutcome",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn push(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::Push {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn push_force(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PushForce {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn push_branch(
+        &self,
+        context: RepoContext,
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PushBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            local_branch,
+            remote_branch,
+            force: false,
+        })
+    }
+
+    fn push_branch_force(
+        &self,
+        context: RepoContext,
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PushBranch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            local_branch,
+            remote_branch,
+            force: true,
+        })
+    }
+
+    fn push_to_remote_branch_and_track(
+        &self,
+        context: RepoContext,
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::PushToRemoteBranchAndTrack {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            remote,
+            local_branch,
+            remote_branch,
+        })
+    }
+
+    fn add_remote(
+        &self,
+        context: RepoContext,
+        name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AddRemote {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            name,
+            fetch_url,
+            push_url,
+        })
+    }
+
+    fn edit_remote(
+        &self,
+        context: RepoContext,
+        current_name: String,
+        new_name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::EditRemote {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            current_name,
+            new_name,
+            fetch_url,
+            push_url,
+        })
+    }
+
+    fn remove_remote(
+        &self,
+        context: RepoContext,
+        name: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RemoveRemote {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            name,
+        })
+    }
+
+    fn add_worktree(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        branch: Option<String>,
+        start: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AddWorktree {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            worktree_path: path.to_string_lossy().into_owned(),
+            branch,
+            start,
+        })
+    }
+
+    fn remove_worktree(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RemoveWorktree {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            worktree_path: path.to_string_lossy().into_owned(),
+            force: false,
+        })
+    }
+
+    fn remove_worktree_force(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RemoveWorktree {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            worktree_path: path.to_string_lossy().into_owned(),
+            force: true,
+        })
+    }
+
+    fn add_submodule(
+        &self,
+        context: RepoContext,
+        url: String,
+        path: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AddSubmodule {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            url,
+            path,
+        })
+    }
+
+    fn init_submodule(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::InitSubmodule {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn update_submodule(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::UpdateSubmodule {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn remove_submodule(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RemoveSubmodule {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })
+    }
 }
 
 impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
+    fn load_file_blame(
+        &self,
+        context: RepoContext,
+        rev: Option<String>,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<FileBlame, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadFileBlame {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                rev,
+                relative_path: path.to_string_lossy().into_owned(),
+            },
+            "FileBlame",
+        )
+    }
+
+    fn load_file_history(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<FileHistoryEntry>, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadFileHistory {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                relative_path: path.to_string_lossy().into_owned(),
+                limit: u32::try_from(limit).unwrap_or(u32::MAX),
+            },
+            "Vec<FileHistoryEntry>",
+        )
+    }
+
+    fn load_line_history(
+        &self,
+        context: RepoContext,
+        path: PathBuf,
+        start_line: usize,
+        end_line: usize,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<FileHistoryEntry>, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadLineHistory {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                relative_path: path.to_string_lossy().into_owned(),
+                start_line: u32::try_from(start_line).unwrap_or(u32::MAX),
+                end_line: u32::try_from(end_line).unwrap_or(u32::MAX),
+                limit: u32::try_from(limit).unwrap_or(u32::MAX),
+            },
+            "Vec<FileHistoryEntry>",
+        )
+    }
+
+    fn load_reflog(
+        &self,
+        context: RepoContext,
+        limit: usize,
+    ) -> BoxFuture<'_, Result<Vec<ReflogEntry>, BackendError>> {
+        let caller = self.caller.clone();
+        let repo_path = context.work_dir.to_string_lossy().into_owned();
+        let limit_u32 = u32::try_from(limit).unwrap_or(u32::MAX);
+        Box::pin(async move {
+            match call_logged(
+                &caller,
+                RpcRequest::ListReflog {
+                    repo_path,
+                    limit: limit_u32,
+                },
+            )
+            .await?
+            {
+                RpcResponse::Reflog(entries) => {
+                    Ok(entries.into_iter().map(reflog_entry_from_wire).collect())
+                }
+                other => Err(unexpected_rpc_response("Reflog", other)),
+            }
+        })
+    }
+
     fn merge_branch(
         &self,
         context: RepoContext,
@@ -1318,14 +2396,15 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         })
     }
 
-    fn rebase_onto(
-        &self,
-        context: RepoContext,
-        target: String,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.call_unit(RpcRequest::RebaseOnto {
+    fn abort_merge(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AbortMerge {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
-            target,
+        })
+    }
+
+    fn continue_merge(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::ContinueMerge {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
         })
     }
 
@@ -1340,6 +2419,21 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         })
     }
 
+    fn abort_cherry_pick(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AbortCherryPick {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn continue_cherry_pick(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::ContinueCherryPick {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
     fn revert_commit(
         &self,
         context: RepoContext,
@@ -1348,6 +2442,18 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         self.call_unit(RpcRequest::RevertCommit {
             repo_path: context.work_dir.to_string_lossy().into_owned(),
             oid,
+        })
+    }
+
+    fn abort_revert(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AbortRevert {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn continue_revert(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::ContinueRevert {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
         })
     }
 
@@ -1362,6 +2468,345 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
             oid,
             mode: reset_mode_to_wire(mode),
         })
+    }
+
+    fn apply_patch(
+        &self,
+        context: RepoContext,
+        patch: Vec<u8>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::ApplyPatch {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            patch,
+        })
+    }
+
+    fn rewrite(
+        &self,
+        context: RepoContext,
+        oid: String,
+        operation: Rewrite,
+        message: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        match encode_rpc_payload(&operation) {
+            Ok(operation_bytes) => self.call_unit(RpcRequest::RewriteCommit {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                oid,
+                operation_bytes,
+                message,
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn rebase_onto(
+        &self,
+        context: RepoContext,
+        target: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::RebaseOnto {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            target,
+        })
+    }
+
+    fn load_rebase_plan(
+        &self,
+        context: RepoContext,
+        base_oid: String,
+    ) -> BoxFuture<'_, Result<Vec<RebasePlanItem>, BackendError>> {
+        self.call_bytes(
+            RpcRequest::LoadRebasePlan {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                base_oid,
+            },
+            "Vec<RebasePlanItem>",
+        )
+    }
+
+    fn execute_interactive_rebase(
+        &self,
+        context: RepoContext,
+        base_oid: Option<String>,
+        plan: Vec<RebasePlanItem>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        match encode_rpc_payload(&plan) {
+            Ok(plan_bytes) => self.call_unit(RpcRequest::ExecuteInteractiveRebase {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                base_oid,
+                plan_bytes,
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn abort_rebase(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::AbortRebase {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn continue_rebase(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::ContinueRebase {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn skip_rebase(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::SkipRebase {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn bisect_status(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<BisectStatus, BackendError>> {
+        self.call_bytes(
+            RpcRequest::BisectStatus {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+            },
+            "BisectStatus",
+        )
+    }
+
+    fn bisect_start(
+        &self,
+        context: RepoContext,
+        bad_rev: String,
+        good_rev: String,
+    ) -> BoxFuture<'_, Result<String, BackendError>> {
+        self.call_write_text(RpcRequest::BisectStart {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            bad_rev,
+            good_rev,
+        })
+    }
+
+    fn bisect_mark(
+        &self,
+        context: RepoContext,
+        mark: BisectMark,
+    ) -> BoxFuture<'_, Result<String, BackendError>> {
+        match encode_rpc_payload(&mark) {
+            Ok(mark_bytes) => self.call_write_text(RpcRequest::BisectMark {
+                repo_path: context.work_dir.to_string_lossy().into_owned(),
+                mark_bytes,
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn bisect_reset(&self, context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::BisectReset {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+        })
+    }
+
+    fn clone_repository(
+        &self,
+        url: String,
+        destination: PathBuf,
+        branch: Option<String>,
+        recursive: bool,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::CloneRepository {
+            url,
+            destination: destination.to_string_lossy().into_owned(),
+            branch,
+            recursive,
+        })
+    }
+
+    fn init_repository(
+        &self,
+        path: PathBuf,
+        initial_branch: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.call_unit(RpcRequest::InitRepository {
+            path: path.to_string_lossy().into_owned(),
+            initial_branch,
+        })
+    }
+}
+
+/// Unified asynchronous RPC review ledger store shared between Native (SSH/UDS)
+/// and Web (WebSocket) transports.
+#[derive(Clone)]
+pub struct RpcAsyncReviewStore<C: AsyncRpcCaller> {
+    caller: C,
+    read_only: bool,
+}
+
+impl<C: AsyncRpcCaller> RpcAsyncReviewStore<C> {
+    fn ensure_writable<T: 'static>(&self) -> Option<BoxFuture<'static, Result<T, BackendError>>> {
+        if self.read_only {
+            Some(Box::pin(async {
+                Err(BackendError::Unsupported(
+                    "remote server is in read-only mode".to_owned(),
+                ))
+            }))
+        } else {
+            None
+        }
+    }
+
+    fn call_json<T: serde::de::DeserializeOwned + 'static>(
+        &self,
+        request: RpcRequest,
+        label: &'static str,
+    ) -> BoxFuture<'static, Result<T, BackendError>> {
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match caller.call(request).await? {
+                RpcResponse::Text(json) => decode_rpc_json(&json, label),
+                other => Err(unexpected_rpc_response("Text", other)),
+            }
+        })
+    }
+}
+
+impl<C: AsyncRpcCaller> AsyncReviewStore for RpcAsyncReviewStore<C> {
+    fn query_records(
+        &self,
+        query: ReviewQuery,
+    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+        match encode_rpc_json(&query) {
+            Ok(query_json) => self.call_json(
+                RpcRequest::ReviewQueryRecords { query_json },
+                "Vec<ReviewRecord>",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>> {
+        if let Some(err) = self.ensure_writable() {
+            return err;
+        }
+        let caller = self.caller.clone();
+        match encode_rpc_json(&record) {
+            Ok(record_json) => Box::pin(async move {
+                match caller
+                    .call(RpcRequest::ReviewSaveRecord { record_json })
+                    .await?
+                {
+                    RpcResponse::Unit => Ok(()),
+                    other => Err(unexpected_rpc_response("Unit", other)),
+                }
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn delete_record(
+        &self,
+        id: String,
+        created_at: i64,
+    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+        if let Some(err) = self.ensure_writable() {
+            return err;
+        }
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match caller
+                .call(RpcRequest::ReviewDeleteRecord { id, created_at })
+                .await?
+            {
+                RpcResponse::Bool(deleted) => Ok(deleted),
+                other => Err(unexpected_rpc_response("Bool", other)),
+            }
+        })
+    }
+
+    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
+        self.call_json(RpcRequest::ReviewLoadAllRecords, "Vec<ReviewRecord>")
+    }
+
+    fn find_latest_record_for_target(
+        &self,
+        repo_id: String,
+        submodule_path: Option<String>,
+        target: ReviewTarget,
+    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>> {
+        match encode_rpc_json(&target) {
+            Ok(target_json) => self.call_json(
+                RpcRequest::ReviewFindLatestForTarget {
+                    repo_id,
+                    submodule_path,
+                    target_json,
+                },
+                "Option<ReviewRecord>",
+            ),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>> {
+        self.call_json(RpcRequest::ReviewLoadBookmarks, "Vec<BranchReviewBookmark>")
+    }
+
+    fn bookmark_for(
+        &self,
+        common_dir: PathBuf,
+        branch_ref: String,
+    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>> {
+        self.call_json(
+            RpcRequest::ReviewBookmarkFor {
+                common_dir: common_dir.to_string_lossy().into_owned(),
+                branch_ref,
+            },
+            "Option<BranchReviewBookmark>",
+        )
+    }
+
+    fn upsert_bookmark(
+        &self,
+        bookmark: BranchReviewBookmark,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        if let Some(err) = self.ensure_writable() {
+            return err;
+        }
+        let caller = self.caller.clone();
+        match encode_rpc_json(&bookmark) {
+            Ok(bookmark_json) => Box::pin(async move {
+                match caller
+                    .call(RpcRequest::ReviewUpsertBookmark { bookmark_json })
+                    .await?
+                {
+                    RpcResponse::Unit => Ok(()),
+                    other => Err(unexpected_rpc_response("Unit", other)),
+                }
+            }),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
+
+    fn remove_bookmark(
+        &self,
+        common_dir: PathBuf,
+        branch_ref: String,
+    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+        if let Some(err) = self.ensure_writable() {
+            return err;
+        }
+        let caller = self.caller.clone();
+        Box::pin(async move {
+            match caller
+                .call(RpcRequest::ReviewRemoveBookmark {
+                    common_dir: common_dir.to_string_lossy().into_owned(),
+                    branch_ref,
+                })
+                .await?
+            {
+                RpcResponse::Bool(removed) => Ok(removed),
+                other => Err(unexpected_rpc_response("Bool", other)),
+            }
+        })
+    }
+
+    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>> {
+        self.call_json(RpcRequest::ReviewStats, "ReviewStoreStats")
     }
 }
 
@@ -1441,6 +2886,35 @@ mod native_async {
                     runner: Some(runner),
                 },
                 capabilities,
+            }
+        }
+    }
+
+    /// Asynchronous review ledger store over [`RemoteClient`] for native SSH/UDS origins.
+    pub type RemoteAsyncReviewStore = RpcAsyncReviewStore<NativeRpcCaller>;
+
+    impl RemoteAsyncReviewStore {
+        pub fn new(client: RemoteClient, read_only: bool) -> Self {
+            Self {
+                caller: NativeRpcCaller {
+                    client,
+                    runner: None,
+                },
+                read_only,
+            }
+        }
+
+        pub fn with_runner(
+            client: RemoteClient,
+            read_only: bool,
+            runner: AsyncDeliveryRunner,
+        ) -> Self {
+            Self {
+                caller: NativeRpcCaller {
+                    client,
+                    runner: Some(runner),
+                },
+                read_only,
             }
         }
     }
@@ -1594,7 +3068,7 @@ mod native_async {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub use native_async::{RemoteAsyncActivityBackend, RemoteAsyncGitService};
+pub use native_async::{RemoteAsyncActivityBackend, RemoteAsyncGitService, RemoteAsyncReviewStore};
 
 /// In-memory asynchronous Git service backed by [`DemoRepoBackend`].
 ///
@@ -2090,10 +3564,19 @@ mod wasm_async {
             let client = Rc::clone(&self.client);
             Box::pin(async move { client.call(request).await })
         }
+
+        fn subscribe_watch(
+            &self,
+            paths: Vec<PathBuf>,
+        ) -> BoxFuture<'static, Result<WatchSubscription, BackendError>> {
+            let client = Rc::clone(&self.client);
+            Box::pin(async move { client.subscribe_watch(paths).await })
+        }
     }
 
     /// Browser WebSocket implementation of [`AsyncRepoReadService`],
-    /// [`AsyncRepoWriteService`], and [`AsyncRepoAdvancedService`] for `apps/web`.
+    /// [`AsyncRepoWriteService`], [`AsyncRepoAdvancedService`], and
+    /// [`AsyncRepoWatchService`] for `apps/web`.
     pub type WebSocketAsyncGitService = RpcAsyncGitService<WebSocketRpcCaller>;
 
     impl WebSocketAsyncGitService {
@@ -2106,6 +3589,18 @@ mod wasm_async {
                 origin,
                 caller: WebSocketRpcCaller { client },
                 capabilities,
+            }
+        }
+    }
+
+    /// Browser WebSocket implementation of [`AsyncReviewStore`] for `apps/web`.
+    pub type WebSocketAsyncReviewStore = RpcAsyncReviewStore<WebSocketRpcCaller>;
+
+    impl WebSocketAsyncReviewStore {
+        pub fn new(client: Rc<WebSocketRpcClient>, read_only: bool) -> Self {
+            Self {
+                caller: WebSocketRpcCaller { client },
+                read_only,
             }
         }
     }
@@ -2309,5 +3804,5 @@ mod wasm_async {
 #[cfg(target_family = "wasm")]
 pub use wasm_async::{
     WebSocketAsyncActivityBackend, WebSocketAsyncGitService, WebSocketAsyncPersistenceStore,
-    WebSocketAsyncTerminalExecutor,
+    WebSocketAsyncReviewStore, WebSocketAsyncTerminalExecutor,
 };

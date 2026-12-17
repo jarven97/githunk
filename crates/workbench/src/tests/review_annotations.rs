@@ -1198,7 +1198,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             let (first_id, first_created_at, record, bundle) = with_app(cx, |cx| {
                 let app = app.read(cx);
-                let store = githunk_review_ledger::LocalReviewStore::new(app.reviews_dir.clone());
+                let store = githunk_backend::LocalReviewStore::new(app.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(records.len(), 1, "first save should persist 1 record");
                 let record = records[0].clone();
@@ -1281,7 +1281,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             with_app(cx, |cx| {
                 let app = app.read(cx);
-                let store = githunk_review_ledger::LocalReviewStore::new(app.reviews_dir.clone());
+                let store = githunk_backend::LocalReviewStore::new(app.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(
                     records.len(),

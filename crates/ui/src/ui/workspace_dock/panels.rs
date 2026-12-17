@@ -12,9 +12,14 @@ impl WorkspaceCenterPanel {
         host: &Entity<H>,
         render_content: DockPanelRenderFn,
         bottom_open: Rc<Cell<bool>>,
+        dock_active: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
+        let subscriptions = vec![cx.observe(host, move |_, _, cx| {
+            if dock_active.get() {
+                cx.notify();
+            }
+        })];
         Self {
             render_content,
             bottom_open,
@@ -89,11 +94,12 @@ impl WorkspaceInspectorPanel {
         host: &Entity<H>,
         render_content: DockPanelRenderFn,
         visible: Rc<Cell<bool>>,
+        dock_active: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe_visible = visible.clone();
         let subscriptions = vec![cx.observe(host, move |_, _, cx| {
-            if observe_visible.get() {
+            if dock_active.get() && observe_visible.get() {
                 cx.notify();
             }
         })];
@@ -172,11 +178,12 @@ impl WorkspaceLogPanel {
         host: &Entity<H>,
         render_content: DockPanelRenderFn,
         visible: Rc<Cell<bool>>,
+        dock_active: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let observe_visible = visible.clone();
         let subscriptions = vec![cx.observe(host, move |_, _, cx| {
-            if observe_visible.get() {
+            if dock_active.get() && observe_visible.get() {
                 cx.notify();
             }
         })];

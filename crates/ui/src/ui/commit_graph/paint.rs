@@ -16,47 +16,47 @@ impl RelatedCommitChain {
         selected_oid: [u8; 20],
     ) -> Self {
         let n = commits.commits.len();
-        let mut oid_to_idx = HashMap::with_capacity(n);
+        let mut oid_to_ix = HashMap::with_capacity(n);
         for (idx, commit) in commits.commits.iter().enumerate() {
-            oid_to_idx.insert(commit.oid, idx);
+            oid_to_ix.insert(commit.oid, idx);
         }
 
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (idx, commit) in commits.commits.iter().enumerate() {
             for parent_oid in &commit.parents {
-                if let Some(&parent_idx) = oid_to_idx.get(parent_oid) {
-                    children[parent_idx].push(idx);
+                if let Some(&parent_ix) = oid_to_ix.get(parent_oid) {
+                    children[parent_ix].push(idx);
                 }
             }
         }
 
         let mut is_ancestor_or_selected = vec![false; n];
         let mut related_rows = vec![false; n];
-        if let Some(&start_idx) = oid_to_idx.get(&selected_oid) {
-            let mut stack = vec![start_idx];
-            is_ancestor_or_selected[start_idx] = true;
-            related_rows[start_idx] = true;
+        if let Some(&start_ix) = oid_to_ix.get(&selected_oid) {
+            let mut stack = vec![start_ix];
+            is_ancestor_or_selected[start_ix] = true;
+            related_rows[start_ix] = true;
             while let Some(idx) = stack.pop() {
                 for parent_oid in &commits.commits[idx].parents {
-                    if let Some(&parent_idx) = oid_to_idx.get(parent_oid)
-                        && !is_ancestor_or_selected[parent_idx]
+                    if let Some(&parent_ix) = oid_to_ix.get(parent_oid)
+                        && !is_ancestor_or_selected[parent_ix]
                     {
-                        is_ancestor_or_selected[parent_idx] = true;
-                        related_rows[parent_idx] = true;
-                        stack.push(parent_idx);
+                        is_ancestor_or_selected[parent_ix] = true;
+                        related_rows[parent_ix] = true;
+                        stack.push(parent_ix);
                     }
                 }
             }
 
             let mut desc_visited = vec![false; n];
-            desc_visited[start_idx] = true;
-            stack.push(start_idx);
+            desc_visited[start_ix] = true;
+            stack.push(start_ix);
             while let Some(idx) = stack.pop() {
-                for &child_idx in &children[idx] {
-                    if !desc_visited[child_idx] {
-                        desc_visited[child_idx] = true;
-                        related_rows[child_idx] = true;
-                        stack.push(child_idx);
+                for &child_ix in &children[idx] {
+                    if !desc_visited[child_ix] {
+                        desc_visited[child_ix] = true;
+                        related_rows[child_ix] = true;
+                        stack.push(child_ix);
                     }
                 }
             }
@@ -64,28 +64,28 @@ impl RelatedCommitChain {
 
         let mut lane_child: Vec<Option<usize>> = vec![None; layout.lane_count];
         let mut related_lane_spans: Vec<Vec<(usize, usize)>> = vec![Vec::new(); layout.lane_count];
-        for (row_idx, row) in layout.rows.iter().enumerate().take(n) {
+        for (row_ix, row) in layout.rows.iter().enumerate().take(n) {
             for &lane in &row.incoming_lanes {
                 let l = usize::from(lane);
-                if let Some(child_idx) = lane_child.get_mut(l).and_then(Option::take)
-                    && related_rows[child_idx]
-                    && related_rows[row_idx]
+                if let Some(child_ix) = lane_child.get_mut(l).and_then(Option::take)
+                    && related_rows[child_ix]
+                    && related_rows[row_ix]
                 {
-                    related_lane_spans[l].push((child_idx, row_idx));
+                    related_lane_spans[l].push((child_ix, row_ix));
                 }
             }
             for &lane in &row.outgoing_lanes {
                 let l = usize::from(lane);
                 if let Some(slot) = lane_child.get_mut(l) {
-                    *slot = Some(row_idx);
+                    *slot = Some(row_ix);
                 }
             }
         }
         for (l, slot) in lane_child.into_iter().enumerate() {
-            if let Some(child_idx) = slot
-                && is_ancestor_or_selected[child_idx]
+            if let Some(child_ix) = slot
+                && is_ancestor_or_selected[child_ix]
             {
-                related_lane_spans[l].push((child_idx, n));
+                related_lane_spans[l].push((child_ix, n));
             }
         }
 
@@ -458,11 +458,11 @@ pub(super) fn paint_history(
     window.paint_quad(fill(bounds, colors.background));
     let lane_palette = lane_palette(colors);
     let row_radius = cx.theme().radius;
+    let scale_factor = window.scale_factor();
+    let lane_step = px(snap_physical_pixels(f32::from(lane_step), scale_factor));
     let graph_metrics = GraphMetrics::new(row_height, lane_step);
     let mut curves_normal = CurveBuffers::new(layout.color_count);
     let mut curves_dimmed = CurveBuffers::new(layout.color_count);
-    let scale_factor = window.scale_factor();
-    let lane_step = px(snap_physical_pixels(f32::from(lane_step), scale_factor));
     let head_oid = commits.head;
     let related_chain = if highlight_commit_chain && comparison_pair.is_none() {
         selected.single_oid().map(|oid| {
@@ -660,8 +660,8 @@ pub(super) fn paint_history(
                     lane_step,
                 );
                 let conn_left = refs_left + slot_width;
-                let conn_right =
-                    (head_placement.x - graph_metrics.halo_radius).min(graph_viewport.right());
+                let conn_right = (head_placement.x - graph_metrics.node_radius + px(1.0))
+                    .min(graph_viewport.right());
                 if conn_right > conn_left {
                     let (_, center_y, _) =
                         graph_row_geometry(row_bounds, graph_metrics, scale_factor);
@@ -1172,10 +1172,7 @@ pub(super) fn paint_history(
                 );
 
                 let paint_wip_node =
-                    |node_x: gpui_kit::Pixels,
-                     node_opacity: f32,
-                     force_halo: bool,
-                     window: &mut gpui_kit::Window| {
+                    |node_x: gpui_kit::Pixels, node_opacity: f32, window: &mut gpui_kit::Window| {
                         if let Some(wip) = paint_wip_row {
                             let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
                             let (_, wip_center_y, _) =
@@ -1187,28 +1184,30 @@ pub(super) fn paint_history(
                             } else {
                                 colors.background
                             };
-                            if force_halo
-                                || halo_fits_viewport(
-                                    point(node_x, wip_center_y),
-                                    graph_metrics.halo_radius,
-                                    graph_viewport,
-                                )
-                            {
+                            if working_tree_selected {
                                 paint_circle(
                                     window,
                                     node_x,
                                     wip_center_y,
-                                    graph_metrics.halo_radius,
+                                    graph_metrics.node_radius + px(3.0),
+                                    colors.accent_foreground.opacity(0.45),
+                                );
+                                paint_circle(
+                                    window,
+                                    node_x,
+                                    wip_center_y,
+                                    graph_metrics.node_radius + px(1.5),
+                                    wip_bg,
+                                );
+                            } else {
+                                paint_circle(
+                                    window,
+                                    node_x,
+                                    wip_center_y,
+                                    graph_metrics.node_radius,
                                     wip_bg,
                                 );
                             }
-                            paint_circle(
-                                window,
-                                node_x,
-                                wip_center_y,
-                                graph_metrics.node_radius,
-                                wip_bg,
-                            );
                             paint_dashed_circle(
                                 window,
                                 node_x,
@@ -1333,7 +1332,7 @@ pub(super) fn paint_history(
                 // Paint all commit nodes (interior and edge-clamped) after every
                 // lane, curve, and horizontal bridge so lines never overlap dots.
                 if let Some(placement) = interior_wip {
-                    paint_wip_node(placement.x, 1.0, false, window);
+                    paint_wip_node(placement.x, 1.0, window);
                 }
                 for (index, placement) in interior_nodes {
                     let row = &layout.rows[index];
@@ -1357,12 +1356,10 @@ pub(super) fn paint_history(
                     paint_graph_node(
                         placement.x,
                         center_y,
-                        graph_viewport,
                         row,
                         visuals.highlight,
                         visuals.is_head,
                         visuals.opacity,
-                        false,
                         colors,
                         visuals.background,
                         &lane_palette,
@@ -1373,7 +1370,7 @@ pub(super) fn paint_history(
                     );
                 }
                 if let Some(placement) = clamped_wip {
-                    paint_wip_node(placement.x, 1.0, true, window);
+                    paint_wip_node(placement.x, 1.0, window);
                 }
                 for (index, placement) in clamped_nodes {
                     let row = &layout.rows[index];
@@ -1397,12 +1394,10 @@ pub(super) fn paint_history(
                     paint_graph_node(
                         placement.x,
                         center_y,
-                        graph_viewport,
                         row,
                         visuals.highlight,
                         visuals.is_head,
                         visuals.opacity,
-                        true,
                         colors,
                         visuals.background,
                         &lane_palette,
@@ -1564,12 +1559,10 @@ pub(super) fn paint_history(
 pub(super) fn paint_graph_node(
     node_x: gpui_kit::Pixels,
     center_y: gpui_kit::Pixels,
-    viewport: Bounds<gpui_kit::Pixels>,
     row: &GraphRow,
     highlight: Option<CommitHighlight>,
     is_head: bool,
     opacity: f32,
-    force_halo: bool,
     colors: ThemeColor,
     background: gpui_kit::Hsla,
     lane_palette: &[gpui_kit::Hsla; 8],
@@ -1580,7 +1573,6 @@ pub(super) fn paint_graph_node(
 ) {
     let node_color = lane_color(usize::from(row.color), lane_palette).opacity(opacity);
     let node = metrics.node_radius;
-    let halo = metrics.halo_radius;
     if let Some(highlight) = highlight {
         let color = match highlight {
             CommitHighlight::Selected => colors.accent_foreground,
@@ -1591,17 +1583,19 @@ pub(super) fn paint_graph_node(
             window,
             node_x,
             center_y,
-            halo + px(1.5),
+            node + px(3.0),
             color.opacity(0.45),
         );
+        paint_circle(window, node_x, center_y, node + px(1.5), background);
     } else if is_head {
         paint_circle(
             window,
             node_x,
             center_y,
-            halo + px(1.0),
+            node + px(2.5),
             node_color.opacity(0.45),
         );
+        paint_circle(window, node_x, center_y, node + px(1.5), background);
     }
     if row.is_stash {
         let badge_half = node;
@@ -1609,18 +1603,11 @@ pub(super) fn paint_graph_node(
             point(node_x - badge_half, center_y - badge_half),
             size(badge_half * 2.0, badge_half * 2.0),
         );
-        if force_halo || halo_fits_viewport(point(node_x, center_y), halo, viewport) {
-            let halo_bounds = Bounds::new(
-                point(node_x - halo, center_y - halo),
-                size(halo * 2.0, halo * 2.0),
-            );
-            window.paint_quad(fill(halo_bounds, background).corner_radii(Corners::all(px(5.0))));
-        }
         let mut badge_quad = fill(badge_bounds, background).corner_radii(Corners::all(px(4.0)));
         badge_quad.border_widths = gpui_kit::Edges::all(px(1.5));
         badge_quad.border_color = node_color;
         window.paint_quad(badge_quad);
-        let icon_size = px(10.0);
+        let icon_size = node * 1.25;
         let icon_bounds = Bounds::new(
             point(node_x - icon_size / 2.0, center_y - icon_size / 2.0),
             size(icon_size, icon_size),
@@ -1638,24 +1625,30 @@ pub(super) fn paint_graph_node(
         return;
     }
 
-    // The node is always painted: the column mask clips it, and a clipped node
-    // is the half disc the scrolled edges should show. The halo uses the row's
-    // background colour, so it is only painted when it fits whole inside the
-    // viewport and cannot erase neighbouring lanes at a clipped edge.
-    if force_halo || halo_fits_viewport(point(node_x, center_y), halo, viewport) {
-        paint_circle(window, node_x, center_y, halo, background);
-    }
     paint_circle(window, node_x, center_y, node, node_color);
     if let Some(initial) = author_initial {
         let line_height = initial.font_size * 1.15;
-        let _ = initial.paint(
-            point(node_x - initial.width / 2.0, center_y - line_height / 2.0),
+        let cap_height = initial
+            .runs
+            .first()
+            .map(|run| {
+                window
+                    .text_system()
+                    .cap_height(run.font_id, initial.font_size)
+            })
+            .filter(|&h| h > px(0.0) && h <= initial.font_size)
+            .unwrap_or(initial.font_size * 0.72);
+        let origin = centered_cap_text_origin(
+            node_x,
+            center_y,
+            initial.width,
+            initial.ascent,
+            initial.descent,
+            cap_height,
             line_height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
+            window.scale_factor(),
         );
+        let _ = initial.paint(origin, line_height, TextAlign::Left, None, window, cx);
     }
 }
 

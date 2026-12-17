@@ -56,14 +56,14 @@ pub use repo::{
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RemoteInfo, RepoBadgeStatus, RepoOperationBadge,
     RepoSnapshot, SnapshotRefreshTimings, StashInfo, WorktreeInfo as RepoWorktreeInfo,
     apply_local_refs, apply_remote_and_tag_refs, branch_url_from_remote, commit_url_from_remote,
-    compute_snapshot_refs_fingerprint, merge_working_tree_into, remote_web_url,
-    sidebar_fingerprint, tag_url_from_remote,
+    compute_snapshot_refs_fingerprint, compute_snapshot_refs_fingerprint_with_stash_log,
+    merge_working_tree_into, remote_web_url, sidebar_fingerprint, tag_url_from_remote,
 };
 pub use status::{ChangeKind, FileChange};
 pub use visibility::{HistoryVisibility, VisibilityTarget};
 pub use workbench::{
     CommitSummary, FileDiffData, RefInfo, RefKind, RepoSummary, StashEntry, SubmoduleInfo,
-    WorktreeInfo,
+    WorkbenchWorktreeEntry,
 };
 pub use workspace::{
     ACTIVITY_TAB_ID, GroupedRepositories, HUB_TAB_ID, RepositoryEntry, SETTINGS_TAB_ID, Workspace,

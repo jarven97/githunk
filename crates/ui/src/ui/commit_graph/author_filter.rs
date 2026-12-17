@@ -160,22 +160,46 @@ pub fn author_filter_control<H: 'static>(
         .authors
         .get(&scope)
         .is_none_or(|cached| !Arc::ptr_eq(cached, &authors));
-    if authors_changed {
-        let items = authors
-            .iter()
-            .cloned()
-            .map(|author| AuthorFilterItem { author })
-            .collect::<Vec<_>>();
-        state.update(cx, |state, cx| {
-            state.set_items(SearchableVec::new(items), window, cx)
-        });
-        store.authors.insert(scope.clone(), authors.clone());
-    }
     let selected = tab.read(cx).selected_commit_author_identities();
+    let expected_selected: Vec<String> = authors
+        .iter()
+        .filter(|author| selected.iter().any(|id| id == &author.identity))
+        .map(|author| author.identity.clone())
+        .collect();
     let current = state.read(cx).selected_values();
-    if current != selected {
-        state.update(cx, |state, cx| {
-            state.set_selected_values(&selected, window, cx)
+    let selected_sets_differ = |lhs: &[String], rhs: &[String]| -> bool {
+        lhs.iter().any(|id| !rhs.iter().any(|other| other == id))
+            || rhs.iter().any(|id| !lhs.iter().any(|other| other == id))
+    };
+    let selected_changed = selected_sets_differ(&current, &expected_selected);
+    if authors_changed || selected_changed {
+        let items = authors_changed.then(|| {
+            authors
+                .iter()
+                .cloned()
+                .map(|author| AuthorFilterItem { author })
+                .collect::<Vec<_>>()
+        });
+        if authors_changed {
+            store.authors.insert(scope.clone(), authors.clone());
+        }
+        let state_for_sync = state.clone();
+        window.defer(cx, move |window, cx| {
+            state_for_sync.update(cx, |state, cx| {
+                if let Some(items) = items {
+                    state.set_items(SearchableVec::new(items), window, cx);
+                }
+                let current_after = state.selected_values();
+                let still_diff = current_after
+                    .iter()
+                    .any(|id| !expected_selected.iter().any(|want| want == id))
+                    || expected_selected
+                        .iter()
+                        .any(|want| !current_after.iter().any(|id| id == want));
+                if still_diff {
+                    state.set_selected_values(&expected_selected, window, cx);
+                }
+            });
         });
     }
     let disabled = tab.read(cx).commit_authors().is_empty();
@@ -204,6 +228,7 @@ pub fn author_filter_control<H: 'static>(
                 .render_trigger(move |trigger, _, cx| {
                     let colors = cx.theme().colors;
                     let active = !trigger.selection().is_empty();
+                    let label = crate::t!("graph.column_author").to_string();
                     Button::new(trigger_id.clone())
                         .dropdown_caret(true)
                         .ghost()
@@ -219,7 +244,18 @@ pub fn author_filter_control<H: 'static>(
                             colors.muted_foreground
                         })
                         .selected(active)
-                        .label(crate::t!("graph.column_author").to_string())
+                        .accessibility_label(label.clone())
+                        .child(
+                            div()
+                                .relative()
+                                .min_w_0()
+                                .top(rems(HEADER_LABEL_OPTICAL_OFFSET_REMS))
+                                .text_sm()
+                                .line_height(rems(1.0))
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label),
+                        )
                         .on_click(|_, _, _| {})
                         .into_any_element()
                 })

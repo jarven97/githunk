@@ -213,6 +213,11 @@ pub(super) fn commit_graph_tooltip_trigger(
         .into_any_element()
 }
 
+struct CommitGraphTooltipState {
+    text: String,
+    max_width: gpui_kit::Pixels,
+}
+
 pub(super) fn commit_graph_tooltip_overlay(
     tooltip: &CommitGraphTooltip,
     tab_id: u64,
@@ -221,34 +226,53 @@ pub(super) fn commit_graph_tooltip_overlay(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) -> AnyElement {
-    let content_key = gpui_kit::ElementId::from((
+    let state = window.use_keyed_state(
+        gpui_kit::ElementId::from(("commit-graph-tooltip-state", tab_id)),
+        cx,
+        |_, _| CommitGraphTooltipState {
+            text: tooltip.text.clone(),
+            max_width,
+        },
+    );
+    let text_changed = {
+        let current = state.read(cx);
+        current.text != tooltip.text || current.max_width != max_width
+    };
+    if text_changed {
+        let next_text = tooltip.text.clone();
+        state.update(cx, |s, _| {
+            s.text = next_text;
+            s.max_width = max_width;
+        });
+    }
+    let state_for_tooltip = state.clone();
+    let content = window.use_keyed_state(
         gpui_kit::ElementId::from(("commit-graph-tooltip-content", tab_id)),
-        tooltip.text.clone(),
-    ));
-    let content_key =
-        gpui_kit::ElementId::from((content_key, max_width.as_f32().to_bits().to_string()));
-    let content_key =
-        gpui_kit::ElementId::from((content_key, max_height.as_f32().to_bits().to_string()));
-    let text = tooltip.text.clone();
-    let content = window.use_keyed_state(content_key, cx, |_, _| {
-        Tooltip::element(move |_, _| {
-            let container = div()
-                .id("commit-graph-text-tooltip-content")
-                .test_support()
-                .debug_selector(|| "commit-graph-text-tooltip-content".into());
-            if text.contains('\n') {
-                container
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .children(text.split('\n').map(|line| div().child(line.to_owned())))
-            } else {
-                container.child(text.clone())
-            }
-        })
-        .max_w(max_width)
-        .whitespace_normal()
-    });
+        cx,
+        |_, _| {
+            Tooltip::element(move |_, cx| {
+                let current = state_for_tooltip.read(cx);
+                let container = div()
+                    .id("commit-graph-text-tooltip-content")
+                    .test_support()
+                    .debug_selector(|| "commit-graph-text-tooltip-content".into())
+                    .max_w(current.max_width)
+                    .whitespace_normal();
+                if current.text.contains('\n') {
+                    container.flex().flex_col().gap_0p5().children(
+                        current
+                            .text
+                            .split('\n')
+                            .map(|line| div().child(line.to_owned())),
+                    )
+                } else {
+                    container.child(current.text.clone())
+                }
+            })
+            .max_w(max_width)
+            .whitespace_normal()
+        },
+    );
     deferred(
         TooltipPositioner::new(tooltip.bounds).child(
             div()

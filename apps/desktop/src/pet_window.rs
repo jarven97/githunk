@@ -507,11 +507,11 @@ impl PetFloatingWindowManager {
         if self.pet_window.is_none() {
             return !self.opening && !self.unsupported;
         }
-        if !self.last_visible {
-            return true;
-        }
         let ctrl = self.pet_controller.read(cx);
         if ctrl.modal_open || !ctrl.is_window_visible() {
+            return self.last_visible || self.last_ignores_mouse != Some(true);
+        }
+        if !self.last_visible {
             return true;
         }
         let key = Self::frame_key(&self.current_geometry(cx));

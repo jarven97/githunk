@@ -109,7 +109,7 @@ impl WorkspaceColor {
 
     pub fn from_hex(input: &str) -> Option<Self> {
         let hex = input.trim().strip_prefix('#').unwrap_or(input.trim());
-        if hex.len() != 6 {
+        if hex.len() != 6 || !hex.is_ascii() {
             return None;
         }
         let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -1372,5 +1372,10 @@ mod tests {
         assert!(store.tabs().is_empty());
         assert_eq!(store.active_tab_id(), None);
         assert!(store.get(&ws_id).unwrap().repositories.is_empty());
+        assert_eq!(WorkspaceColor::from_hex("#中中"), None);
+        assert_eq!(
+            WorkspaceColor::from_hex("#112233"),
+            Some(WorkspaceColor::Custom(0x11, 0x22, 0x33))
+        );
     }
 }

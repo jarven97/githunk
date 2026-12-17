@@ -12,11 +12,13 @@ pub use async_adapter::{
     build_repo_badge_status, parse_oid_hex_str,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use async_adapter::{RemoteAsyncActivityBackend, RemoteAsyncGitService};
+pub use async_adapter::{
+    RemoteAsyncActivityBackend, RemoteAsyncGitService, RemoteAsyncReviewStore,
+};
 #[cfg(target_family = "wasm")]
 pub use async_adapter::{
     WebSocketAsyncActivityBackend, WebSocketAsyncGitService, WebSocketAsyncPersistenceStore,
-    WebSocketAsyncTerminalExecutor,
+    WebSocketAsyncReviewStore, WebSocketAsyncTerminalExecutor,
 };
 pub use client::{RemoteActivityBackend, RemoteClient, RemoteRepoBackend, RpcTransport};
 pub use githunk_remote_proto as proto;
@@ -152,10 +154,12 @@ mod tests {
         use std::rc::Rc;
 
         use githunk_backend::{BackendError, GitBackendCapabilities};
-        use githunk_git_types::{HistoryVisibility, RepoOrigin};
-        use githunk_remote_proto::messages::{
-            WireCommitSummary, WireFileDiffData, WireRefInfo, WireRefKind,
+        use githunk_git_types::{
+            ChangeKind, FileChange, FileDiffData, HistoryVisibility, RefInfo, RefKind, RepoOrigin,
+            RepoTargetKind, ResolvedRepoTarget, SnapshotRefreshTimings,
         };
+        use githunk_remote_proto::encode_payload;
+        use githunk_remote_proto::messages::{WireCommitHistory, WireCommitInfo};
 
         struct AsyncLoopback {
             staged: Mutex<Vec<String>>,
@@ -165,104 +169,121 @@ mod tests {
         impl RpcTransport for AsyncLoopback {
             fn call(&self, envelope: RequestEnvelope) -> Result<ResponseEnvelope, BackendError> {
                 let result = match envelope.request {
+                    RpcRequest::ResolveRepoTarget { path } => {
+                        let target = ResolvedRepoTarget {
+                            kind: RepoTargetKind::MainWorktree,
+                            root_work_dir: PathBuf::from(&path),
+                            active_worktree: PathBuf::from(&path),
+                            common_dir: PathBuf::from(format!("{path}/.git")),
+                            parent_stack: Vec::new(),
+                        };
+                        Ok(RpcResponse::Bytes(encode_payload(&target).unwrap()))
+                    }
                     RpcRequest::OpenRepo { path } => Ok(RpcResponse::RepoOpened(WireRepoContext {
                         work_dir: path.clone(),
                         git_dir: format!("{path}/.git"),
                         common_dir: format!("{path}/.git"),
                         parent_stack: Vec::new(),
                     })),
-                    RpcRequest::HeadHex { .. } => Ok(RpcResponse::HeadHex(Some(
-                        "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                    ))),
-                    RpcRequest::ListRefs { .. } => Ok(RpcResponse::Refs(vec![
-                        WireRefInfo {
-                            name: "main".to_owned(),
-                            full_name: "refs/heads/main".to_owned(),
-                            kind: WireRefKind::LocalBranch,
-                            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                            is_head: true,
-                            upstream: Some("origin/main".to_owned()),
-                            ahead: 1,
-                            behind: 0,
-                        },
-                        WireRefInfo {
-                            name: "origin/main".to_owned(),
-                            full_name: "refs/remotes/origin/main".to_owned(),
-                            kind: WireRefKind::RemoteBranch,
-                            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                            is_head: false,
-                            upstream: None,
-                            ahead: 0,
-                            behind: 0,
-                        },
-                        WireRefInfo {
-                            name: "v1.0.0".to_owned(),
-                            full_name: "refs/tags/v1.0.0".to_owned(),
-                            kind: WireRefKind::Tag,
-                            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                            is_head: false,
-                            upstream: None,
-                            ahead: 0,
-                            behind: 0,
-                        },
-                    ])),
-                    RpcRequest::ListStashes { .. } => Ok(RpcResponse::Stashes(Vec::new())),
-                    RpcRequest::ListWorktrees { .. } => Ok(RpcResponse::Worktrees(Vec::new())),
-                    RpcRequest::ListSubmodules { .. } => Ok(RpcResponse::Submodules(Vec::new())),
-                    RpcRequest::ListChanges { .. } => {
-                        Ok(RpcResponse::Changes(vec![WireFileChange {
-                            path: "src/lib.rs".to_owned(),
+                    RpcRequest::LoadSnapshotWithParents { path, parent_stack } => {
+                        let context = RepoContext {
+                            work_dir: PathBuf::from(&path),
+                            git_dir: PathBuf::from(format!("{path}/.git")),
+                            common_dir: PathBuf::from(format!("{path}/.git")),
+                            parent_stack: parent_stack.into_iter().map(PathBuf::from).collect(),
+                        };
+                        let refs = vec![
+                            RefInfo {
+                                name: "main".to_owned(),
+                                full_name: "refs/heads/main".to_owned(),
+                                kind: RefKind::LocalBranch,
+                                target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                                is_head: true,
+                                upstream: Some("origin/main".to_owned()),
+                                ahead: 1,
+                                behind: 0,
+                            },
+                            RefInfo {
+                                name: "origin/main".to_owned(),
+                                full_name: "refs/remotes/origin/main".to_owned(),
+                                kind: RefKind::RemoteBranch,
+                                target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                                is_head: false,
+                                upstream: None,
+                                ahead: 0,
+                                behind: 0,
+                            },
+                            RefInfo {
+                                name: "v1.0.0".to_owned(),
+                                full_name: "refs/tags/v1.0.0".to_owned(),
+                                kind: RefKind::Tag,
+                                target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                                is_head: false,
+                                upstream: None,
+                                ahead: 0,
+                                behind: 0,
+                            },
+                        ];
+                        let changes = vec![FileChange {
+                            path: PathBuf::from("src/lib.rs"),
                             old_path: None,
                             staged: None,
-                            unstaged: Some(WireChangeKind::Modified),
-                        }]))
+                            unstaged: Some(ChangeKind::Modified),
+                        }];
+                        let snapshot = build_remote_snapshot(
+                            context,
+                            Some("0123456789abcdef0123456789abcdef01234567".to_owned()),
+                            refs,
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            changes,
+                        );
+                        let pair = (snapshot, SnapshotRefreshTimings::default());
+                        Ok(RpcResponse::Bytes(encode_payload(&pair).unwrap()))
                     }
-                    RpcRequest::ListCommits { .. } => {
-                        Ok(RpcResponse::Commits(vec![WireCommitSummary {
-                            oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                            parents: Vec::new(),
-                            author_name: "Alice".to_owned(),
-                            author_email: "alice@example.com".to_owned(),
-                            timestamp: 1_700_000_000,
-                            subject: "feat: async adapter".to_owned(),
-                            body: String::new(),
-                        }]))
-                    }
-                    RpcRequest::FileDiff { relative_path, .. } => {
-                        Ok(RpcResponse::FileDiff(WireFileDiffData {
-                            path: relative_path,
-                            old_content: Some("old\n".to_owned()),
-                            new_content: Some("new\n".to_owned()),
-                            is_binary: false,
+                    RpcRequest::LoadHistory {
+                        known_head,
+                        limit,
+                        first_page_fast,
+                        ..
+                    } => {
+                        let head_oid = known_head.expect("known_head passed to LoadHistory");
+                        assert_eq!(limit, Some(50));
+                        assert!(first_page_fast);
+                        Ok(RpcResponse::CommitHistory(WireCommitHistory {
+                            head: Some(head_oid),
+                            commits: vec![WireCommitInfo {
+                                oid: head_oid,
+                                parents: Vec::new(),
+                                author_name: "Alice".to_owned(),
+                                author_email: "alice@example.com".to_owned(),
+                                authored_at: "2023-11-14 22:13:20 +0000".to_owned(),
+                                subject: "feat: async adapter".to_owned(),
+                                refs: vec![
+                                    "HEAD -> main".to_owned(),
+                                    "origin/main".to_owned(),
+                                    "tag: v1.0.0".to_owned(),
+                                ],
+                            }],
+                            truncated: false,
                         }))
                     }
-                    RpcRequest::BatchFileDiffs { targets, .. } => {
-                        let diffs = targets
+                    RpcRequest::LoadWorktreeFileDiffs { changes_bytes, .. } => {
+                        let changes: Vec<FileChange> =
+                            githunk_remote_proto::decode_payload(&changes_bytes).unwrap();
+                        let diffs: Vec<githunk_git_types::FileDiff> = changes
                             .into_iter()
-                            .map(|target| {
-                                let path = match target {
-                                    githunk_remote_proto::WireBatchFileDiffTarget::Worktree {
-                                        relative_path,
-                                        ..
-                                    }
-                                    | githunk_remote_proto::WireBatchFileDiffTarget::Commit {
-                                        relative_path,
-                                        ..
-                                    }
-                                    | githunk_remote_proto::WireBatchFileDiffTarget::CommitPair {
-                                        relative_path,
-                                        ..
-                                    } => relative_path,
-                                };
-                                WireFileDiffData {
-                                    path,
+                            .map(|c| {
+                                build_file_diff(FileDiffData {
+                                    path: c.path.to_string_lossy().into_owned(),
                                     old_content: Some("old\n".to_owned()),
                                     new_content: Some("new\n".to_owned()),
                                     is_binary: false,
-                                }
+                                })
                             })
                             .collect();
-                        Ok(RpcResponse::BatchFileDiffs(diffs))
+                        Ok(RpcResponse::Bytes(encode_payload(&diffs).unwrap()))
                     }
                     RpcRequest::StageFile { relative_path, .. } => {
                         self.staged.lock().unwrap().push(relative_path);
@@ -336,7 +357,7 @@ mod tests {
                 history.commits[0].refs.as_slice(),
                 &[
                     "HEAD -> main".to_owned(),
-                    "refs/remotes/origin/main".to_owned(),
+                    "origin/main".to_owned(),
                     "tag: v1.0.0".to_owned(),
                 ]
             );

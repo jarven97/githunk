@@ -89,11 +89,7 @@ pub fn open_interactive_rebase_dialog(
     cx: &mut App,
 ) {
     let state = cx.new(|cx| RebaseWorkbenchState::new(items, window, cx));
-    let short_base = if base_oid.len() > 8 {
-        base_oid[..8].to_owned()
-    } else {
-        base_oid.clone()
-    };
+    let short_base: String = base_oid.chars().take(8).collect();
     let submit_state = state.clone();
     let submit_base = base_oid;
     window.open_dialog(cx, move |dialog, window, cx| {
@@ -172,30 +168,36 @@ pub fn open_interactive_rebase_dialog(
                                             .items_center()
                                             .gap_1p5()
                                             .child(
-                                                Button::new(("rebase-up", ix))
-                                                    .icon(Icon::new(IconName::ChevronUp).size_3())
-                                                    .ghost()
-                                                    .compact()
-                                                    .disabled(ix == 0)
-                                                    .on_click(move |_, _, cx| {
-                                                        state_up.update(cx, |s, cx| {
-                                                            s.move_item(ix, -1);
-                                                            cx.notify();
-                                                        });
-                                                    }),
+                                                Button::new(SharedString::from(format!(
+                                                    "rebase-up-{}",
+                                                    item.oid
+                                                )))
+                                                .icon(Icon::new(IconName::ChevronUp).size_3())
+                                                .ghost()
+                                                .compact()
+                                                .disabled(ix == 0)
+                                                .on_click(move |_, _, cx| {
+                                                    state_up.update(cx, |s, cx| {
+                                                        s.move_item(ix, -1);
+                                                        cx.notify();
+                                                    });
+                                                }),
                                             )
                                             .child(
-                                                Button::new(("rebase-down", ix))
-                                                    .icon(Icon::new(IconName::ChevronDown).size_3())
-                                                    .ghost()
-                                                    .compact()
-                                                    .disabled(ix + 1 >= total)
-                                                    .on_click(move |_, _, cx| {
-                                                        state_down.update(cx, |s, cx| {
-                                                            s.move_item(ix, 1);
-                                                            cx.notify();
-                                                        });
-                                                    }),
+                                                Button::new(SharedString::from(format!(
+                                                    "rebase-down-{}",
+                                                    item.oid
+                                                )))
+                                                .icon(Icon::new(IconName::ChevronDown).size_3())
+                                                .ghost()
+                                                .compact()
+                                                .disabled(ix + 1 >= total)
+                                                .on_click(move |_, _, cx| {
+                                                    state_down.update(cx, |s, cx| {
+                                                        s.move_item(ix, 1);
+                                                        cx.notify();
+                                                    });
+                                                }),
                                             )
                                             .child(div().flex().items_center().gap_0p5().children(
                                                 actions.into_iter().map(|(label, act)| {
@@ -207,19 +209,22 @@ pub fn open_interactive_rebase_dialog(
                                                                 | RebaseAction::Fixup
                                                         );
                                                     let st = state_for_rows.clone();
-                                                    Button::new(format!("rebase-act-{label}-{ix}"))
-                                                        .label(label)
-                                                        .when(active, |b| b.secondary())
-                                                        .when(!active, |b| b.ghost())
-                                                        .toggled(active)
-                                                        .compact()
-                                                        .disabled(disabled)
-                                                        .on_click(move |_, _, cx| {
-                                                            st.update(cx, |s, cx| {
-                                                                s.set_action(ix, act);
-                                                                cx.notify();
-                                                            });
-                                                        })
+                                                    Button::new(SharedString::from(format!(
+                                                        "rebase-act-{label}-{}",
+                                                        item.oid
+                                                    )))
+                                                    .label(label)
+                                                    .when(active, |b| b.secondary())
+                                                    .when(!active, |b| b.ghost())
+                                                    .toggled(active)
+                                                    .compact()
+                                                    .disabled(disabled)
+                                                    .on_click(move |_, _, cx| {
+                                                        st.update(cx, |s, cx| {
+                                                            s.set_action(ix, act);
+                                                            cx.notify();
+                                                        });
+                                                    })
                                                 }),
                                             ))
                                             .child(

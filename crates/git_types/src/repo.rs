@@ -1,17 +1,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::context::RepoContext;
 use crate::status::FileChange;
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteInfo {
     pub name: String,
     pub fetch_url: String,
     pub push_url: Option<String>,
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeInfo {
     pub path: PathBuf,
     pub branch: Option<String>,
@@ -22,7 +24,7 @@ pub struct WorktreeInfo {
     pub behind: usize,
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StashInfo {
     pub oid: [u8; 20],
     pub reference: String,
@@ -32,7 +34,7 @@ pub struct StashInfo {
 /// Sub-stage duration breakdown (in milliseconds) captured during snapshot
 /// loading or incremental refresh so performance logs can attribute latency
 /// across refs, working-tree status, stashes, submodules, and worktrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotRefreshTimings {
     pub full_reload: bool,
     pub refs_ms: u64,
@@ -58,14 +60,14 @@ impl SnapshotRefreshTimings {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LocalRefsSnapshot {
     pub branches: Vec<Arc<str>>,
     pub branch_tips: Vec<(Arc<str>, [u8; 20])>,
     pub branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteAndTagRefsSnapshot {
     pub remote_branches: Vec<Arc<str>>,
     pub remote_branch_tips: Vec<(Arc<str>, [u8; 20])>,
@@ -74,7 +76,7 @@ pub struct RemoteAndTagRefsSnapshot {
 }
 
 /// Active multi-step Git operation state detected from `.git/` sentinel files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RepoOperationBadge {
     Merging,
     Rebasing,
@@ -84,7 +86,7 @@ pub enum RepoOperationBadge {
 }
 
 /// Lightweight, read-only status summary for a repository card in the Workbench (Hub).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoBadgeStatus {
     /// True when the path does not exist on disk or is no longer a valid Git repository.
     pub missing: bool,
@@ -128,7 +130,7 @@ impl RepoBadgeStatus {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RepoSnapshot {
     pub context: RepoContext,
     pub branch: String,
@@ -166,6 +168,7 @@ pub struct RepoSnapshot {
     pub stashes: Vec<StashInfo>,
     pub worktrees: Vec<WorktreeInfo>,
     pub submodules: Vec<String>,
+    pub initialized_submodules: Vec<String>,
     pub changes: Vec<FileChange>,
 }
 
@@ -191,6 +194,7 @@ impl RepoSnapshot {
             && self.stashes == other.stashes
             && self.worktrees == other.worktrees
             && self.submodules == other.submodules
+            && self.initialized_submodules == other.initialized_submodules
             && self.changes == other.changes
     }
 
@@ -215,6 +219,13 @@ impl RepoSnapshot {
 }
 
 pub fn compute_snapshot_refs_fingerprint(snapshot: &RepoSnapshot) -> u64 {
+    compute_snapshot_refs_fingerprint_with_stash_log(snapshot, None)
+}
+
+pub fn compute_snapshot_refs_fingerprint_with_stash_log(
+    snapshot: &RepoSnapshot,
+    stash_log_bytes: Option<&[u8]>,
+) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
     snapshot.branches.hash(&mut hasher);
@@ -222,8 +233,7 @@ pub fn compute_snapshot_refs_fingerprint(snapshot: &RepoSnapshot) -> u64 {
     snapshot.tags.hash(&mut hasher);
     snapshot.branch_tips.hash(&mut hasher);
     snapshot.tag_tips.hash(&mut hasher);
-    #[cfg(not(target_family = "wasm"))]
-    if let Ok(stash_log) = std::fs::read(snapshot.context.common_dir.join("logs/refs/stash")) {
+    if let Some(stash_log) = stash_log_bytes {
         b"logs/refs/stash".hash(&mut hasher);
         stash_log.hash(&mut hasher);
     }
@@ -253,6 +263,7 @@ pub fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
         worktree.behind.hash(&mut hasher);
     }
     snapshot.submodules.hash(&mut hasher);
+    snapshot.initialized_submodules.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -324,6 +335,7 @@ pub fn merge_working_tree_into(target: &mut RepoSnapshot, working_tree: RepoSnap
     target.stashes = working_tree.stashes;
     target.worktrees = working_tree.worktrees;
     target.submodules = working_tree.submodules;
+    target.initialized_submodules = working_tree.initialized_submodules;
     target.sidebar_fingerprint = sidebar_fingerprint(target);
 }
 

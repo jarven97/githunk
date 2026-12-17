@@ -199,43 +199,14 @@ fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) 
 }
 
 pub(super) fn compute_snapshot_refs_fingerprint(snapshot: &RepoSnapshot) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    snapshot.branches.hash(&mut hasher);
-    snapshot.remote_branches.hash(&mut hasher);
-    snapshot.tags.hash(&mut hasher);
-    snapshot.branch_tips.hash(&mut hasher);
-    snapshot.tag_tips.hash(&mut hasher);
-    if let Ok(stash_log) = std::fs::read(snapshot.context.common_dir.join("logs/refs/stash")) {
-        b"logs/refs/stash".hash(&mut hasher);
-        stash_log.hash(&mut hasher);
-    }
-    hasher.finish()
+    let stash_log = std::fs::read(snapshot.context.common_dir.join("logs/refs/stash")).ok();
+    githunk_git_types::compute_snapshot_refs_fingerprint_with_stash_log(
+        snapshot,
+        stash_log.as_deref(),
+    )
 }
 
-pub(super) fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    snapshot.refs_fingerprint.hash(&mut hasher);
-    snapshot.branch.hash(&mut hasher);
-    snapshot.merge_head.hash(&mut hasher);
-    snapshot.cherry_pick_head.hash(&mut hasher);
-    snapshot.revert_head.hash(&mut hasher);
-    snapshot.branches.hash(&mut hasher);
-    snapshot.remote_branches.hash(&mut hasher);
-    snapshot.tags.hash(&mut hasher);
-    snapshot.branch_upstreams.hash(&mut hasher);
-    snapshot.remotes.hash(&mut hasher);
-    snapshot.stashes.hash(&mut hasher);
-    for worktree in &snapshot.worktrees {
-        worktree.path.hash(&mut hasher);
-        worktree.branch.hash(&mut hasher);
-        worktree.is_current.hash(&mut hasher);
-        worktree.is_main.hash(&mut hasher);
-        worktree.ahead.hash(&mut hasher);
-        worktree.behind.hash(&mut hasher);
-    }
-    snapshot.submodules.hash(&mut hasher);
-    hasher.finish()
-}
+pub(super) use githunk_git_types::sidebar_fingerprint;
 
 pub(super) fn branch_name(repo: &gix::Repository) -> Result<String, SnapshotError> {
     Ok(repo

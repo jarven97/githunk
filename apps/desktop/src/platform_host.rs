@@ -138,7 +138,7 @@ pub(crate) fn new_desktop_app(
     } else {
         crate::app::AppBootstrapPaths {
             activity_cache_dir: githunk_activity::cache::default_activity_cache_dir(),
-            reviews_dir: githunk_review_ledger::default_reviews_dir(),
+            reviews_dir: githunk_backend::default_reviews_dir(),
             settings_path: Some(crate::settings::default_path()),
             keymap_path: Some(crate::keymap::default_path()),
             workspaces_path: Some(crate::workspaces::default_path()),
@@ -157,8 +157,7 @@ pub(crate) fn new_desktop_app(
         .workspaces_path
         .clone()
         .unwrap_or_else(|| settings_store_path.with_file_name("workspaces.json"));
-    let review_ledger_store =
-        githunk_review_ledger::LocalReviewStore::new(paths.reviews_dir.clone());
+    let review_ledger_store = githunk_backend::LocalReviewStore::new(paths.reviews_dir.clone());
 
     struct DesktopBackendParts {
         delivery_runner: Option<githunk_backend::AsyncDeliveryRunner>,
@@ -242,14 +241,6 @@ pub(crate) fn new_desktop_app(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn new_test_desktop_app(
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::GitHunk>,
-) -> crate::GitHunk {
-    new_desktop_app(load_startup_config(), window, cx)
-}
-
 /// Desktop implementation of [`AppHost`] backed by native OS integrations.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DesktopAppHost;
@@ -329,8 +320,8 @@ impl AppHost for DesktopAppHost {
     }
 
     fn open_in_external_app(&self, app_id: Option<&str>, path: &Path) -> Result<(), PlatformError> {
-        let target = crate::open_in::resolve_selected_app(app_id);
-        crate::open_in::open_path_in_app(&target, path)
+        let target = githunk_external_apps::resolve_selected_app(app_id);
+        githunk_external_apps::open_path_in_app(&target, path)
             .map_err(|err| PlatformError::Failed(err.to_string()))
     }
 
@@ -381,22 +372,27 @@ impl AppHost for DesktopAppHost {
         preferred_id: Option<&str>,
         allow_blocking: bool,
     ) -> ExternalAppsSnapshot {
-        let to_descriptor = |app: &crate::open_in::DetectedExternalApp| ExternalAppDescriptor {
-            id: app.id,
-            default_label: app.default_label.to_owned(),
-            category: match app.kind {
-                crate::open_in::ExternalAppKind::Editor => ExternalAppCategory::Editor,
-                crate::open_in::ExternalAppKind::FileManager => ExternalAppCategory::FileManager,
-                crate::open_in::ExternalAppKind::Terminal => ExternalAppCategory::Terminal,
-            },
-            cached_icon_path: app.cached_icon_path_if_ready(),
-        };
+        let to_descriptor =
+            |app: &githunk_external_apps::DetectedExternalApp| ExternalAppDescriptor {
+                id: app.id,
+                default_label: app.default_label.to_owned(),
+                category: match app.kind {
+                    githunk_external_apps::ExternalAppKind::Editor => ExternalAppCategory::Editor,
+                    githunk_external_apps::ExternalAppKind::FileManager => {
+                        ExternalAppCategory::FileManager
+                    }
+                    githunk_external_apps::ExternalAppKind::Terminal => {
+                        ExternalAppCategory::Terminal
+                    }
+                },
+                cached_icon_path: app.cached_icon_path_if_ready(),
+            };
         let selected = if allow_blocking {
-            crate::open_in::resolve_selected_app(preferred_id)
+            githunk_external_apps::resolve_selected_app(preferred_id)
         } else {
-            crate::open_in::resolve_selected_app_nonblocking(preferred_id)
+            githunk_external_apps::resolve_selected_app_nonblocking(preferred_id)
         };
-        let installed = crate::open_in::installed_apps()
+        let installed = githunk_external_apps::installed_apps()
             .iter()
             .map(to_descriptor)
             .collect();
@@ -407,8 +403,8 @@ impl AppHost for DesktopAppHost {
     }
 
     fn warm_external_apps_cache(&self) -> bool {
-        let was_ready = crate::open_in::try_installed_apps().is_some();
-        let extracted = crate::open_in::warm_icon_cache_sync();
+        let was_ready = githunk_external_apps::try_installed_apps().is_some();
+        let extracted = githunk_external_apps::warm_icon_cache_sync();
         !was_ready || extracted
     }
 

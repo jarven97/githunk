@@ -37,7 +37,6 @@ pub(crate) struct DesktopBackendRouter {
 }
 
 impl DesktopBackendRouter {
-    #[allow(dead_code)]
     pub(crate) fn new(
         local_service: Rc<LocalAsyncGitService>,
         delivery_runner: Option<AsyncDeliveryRunner>,
@@ -59,12 +58,6 @@ impl DesktopBackendRouter {
         }
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn local_service(&self) -> &Rc<LocalAsyncGitService> {
-        &self.local_service
-    }
-
-    #[allow(dead_code)]
     pub(crate) fn update_local_cli(&self, cli: GitCli) {
         self.local_service.set_cli(cli);
     }

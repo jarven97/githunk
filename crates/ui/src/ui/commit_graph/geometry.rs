@@ -234,10 +234,11 @@ pub(super) fn visible_lane_range(
     if lane_count == 0 || f32::from(lane_step) <= 0.0 {
         return None;
     }
-    let left_edge = f32::from(graph_viewport.left() - px(12.0));
-    let right_edge = f32::from(graph_viewport.right() + px(12.0));
-    let origin = f32::from(lane_origin);
     let step = f32::from(lane_step);
+    let margin = step.max(12.0);
+    let left_edge = f32::from(graph_viewport.left()) - margin;
+    let right_edge = f32::from(graph_viewport.right()) + margin;
+    let origin = f32::from(lane_origin);
     let min_lane = ((left_edge - origin) / step).floor().max(0.0) as usize;
     let max_lane_f = ((right_edge - origin) / step).ceil();
     if max_lane_f < 0.0 {
@@ -389,8 +390,8 @@ pub(super) fn collect_clamped_edge_rails(
             let (top, center, bottom) = row_geometry(index);
             let base_opacity = row_opacity(index);
             let row_placement = placement_of(row.lane);
-            let color_for = |color_idx: usize, _progress: f32| {
-                lane_color(color_idx, lane_palette).opacity(base_opacity)
+            let color_for = |color_ix: usize, _progress: f32| {
+                lane_color(color_ix, lane_palette).opacity(base_opacity)
             };
             let through_for_edge = |edge: GraphNodeEdge| {
                 let mut picked = None;
@@ -447,10 +448,10 @@ pub(super) fn collect_clamped_edge_rails(
                             row.dashed_incoming_lanes().contains(&lane),
                         ))
                     } else {
-                        through.map(|(lane, color_idx, placement)| {
+                        through.map(|(lane, color_ix, placement)| {
                             (
                                 row_placement.x,
-                                color_for(color_idx, placement.edge_progress),
+                                color_for(color_ix, placement.edge_progress),
                                 row.dashed_lanes().contains(&lane),
                             )
                         })
@@ -479,10 +480,10 @@ pub(super) fn collect_clamped_edge_rails(
                             row.dashed_outgoing_lanes().contains(&lane),
                         ))
                     } else {
-                        through.map(|(lane, color_idx, placement)| {
+                        through.map(|(lane, color_ix, placement)| {
                             (
                                 row_placement.x,
-                                color_for(color_idx, placement.edge_progress),
+                                color_for(color_ix, placement.edge_progress),
                                 row.dashed_lanes().contains(&lane),
                             )
                         })
@@ -490,13 +491,13 @@ pub(super) fn collect_clamped_edge_rails(
                     if let Some((x, color, dashed)) = bottom_segment {
                         push_edge_rail_segment(runs, x, center, bottom, color, dashed);
                     }
-                } else if let Some((lane, color_idx, placement)) = through {
+                } else if let Some((lane, color_ix, placement)) = through {
                     push_edge_rail_segment(
                         runs,
                         placement.x,
                         top,
                         bottom,
-                        color_for(color_idx, placement.edge_progress),
+                        color_for(color_ix, placement.edge_progress),
                         row.dashed_lanes().contains(&lane),
                     );
                 }
@@ -564,25 +565,6 @@ pub(super) fn graph_row_geometry(
         scale_factor,
     ));
     (top, center, bottom)
-}
-
-/// Whether a halo centred at `center` is far enough inside `viewport` to be
-/// painted whole.
-///
-/// Nodes are clipped by the viewport mask all the time — the list scrolls by
-/// fractions of a row and the graph column can be scrolled sideways — and a
-/// clipped node showing half a disc is correct. A clipped *halo* is not: it is
-/// the row's background colour, so its surviving part eats the lane beside the
-/// node and leaves a blank segment right at the edge.
-pub(super) fn halo_fits_viewport(
-    center: gpui_kit::Point<gpui_kit::Pixels>,
-    halo: gpui_kit::Pixels,
-    viewport: Bounds<gpui_kit::Pixels>,
-) -> bool {
-    center.x - halo >= viewport.left()
-        && center.x + halo <= viewport.right()
-        && center.y - halo >= viewport.top()
-        && center.y + halo <= viewport.bottom()
 }
 
 /// An open straight run of one lane.
@@ -739,7 +721,7 @@ impl LaneRuns {
 }
 
 pub(super) fn commit_node_radius(lane_step: gpui_kit::Pixels) -> gpui_kit::Pixels {
-    px((f32::from(lane_step) * 0.39).clamp(7.0, 8.5))
+    px((f32::from(lane_step) * (8.5 / BASE_LANE_STEP)).max(5.5))
 }
 
 #[derive(Clone, Copy)]
@@ -749,7 +731,6 @@ pub(super) struct GraphMetrics {
     pub(super) curve_width: gpui_kit::Pixels,
     pub(super) line_width: gpui_kit::Pixels,
     pub(super) node_radius: gpui_kit::Pixels,
-    pub(super) halo_radius: gpui_kit::Pixels,
     /// Dash length of a stash line, which is followed by an equal gap.
     pub(super) dash: gpui_kit::Pixels,
 }
@@ -757,7 +738,7 @@ pub(super) struct GraphMetrics {
 impl GraphMetrics {
     pub(super) fn new(row_height: gpui_kit::Pixels, lane_step: gpui_kit::Pixels) -> Self {
         let curve_height = row_height / 3.0;
-        let curve_width = (lane_step / 3.0).min(px(6.0));
+        let curve_width = lane_step * (6.0 / BASE_LANE_STEP);
         let node_radius = commit_node_radius(lane_step);
         Self {
             row_height,
@@ -765,7 +746,6 @@ impl GraphMetrics {
             curve_width,
             line_width: px(2.0),
             node_radius,
-            halo_radius: node_radius + px(1.5),
             dash: DEFAULT_DASH,
         }
     }
@@ -1238,6 +1218,48 @@ pub(super) fn push_outgoing_bend(
     );
 }
 
+pub(super) fn snapped_circle_bounds(
+    x: gpui_kit::Pixels,
+    y: gpui_kit::Pixels,
+    radius: gpui_kit::Pixels,
+    scale_factor: f32,
+) -> (Bounds<gpui_kit::Pixels>, gpui_kit::Pixels) {
+    let cx = px(snap_physical_pixels(f32::from(x), scale_factor));
+    let cy = px(snap_physical_pixels(f32::from(y), scale_factor));
+    let r = px(snap_physical_pixels(f32::from(radius), scale_factor));
+    (
+        Bounds::new(point(cx - r, cy - r), size(r * 2.0, r * 2.0)),
+        r,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn centered_cap_text_origin(
+    center_x: gpui_kit::Pixels,
+    center_y: gpui_kit::Pixels,
+    text_width: gpui_kit::Pixels,
+    ascent: gpui_kit::Pixels,
+    descent: gpui_kit::Pixels,
+    cap_height: gpui_kit::Pixels,
+    line_height: gpui_kit::Pixels,
+    scale_factor: f32,
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    // `ShapedLine::paint` places the baseline at:
+    //   origin.y + (line_height - ascent - descent) / 2 + ascent
+    //            = origin.y + (line_height + ascent - descent) / 2
+    // Uppercase initials span `[baseline - cap_height, baseline]`, so placing
+    // `baseline` at `center_y + cap_height / 2` visually centers the glyph.
+    let baseline_y = snap_physical_pixels(
+        f32::from(center_y) + f32::from(cap_height) / 2.0,
+        scale_factor,
+    );
+    let baseline_offset_y = (f32::from(line_height) + f32::from(ascent) - f32::from(descent)) / 2.0;
+    point(
+        center_x - text_width / 2.0,
+        px(baseline_y - baseline_offset_y),
+    )
+}
+
 pub(super) fn paint_circle(
     window: &mut gpui_kit::Window,
     x: gpui_kit::Pixels,
@@ -1245,16 +1267,8 @@ pub(super) fn paint_circle(
     radius: gpui_kit::Pixels,
     color: gpui_kit::Hsla,
 ) {
-    window.paint_quad(
-        fill(
-            Bounds::new(
-                point(x - radius, y - radius),
-                size(radius * 2.0, radius * 2.0),
-            ),
-            color,
-        )
-        .corner_radii(Corners::all(radius)),
-    );
+    let (bounds, radius) = snapped_circle_bounds(x, y, radius, window.scale_factor());
+    window.paint_quad(fill(bounds, color).corner_radii(Corners::all(radius)));
 }
 
 pub(super) fn paint_dashed_circle(
@@ -1438,4 +1452,95 @@ pub(super) fn column_text_left(
         column,
     )
     .unwrap_or(viewport.left())
+}
+
+#[cfg(test)]
+mod circle_alignment_tests {
+    use super::*;
+
+    fn gpui_round_half_toward_zero(value: f32) -> f32 {
+        (value.abs() - 0.5).ceil().copysign(value)
+    }
+
+    #[test]
+    fn snapped_circle_bounds_stay_centered_on_lane_across_scales() {
+        let metrics = GraphMetrics::new(px(30.0), px(22.0));
+        assert_eq!(metrics.node_radius, px(8.5));
+
+        for scale_factor in [1.0_f32, 1.25, 1.5, 2.0] {
+            let lane_x = px(snap_physical_pixels(191.5, scale_factor));
+            let center_y = px(snap_physical_pixels(45.5, scale_factor));
+            let expected_cx = (f32::from(lane_x) * scale_factor).round();
+            let expected_cy = (f32::from(center_y) * scale_factor).round();
+
+            for radius in [
+                metrics.node_radius,
+                metrics.node_radius + px(2.5),
+                metrics.node_radius + px(3.0),
+            ] {
+                let (bounds, _) = snapped_circle_bounds(lane_x, center_y, radius, scale_factor);
+                let left = gpui_round_half_toward_zero(f32::from(bounds.left()) * scale_factor);
+                let right = gpui_round_half_toward_zero(f32::from(bounds.right()) * scale_factor);
+                let top = gpui_round_half_toward_zero(f32::from(bounds.top()) * scale_factor);
+                let bottom = gpui_round_half_toward_zero(f32::from(bounds.bottom()) * scale_factor);
+
+                assert_eq!(
+                    (left + right) / 2.0,
+                    expected_cx,
+                    "circle x center drifted at scale {scale_factor} for radius {radius:?}"
+                );
+                assert_eq!(
+                    (top + bottom) / 2.0,
+                    expected_cy,
+                    "circle y center drifted at scale {scale_factor} for radius {radius:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn centered_cap_text_origin_centers_uppercase_ink_on_node() {
+        for scale_factor in [1.0_f32, 1.5, 2.0] {
+            let center_x = px(100.0);
+            let center_y = px(45.0);
+            let ascent = px(8.0);
+            let descent = px(2.5);
+            let cap_height = px(7.2);
+            let line_height = px(11.5);
+            let origin = centered_cap_text_origin(
+                center_x,
+                center_y,
+                px(6.4),
+                ascent,
+                descent,
+                cap_height,
+                line_height,
+                scale_factor,
+            );
+            let padding_top = (line_height - ascent - descent) / 2.0;
+            let baseline_y = origin.y + padding_top + ascent;
+            let visual_center_y = baseline_y - cap_height / 2.0;
+            assert!(
+                (f32::from(visual_center_y) - f32::from(center_y)).abs()
+                    <= 0.5 / scale_factor + 1e-4,
+                "cap center {visual_center_y:?} drifted from {center_y:?} at scale {scale_factor}"
+            );
+        }
+    }
+
+    #[test]
+    fn graph_metrics_scale_node_radius_with_lane_step_while_keeping_line_width_fixed() {
+        let base = GraphMetrics::new(px(36.0), px(BASE_LANE_STEP));
+        let zoomed_in = GraphMetrics::new(px(54.0), px(BASE_LANE_STEP * 1.5));
+        let zoomed_out = GraphMetrics::new(px(27.0), px(BASE_LANE_STEP * 0.75));
+        let tiny = GraphMetrics::new(px(18.0), px(BASE_LANE_STEP * 0.5));
+
+        assert_eq!(base.node_radius, px(8.5));
+        assert_eq!(zoomed_in.node_radius, px(12.75));
+        assert_eq!(zoomed_out.node_radius, px(6.375));
+        assert_eq!(tiny.node_radius, px(5.5));
+        assert_eq!(base.line_width, px(2.0));
+        assert_eq!(zoomed_in.line_width, px(2.0));
+        assert_eq!(zoomed_out.line_width, px(2.0));
+    }
 }

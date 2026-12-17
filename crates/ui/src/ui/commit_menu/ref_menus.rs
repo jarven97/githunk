@@ -228,7 +228,7 @@ fn build_tag_menu(
                 .icon(Icon::new(IconName::GitBranch))
                 .disabled(commit_disabled || facts.mid_rebase)
                 .on_click(move |_, window, cx| {
-                    if can_use_action(&rebase_target, cx) {
+                    if is_action_available(&rebase_target, cx) {
                         (rebase_target.host.open_interactive_rebase)(
                             rebase_target.tab.clone(),
                             rebase_target.oid,

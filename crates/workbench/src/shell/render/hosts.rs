@@ -1,10 +1,10 @@
 use super::*;
 
-struct DesktopWorkspaceHost {
+struct WorkbenchWorkspaceHost {
     app: WeakEntity<AppShell>,
 }
 
-impl githunk_ui::WorkspaceHost for DesktopWorkspaceHost {
+impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn is_scope_active(&self, tab_id: u64, worktree: &Path, cx: &App) -> bool {
         self.app.upgrade().is_some_and(|app| {
             app.read(cx).active_tab().is_some_and(|tab| {
@@ -951,7 +951,7 @@ impl githunk_ui::WorkspaceHost for DesktopWorkspaceHost {
 
 impl AppShell {
     pub fn workspace_host_adapter(app: WeakEntity<Self>) -> githunk_ui::WorkspaceHostAdapter {
-        githunk_ui::WorkspaceHostAdapter::new(DesktopWorkspaceHost { app })
+        githunk_ui::WorkspaceHostAdapter::new(WorkbenchWorkspaceHost { app })
     }
 
     pub(super) fn image_view_callbacks(app: WeakEntity<Self>) -> ui::ImageViewCallbacks {

@@ -43,17 +43,7 @@ struct ViewportMetrics {
     row_height: Pixels,
 }
 
-struct CachedBottomSpacer {
-    files_ptr: usize,
-    files_len: usize,
-    last_path: SharedString,
-    last_additions: usize,
-    last_deletions: usize,
-    annotation: Option<DiffAnnotation>,
-}
-
 thread_local! {
-    static BOTTOM_SPACER_CACHE: RefCell<Option<CachedBottomSpacer>> = const { RefCell::new(None) };
     static VIEWPORT_METRICS: RefCell<HashMap<&'static str, ViewportMetrics>> = RefCell::new(HashMap::new());
 }
 
@@ -167,41 +157,14 @@ pub fn render_viewport_height_observer(
 
 pub fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
     let last_file = files.last()?;
-    let files_ptr = files.as_ptr() as usize;
-    let files_len = files.len();
-    let last_path = last_file.path();
-    let last_additions = last_file.additions();
-    let last_deletions = last_file.deletions();
-
-    BOTTOM_SPACER_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.as_ref()
-            && entry.files_ptr == files_ptr
-            && entry.files_len == files_len
-            && &entry.last_path == last_path
-            && entry.last_additions == last_additions
-            && entry.last_deletions == last_deletions
-        {
-            return entry.annotation.clone();
-        }
-        let annotation = if let Some((pos, _)) = last_file.source_lines().last() {
-            Some(DiffAnnotation::line(DIFF_BOTTOM_SPACER_ID, pos))
-        } else {
-            Some(DiffAnnotation::file(
-                DIFF_BOTTOM_SPACER_ID,
-                last_path.clone(),
-            ))
-        };
-        *cache = Some(CachedBottomSpacer {
-            files_ptr,
-            files_len,
-            last_path: last_path.clone(),
-            last_additions,
-            last_deletions,
-            annotation: annotation.clone(),
-        });
-        annotation
-    })
+    if let Some((pos, _)) = last_file.source_lines().last() {
+        Some(DiffAnnotation::line(DIFF_BOTTOM_SPACER_ID, pos))
+    } else {
+        Some(DiffAnnotation::file(
+            DIFF_BOTTOM_SPACER_ID,
+            last_file.path().clone(),
+        ))
+    }
 }
 
 pub type BottomSpacerBounds = Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
@@ -262,9 +225,17 @@ pub fn bottom_spacer_border_mask_x_range(
     (right > left).then_some((left, right))
 }
 
+pub fn split_divider_seam_x(
+    clip_left: Pixels,
+    clip_width: Pixels,
+    split_ratio: f32,
+) -> Option<Pixels> {
+    (clip_width > px(1.0)).then(|| clip_left + clip_width * split_ratio - px(1.0))
+}
+
 /// Covers the 1px top and bottom borders painted by `gpui-component`'s
 /// `DiffAnnotation` wrapper after its children, extends the split-view center
-/// divider to the bottom edge during macOS rubber-band overscroll (or on short
+/// divider edge-to-edge during macOS rubber-band overscroll (or on short
 /// files), and measures the viewport height for VS Code-style
 /// `viewport_height - row_height` scroll space.
 pub fn render_bottom_spacer_border_mask(
@@ -272,6 +243,7 @@ pub fn render_bottom_spacer_border_mask(
     bounds_slot: BottomSpacerBounds,
     background: gpui_kit::Hsla,
     split_divider: Option<(f32, gpui_kit::Hsla)>,
+    full_height_split_divider: bool,
     on_change: Option<super::RedrawCallback>,
 ) -> AnyElement {
     gpui_kit::canvas(
@@ -286,34 +258,34 @@ pub fn render_bottom_spacer_border_mask(
                 window,
                 cx,
             );
-            let Some(spacer) = bounds_slot.get() else {
-                return;
-            };
-            let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
-            if let Some((left, right)) = bottom_spacer_border_mask_x_range(
-                spacer.left(),
-                spacer.right(),
-                clip_bounds.left(),
-                clip_bounds.right(),
-                scrollbar_width,
-            ) {
-                let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
-                    let top = y_start.max(clip_bounds.top());
-                    let bottom = y_end.min(clip_bounds.bottom());
-                    if bottom > top {
-                        window.paint_quad(gpui_kit::fill(
-                            Bounds::new(point(left, top), size(right - left, bottom - top)),
-                            background,
-                        ));
-                    }
-                };
-                paint_strip(spacer.top(), spacer.top() + px(2.0), window);
-                paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
+            let spacer = bounds_slot.get();
+            if let Some(spacer) = spacer {
+                let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
+                if let Some((left, right)) = bottom_spacer_border_mask_x_range(
+                    spacer.left(),
+                    spacer.right(),
+                    clip_bounds.left(),
+                    clip_bounds.right(),
+                    scrollbar_width,
+                ) {
+                    let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+                        let top = y_start.max(clip_bounds.top());
+                        let bottom = y_end.min(clip_bounds.bottom());
+                        if bottom > top {
+                            window.paint_quad(gpui_kit::fill(
+                                Bounds::new(point(left, top), size(right - left, bottom - top)),
+                                background,
+                            ));
+                        }
+                    };
+                    paint_strip(spacer.top(), spacer.top() + px(2.0), window);
+                    paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
+                }
             }
             if let Some((split_ratio, border_color)) = split_divider
-                && clip_bounds.size.width > px(1.0)
+                && let Some(seam_x) =
+                    split_divider_seam_x(clip_bounds.left(), clip_bounds.size.width, split_ratio)
             {
-                let seam_x = clip_bounds.left() + clip_bounds.size.width * split_ratio - px(1.0);
                 let paint_seam = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
                     let top = y_start.max(clip_bounds.top());
                     let bottom = y_end.min(clip_bounds.bottom());
@@ -324,11 +296,15 @@ pub fn render_bottom_spacer_border_mask(
                         ));
                     }
                 };
-                // Keep the 1px vertical seam intact across the top mask strip and
-                // extend it continuously to the bottom edge when macOS ScrollBounce
-                // pulls the list upward (or when a short file stops above bottom).
-                paint_seam(spacer.top(), spacer.top() + px(2.0), window);
-                paint_seam(spacer.bottom() - px(2.0), clip_bounds.bottom(), window);
+                if full_height_split_divider {
+                    // Single-file split diffs have no file headers, so keep the
+                    // center vertical seam flush against both top and bottom
+                    // viewport edges at rest and throughout macOS ScrollBounce.
+                    paint_seam(clip_bounds.top(), clip_bounds.bottom(), window);
+                } else if let Some(spacer) = spacer {
+                    paint_seam(spacer.top(), spacer.top() + px(2.0), window);
+                    paint_seam(spacer.bottom() - px(2.0), clip_bounds.bottom(), window);
+                }
             }
         },
     )
@@ -884,8 +860,8 @@ pub fn render_diff(
                     let on_toggle_inline_edit = layer.on_toggle_inline_editing.clone();
                     let on_undo = layer.on_undo.clone();
                     let on_redo = layer.on_redo.clone();
-                    let can_undo = layer.model.as_ref().is_some_and(|m| m.can_undo());
-                    let can_redo = layer.model.as_ref().is_some_and(|m| m.can_redo());
+                    let can_undo = layer.model.as_ref().is_some_and(|m| m.has_undo());
+                    let can_redo = layer.model.as_ref().is_some_and(|m| m.has_redo());
                     bar.child(
                         Button::new("conflict-toggle-base")
                             .debug_selector(|| "conflict-toggle-base".into())
@@ -1238,7 +1214,7 @@ pub fn render_diff(
             .text_cursor(gpui_kit::CursorStyle::IBeam)
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
-            .hunk_separator(DiffHunkSeparator::Simple)
+            .hunk_separator(DiffHunkSeparator::LineInfo)
             .span_highlights(span_highlights);
 
         if let Some(layer) = review {
@@ -1393,6 +1369,7 @@ pub fn render_diff(
                 spacer_bounds,
                 colors.background,
                 split_has_center_divider.then_some((split_ratio, colors.border)),
+                !show_file_headers && split_has_center_divider,
                 callbacks.on_request_redraw.clone(),
             ))
             .children(overview_strip)
@@ -2073,8 +2050,8 @@ fn render_hunk_action_bar(
     if total_hunks == 0 {
         return None;
     }
-    let hunk_idx = active_hunk_index.min(total_hunks - 1);
-    let active_hunk = &parsed.hunks[hunk_idx];
+    let hunk_ix = active_hunk_index.min(total_hunks - 1);
+    let active_hunk = &parsed.hunks[hunk_ix];
 
     let path_str = selected_path
         .map(|p| p.display().to_string())
@@ -2099,12 +2076,12 @@ fn render_hunk_action_bar(
         DiffLinePosition::new(path_str.clone(), side, line)
     };
 
-    let prev_ix = if hunk_idx == 0 {
+    let prev_ix = if hunk_ix == 0 {
         total_hunks - 1
     } else {
-        hunk_idx - 1
+        hunk_ix - 1
     };
-    let next_ix = (hunk_idx + 1) % total_hunks;
+    let next_ix = (hunk_ix + 1) % total_hunks;
     let prev_pos = jump_to_hunk(prev_ix);
     let next_pos = jump_to_hunk(next_ix);
 
@@ -2181,7 +2158,7 @@ fn render_hunk_action_bar(
                             .child(
                                 crate::t!(
                                     "diff.hunk_counter",
-                                    current = hunk_idx + 1,
+                                    current = hunk_ix + 1,
                                     total = total_hunks
                                 )
                                 .to_string(),
@@ -2243,7 +2220,7 @@ fn render_hunk_action_bar(
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             if let Some(p) =
-                                githunk_git_types::build_hunk_patch(&parsed_unstage, hunk_idx)
+                                githunk_git_types::build_hunk_patch(&parsed_unstage, hunk_ix)
                             {
                                 on_unstage_hunk(p, window, cx);
                             }
@@ -2262,7 +2239,7 @@ fn render_hunk_action_bar(
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             if let Some(p) =
-                                githunk_git_types::build_hunk_patch(&parsed_stage, hunk_idx)
+                                githunk_git_types::build_hunk_patch(&parsed_stage, hunk_ix)
                             {
                                 on_stage_hunk(p, window, cx);
                             }
@@ -2277,7 +2254,7 @@ fn render_hunk_action_bar(
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             if let Some(p) =
-                                githunk_git_types::build_hunk_patch(&parsed_discard, hunk_idx)
+                                githunk_git_types::build_hunk_patch(&parsed_discard, hunk_ix)
                             {
                                 on_discard_hunk(p, window, cx);
                             }
@@ -2817,8 +2794,7 @@ struct PreparedBlameRow {
 }
 
 struct CachedBlameRender {
-    ptr: usize,
-    len: usize,
+    source: std::sync::Weak<githunk_git_types::FileBlame>,
     path: String,
     rows: Arc<Vec<PreparedBlameRow>>,
     highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
@@ -2836,9 +2812,6 @@ pub fn clear_blame_render_cache() {
 
 pub fn clear_diff_viewer_caches() {
     clear_blame_render_cache();
-    BOTTOM_SPACER_CACHE.with(|cache| {
-        *cache.borrow_mut() = None;
-    });
     PARSED_PATCH_CACHE.with(|cache| {
         *cache.borrow_mut() = None;
     });
@@ -2860,15 +2833,16 @@ fn cached_blame_render(
     Arc<Vec<PreparedBlameRow>>,
     Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
 ) {
-    let ptr = Arc::as_ptr(file_blame) as usize;
     let len = file_blame.lines.len();
     let path_str = path.display().to_string();
 
     BLAME_RENDER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(entry) = cache.as_ref()
-            && entry.ptr == ptr
-            && entry.len == len
+            && entry
+                .source
+                .upgrade()
+                .is_some_and(|prev| Arc::ptr_eq(&prev, file_blame))
             && entry.path == path_str
         {
             return (Arc::clone(&entry.rows), entry.highlighter.clone());
@@ -2948,8 +2922,7 @@ fn cached_blame_render(
 
         let rows = Arc::new(rows);
         *cache = Some(CachedBlameRender {
-            ptr,
-            len,
+            source: Arc::downgrade(file_blame),
             path: path_str,
             rows: Arc::clone(&rows),
             highlighter: highlighter.clone(),
@@ -3006,11 +2979,7 @@ pub fn render_idea_blame_view(
     }
     let matched_spans = Arc::new(spans_by_line);
     let rev_controls = blame.rev_override.as_ref().map(|(_, rev)| {
-        let short_rev = if rev.len() > 7 {
-            &rev[..7]
-        } else {
-            rev.as_str()
-        };
+        let short_rev: String = rev.chars().take(7).collect();
         let on_back = blame.on_blame_back.clone();
         let on_reset = blame.on_blame_reset.clone();
         let can_go_back = blame.can_go_back;
@@ -4417,9 +4386,7 @@ fn patch_sample_hash(patch: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let bytes = patch.as_bytes();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.len().hash(&mut hasher);
-    bytes[..bytes.len().min(64)].hash(&mut hasher);
-    bytes[bytes.len().saturating_sub(64)..].hash(&mut hasher);
+    bytes.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -4724,8 +4691,7 @@ fn render_submodule_diff(
 }
 
 struct CachedSharedMarkdown {
-    ptr: usize,
-    len: usize,
+    source: std::sync::Weak<String>,
     shared: SharedString,
 }
 
@@ -4734,11 +4700,13 @@ thread_local! {
 }
 
 pub fn cached_shared_markdown(text: &Arc<String>) -> SharedString {
-    let ptr = Arc::as_ptr(text) as usize;
-    let len = text.len();
     MARKDOWN_SHARED_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache.iter().find(|e| e.ptr == ptr && e.len == len) {
+        if let Some(entry) = cache.iter().find(|e| {
+            e.source
+                .upgrade()
+                .is_some_and(|prev| Arc::ptr_eq(&prev, text))
+        }) {
             return entry.shared.clone();
         }
         let shared = SharedString::from(text.as_ref().clone());
@@ -4746,8 +4714,7 @@ pub fn cached_shared_markdown(text: &Arc<String>) -> SharedString {
             cache.remove(0);
         }
         cache.push(CachedSharedMarkdown {
-            ptr,
-            len,
+            source: Arc::downgrade(text),
             shared: shared.clone(),
         });
         shared
@@ -4959,10 +4926,8 @@ fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<Markd
 }
 
 struct CachedMarkdownDiff {
-    before_ptr: usize,
-    before_len: usize,
-    after_ptr: usize,
-    after_len: usize,
+    before_src: Option<std::sync::Weak<String>>,
+    after_src: Option<std::sync::Weak<String>>,
     rows: Arc<Vec<MarkdownDiffRow>>,
 }
 
@@ -4970,22 +4935,23 @@ thread_local! {
     static MARKDOWN_DIFF_CACHE: RefCell<Option<CachedMarkdownDiff>> = const { RefCell::new(None) };
 }
 
+fn weak_arc_eq(cached: Option<&std::sync::Weak<String>>, live: Option<&Arc<String>>) -> bool {
+    match (cached, live) {
+        (None, None) => true,
+        (Some(w), Some(a)) => w.upgrade().is_some_and(|prev| Arc::ptr_eq(&prev, a)),
+        _ => false,
+    }
+}
+
 fn cached_markdown_diff_rows(
     before: Option<&Arc<String>>,
     after: Option<&Arc<String>>,
 ) -> Arc<Vec<MarkdownDiffRow>> {
-    let before_ptr = before.map_or(0, |s| Arc::as_ptr(s) as usize);
-    let before_len = before.map_or(0, |s| s.len());
-    let after_ptr = after.map_or(0, |s| Arc::as_ptr(s) as usize);
-    let after_len = after.map_or(0, |s| s.len());
-
     MARKDOWN_DIFF_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(entry) = cache.as_ref()
-            && entry.before_ptr == before_ptr
-            && entry.before_len == before_len
-            && entry.after_ptr == after_ptr
-            && entry.after_len == after_len
+            && weak_arc_eq(entry.before_src.as_ref(), before)
+            && weak_arc_eq(entry.after_src.as_ref(), after)
         {
             return Arc::clone(&entry.rows);
         }
@@ -4994,10 +4960,8 @@ fn cached_markdown_diff_rows(
             after.map(|s| s.as_str()),
         ));
         *cache = Some(CachedMarkdownDiff {
-            before_ptr,
-            before_len,
-            after_ptr,
-            after_len,
+            before_src: before.map(Arc::downgrade),
+            after_src: after.map(Arc::downgrade),
             rows: Arc::clone(&rows),
         });
         rows
@@ -6484,5 +6448,15 @@ mod tests {
             opacity > 0.2 && opacity <= 0.5,
             "overview marker opacity should be subtly translucent, got {opacity}",
         );
+    }
+
+    #[test]
+    fn split_divider_seam_x_aligns_with_left_pane_right_border() {
+        use gpui_kit::px;
+        assert_eq!(
+            super::split_divider_seam_x(px(10.0), px(800.0), 0.5),
+            Some(px(409.0))
+        );
+        assert_eq!(super::split_divider_seam_x(px(0.0), px(1.0), 0.5), None);
     }
 }

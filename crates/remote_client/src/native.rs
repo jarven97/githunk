@@ -246,17 +246,34 @@ pub struct UnixSocketTransport {
 
 #[cfg(unix)]
 impl UnixSocketTransport {
+    fn from_stream(
+        writer: std::os::unix::net::UnixStream,
+        compress: bool,
+    ) -> Result<Self, BackendError> {
+        let reader = writer
+            .try_clone()
+            .map_err(|e| BackendError::Transport(format!("UDS clone failed: {e}")))?;
+        let io = MultiplexedIo::new(reader, writer, compress, "UDS")?;
+        Ok(Self { io })
+    }
+
     pub fn connect(
         socket_path: impl AsRef<std::path::Path>,
         compress: bool,
     ) -> Result<Self, BackendError> {
         let writer = std::os::unix::net::UnixStream::connect(socket_path.as_ref())
             .map_err(|e| BackendError::Transport(format!("UDS connect failed: {e}")))?;
-        let reader = writer
-            .try_clone()
-            .map_err(|e| BackendError::Transport(format!("UDS clone failed: {e}")))?;
-        let io = MultiplexedIo::new(reader, writer, compress, "UDS")?;
-        Ok(Self { io })
+        Self::from_stream(writer, compress)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for UnixSocketTransport {
+    fn drop(&mut self) {
+        self.io.closed.store(true, Ordering::Release);
+        if let Ok(writer) = self.io.writer.lock() {
+            let _ = writer.shutdown(std::net::Shutdown::Both);
+        }
     }
 }
 
@@ -391,5 +408,42 @@ mod tests {
             rx1.recv().unwrap().unwrap().result.unwrap(),
             githunk_remote_proto::RpcResponse::HeadHex(Some(_))
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_unix_socket_transport_signals_eof_to_peer() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+
+        let dir = std::env::temp_dir().join(format!("githunk-uds-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("test.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        match UnixStream::connect(&sock) {
+            Ok(client) => {
+                let accept_handle = std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut buf = [0u8; 16];
+                    stream.read(&mut buf)
+                });
+                let transport = UnixSocketTransport::from_stream(client, false).unwrap();
+                drop(transport);
+                let read_res = accept_handle.join().unwrap().unwrap();
+                assert_eq!(read_res, 0);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                drop(listener);
+                let (client, mut server) = UnixStream::pair().unwrap();
+                let transport = UnixSocketTransport::from_stream(client, false).unwrap();
+                drop(transport);
+                let mut buf = [0u8; 16];
+                assert_eq!(server.read(&mut buf).unwrap(), 0);
+            }
+            Err(err) => panic!("unexpected UDS connect failure: {err}"),
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

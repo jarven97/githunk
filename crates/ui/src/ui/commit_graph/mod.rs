@@ -106,6 +106,10 @@ pub struct CommitGraphCallbacks {
 const COLUMN_GAP: f32 = 12.0;
 const COLUMN_COUNT: usize = 6;
 const REFS_INSET_REMS: f32 = 0.75;
+/// Optical downward offset for single-line column header labels: GPUI centers
+/// `[ascent, descent]` vertically, which leaves CJK and uppercase glyphs
+/// slightly above the visual midpoint of the header bar and adjacent icons.
+pub(super) const HEADER_LABEL_OPTICAL_OFFSET_REMS: f32 = 0.0625;
 /// Dash length of a stash line. The gap between dashes matches it, so the mark
 /// stays readable at the two-pixel lane width.
 const DEFAULT_DASH: gpui_kit::Pixels = gpui_kit::px(4.0);
@@ -1206,13 +1210,19 @@ fn column_header(
     div()
         .when(flex_description, |this| this.w_full())
         .h(rems(1.75))
+        .pt(px(1.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(COLUMN_GAP))
+        .text_sm()
+        .line_height(rems(1.0))
         .bg(colors.background)
         .border_b_1()
         .border_color(colors.border)
+        .id("commit-graph-column-header")
+        .debug_selector(|| "commit-graph-column-header".into())
+        .test_support()
         .children(
             visible_columns
                 .iter()
@@ -1308,36 +1318,60 @@ fn column_header(
                         })
                         .child({
                             let label = div()
+                                .relative()
+                                .top(rems(HEADER_LABEL_OPTICAL_OFFSET_REMS))
+                                .text_sm()
+                                .line_height(rems(1.0))
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(colors.muted_foreground)
-                                .line_height(relative(1.0))
-                                .mt(px(1.0))
                                 .whitespace_nowrap()
                                 .child(label_text);
                             match column {
-                                CommitGraphColumn::Ref => {
-                                    label.pl(refs_inset(rem_size)).into_any_element()
-                                }
+                                CommitGraphColumn::Ref => label
+                                    .pl(refs_inset(rem_size))
+                                    .id("commit-graph-ref-header-label")
+                                    .debug_selector(|| "commit-graph-ref-header-label".into())
+                                    .test_support()
+                                    .into_any_element(),
                                 CommitGraphColumn::Graph => div()
                                     .flex_1()
                                     .min_w_0()
+                                    .h_full()
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .when(index > 0, |this| this.pr(px(COLUMN_GAP)))
                                     .child(
-                                        label.id("commit-graph-graph-header-label").test_support(),
+                                        label
+                                            .id("commit-graph-graph-header-label")
+                                            .debug_selector(|| {
+                                                "commit-graph-graph-header-label".into()
+                                            })
+                                            .test_support(),
                                     )
                                     .into_any_element(),
-                                CommitGraphColumn::Commit => label
-                                    .id("commit-graph-commit-header-label")
+                                CommitGraphColumn::Description => label
+                                    .id("commit-graph-description-header-label")
+                                    .debug_selector(|| {
+                                        "commit-graph-description-header-label".into()
+                                    })
                                     .test_support()
+                                    .into_any_element(),
+                                CommitGraphColumn::Date => label
+                                    .id("commit-graph-date-header-label")
+                                    .debug_selector(|| "commit-graph-date-header-label".into())
+                                    .test_support()
+                                    .into_any_element(),
+                                CommitGraphColumn::Commit => label
                                     .w(column_text_width(
                                         widths,
                                         CommitGraphColumn::Commit,
                                         rem_size,
                                     ))
                                     .truncate()
+                                    .id("commit-graph-commit-header-label")
+                                    .debug_selector(|| "commit-graph-commit-header-label".into())
+                                    .test_support()
                                     .into_any_element(),
                                 CommitGraphColumn::Author => author_filter
                                     .take()
@@ -1350,8 +1384,7 @@ fn column_header(
                                             .child(control)
                                             .into_any_element()
                                     })
-                                    .unwrap_or(label.into_any_element()),
-                                _ => label.into_any_element(),
+                                    .unwrap_or_else(|| label.into_any_element()),
                             }
                         })
                 }),
@@ -1430,12 +1463,10 @@ fn paint_graph_row(
         paint_graph_node(
             lane_x(row.lane),
             center_y,
-            viewport,
             row,
             highlight,
             false,
             opacity,
-            false,
             colors,
             background,
             lane_palette,
@@ -1444,5 +1475,102 @@ fn paint_graph_row(
             window,
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod column_header_tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn column_header_labels_align_vertically_across_all_columns(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::prelude::*;
+        use gpui_kit::{Context, Render, Window, div, px, rems};
+
+        struct HeaderHarness;
+
+        impl Render for HeaderHarness {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                let author_label = crate::t!("graph.column_author").to_string();
+                let author_control = div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .child(
+                        gpui_kit::component::button::Button::new("test-author-filter")
+                            .dropdown_caret(true)
+                            .ghost()
+                            .small()
+                            .px_1()
+                            .w_full()
+                            .justify_between()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(
+                                div()
+                                    .relative()
+                                    .min_w_0()
+                                    .top(rems(HEADER_LABEL_OPTICAL_OFFSET_REMS))
+                                    .text_sm()
+                                    .line_height(rems(1.0))
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(author_label)
+                                    .id("commit-graph-author-header-label")
+                                    .debug_selector(|| "commit-graph-author-header-label".into())
+                                    .test_support(),
+                            )
+                            .on_click(|_, _, _| {}),
+                    )
+                    .into_any_element();
+
+                div().w(px(900.0)).h(px(120.0)).child(column_header(
+                    &CommitGraphColumn::DEFAULT_ORDER,
+                    DEFAULT_COLUMN_WIDTHS,
+                    true,
+                    colors,
+                    author_control,
+                    window.rem_size(),
+                    None,
+                    Rc::new(|_, _| {}),
+                    Rc::new(|_, _, _| {}),
+                ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let (_view, vcx) = cx.add_window_view(|_, _| HeaderHarness);
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let header = vcx
+            .debug_bounds("commit-graph-column-header")
+            .expect("column header bounds");
+        let label_selectors = [
+            "commit-graph-ref-header-label",
+            "commit-graph-graph-header-label",
+            "commit-graph-description-header-label",
+            "commit-graph-author-header-label",
+            "commit-graph-date-header-label",
+            "commit-graph-commit-header-label",
+        ];
+        let mut centers = Vec::new();
+        for selector in label_selectors {
+            let bounds = vcx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing header label bounds for {selector}"));
+            assert!(
+                bounds.top() >= header.top() && bounds.bottom() <= header.bottom(),
+                "{selector} bounds {bounds:?} overflow header {header:?}"
+            );
+            centers.push((selector, f32::from(bounds.center().y)));
+        }
+        let baseline = centers[0].1;
+        for (selector, center_y) in &centers {
+            assert!(
+                (*center_y - baseline).abs() <= 1.0,
+                "{selector} vertical center {center_y} diverged from baseline {baseline} ({centers:?})"
+            );
+        }
     }
 }

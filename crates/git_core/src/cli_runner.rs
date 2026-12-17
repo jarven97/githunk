@@ -76,6 +76,28 @@ fn is_askpass_environment_variable(name: &str) -> bool {
     name.eq_ignore_ascii_case("GIT_ASKPASS") || name.eq_ignore_ascii_case("SSH_ASKPASS")
 }
 
+const RESTRICTED_BLOCKED_GIT_ENV: &[&str] = &[
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_CONFIG",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_COMMON_DIR",
+    "GIT_EXEC_PATH",
+    "GIT_EDITOR",
+    "GIT_SEQUENCE_EDITOR",
+    "GIT_PAGER",
+];
+
+fn is_restricted_blocked_env(name: &str) -> bool {
+    RESTRICTED_BLOCKED_GIT_ENV
+        .iter()
+        .any(|blocked| name.eq_ignore_ascii_case(blocked))
+}
+
 fn configure_background_command(command: &mut Command) {
     #[cfg(windows)]
     {
@@ -191,14 +213,20 @@ struct AskpassGuard {
 impl AskpassGuard {
     fn create() -> io::Result<Self> {
         static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
-        let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("githunk-askpass-{}-{seq}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
+        let base = std::env::temp_dir();
+        let dir = loop {
+            let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
+            let candidate = base.join(format!("githunk-askpass-{}-{seq}", std::process::id()));
+            match std::fs::create_dir(&candidate) {
+                Ok(()) => break candidate,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
 
         #[cfg(windows)]
@@ -701,6 +729,15 @@ impl GitCli {
         self.run_with_environment_and_timeout(dir, args, environment, None, None)
     }
 
+    pub(crate) fn run_with_rewrite_editor_env(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        environment: &[(&str, &str)],
+    ) -> Result<(), CliError> {
+        self.run_with_environment_inner(dir, args, environment, None, None, true)
+    }
+
     /// Runs git with environment variables layered on top of the shell
     /// environment, enforcing an optional wall-clock `timeout` (starting when
     /// the child process spawns) and optional `cancel` token. On timeout or
@@ -714,6 +751,18 @@ impl GitCli {
         timeout: Option<Duration>,
         cancel: Option<&crate::CancellationToken>,
     ) -> Result<(), CliError> {
+        self.run_with_environment_inner(dir, args, environment, timeout, cancel, false)
+    }
+
+    fn run_with_environment_inner(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        environment: &[(&str, &str)],
+        timeout: Option<Duration>,
+        cancel: Option<&crate::CancellationToken>,
+        allow_rewrite_editors: bool,
+    ) -> Result<(), CliError> {
         let rendered_args = display_args(args);
         let program_label = format!("git {rendered_args}");
         if cancel.is_some_and(crate::CancellationToken::is_cancelled) {
@@ -725,14 +774,24 @@ impl GitCli {
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
         command
-            .envs(environment.iter().copied())
+            .envs(environment.iter().copied().filter(|(name, _)| {
+                let is_rewrite_editor = allow_rewrite_editors
+                    && (name.eq_ignore_ascii_case("GIT_EDITOR")
+                        || name.eq_ignore_ascii_case("GIT_SEQUENCE_EDITOR"));
+                !is_repository_environment_variable(name)
+                    && !is_askpass_environment_variable(name)
+                    && (!self.restricted || is_rewrite_editor || !is_restricted_blocked_env(name))
+            }))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Background timeout/cancel paths explicitly run non-interactively
+        // (no TTY prompts), so always isolate them into their own process
+        // group to terminate the full descendant tree reliably on timeout or cancel.
         let own_process_group = {
             #[cfg(unix)]
             {
-                if (timeout.is_some() || cancel.is_some()) && !has_controlling_terminal() {
+                if timeout.is_some() || cancel.is_some() {
                     use std::os::unix::process::CommandExt;
                     command.process_group(0);
                     true
@@ -904,20 +963,40 @@ impl GitCli {
                 return Err(err);
             }
         };
+        let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+        let stderr_thread = thread::spawn(move || {
+            let mut captured = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                match stderr_pipe.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if captured.len() < 256 * 1024 {
+                            let take = n.min(256 * 1024 - captured.len());
+                            captured.extend_from_slice(&buf[..take]);
+                        }
+                    }
+                }
+            }
+            captured
+        });
         let mut captured_stdout = Vec::new();
         let mut total_stdout_bytes: usize = 0;
-        {
+        let read_res = {
             let mut stdout = child.stdout.take().expect("stdout is piped");
             let mut buffer = vec![0u8; STREAM_BUFFER_BYTES];
             loop {
-                let read = stdout
-                    .read(&mut buffer)
-                    .map_err(|source| CliError::Output {
-                        program: "git".into(),
-                        source,
-                    })?;
+                let read = match stdout.read(&mut buffer) {
+                    Ok(n) => n,
+                    Err(source) => {
+                        break Err(CliError::Output {
+                            program: "git".into(),
+                            source,
+                        });
+                    }
+                };
                 if read == 0 {
-                    break;
+                    break Ok(());
                 }
                 total_stdout_bytes = total_stdout_bytes.saturating_add(read);
                 if captured_stdout.len() < STREAM_LOG_CAPTURE_LIMIT_BYTES {
@@ -926,30 +1005,47 @@ impl GitCli {
                 }
                 consume(&buffer[..read]);
             }
+        };
+        if let Err(err) = read_res {
+            terminate_child_tree(&mut child, false);
+            let _ = child.wait();
+            let stderr_bytes = stderr_thread.join().unwrap_or_default();
+            crate::oplog::finish_command_with_stdout_len(
+                log_id,
+                dir,
+                "git",
+                &rendered_args,
+                started,
+                None,
+                &captured_stdout,
+                total_stdout_bytes,
+                &stderr_bytes,
+                true,
+            );
+            return Err(err);
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|source| CliError::Output {
-                program: "git".into(),
-                source,
-            })?;
+        let status = child.wait().map_err(|source| CliError::Output {
+            program: "git".into(),
+            source,
+        })?;
+        let stderr_bytes = stderr_thread.join().unwrap_or_default();
         crate::oplog::finish_command_with_stdout_len(
             log_id,
             dir,
             "git",
             &rendered_args,
             started,
-            Some(output.status),
+            Some(status),
             &captured_stdout,
             total_stdout_bytes,
-            &output.stderr,
+            &stderr_bytes,
             true,
         );
-        if !output.status.success() {
-            let cleaned_stderr = strip_git_trace_performance_lines(&output.stderr);
+        if !status.success() {
+            let cleaned_stderr = strip_git_trace_performance_lines(&stderr_bytes);
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
-                status: output.status,
+                status,
                 stderr: String::from_utf8_lossy(&cleaned_stderr).into_owned(),
             });
         }
@@ -1072,7 +1168,72 @@ impl GitCli {
                     NULL_HOOKS_PATH,
                     "-c",
                     "core.sshCommand=false",
+                    "-c",
+                    "diff.external=false",
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "tag.gpgsign=false",
+                    "-c",
+                    "core.askpass=",
+                    "-c",
+                    "core.pager=cat",
+                    "-c",
+                    "core.editor=true",
+                    "-c",
+                    "core.gitProxy=",
+                    "-c",
+                    "sequence.editor=true",
+                    "-c",
+                    "gpg.program=false",
+                    "-c",
+                    "gpg.ssh.program=false",
+                    "-c",
+                    "core.alternateRefsCommand=false",
+                    "-c",
+                    "protocol.file.allow=user",
+                    "-c",
+                    "protocol.fd.allow=never",
+                    "-c",
+                    "filter.lfs.clean=",
+                    "-c",
+                    "filter.lfs.smudge=",
+                    "-c",
+                    "filter.lfs.process=",
+                    "-c",
+                    "filter.lfs.required=false",
                 ]);
+                if let Ok(repo) = crate::open_repo_cached(dir) {
+                    let config = repo.config_snapshot();
+                    if let Some(sections) = config.plumbing().sections_by_name("filter") {
+                        let mut seen = std::collections::HashSet::new();
+                        for section in sections {
+                            let Some(sub) = section.header().subsection_name() else {
+                                continue;
+                            };
+                            let name = sub.to_string();
+                            if name.is_empty()
+                                || name.eq_ignore_ascii_case("lfs")
+                                || name.contains(['\0', '=', '\r', '\n'])
+                                || !seen.insert(name.clone())
+                            {
+                                continue;
+                            }
+                            command.args([
+                                "-c",
+                                &format!("filter.{name}.clean="),
+                                "-c",
+                                &format!("filter.{name}.smudge="),
+                                "-c",
+                                &format!("filter.{name}.process="),
+                                "-c",
+                                &format!("filter.{name}.required=false"),
+                            ]);
+                        }
+                    }
+                }
             }
         }
         command
@@ -1081,17 +1242,19 @@ impl GitCli {
                 !is_repository_environment_variable(name)
                     && !is_shell_session_environment_variable(name)
                     && !(program == "git" && is_askpass_environment_variable(name))
+                    && !(self.restricted && program == "git" && is_restricted_blocked_env(name))
             }));
         for name in REPOSITORY_ENVIRONMENT_VARIABLES {
             command.env_remove(name);
         }
+        if self.restricted && program == "git" {
+            for name in RESTRICTED_BLOCKED_GIT_ENV {
+                command.env_remove(name);
+            }
+        }
         if program == "git" {
-            // Match GitComet's foreground path: `configure_non_interactive_git`
-            // only sets `GIT_TERMINAL_PROMPT=0` and `stdin=null`. GitComet does
-            // NOT set `credential.interactive=false` or `GCM_INTERACTIVE=Never`
-            // for foreground operations (Pull included) — those live in
-            // `credentials_without_prompts`, which only runs for background
-            // git tasks. Askpass is handled by `AskpassGuard` below.
+            // Keep foreground Git non-interactive without overriding user-configured
+            // credential helpers (background fetch/status helpers disable prompts separately).
             command.env_remove("GIT_ASKPASS");
             command.env_remove("SSH_ASKPASS");
             command.env("GIT_TERMINAL_PROMPT", "0");

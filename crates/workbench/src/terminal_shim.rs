@@ -56,6 +56,7 @@ mod wasm_terminal {
         history_index: Option<usize>,
         history_draft: String,
         running_command: Option<String>,
+        command_generation: u64,
         last_exit_code: Option<i32>,
     }
 
@@ -85,6 +86,7 @@ mod wasm_terminal {
                 history_index: None,
                 history_draft: String::new(),
                 running_command: None,
+                command_generation: 0,
                 last_exit_code: None,
             };
             view.push_banner();
@@ -129,6 +131,7 @@ mod wasm_terminal {
 
         pub fn restart(&mut self, cx: &mut Context<Self>) {
             self.cwd = self.initial_dir.clone();
+            self.command_generation = self.command_generation.wrapping_add(1);
             self.running_command = None;
             self.last_exit_code = None;
             self.input.clear();
@@ -303,6 +306,8 @@ mod wasm_terminal {
 
             let cwd = self.cwd.clone();
             let short_cmd = command.split_whitespace().next().unwrap_or("sh").to_owned();
+            self.command_generation = self.command_generation.wrapping_add(1);
+            let generation = self.command_generation;
             self.running_command = Some(command.clone());
             self.title = format!("{short_cmd} — {}", dir_display_name(&self.cwd));
             self.scroll_to_bottom();
@@ -311,6 +316,9 @@ mod wasm_terminal {
             cx.spawn(async move |this, cx| {
                 let result = executor.run_command(cwd, command).await;
                 let _ = this.update(cx, |view, cx| {
+                    if view.command_generation != generation {
+                        return;
+                    }
                     view.running_command = None;
                     match result {
                         Ok(out) => {
@@ -400,6 +408,7 @@ mod wasm_terminal {
                         self.input.clear();
                         self.cursor = 0;
                         self.history_index = None;
+                        self.command_generation = self.command_generation.wrapping_add(1);
                         self.running_command = None;
                         self.title = dir_display_name(&self.cwd);
                         self.scroll_to_bottom();

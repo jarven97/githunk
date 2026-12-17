@@ -18,6 +18,7 @@ pub use githunk_logger::oplog;
 pub mod reflog;
 pub mod remote;
 pub mod repository;
+pub mod resource_limits;
 pub mod rewrite;
 pub mod status;
 pub mod watcher;
@@ -51,6 +52,8 @@ fn file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
 /// `common_dir` when a repository tab is parked or closed so packfile mappings
 /// and parsed config are released promptly.
 pub fn evict_cached_repo(work_dir: &Path, common_dir: Option<&Path>) {
+    #[cfg(test)]
+    let _cache_read_guard = repo_cache_tests::acquire_shared_access();
     let mut entries = repo_cache().lock();
     entries.retain(|entry| {
         entry.dir != work_dir && common_dir.is_none_or(|cd| entry.common_dir != cd)
@@ -63,6 +66,8 @@ pub fn evict_cached_repo(work_dir: &Path, common_dir: Option<&Path>) {
 /// scratch on every call. Automatically invalidates whenever `.git/config`
 /// changes on disk.
 pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error> {
+    #[cfg(test)]
+    let _cache_read_guard = repo_cache_tests::acquire_shared_access();
     let cache = repo_cache();
     let key = dir.to_path_buf();
     {
@@ -129,6 +134,7 @@ pub use hunk_patch::{
 };
 pub use path_safety::{resolve_worktree_open_target, resolve_worktree_path};
 pub use reflog::{ReflogEntry, load_reflog};
+pub use resource_limits::{NofileHeadroom, ensure_file_descriptor_headroom};
 
 pub use diff_tree::{
     ConflictStages, DiffError, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide,
@@ -144,11 +150,11 @@ pub use repository::{
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RemoteInfo, RepoBadgeStatus, RepoOperationBadge,
     RepoSnapshot, SnapshotError, SnapshotRefreshTimings, StashInfo, WorktreeInfo, apply_local_refs,
     apply_remote_and_tag_refs, git_index_and_metadata_stamp, git_metadata_stamp,
-    inspect_repo_badge_status, load_local_refs, load_remote_and_tag_refs, load_snapshot,
-    load_snapshot_fast, load_snapshot_head_only, load_snapshot_with_parents,
-    load_snapshot_with_parents_with_timings, load_working_tree_snapshot,
-    load_working_tree_snapshot_with_options, merge_working_tree_into, refresh_snapshot_scoped,
-    refresh_snapshot_scoped_with_timings,
+    inspect_repo_badge_status, inspect_repo_badge_status_with_cli, load_local_refs,
+    load_remote_and_tag_refs, load_snapshot, load_snapshot_fast, load_snapshot_head_only,
+    load_snapshot_with_parents, load_snapshot_with_parents_with_timings,
+    load_working_tree_snapshot, load_working_tree_snapshot_with_options, merge_working_tree_into,
+    refresh_snapshot_scoped, refresh_snapshot_scoped_with_timings,
 };
 pub use rewrite::{
     RebaseAction, RebasePlanItem, Rewrite, RewriteError, abort_rebase, continue_rebase,
@@ -271,9 +277,45 @@ pub(crate) mod repo_cache_tests {
         repo_cache().lock().iter().any(|entry| entry.dir == dir)
     }
 
-    pub(crate) fn test_lock() -> &'static Mutex<()> {
-        static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        TEST_LOCK.get_or_init(|| Mutex::new(()))
+    pub(crate) struct TestCacheLock;
+
+    pub(crate) struct TestCacheGuard(Option<parking_lot::RwLockWriteGuard<'static, ()>>);
+
+    impl Drop for TestCacheGuard {
+        fn drop(&mut self) {
+            CACHE_ISOLATION_OWNER.with(|owner| owner.set(false));
+            self.0.take();
+        }
+    }
+
+    impl TestCacheLock {
+        pub(crate) fn lock(&self) -> TestCacheGuard {
+            let guard = cache_rw_lock().write();
+            CACHE_ISOLATION_OWNER.with(|owner| owner.set(true));
+            TestCacheGuard(Some(guard))
+        }
+    }
+
+    std::thread_local! {
+        static CACHE_ISOLATION_OWNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn cache_rw_lock() -> &'static parking_lot::RwLock<()> {
+        static RW: OnceLock<parking_lot::RwLock<()>> = OnceLock::new();
+        RW.get_or_init(|| parking_lot::RwLock::new(()))
+    }
+
+    pub(super) fn acquire_shared_access() -> Option<parking_lot::RwLockReadGuard<'static, ()>> {
+        if CACHE_ISOLATION_OWNER.with(std::cell::Cell::get) {
+            None
+        } else {
+            Some(cache_rw_lock().read())
+        }
+    }
+
+    pub(crate) fn test_lock() -> &'static TestCacheLock {
+        static LOCK: TestCacheLock = TestCacheLock;
+        &LOCK
     }
 
     #[test]

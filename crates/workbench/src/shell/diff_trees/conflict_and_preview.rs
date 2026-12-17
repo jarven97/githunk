@@ -120,17 +120,22 @@ impl AppShell {
             match &preview.content {
                 githunk_git_types::RepoFilePreviewContent::Text {
                     text, is_markdown, ..
-                } if !(*is_markdown && self.file_tree_diff.diff_markdown_preview) => (
+                } if !(*is_markdown && self.file_tree_diff.diff_markdown_preview) => {
+                    use std::hash::{Hash as _, Hasher as _};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    text.as_bytes().hash(&mut h);
                     (
-                        tab_ref.id,
-                        tab_ref.active_worktree.clone(),
+                        (
+                            tab_ref.id,
+                            tab_ref.active_worktree.clone(),
+                            preview.path.clone(),
+                            h.finish(),
+                            text.len(),
+                        ),
                         preview.path.clone(),
-                        text.as_ptr() as usize,
-                        text.len(),
-                    ),
-                    preview.path.clone(),
-                    text.clone(),
-                ),
+                        text.clone(),
+                    )
+                }
                 _ => return None,
             }
         };
@@ -834,6 +839,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -857,6 +863,7 @@ impl AppShell {
                                 return false;
                             }
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
@@ -865,6 +872,8 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
             });
         })

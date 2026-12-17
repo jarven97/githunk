@@ -414,10 +414,27 @@ pub(super) fn render_sidebar<V: Render>(
                             on_clear_search(window, cx);
                         })
                         .when_some(search_input, |this, search_input| {
+                            let aria_label = match group {
+                                SidebarGroup::Local | SidebarGroup::Remote => {
+                                    crate::t!("sidebar.search_placeholder_branches").to_string()
+                                }
+                                SidebarGroup::Tags => {
+                                    crate::t!("sidebar.search_placeholder_tags").to_string()
+                                }
+                                SidebarGroup::Stashes => {
+                                    crate::t!("sidebar.search_placeholder_stashes").to_string()
+                                }
+                                SidebarGroup::Worktrees => {
+                                    crate::t!("sidebar.search_placeholder_worktrees").to_string()
+                                }
+                                SidebarGroup::Submodules => {
+                                    crate::t!("sidebar.search_placeholder_submodules").to_string()
+                                }
+                            };
                             this.child(
                                 Input::new(search_input)
                                     .id("sidebar-search-input")
-                                    .aria_label(crate::t!("sidebar.search_placeholder").to_string())
+                                    .aria_label(aria_label)
                                     .prefix(
                                         Icon::new(AssetIconName::Search)
                                             .size_3p5()
@@ -602,7 +619,7 @@ fn open_add_submodule_dialog(
             });
             return false;
         }
-        if url.starts_with('-') {
+        if crate::ui::remote_dialog::is_invalid_remote_url(&url) {
             submit_error.update(cx, |error, cx| {
                 *error = Some(crate::t!("remote_dialog.url_invalid").to_string());
                 cx.notify();
@@ -728,16 +745,22 @@ fn open_add_submodule_dialog(
                                                         if let Ok(Ok(Some(mut paths))) = paths.await
                                                             && let Some(chosen) = paths.pop()
                                                         {
+                                                            #[cfg(not(target_family = "wasm"))]
                                                             let canonical_root =
                                                                 std::fs::canonicalize(&repo_root)
                                                                     .unwrap_or_else(|_| {
                                                                         repo_root.clone()
                                                                     });
+                                                            #[cfg(target_family = "wasm")]
+                                                            let canonical_root = repo_root.clone();
+                                                            #[cfg(not(target_family = "wasm"))]
                                                             let canonical_chosen =
                                                                 std::fs::canonicalize(&chosen)
                                                                     .unwrap_or_else(|_| {
                                                                         chosen.clone()
                                                                     });
+                                                            #[cfg(target_family = "wasm")]
+                                                            let canonical_chosen = chosen.clone();
                                                             let display = canonical_chosen
                                                                 .strip_prefix(&canonical_root)
                                                                 .unwrap_or(&chosen)

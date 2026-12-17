@@ -7,7 +7,7 @@ use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
     FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
-    RepoContext, RepoSummary, StashEntry, SubmoduleInfo, WorktreeInfo,
+    RepoContext, RepoSummary, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 use githunk_remote_proto::{
     PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,
@@ -235,7 +235,7 @@ impl RepoBackend for RemoteRepoBackend {
         }
     }
 
-    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, BackendError> {
+    fn list_worktrees(&self) -> Result<Vec<WorkbenchWorktreeEntry>, BackendError> {
         match self.client.call(RpcRequest::ListWorktrees {
             repo_path: self.repo_path(),
         })? {

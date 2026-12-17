@@ -173,8 +173,18 @@ fn decode_payload<T: DeserializeOwned>(
         0 => postcard::from_bytes(payload).map_err(|e| FrameError::Decode(e.to_string())),
         #[cfg(all(feature = "compression", not(target_family = "wasm")))]
         FLAG_ZSTD => {
-            let decoded = zstd::bulk::decompress(payload, max_decoded_size)
+            let decoder = zstd::stream::read::Decoder::new(payload)
                 .map_err(|e| FrameError::Compression(e.to_string()))?;
+            let mut decoded = Vec::new();
+            decoder
+                .take((max_decoded_size as u64).saturating_add(1))
+                .read_to_end(&mut decoded)
+                .map_err(|e| FrameError::Compression(e.to_string()))?;
+            if decoded.len() > max_decoded_size {
+                return Err(FrameError::TooLarge {
+                    size: decoded.len(),
+                });
+            }
             postcard::from_bytes(&decoded).map_err(|e| FrameError::Decode(e.to_string()))
         }
         #[cfg(feature = "deflate")]
@@ -200,7 +210,7 @@ fn decode_payload<T: DeserializeOwned>(
 }
 
 /// Reusable incremental frame decoder that buffers streaming reads and parses
-/// zero-copy frame slices without reallocating per message.
+/// incoming frames without reallocating the staging buffer per message.
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
     buf: Vec<u8>,

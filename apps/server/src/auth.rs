@@ -53,7 +53,18 @@ pub fn load_token_file(path: &Path) -> Result<String> {
     if trimmed.is_empty() {
         bail!("auth token file {} is empty", path.display());
     }
+    validate_token_syntax(trimmed)?;
     Ok(trimmed.to_owned())
+}
+
+fn validate_token_syntax(token: &str) -> Result<()> {
+    if token
+        .chars()
+        .any(|ch| ch == ';' || ch.is_whitespace() || ch.is_control())
+    {
+        bail!("connection token cannot contain ';', whitespace, or control characters");
+    }
+    Ok(())
 }
 
 /// Resolves the Web server connection token following VS Code Server defaults:
@@ -98,6 +109,7 @@ pub fn resolve_web_auth_token(
         if trimmed.is_empty() {
             bail!("--auth-token cannot be empty");
         }
+        validate_token_syntax(trimmed)?;
         return Ok(ResolvedAuthToken {
             token: Some(trimmed.to_owned()),
             generated: false,

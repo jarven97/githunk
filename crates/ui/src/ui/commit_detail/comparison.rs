@@ -43,25 +43,55 @@ fn format_commit_full_message(subject: &str, body: Option<&str>) -> String {
     }
 }
 
-fn cached_commit_body(context: &githunk_git_types::RepoContext, oid: [u8; 20]) -> Option<String> {
+fn cached_commit_body(
+    tab_entity: &Entity<RepoTab>,
+    context: &githunk_git_types::RepoContext,
+    oid: [u8; 20],
+    cx: &App,
+) -> Option<String> {
+    if !crate::has_commit_body_loader() {
+        return None;
+    }
     type CommitBodyCache = Mutex<LruCache<(PathBuf, [u8; 20]), Option<String>>>;
+    type CommitBodyInFlight = Mutex<std::collections::HashSet<(PathBuf, [u8; 20])>>;
     static CACHE: OnceLock<CommitBodyCache> = OnceLock::new();
+    static IN_FLIGHT: OnceLock<CommitBodyInFlight> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
         Mutex::new(LruCache::new(
             NonZeroUsize::new(64).expect("nonzero commit body cache capacity"),
         ))
     });
+    let in_flight = IN_FLIGHT.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
     let key = (context.work_dir.clone(), oid);
     if let Ok(mut guard) = cache.lock()
         && let Some(cached) = guard.get(&key)
     {
         return cached.clone();
     }
-    let loaded = crate::load_commit_body(context, oid);
-    if let Ok(mut guard) = cache.lock() {
-        guard.put(key, loaded.clone());
+    let inserted = in_flight
+        .lock()
+        .map(|mut guard| guard.insert(key.clone()))
+        .unwrap_or(false);
+    if !inserted {
+        return None;
     }
-    loaded
+    let context = context.clone();
+    let tab_weak = tab_entity.downgrade();
+    cx.spawn(async move |cx| {
+        let loaded = cx
+            .background_executor()
+            .spawn(async move { crate::load_commit_body(&context, oid) })
+            .await;
+        if let Ok(mut guard) = cache.lock() {
+            guard.put(key.clone(), loaded);
+        }
+        if let Ok(mut guard) = in_flight.lock() {
+            guard.remove(&key);
+        }
+        let _ = tab_weak.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+    None
 }
 
 pub(super) fn render_comparison_panes(
@@ -125,10 +155,11 @@ pub(super) fn render_comparison_panes(
             .child(commit_card(
                 Some("A"),
                 &base,
-                tab_state,
+                &props.tab,
                 &ref_metadata,
                 colors.info,
                 colors,
+                cx,
             ))
             .child(
                 div()
@@ -154,10 +185,11 @@ pub(super) fn render_comparison_panes(
             .child(commit_card(
                 Some("B"),
                 &target,
-                tab_state,
+                &props.tab,
                 &ref_metadata,
                 colors.success,
                 colors,
+                cx,
             ))
             .into_any_element()
     } else if let Some(commit) = base_commit
@@ -176,10 +208,11 @@ pub(super) fn render_comparison_panes(
             .child(commit_card(
                 Some("A"),
                 commit,
-                tab_state,
+                &props.tab,
                 &ref_metadata,
                 colors.info,
                 colors,
+                cx,
             ))
             .child(div().text_color(colors.muted_foreground).child(format!(
                 "{} → {}",
@@ -267,11 +300,13 @@ pub(super) fn working_tree_card(accent: gpui_kit::Hsla, colors: ThemeColor) -> A
 pub(super) fn commit_card(
     label: Option<&str>,
     commit: &CommitInfo,
-    tab: &RepoTab,
+    tab_entity: &Entity<RepoTab>,
     ref_metadata: &RefSlotMetadata,
     accent: gpui_kit::Hsla,
     colors: ThemeColor,
+    cx: &App,
 ) -> AnyElement {
+    let tab = tab_entity.read(cx);
     let selector = match label {
         Some("A") => "commit-card-a",
         Some("B") => "commit-card-b",
@@ -293,7 +328,7 @@ pub(super) fn commit_card(
     let on_demand_body = if commit.body.trim().is_empty() {
         tab.snapshot
             .as_ref()
-            .and_then(|snapshot| cached_commit_body(&snapshot.context, oid))
+            .and_then(|snapshot| cached_commit_body(tab_entity, &snapshot.context, oid, cx))
     } else {
         None
     };
@@ -551,8 +586,7 @@ pub(super) fn commit_card(
                         .debug_selector(|| "commit-card-message".into())
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .truncate()
                         .rounded_xs()
                         .cursor_text()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)

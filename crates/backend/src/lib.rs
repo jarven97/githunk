@@ -1,6 +1,8 @@
 pub mod async_api;
 pub mod demo;
 #[cfg(not(target_family = "wasm"))]
+pub mod local_review_store;
+#[cfg(not(target_family = "wasm"))]
 pub mod local_stores;
 
 use std::collections::{HashMap, HashSet};
@@ -12,9 +14,11 @@ pub use githunk_git_types::workspace;
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
     FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
-    RepoContext, StashEntry, SubmoduleInfo, WorktreeInfo,
+    RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 pub use githunk_review_ledger::{ReviewLedgerStore, ReviewRecordSource};
+#[cfg(not(target_family = "wasm"))]
+pub use local_review_store::{LocalReviewStore, default_reviews_dir};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -168,7 +172,7 @@ pub trait RepoBackend: Send + Sync {
         Err(BackendError::Unsupported("list_stashes".to_owned()))
     }
 
-    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, BackendError> {
+    fn list_worktrees(&self) -> Result<Vec<WorkbenchWorktreeEntry>, BackendError> {
         Err(BackendError::Unsupported("list_worktrees".to_owned()))
     }
 

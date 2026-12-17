@@ -252,7 +252,12 @@ pub(crate) fn update(shortcut: Option<&str>, cx: &mut App) -> Result<Option<Stri
     }
 
     if !cx.has_global::<GlobalHotkeyService>() {
-        return Ok(parsed.map(|(canonical, _)| canonical));
+        if let Some((canonical, _)) = parsed {
+            return Err(format!(
+                "global hotkey service is unavailable on this platform; could not register {canonical}"
+            ));
+        }
+        return Ok(None);
     }
     let service = cx.global_mut::<GlobalHotkeyService>();
 

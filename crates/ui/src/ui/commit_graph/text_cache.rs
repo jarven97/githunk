@@ -269,12 +269,11 @@ impl CommitTextCache {
             } else {
                 rem_size * 0.53125
             };
+            let mut font = window.text_style().font();
+            font.weight = gpui_kit::FontWeight::BOLD;
             let run = TextRun {
                 len: label.len(),
-                font: gpui_kit::Font {
-                    weight: gpui_kit::FontWeight::BOLD,
-                    ..Default::default()
-                },
+                font,
                 color: text_color,
                 ..Default::default()
             };
@@ -1047,12 +1046,11 @@ pub(super) fn fit_text_highlighted(
     highlight_style: Option<SearchHighlightStyle>,
     window: &mut gpui_kit::Window,
 ) -> FittedText {
+    let mut font = window.text_style().font();
+    font.weight = font_weight;
     let base_run = TextRun {
         len: text.len(),
-        font: gpui_kit::Font {
-            weight: font_weight,
-            ..Default::default()
-        },
+        font,
         color,
         ..Default::default()
     };

@@ -67,6 +67,20 @@ struct TreeNode<'a> {
     file: Option<&'a Path>,
 }
 
+fn normalize_tree_path_id(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut s = raw.as_ref();
+    while let Some(rest) = s.strip_prefix("./").or_else(|| s.strip_prefix(".\\")) {
+        s = rest;
+    }
+    s = s.trim_end_matches(['/', '\\']);
+    if s.contains('\\') {
+        s.replace('\\', "/")
+    } else {
+        s.to_owned()
+    }
+}
+
 pub fn selected_file_id_for_section(path: &Path, staged: bool) -> SharedString {
     selected_item_id_for_section(path, staged, false)
 }
@@ -78,12 +92,12 @@ pub fn selected_item_id_for_section(path: &Path, staged: bool, is_folder: bool) 
         ChangeSection::Unstaged
     };
     let kind = if is_folder { "dir" } else { "file" };
-    format!("{kind}:{}:{}", section.id(), path.display()).into()
+    format!("{kind}:{}:{}", section.id(), normalize_tree_path_id(path)).into()
 }
 
 pub fn selected_tree_item_id(path: &Path, is_folder: bool) -> SharedString {
     let kind = if is_folder { "dir" } else { "file" };
-    format!("{kind}:{}", path.display()).into()
+    format!("{kind}:{}", normalize_tree_path_id(path)).into()
 }
 
 pub fn file_action_id(id: &str) -> SharedString {
@@ -147,7 +161,9 @@ pub fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedString> {
         for change in changes.iter().filter(|change| section.contains(change)) {
             for parent in change.path.ancestors().skip(1) {
                 if !parent.as_os_str().is_empty() {
-                    ids.insert(format!("dir:{}:{}", section.id(), parent.display()).into());
+                    ids.insert(
+                        format!("dir:{}:{}", section.id(), normalize_tree_path_id(parent)).into(),
+                    );
                 }
             }
         }
@@ -174,8 +190,7 @@ pub fn all_file_items_expanded(changes: &[FileChange], expanded: &HashSet<Shared
                     buf.push_str("dir:");
                     buf.push_str(section.id());
                     buf.push(':');
-                    use std::fmt::Write;
-                    let _ = write!(buf, "{}", parent.display());
+                    buf.push_str(&normalize_tree_path_id(parent));
                     if !expanded.contains(buf.as_str()) {
                         return false;
                     }
@@ -202,8 +217,8 @@ pub fn build_commit_items(
                 .into_iter()
                 .map(|file| {
                     TreeItem::new(
-                        format!("file:{}", file.path.display()),
-                        file.path.to_string_lossy().into_owned(),
+                        format!("file:{}", normalize_tree_path_id(&file.path)),
+                        normalize_tree_path_id(&file.path),
                     )
                 })
                 .collect()
@@ -216,7 +231,7 @@ pub fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString> {
         .iter()
         .flat_map(|file| file.path.ancestors().skip(1))
         .filter(|parent| !parent.as_os_str().is_empty())
-        .map(|parent| SharedString::from(format!("dir:{}", parent.display())))
+        .map(|parent| SharedString::from(format!("dir:{}", normalize_tree_path_id(parent))))
         .collect()
 }
 
@@ -232,8 +247,7 @@ pub fn commit_items_all_expanded(files: &[FileChange], expanded: &HashSet<Shared
             if !parent.as_os_str().is_empty() {
                 buf.clear();
                 buf.push_str("dir:");
-                use std::fmt::Write;
-                let _ = write!(buf, "{}", parent.display());
+                buf.push_str(&normalize_tree_path_id(parent));
                 if !expanded.contains(buf.as_str()) {
                     return false;
                 }
@@ -303,7 +317,7 @@ fn build_prepared_node(
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> PreparedTreeNode {
-    let is_folder = node.file.is_none();
+    let is_folder = node.file.is_none() || !node.children.is_empty();
     let prev_len = rel_buf.len();
     if prev_len > 0 {
         rel_buf.push('/');
@@ -401,22 +415,7 @@ pub fn prepare_repo_file_tree_with_options(
 
     let nodes = match view {
         FileTreeView::Tree => {
-            let mut root = TreeNode::default();
-            for path in filtered {
-                let mut node = &mut root;
-                let mut components = path.components().peekable();
-                while let Some(component) = components.next() {
-                    let name = component.as_os_str().to_string_lossy();
-                    if node.children.contains_key(name.as_ref()) {
-                        node = node.children.get_mut(name.as_ref()).expect("checked key");
-                    } else {
-                        node = node.children.entry(name.into_owned()).or_default();
-                    }
-                    if components.peek().is_none() {
-                        node.file = Some(path);
-                    }
-                }
-            }
+            let root = insert_paths_into_tree(filtered);
             let mut rel_buf = String::with_capacity(64);
             let mut id_buf = String::with_capacity(80);
             sorted_children(root.children)
@@ -430,11 +429,14 @@ pub fn prepare_repo_file_tree_with_options(
             let mut list = filtered.collect::<Vec<_>>();
             list.sort_by(|left, right| compare_paths(left, right));
             list.into_iter()
-                .map(|path| PreparedTreeNode {
-                    id: SharedString::from(format!("file:{}", path.display())),
-                    label: path.to_string_lossy().into_owned(),
-                    expanded: false,
-                    children: Vec::new(),
+                .map(|path| {
+                    let normalized = normalize_tree_path_id(path);
+                    PreparedTreeNode {
+                        id: SharedString::from(format!("file:{normalized}")),
+                        label: normalized,
+                        expanded: false,
+                        children: Vec::new(),
+                    }
                 })
                 .collect()
         }
@@ -513,7 +515,7 @@ pub fn repo_file_expansion_ids(paths: &[PathBuf]) -> HashSet<SharedString> {
         .iter()
         .flat_map(|path| path.ancestors().skip(1))
         .filter(|parent| !parent.as_os_str().is_empty())
-        .map(|parent| SharedString::from(format!("dir:{}", parent.display())))
+        .map(|parent| SharedString::from(format!("dir:{}", normalize_tree_path_id(parent))))
         .collect()
 }
 
@@ -529,8 +531,7 @@ pub fn repo_items_all_expanded(paths: &[PathBuf], expanded: &HashSet<SharedStrin
                 has_any_folder = true;
                 buf.clear();
                 buf.push_str("dir:");
-                use std::fmt::Write;
-                let _ = write!(buf, "{}", parent.display());
+                buf.push_str(&normalize_tree_path_id(parent));
                 if !expanded.contains(buf.as_str()) {
                     return false;
                 }
@@ -589,8 +590,7 @@ impl ChangedFilesIndex {
                         if !parent.as_os_str().is_empty() {
                             id_buf.clear();
                             id_buf.push_str("dir:unstaged:");
-                            use std::fmt::Write;
-                            let _ = write!(id_buf, "{}", parent.display());
+                            id_buf.push_str(&normalize_tree_path_id(parent));
                             if let Some(count) = unstaged_folder_counts.get_mut(id_buf.as_str()) {
                                 *count += 1;
                             } else {
@@ -608,8 +608,7 @@ impl ChangedFilesIndex {
                         if !parent.as_os_str().is_empty() {
                             id_buf.clear();
                             id_buf.push_str("dir:staged:");
-                            use std::fmt::Write;
-                            let _ = write!(id_buf, "{}", parent.display());
+                            id_buf.push_str(&normalize_tree_path_id(parent));
                             if let Some(count) = staged_folder_counts.get_mut(id_buf.as_str()) {
                                 *count += 1;
                             } else {
@@ -691,8 +690,8 @@ pub fn build_section_change_items(
                 .into_iter()
                 .map(|change| {
                     TreeItem::new(
-                        format!("{prefix}{}", change.path.display()),
-                        change.path.to_string_lossy().into_owned(),
+                        format!("{prefix}{}", normalize_tree_path_id(&change.path)),
+                        normalize_tree_path_id(&change.path),
                     )
                 })
                 .collect()
@@ -700,27 +699,35 @@ pub fn build_section_change_items(
     }
 }
 
+fn insert_paths_into_tree<'a>(paths: impl IntoIterator<Item = &'a Path>) -> TreeNode<'a> {
+    let mut root = TreeNode::default();
+    for path in paths {
+        let normalized = normalize_tree_path_id(path);
+        let mut node = &mut root;
+        let mut segments = normalized
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .peekable();
+        while let Some(name) = segments.next() {
+            if node.children.contains_key(name) {
+                node = node.children.get_mut(name).expect("checked key");
+            } else {
+                node = node.children.entry(name.to_owned()).or_default();
+            }
+            if segments.peek().is_none() {
+                node.file = Some(path);
+            }
+        }
+    }
+    root
+}
+
 fn build_tree_items_for_paths<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> Vec<TreeItem> {
-    let mut root = TreeNode::default();
-    for path in paths {
-        let mut node = &mut root;
-        let mut components = path.components().peekable();
-        while let Some(component) = components.next() {
-            let name = component.as_os_str().to_string_lossy();
-            if node.children.contains_key(name.as_ref()) {
-                node = node.children.get_mut(name.as_ref()).expect("checked key");
-            } else {
-                node = node.children.entry(name.into_owned()).or_default();
-            }
-            if components.peek().is_none() {
-                node.file = Some(path);
-            }
-        }
-    }
+    let root = insert_paths_into_tree(paths);
     let mut rel_buf = String::with_capacity(64);
     let mut id_buf = String::with_capacity(80);
     sorted_children(root.children)
@@ -732,10 +739,10 @@ fn build_tree_items_for_paths<'a>(
 fn sorted_children(children: BTreeMap<String, TreeNode<'_>>) -> Vec<(String, TreeNode<'_>)> {
     let mut children: Vec<_> = children.into_iter().collect();
     children.sort_by(|(left_name, left), (right_name, right)| {
-        right
-            .file
-            .is_none()
-            .cmp(&left.file.is_none())
+        let left_is_folder = left.file.is_none() || !left.children.is_empty();
+        let right_is_folder = right.file.is_none() || !right.children.is_empty();
+        right_is_folder
+            .cmp(&left_is_folder)
             .then_with(|| compare_file_names(left_name, right_name))
     });
     children
@@ -749,7 +756,7 @@ fn build_item(
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> TreeItem {
-    let is_folder = node.file.is_none();
+    let is_folder = node.file.is_none() || !node.children.is_empty();
     let prev_len = rel_buf.len();
     if prev_len > 0 {
         rel_buf.push('/');
@@ -838,7 +845,13 @@ impl ChangeStatus {
 
 #[cfg(test)]
 mod status_tests {
-    use super::{ChangeSection, ChangeStatus};
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    use super::{
+        ChangeSection, ChangeStatus, FileTreeView, prepare_repo_file_tree,
+        selected_item_id_for_section,
+    };
 
     #[test]
     fn change_status_marks_conflicted_unstaged_entries_with_bang() {
@@ -854,5 +867,23 @@ mod status_tests {
             ChangeStatus::for_section(ChangeSection::Staged, true).label(),
             "S"
         );
+    }
+
+    #[test]
+    fn normalizes_separators_and_preserves_colliding_folder_children() {
+        assert_eq!(
+            selected_item_id_for_section(
+                PathBuf::from("src\\nested\\main.rs").as_path(),
+                false,
+                false,
+            ),
+            "file:unstaged:src/nested/main.rs"
+        );
+        let paths = vec![PathBuf::from("sub"), PathBuf::from("sub\\child.rs")];
+        let prepared = prepare_repo_file_tree(&paths, &HashSet::new(), FileTreeView::Tree, "");
+        assert_eq!(prepared.nodes.len(), 1);
+        assert_eq!(prepared.nodes[0].id, "dir:sub");
+        assert_eq!(prepared.nodes[0].children.len(), 1);
+        assert_eq!(prepared.nodes[0].children[0].id, "file:sub/child.rs");
     }
 }

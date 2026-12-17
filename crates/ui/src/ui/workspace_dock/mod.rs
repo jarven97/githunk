@@ -114,10 +114,12 @@ fn read_layout_snapshot(area: &DockArea) -> DockLayoutSnapshot {
 #[derive(Clone)]
 pub struct WorkspaceDock {
     area: Entity<DockArea>,
+    center_panel: Entity<WorkspaceCenterPanel>,
     inspector_panel: Entity<WorkspaceInspectorPanel>,
     log_panel: Entity<WorkspaceLogPanel>,
     sidebar_view: Entity<ui::sidebar::SidebarView>,
     drag: Rc<RefCell<SidebarDragState>>,
+    dock_active: Rc<Cell<bool>>,
     bottom_open: Rc<Cell<bool>>,
     inspector_visible: Rc<Cell<bool>>,
     log_panel_visible: Rc<Cell<bool>>,
@@ -136,6 +138,7 @@ impl WorkspaceDock {
         let _ = initial.left_width;
         let host = cx.entity();
         let drag = Rc::new(RefCell::new(SidebarDragState::default()));
+        let dock_active = Rc::new(Cell::new(true));
         let bottom_open = Rc::new(Cell::new(initial.bottom_open));
         let inspector_visible = Rc::new(Cell::new(!initial.right_collapsed));
         let log_panel_visible =
@@ -163,13 +166,20 @@ impl WorkspaceDock {
         skin.set_split_divider_line_visible(false, cx);
 
         let center_panel = cx.new(|cx| {
-            WorkspaceCenterPanel::new(&host, callbacks.render_center, bottom_open.clone(), cx)
+            WorkspaceCenterPanel::new(
+                &host,
+                callbacks.render_center,
+                bottom_open.clone(),
+                dock_active.clone(),
+                cx,
+            )
         });
         let inspector_panel = cx.new(|cx| {
             WorkspaceInspectorPanel::new(
                 &host,
                 callbacks.render_inspector,
                 inspector_visible.clone(),
+                dock_active.clone(),
                 cx,
             )
         });
@@ -178,6 +188,7 @@ impl WorkspaceDock {
                 &host,
                 callbacks.render_log_panel,
                 log_panel_visible.clone(),
+                dock_active.clone(),
                 cx,
             )
         });
@@ -188,12 +199,13 @@ impl WorkspaceDock {
             rems(INSPECTOR_MAX_WIDTH).to_pixels(initial_rem_size),
         );
         let bottom_height = initial.bottom_height.max(PANEL_MIN_SIZE);
+        let center_panel_handle = panel_handle(center_panel.clone());
         let inspector_panel_handle = panel_handle(inspector_panel.clone());
         let log_panel_handle = panel_handle(log_panel.clone());
         area.update(cx, |area, cx| {
             area.set_locked(true, window, cx);
             area.set_center(
-                DockLayout::tabs().panel_view(panel_handle(center_panel), cx),
+                DockLayout::tabs().panel_view(center_panel_handle, cx),
                 window,
                 cx,
             );
@@ -272,15 +284,30 @@ impl WorkspaceDock {
 
         Self {
             area,
+            center_panel,
             inspector_panel,
             log_panel,
             sidebar_view,
             drag,
+            dock_active,
             bottom_open,
             inspector_visible,
             log_panel_visible,
             rem_size,
             _subscriptions: Rc::new(vec![toggle_sub, layout_sub, clamp_sub]),
+        }
+    }
+
+    pub fn set_dock_active(&self, active: bool, cx: &mut App) {
+        let was_active = self.dock_active.replace(active);
+        if !was_active && active {
+            self.center_panel.update(cx, |_, cx| cx.notify());
+            if self.inspector_visible.get() {
+                self.inspector_panel.update(cx, |_, cx| cx.notify());
+            }
+            if self.log_panel_visible.get() {
+                self.log_panel.update(cx, |_, cx| cx.notify());
+            }
         }
     }
 

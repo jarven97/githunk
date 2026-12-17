@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
 use crate::compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
@@ -45,7 +46,7 @@ impl CommitHistory {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommitPair {
     pub base: [u8; 20],
     pub target: [u8; 20],

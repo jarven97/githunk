@@ -174,7 +174,7 @@ impl RepoTab {
                 .is_some_and(|history| history.commits.len() > window)
     }
 
-    pub fn can_shrink_history_window(&self, viewport_top_row: usize) -> bool {
+    pub fn is_history_window_shrinkable(&self, viewport_top_row: usize) -> bool {
         if self.history_needs_expansion() || !self.history_is_expanded_beyond_initial_window() {
             return false;
         }

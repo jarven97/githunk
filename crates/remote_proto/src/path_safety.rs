@@ -30,12 +30,19 @@ pub fn validate_repo_relative_path(raw: &str) -> Result<(), PathSafetyError> {
     if raw.starts_with('/') || raw.starts_with('\\') {
         return Err(PathSafetyError::AbsoluteNotAllowed(raw.to_owned()));
     }
+    if raw.len() >= 2 && raw.as_bytes()[0].is_ascii_alphabetic() && raw.as_bytes()[1] == b':' {
+        return Err(PathSafetyError::AbsoluteNotAllowed(raw.to_owned()));
+    }
     for segment in raw.split(['/', '\\']) {
         if segment == ".." {
             return Err(PathSafetyError::TraversalNotAllowed(raw.to_owned()));
         }
+        if segment.eq_ignore_ascii_case(".git") {
+            return Err(PathSafetyError::TraversalNotAllowed(raw.to_owned()));
+        }
     }
     let path = Path::new(raw);
+    let mut saw_normal = false;
     for component in path.components() {
         match component {
             Component::ParentDir => {
@@ -44,8 +51,17 @@ pub fn validate_repo_relative_path(raw: &str) -> Result<(), PathSafetyError> {
             Component::RootDir | Component::Prefix(_) => {
                 return Err(PathSafetyError::AbsoluteNotAllowed(raw.to_owned()));
             }
-            Component::CurDir | Component::Normal(_) => {}
+            Component::CurDir => {}
+            Component::Normal(seg) => {
+                if seg.to_string_lossy().eq_ignore_ascii_case(".git") {
+                    return Err(PathSafetyError::TraversalNotAllowed(raw.to_owned()));
+                }
+                saw_normal = true;
+            }
         }
+    }
+    if !saw_normal {
+        return Err(PathSafetyError::Empty);
     }
     Ok(())
 }
@@ -116,6 +132,13 @@ mod tests {
             validate_repo_relative_path("src\\..\\secret"),
             Err(PathSafetyError::TraversalNotAllowed(_))
         ));
+        assert!(validate_repo_relative_path(".git").is_err());
+        assert!(validate_repo_relative_path(".GIT/config").is_err());
+        assert!(validate_repo_relative_path(".").is_err());
+        assert!(validate_repo_relative_path("./.").is_err());
+        assert!(validate_repo_relative_path("C:foo").is_err());
+        assert!(validate_repo_relative_path(".gitignore").is_ok());
+        assert!(validate_repo_relative_path(".github/workflows/ci.yml").is_ok());
     }
 
     #[cfg(not(target_family = "wasm"))]

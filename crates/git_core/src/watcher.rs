@@ -264,8 +264,17 @@ pub fn spawn_watcher_with_callback(
     }
     std::thread::spawn(move || {
         while let Ok(mut scope) = debounce_rx.recv() {
-            while let Ok(next) = debounce_rx.recv_timeout(Duration::from_millis(200)) {
-                scope = scope.union(next);
+            let max_deadline = std::time::Instant::now() + Duration::from_millis(1000);
+            loop {
+                let remaining = max_deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let wait = remaining.min(Duration::from_millis(200));
+                match debounce_rx.recv_timeout(wait) {
+                    Ok(next) => scope = scope.union(next),
+                    Err(_) => break,
+                }
             }
             if !emit(WatchEvent::Changed(scope)) {
                 break;

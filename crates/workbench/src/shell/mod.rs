@@ -353,7 +353,7 @@ pub struct FileTreeDiffState {
     pub empty_diff_state: Entity<DiffState>,
     pub file_preview_editor: Option<Entity<EditorState>>,
     pub file_preview_editor_language: std::rc::Rc<std::cell::RefCell<String>>,
-    pub file_preview_editor_key: Option<(u64, PathBuf, PathBuf, usize, usize)>,
+    pub file_preview_editor_key: Option<(u64, PathBuf, PathBuf, u64, usize)>,
     pub image_view: ui::ImageViewState,
     pub comparison_diff_states: LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,
     pub comparison_diffs: LruCache<(u64, PathBuf, PathBuf, Comparison), Arc<FileDiff>>,
@@ -367,6 +367,7 @@ pub struct FileTreeDiffState {
     pub commit_file_tree_revision: Option<CommitFileTreeRevision>,
     pub commit_file_tree_last_revealed: Option<CommitFileTreeRevealKey>,
     pub commit_files_statuses: Arc<HashMap<PathBuf, githunk_git_types::ChangeKind>>,
+    pub commit_files_statuses_revision: u64,
     pub commit_files_all_expanded: bool,
     pub repo_file_tree_revision: Option<(
         u64,
@@ -424,7 +425,8 @@ impl FileTreeDiffState {
             app.schedule_save_file_tree_expanded_items(cx);
             cx.notify();
         });
-        let _tree_observer = cx.observe(&file_tree, |app, tree, cx| {
+        let app_weak = cx.weak_entity();
+        let _tree_observer = cx.observe(&file_tree, move |app, tree, cx| {
             let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
                 return;
             };
@@ -437,7 +439,14 @@ impl FileTreeDiffState {
                     && tab.selected_change_is_staged() == staged
             });
             if !already_selected {
-                app.select_path(path, staged, cx);
+                let app_weak = app_weak.clone();
+                cx.defer(move |cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            app.select_path(path, staged, cx);
+                        })
+                        .ok();
+                });
             }
         });
         let unstaged_file_tree = cx.new(|cx| TreeState::new(cx));
@@ -710,6 +719,7 @@ impl FileTreeDiffState {
             commit_file_tree_revision: None,
             commit_file_tree_last_revealed: None,
             commit_files_statuses: Arc::default(),
+            commit_files_statuses_revision: 0,
             commit_files_all_expanded: false,
             repo_file_tree_revision: None,
             repo_files_status_maps: Arc::default(),
@@ -827,9 +837,9 @@ impl SearchInputState {
                         app.search_inputs.commit_input_last_synced_message = message.clone();
                         tab.update(cx, |tab, cx| {
                             if tab.active_worktree == active_worktree {
-                                let prev_can_commit = tab.can_commit();
+                                let prev_can_commit = tab.is_committable();
                                 tab.set_commit_message(message);
-                                if tab.can_commit() != prev_can_commit {
+                                if tab.is_committable() != prev_can_commit {
                                     cx.notify();
                                 }
                             }
@@ -894,7 +904,8 @@ impl SearchInputState {
                 }
             });
         let sidebar_search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("sidebar.search_placeholder").to_string())
+            InputState::new(window, cx)
+                .placeholder(t!("sidebar.search_placeholder_branches").to_string())
         });
         let _sidebar_search_subscription =
             cx.subscribe(&sidebar_search_input, |app, input, event, cx| {
@@ -1287,42 +1298,10 @@ pub struct CurrentThemePreference(ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
-#[derive(Clone, Copy)]
-pub struct CurrentUiZoom(pub f32);
-
-impl Default for CurrentUiZoom {
-    fn default() -> Self {
-        Self(settings::UI_ZOOM_DEFAULT)
-    }
-}
-
-impl Global for CurrentUiZoom {}
-
-#[derive(Clone, Copy)]
-pub struct CurrentCodeDiffFontSize(pub f32);
-
-impl Default for CurrentCodeDiffFontSize {
-    fn default() -> Self {
-        Self(settings::CODE_DIFF_FONT_SIZE_DEFAULT)
-    }
-}
-
-impl Global for CurrentCodeDiffFontSize {}
-
-pub const DEFAULT_APP_FONT_SIZE: Pixels = px(14.0);
-pub const BASE_REM_SIZE: Pixels = px(16.0);
-
-pub fn current_ui_zoom(cx: &App) -> f32 {
-    cx.try_global::<CurrentUiZoom>()
-        .map(|zoom| settings::sanitize_ui_zoom(zoom.0))
-        .unwrap_or(settings::UI_ZOOM_DEFAULT)
-}
-
-pub fn current_code_diff_font_size_f32(cx: &App) -> f32 {
-    cx.try_global::<CurrentCodeDiffFontSize>()
-        .map(|size| settings::sanitize_code_diff_font_size(size.0))
-        .unwrap_or(settings::CODE_DIFF_FONT_SIZE_DEFAULT)
-}
+pub use githunk_ui::{
+    BASE_REM_SIZE, CurrentCodeDiffFontSize, CurrentUiZoom, DEFAULT_APP_FONT_SIZE,
+    base_code_diff_font_size_f32, current_code_diff_font_size_f32, current_ui_zoom,
+};
 
 fn apply_app_theme_defaults(
     theme: &mut gpui_kit::component::Theme,
@@ -1340,9 +1319,9 @@ fn apply_app_theme_defaults(
         theme.mono_font_family = "Fira Mono".into();
     }
     theme.font_size = DEFAULT_APP_FONT_SIZE * zoom;
-    // Decouple diff/blame code font size from UI zoom: gpui-component Diff computes
+    // Scale diff/blame code font size with UI zoom: gpui-component Diff computes
     // `window.rem_size() * (mono_font_size / 16.0)` where `window.rem_size() = 16.0 * zoom`.
-    theme.mono_font_size = px(code_font_size / zoom);
+    theme.mono_font_size = px(code_font_size);
     theme.focus_ring = false;
     theme.cursor_blink = gpui_kit::base::input::CursorBlink::blinking(Duration::from_millis(500))
         .with_idle_timeout(Duration::from_secs(10));
@@ -1353,11 +1332,11 @@ fn apply_app_theme_defaults(
 
 pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
     let scale = settings::sanitize_ui_zoom(scale);
-    let code_font_size = current_code_diff_font_size_f32(cx);
+    let code_font_size = base_code_diff_font_size_f32(cx);
     cx.set_global(CurrentUiZoom(scale));
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.font_size = DEFAULT_APP_FONT_SIZE * scale;
-        theme.mono_font_size = px(code_font_size / scale);
+        theme.mono_font_size = px(code_font_size);
     });
     let target_rem = BASE_REM_SIZE * scale;
     window.set_rem_size(target_rem);
@@ -1375,10 +1354,9 @@ pub fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
 
 pub fn apply_code_diff_font_size_to_window(size: f32, window: &mut Window, cx: &mut App) {
     let size = settings::sanitize_code_diff_font_size(size);
-    let zoom = current_ui_zoom(cx);
     cx.set_global(CurrentCodeDiffFontSize(size));
     gpui_kit::component::Theme::update(cx, |theme| {
-        theme.mono_font_size = px(size / zoom);
+        theme.mono_font_size = px(size);
     });
     let current_id = window.window_handle().window_id();
     for handle in cx.windows() {
@@ -1394,7 +1372,7 @@ pub fn apply_code_diff_font_size_to_window(size: f32, window: &mut Window, cx: &
 pub fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
     cx.set_global(CurrentThemePreference(preference));
     let zoom = current_ui_zoom(cx);
-    let code_font_size = current_code_diff_font_size_f32(cx);
+    let code_font_size = base_code_diff_font_size_f32(cx);
     if let Some(spec) = githunk_ui::themes::builtin_theme_spec(preference) {
         let appearance = if spec.is_dark {
             WindowAppearance::Dark
@@ -1565,7 +1543,7 @@ impl AppShell {
                 .is_some_and(|preference| preference.0 == ThemePreference::System)
             {
                 let zoom = current_ui_zoom(cx);
-                let code_font_size = current_code_diff_font_size_f32(cx);
+                let code_font_size = base_code_diff_font_size_f32(cx);
                 gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
                 gpui_kit::component::Theme::update(cx, |theme| {
                     apply_app_theme_defaults(theme, zoom, code_font_size);
@@ -1789,16 +1767,6 @@ impl AppShell {
         self.bundle_for_origin(&tab.read(cx).origin)
     }
 
-    #[allow(dead_code)]
-    pub fn bundle_for_tab_id(
-        &self,
-        id: u64,
-        cx: &App,
-    ) -> Option<Rc<githunk_backend::RepoServiceBundle>> {
-        self.repository_tab(id, cx)
-            .and_then(|tab| self.bundle_for_tab(&tab, cx))
-    }
-
     pub fn ui_zoom(&self) -> f32 {
         settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
     }
@@ -1877,37 +1845,5 @@ impl AppShell {
         apply_code_diff_font_size_to_window(next, window, cx);
         self.save_settings();
         cx.notify();
-    }
-
-    pub fn code_diff_font_size_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = settings::code_diff_font_size_step_in(self.code_diff_font_size());
-        self.set_code_diff_font_size(next, window, cx);
-    }
-
-    pub fn code_diff_font_size_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next = settings::code_diff_font_size_step_out(self.code_diff_font_size());
-        self.set_code_diff_font_size(next, window, cx);
-    }
-
-    pub fn code_diff_font_size_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_code_diff_font_size(settings::CODE_DIFF_FONT_SIZE_DEFAULT, window, cx);
-    }
-
-    pub fn is_code_diff_zoom_context(&self, window: &mut Window, cx: &mut App) -> bool {
-        if self.bottom_panel.terminal_focused {
-            return false;
-        }
-        if window
-            .root::<gpui_kit::component::Root>()
-            .flatten()
-            .is_some()
-            && window.has_active_dialog(cx)
-        {
-            return false;
-        }
-        matches!(
-            self.active_tab().map(|tab| tab.read(cx).center_view()),
-            Some(CenterView::Diff | CenterView::FilePreview)
-        )
     }
 }

@@ -755,6 +755,8 @@ impl AppShell {
                     app.suppress_watcher_after_internal_op();
                     if succeeded {
                         app.refresh_tab(current, cx);
+                    } else {
+                        app.refresh_tab_after_failure(current, cx);
                     }
                 }
                 cx.notify();

@@ -701,24 +701,36 @@ fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(cx: &mut gpui_kit
     cx.simulate_click(zoom_in_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
 
-    let (zoom_after_in, rem_after_in, font_after_in, mono_after_in, sidebar_after_in) =
-        cx.update(|window, cx| {
-            let app = app.read(cx);
-            (
-                app.ui_zoom(),
-                window.rem_size(),
-                cx.theme().font_size,
-                cx.theme().mono_font_size,
-                app.sidebar_expanded_width,
-            )
-        });
+    let (
+        zoom_after_in,
+        rem_after_in,
+        font_after_in,
+        mono_after_in,
+        code_font_after_in,
+        sidebar_after_in,
+    ) = cx.update(|window, cx| {
+        let app = app.read(cx);
+        (
+            app.ui_zoom(),
+            window.rem_size(),
+            cx.theme().font_size,
+            cx.theme().mono_font_size,
+            githunk_ui::current_code_diff_font_size_f32(cx),
+            app.sidebar_expanded_width,
+        )
+    });
     assert!((zoom_after_in - 1.1).abs() < 0.001);
     assert!((f32::from(rem_after_in) - 17.6).abs() < 0.05);
     assert!((f32::from(font_after_in) - 15.4).abs() < 0.05);
+    assert!((f32::from(mono_after_in) - 14.0).abs() < 0.05);
     let effective_diff_font_after_in = f32::from(rem_after_in) * (f32::from(mono_after_in) / 16.0);
     assert!(
-        (effective_diff_font_after_in - 14.0).abs() < 0.05,
-        "effective diff/blame font size stays decoupled from UI zoom (got {effective_diff_font_after_in})"
+        (effective_diff_font_after_in - 15.4).abs() < 0.05,
+        "effective diff/blame font size scales with UI zoom (got {effective_diff_font_after_in})"
+    );
+    assert!(
+        (code_font_after_in - 15.4).abs() < 0.05,
+        "code/preview/conflict font size scales with UI zoom (got {code_font_after_in})"
     );
     assert!(sidebar_after_in > initial_sidebar);
 

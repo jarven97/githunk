@@ -12,6 +12,8 @@
 //! directly from the log files on demand via [`entries_for_directories`].
 
 #[cfg(not(target_family = "wasm"))]
+use std::borrow::Cow;
+#[cfg(not(target_family = "wasm"))]
 use std::collections::HashMap;
 use std::collections::VecDeque;
 #[cfg(not(target_family = "wasm"))]
@@ -656,6 +658,69 @@ pub fn repo_action(directory: &Path, name: &str, detail: &str) {
     );
 }
 
+/// Records a completed command directly from a remote/RPC caller (works on both
+/// native and WASM targets so Web RepoLog displays executed Git operations).
+pub fn record_command(
+    directory: &Path,
+    program: &str,
+    arguments: &str,
+    duration_ms: u128,
+    succeeded: bool,
+    stdout: &str,
+    stderr: &str,
+) {
+    let timestamp = now();
+    let exit_code = Some(if succeeded { 0 } else { 1 });
+    let stdout_len = stdout.len();
+    #[cfg(not(target_family = "wasm"))]
+    if is_enabled() {
+        let arguments = redact_url_credentials(arguments);
+        let disk_stdout = escape_single_line(stdout);
+        let disk_stderr = escape_single_line(stderr);
+        let outcome = if succeeded { "ok" } else { "exit 1" };
+        let escaped_program = escape_single_line(program);
+        let escaped_arguments = escape_single_line(&arguments);
+        let mut line = if escaped_arguments.is_empty() {
+            format!(
+                "[git] {outcome} {duration_ms}ms {} {escaped_program}",
+                display(directory)
+            )
+        } else {
+            format!(
+                "[git] {outcome} {duration_ms}ms {} {escaped_program} {escaped_arguments}",
+                display(directory)
+            )
+        };
+        if stdout_len > 0 {
+            line.push_str(&format!(" stdout={stdout_len}B"));
+        }
+        if !disk_stdout.is_empty() {
+            line.push_str(&format!(" out={disk_stdout}"));
+        }
+        if !disk_stderr.is_empty() {
+            line.push_str(&format!(" stderr={disk_stderr}"));
+        }
+        write_with_timestamp(&timestamp, format_args!("{}", line.trim_end()));
+        REVISION.fetch_add(1, Ordering::Release);
+        return;
+    }
+    push_fallback_entry(
+        timestamp,
+        Some(directory),
+        OpLogKind::Command {
+            program: program.to_owned(),
+            arguments: arguments.to_owned(),
+            duration_ms,
+            exit_code,
+            running: false,
+            succeeded,
+            stdout_len,
+            stdout: stdout.to_owned(),
+            stderr: stderr.to_owned(),
+        },
+    );
+}
+
 /// Appends one pre-formatted application log line to the daily log file.
 /// Returns `true` when written to disk, or `false` if disk logging is disabled.
 pub(crate) fn append_line(line: &str) -> bool {
@@ -675,10 +740,61 @@ pub(crate) fn append_line(line: &str) -> bool {
     }
 }
 
+/// Redacts userinfo credentials (`scheme://user:secret@host`) before logging URLs.
+#[cfg(not(target_family = "wasm"))]
+pub fn redact_url_credentials(text: &str) -> Cow<'_, str> {
+    let mut out: Option<String> = None;
+    let mut cursor = 0usize;
+    let bytes = text.as_bytes();
+    while let Some(rel) = text[cursor..].find("://") {
+        let scheme_end = cursor + rel;
+        let auth_start = scheme_end + 3;
+        let mut auth_end = auth_start;
+        let mut at_pos = None;
+        while auth_end < bytes.len() {
+            let b = bytes[auth_end];
+            if matches!(b, b'/' | b'?' | b'#' | b'"' | b'\'') || b.is_ascii_whitespace() {
+                break;
+            }
+            if b == b'@' {
+                at_pos = Some(auth_end);
+            }
+            auth_end += 1;
+        }
+        if let Some(at) = at_pos {
+            let scheme_prefix = text[..scheme_end].to_ascii_lowercase();
+            if scheme_prefix.ends_with("http")
+                || scheme_prefix.ends_with("https")
+                || scheme_prefix.ends_with("ssh")
+                || scheme_prefix.ends_with("git")
+            {
+                let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                let written_up_to = if buf.is_empty() { 0 } else { cursor };
+                buf.push_str(&text[written_up_to..auth_start]);
+                buf.push_str("***@");
+                cursor = at + 1;
+                continue;
+            }
+        }
+        if let Some(buf) = out.as_mut() {
+            buf.push_str(&text[cursor..auth_start]);
+        }
+        cursor = auth_start;
+    }
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&text[cursor..]);
+            Cow::Owned(buf)
+        }
+        None => Cow::Borrowed(text),
+    }
+}
+
 /// Records a command immediately when spawned so long-running operations
 /// (like `git pull`/`push`/`fetch`) show as running in the Console.
 #[cfg(not(target_family = "wasm"))]
 pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
+    let arguments = redact_url_credentials(arguments);
     let id = ACTIVE_ID_FLAG | NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let entry = OpLogEntry {
         id,
@@ -686,7 +802,7 @@ pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
         directory: Some(normalize_dir(directory)),
         kind: OpLogKind::Command {
             program: program.to_owned(),
-            arguments: arguments.to_owned(),
+            arguments: arguments.into_owned(),
             duration_ms: 0,
             exit_code: None,
             running: true,
@@ -767,34 +883,63 @@ pub fn cancel_command(id: u64) -> bool {
         let pid = process.pid;
         #[cfg(unix)]
         {
+            let run_kill = |args: &[&str]| -> bool {
+                std::process::Command::new("kill")
+                    .args(args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
             if process.own_process_group {
                 let pgid = format!("-{pid}");
-                let _ = std::process::Command::new("kill")
-                    .args(["-TERM", "--", &pgid])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
-                let _ = std::process::Command::new("kill")
-                    .args(["-KILL", "--", &pgid])
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status();
+                let _ = run_kill(&["-TERM", "--", &pgid]);
+                for _ in 0..15 {
+                    if !run_kill(&["-0", "--", &pgid]) {
+                        return true;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                let _ = run_kill(&["-KILL", "--", &pgid]);
             } else {
                 let mut targets = collect_descendant_pids(pid);
                 targets.reverse();
                 targets.push(pid);
                 let pid_args: Vec<String> = targets.iter().map(u32::to_string).collect();
-                for signal in ["-TERM", "-KILL"] {
-                    let _ = std::process::Command::new("kill")
-                        .arg(signal)
-                        .arg("--")
+                let mut term_cmd = std::process::Command::new("kill");
+                term_cmd
+                    .args(["-TERM", "--"])
+                    .args(&pid_args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                let _ = term_cmd.status();
+                let mut alive = true;
+                for _ in 0..15 {
+                    let any_alive = std::process::Command::new("kill")
+                        .args(["-0", "--"])
                         .args(&pid_args)
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
-                        .status();
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    if !any_alive {
+                        alive = false;
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                if alive {
+                    let mut kill_cmd = std::process::Command::new("kill");
+                    kill_cmd
+                        .args(["-KILL", "--"])
+                        .args(&pid_args)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null());
+                    let _ = kill_cmd.status();
                 }
             }
             true
@@ -913,12 +1058,13 @@ pub fn finish_command_with_stdout_len(
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
+    let arguments = redact_url_credentials(arguments);
     let stored_stdout = if (capture_stdout || !succeeded) && !stdout.is_empty() {
-        format_captured_output_with_total(stdout, stdout_len)
+        redact_url_credentials(&format_captured_output_with_total(stdout, stdout_len)).into_owned()
     } else {
         String::new()
     };
-    let mut stored_stderr = format_captured_output(stderr);
+    let mut stored_stderr = redact_url_credentials(&format_captured_output(stderr)).into_owned();
     if !succeeded
         && stored_stderr.is_empty()
         && let Some(reason) = status.and_then(exit_status_reason)
@@ -933,7 +1079,7 @@ pub fn finish_command_with_stdout_len(
             &timestamp,
             directory,
             program,
-            arguments,
+            &arguments,
             elapsed,
             status,
             stdout_len,
@@ -947,7 +1093,7 @@ pub fn finish_command_with_stdout_len(
             Some(directory),
             OpLogKind::Command {
                 program: program.to_owned(),
-                arguments: arguments.to_owned(),
+                arguments: arguments.into_owned(),
                 duration_ms: elapsed,
                 exit_code,
                 running: false,
@@ -970,11 +1116,12 @@ pub fn command(
     stderr: &[u8],
     stdout_len: usize,
 ) {
+    let arguments = redact_url_credentials(arguments);
     let timestamp = now();
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
-    let mut stored_stderr = format_captured_output(stderr);
+    let mut stored_stderr = redact_url_credentials(&format_captured_output(stderr)).into_owned();
     if !succeeded
         && stored_stderr.is_empty()
         && let Some(reason) = status.and_then(exit_status_reason)
@@ -988,7 +1135,7 @@ pub fn command(
             &timestamp,
             directory,
             program,
-            arguments,
+            &arguments,
             elapsed,
             status,
             stdout_len,
@@ -1002,7 +1149,7 @@ pub fn command(
             Some(directory),
             OpLogKind::Command {
                 program: program.to_owned(),
-                arguments: arguments.to_owned(),
+                arguments: arguments.into_owned(),
                 duration_ms: elapsed,
                 exit_code,
                 running: false,
@@ -1289,7 +1436,7 @@ fn sync_disk_cache<'a>(
         *slot = Some(DiskLogCache::new(directory.to_path_buf()));
     }
     let cache = slot.as_mut().expect("disk cache initialized");
-    let mut line_buf = String::new();
+    let mut raw_buf = Vec::new();
     for (file_idx, path) in files.iter().enumerate() {
         let Ok(meta) = std::fs::metadata(path) else {
             continue;
@@ -1314,8 +1461,8 @@ fn sync_disk_cache<'a>(
         bytes_read = seek_offset;
         let mut reader = BufReader::new(file);
         if discard_first_partial {
-            line_buf.clear();
-            if let Ok(skipped) = reader.read_line(&mut line_buf) {
+            raw_buf.clear();
+            if let Ok(skipped) = reader.read_until(b'\n', &mut raw_buf) {
                 bytes_read = bytes_read.saturating_add(skipped as u64);
             }
         }
@@ -1338,8 +1485,8 @@ fn sync_disk_cache<'a>(
                 }
             };
         loop {
-            line_buf.clear();
-            let Ok(read) = reader.read_line(&mut line_buf) else {
+            raw_buf.clear();
+            let Ok(read) = reader.read_until(b'\n', &mut raw_buf) else {
                 break;
             };
             if read == 0 {
@@ -1347,7 +1494,8 @@ fn sync_disk_cache<'a>(
             }
             bytes_read = bytes_read.saturating_add(read as u64);
             lines_read = lines_read.saturating_add(1);
-            let line = line_buf.trim_end_matches(['\r', '\n']);
+            let lossy = String::from_utf8_lossy(&raw_buf);
+            let line = lossy.trim_end_matches(['\r', '\n']);
             if split_timestamp_prefix(line).is_some() {
                 flush_pending(&mut pending_record, file_idx, cache);
                 pending_record = Some((lines_read, line.to_owned()));
@@ -1994,6 +2142,45 @@ mod tests {
             OpLogKind::Command { program, arguments, .. } if program == "git" && arguments == "status"
         ));
 
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn redacts_url_credentials_and_survives_invalid_utf8_log_lines() {
+        assert_eq!(
+            redact_url_credentials("fetch https://user:s3cr3t@github.com/org/repo.git"),
+            "fetch https://***@github.com/org/repo.git"
+        );
+        assert_eq!(
+            redact_url_credentials("clone ssh://token@example.com/a/b"),
+            "clone ssh://***@example.com/a/b"
+        );
+
+        let root = temp_dir("non-utf8-oplog");
+        let repo_dir = root.join("repo");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let log_file = root.join(format!("githunk-{}.log", today()));
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            format!(
+                "2026-12-12 14:09:45.153 +0800 [git] ok 1ms {} git log ",
+                display(&repo_dir)
+            )
+            .as_bytes(),
+        );
+        raw.extend_from_slice(b"\xff\xfe\n");
+        raw.extend_from_slice(
+            format!(
+                "2026-12-12 14:09:46.000 +0800 [git] ok 2ms {} git status\n",
+                display(&repo_dir)
+            )
+            .as_bytes(),
+        );
+        std::fs::write(&log_file, raw).unwrap();
+
+        let targets = normalized_targets(std::slice::from_ref(&repo_dir));
+        let entries = stream_entries_from_disk(&root, &targets);
+        assert_eq!(entries.len(), 2);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

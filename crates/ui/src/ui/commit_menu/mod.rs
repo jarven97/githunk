@@ -28,7 +28,7 @@ pub use facts::{CommitMenuHost, CommitMenuScope};
 pub use ref_menus::{RefMenuTarget, build_ref_menu};
 use visibility::*;
 
-fn can_use_action(target: &CommitMenuTarget, cx: &mut App) -> bool {
+fn is_action_available(target: &CommitMenuTarget, cx: &mut App) -> bool {
     target.scope.is_active(&target.host, cx)
         && target.tab.read(cx).busy.is_none()
         && (target.host.commit_action_is_current)(
@@ -40,7 +40,7 @@ fn can_use_action(target: &CommitMenuTarget, cx: &mut App) -> bool {
 }
 
 fn run_action(target: &CommitMenuTarget, action: CommitHistoryAction, cx: &mut App) -> bool {
-    can_use_action(target, cx)
+    is_action_available(target, cx)
         && (target.host.run_commit_operation)(target.tab.clone(), target.oid, action, cx)
 }
 
@@ -250,26 +250,42 @@ pub(super) fn build(
         let continue_target = target.clone();
         let skip_target = target.clone();
         let abort_target = target.clone();
+        let rebase_disabled = custom_disabled || !scope_active;
         menu = menu
             .item(
                 PopupMenuItem::new(crate::t!("rebase.continue_action").to_string())
                     .icon(Icon::new(IconName::Check))
+                    .disabled(rebase_disabled)
                     .on_click(move |_, _, cx| {
-                        (continue_target.host.continue_rebase)(&continue_target.tab, cx);
+                        if continue_target.scope.is_active(&continue_target.host, cx)
+                            && continue_target.tab.read(cx).busy.is_none()
+                        {
+                            (continue_target.host.continue_rebase)(&continue_target.tab, cx);
+                        }
                     }),
             )
             .item(
                 PopupMenuItem::new(crate::t!("rebase.skip_action").to_string())
                     .icon(Icon::new(IconName::ArrowRight))
+                    .disabled(rebase_disabled)
                     .on_click(move |_, _, cx| {
-                        (skip_target.host.skip_rebase)(&skip_target.tab, cx);
+                        if skip_target.scope.is_active(&skip_target.host, cx)
+                            && skip_target.tab.read(cx).busy.is_none()
+                        {
+                            (skip_target.host.skip_rebase)(&skip_target.tab, cx);
+                        }
                     }),
             )
             .item(
                 PopupMenuItem::new(crate::t!("commit_menu.abort_rebase").to_string())
                     .icon(Icon::new(IconName::TriangleAlert))
+                    .disabled(rebase_disabled)
                     .on_click(move |_, _, cx| {
-                        (abort_target.host.abort_rebase)(&abort_target.tab, cx);
+                        if abort_target.scope.is_active(&abort_target.host, cx)
+                            && abort_target.tab.read(cx).busy.is_none()
+                        {
+                            (abort_target.host.abort_rebase)(&abort_target.tab, cx);
+                        }
                     }),
             )
             .separator();
@@ -708,7 +724,7 @@ pub(super) fn build(
                             .icon(Icon::new(IconName::GitBranch))
                             .disabled(disabled || mid_rebase)
                             .on_click(move |_, window, cx| {
-                                if can_use_action(&rebase_target, cx) {
+                                if is_action_available(&rebase_target, cx) {
                                     (rebase_target.host.open_interactive_rebase)(
                                         rebase_target.tab.clone(),
                                         rebase_target.oid,
@@ -770,7 +786,7 @@ pub(super) fn build(
                                 .icon(Icon::new(IconName::Search))
                                 .disabled(disabled || mid_rebase)
                                 .on_click(move |_, _, cx| {
-                                    if can_use_action(&bisect_target, cx) {
+                                    if is_action_available(&bisect_target, cx) {
                                         (bisect_target.host.start_bisect_good)(
                                             bisect_target.tab.clone(),
                                             bisect_target.oid,
@@ -1113,7 +1129,7 @@ fn edit_message_action(target: &CommitMenuTarget, disabled: bool) -> PopupMenuIt
         .icon(Icon::new(IconName::MessageSquare))
         .disabled(disabled)
         .on_click(move |_, window, cx| {
-            if can_use_action(&target, cx) {
+            if is_action_available(&target, cx) {
                 open_message_dialog(&target, window, cx);
             }
         })

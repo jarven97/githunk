@@ -48,10 +48,14 @@ pub fn current_ui_zoom(cx: &App) -> f32 {
         .unwrap_or(settings::UI_ZOOM_DEFAULT)
 }
 
-pub fn current_code_diff_font_size_f32(cx: &App) -> f32 {
+pub fn base_code_diff_font_size_f32(cx: &App) -> f32 {
     cx.try_global::<CurrentCodeDiffFontSize>()
         .map(|size| settings::sanitize_code_diff_font_size(size.0))
         .unwrap_or(settings::CODE_DIFF_FONT_SIZE_DEFAULT)
+}
+
+pub fn current_code_diff_font_size_f32(cx: &App) -> f32 {
+    base_code_diff_font_size_f32(cx) * current_ui_zoom(cx)
 }
 
 pub fn current_code_diff_font_size(cx: &App) -> Pixels {

@@ -165,13 +165,25 @@ pub fn load_commit_template(
     cli: &GitCli,
     context: &RepoContext,
 ) -> Result<Option<String>, CliError> {
+    let mut from_repo_local_config = false;
     let path = if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
-        match repo.config_snapshot().trusted_path("commit.template") {
+        let config = repo.config_snapshot();
+        if let Some(sections) = config.plumbing().sections_by_name("commit") {
+            from_repo_local_config = sections.into_iter().any(|sec| {
+                sec.value("template").is_some()
+                    && matches!(
+                        sec.meta().source,
+                        gix::config::Source::Local | gix::config::Source::Worktree
+                    )
+            });
+        }
+        match config.trusted_path("commit.template") {
             Ok(Some(path)) if !path.as_os_str().is_empty() => path,
             Ok(_) => return Ok(None),
             Err(_) => return Ok(None),
         }
     } else {
+        from_repo_local_config = true;
         let output = cli.output_unchecked(
             &context.work_dir,
             &["config", "--path", "--get", "commit.template"],
@@ -191,6 +203,17 @@ pub fn load_commit_template(
     } else {
         context.work_dir.join(path)
     };
+    if cli.is_restricted() || from_repo_local_config {
+        let Ok(canon_work_dir) = std::fs::canonicalize(&context.work_dir) else {
+            return Ok(None);
+        };
+        let Ok(canon_resolved) = std::fs::canonicalize(&resolved) else {
+            return Ok(None);
+        };
+        if !canon_resolved.starts_with(&canon_work_dir) {
+            return Ok(None);
+        }
+    }
     let content = match std::fs::read_to_string(&resolved) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -635,7 +658,8 @@ fn attach_submodule_to_target_branch(
         previous_branch,
         preferred_branch,
         configured_branch,
-    ) {
+    ) && validate_branch_name(&local_branch).is_ok()
+    {
         if !local_branch_exists(sub_dir, &local_branch) {
             let args: &[&str] = if force_checkout {
                 &[
@@ -645,6 +669,7 @@ fn attach_submodule_to_target_branch(
                     "-c",
                     &local_branch,
                     "--track",
+                    "--",
                     &remote_ref,
                 ]
             } else {
@@ -654,6 +679,7 @@ fn attach_submodule_to_target_branch(
                     "-c",
                     &local_branch,
                     "--track",
+                    "--",
                     &remote_ref,
                 ]
             };
@@ -672,9 +698,10 @@ fn attach_submodule_to_target_branch(
                     "-B",
                     &local_branch,
                     oid_hex,
+                    "--",
                 ]
             } else {
-                &["checkout", "--quiet", "-B", &local_branch, oid_hex]
+                &["checkout", "--quiet", "-B", &local_branch, oid_hex, "--"]
             };
             if cli
                 .output_unchecked(sub_dir, args, None)
@@ -686,13 +713,14 @@ fn attach_submodule_to_target_branch(
     }
 
     if let Some(prev) = previous_branch
+        && validate_branch_name(prev).is_ok()
         && local_branch_exists(sub_dir, prev)
         && is_git_ancestor(cli, sub_dir, &format!("refs/heads/{prev}"), oid_hex)
     {
         let args: &[&str] = if force_checkout {
-            &["checkout", "--force", "--quiet", "-B", prev, oid_hex]
+            &["checkout", "--force", "--quiet", "-B", prev, oid_hex, "--"]
         } else {
-            &["checkout", "--quiet", "-B", prev, oid_hex]
+            &["checkout", "--quiet", "-B", prev, oid_hex, "--"]
         };
         if cli
             .output_unchecked(sub_dir, args, None)
@@ -1037,7 +1065,7 @@ pub fn rebase_onto(cli: &GitCli, context: &RepoContext, target: &str) -> Result<
     if target.is_empty() || target.starts_with('-') || target.chars().any(char::is_whitespace) {
         return Err(invalid_remote_input("invalid rebase target reference"));
     }
-    run_merge_ort_command(cli, context, &["rebase", target])
+    run_merge_ort_command(cli, context, &["rebase", "--", target])
 }
 
 pub fn cherry_pick_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
@@ -1050,7 +1078,11 @@ pub fn reset_commit(
     oid: &str,
     mode: ResetMode,
 ) -> Result<(), CliError> {
-    if oid.trim().is_empty() || oid.starts_with('-') {
+    let oid = oid.trim();
+    if oid.is_empty()
+        || oid.starts_with('-')
+        || oid.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(invalid_remote_input("invalid commit reference"));
     }
     let mode = match mode {
@@ -1084,6 +1116,12 @@ pub fn checkout_remote_branch(
     if !create_tracking {
         return checkout_branch(cli, context, local_branch);
     }
+    if remote_branch.trim().is_empty()
+        || remote_branch.starts_with('-')
+        || remote_branch.chars().any(char::is_whitespace)
+    {
+        return Err(invalid_remote_input("invalid remote branch reference"));
+    }
     validate_branch_name(local_branch)?;
     let remote_ref = format!("refs/remotes/{remote_branch}");
     run_git_switch(
@@ -1091,7 +1129,7 @@ pub fn checkout_remote_branch(
         context,
         Some(&remote_ref),
         Some(local_branch),
-        &["-c", local_branch, "--track", &remote_ref],
+        &["-c", local_branch, "--track", "--", &remote_ref],
     )
 }
 
@@ -1117,7 +1155,7 @@ pub fn reset_branch_to_remote(
         context,
         Some(&remote_ref),
         Some(local_branch),
-        &["-C", local_branch, "--track", &remote_ref],
+        &["-C", local_branch, "--track", "--", &remote_ref],
     )
 }
 
@@ -1167,8 +1205,8 @@ pub fn repo_has_fetchable_submodules(context: &RepoContext) -> bool {
 }
 
 /// Fetches all configured remotes and prunes deleted remote-tracking branches
-/// without pruning local tags (matching GitKraken/GitComet refresh behavior),
-/// and also fetches all initialized submodules in the current worktree.
+/// without pruning local tags, and also fetches all initialized submodules in
+/// the current worktree.
 pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(
         &context.work_dir,
@@ -1393,7 +1431,7 @@ pub fn batch_pull_repository(
     path: &Path,
     strategy: BatchPullStrategy,
 ) -> (BatchPullOutcome, crate::RepoBadgeStatus) {
-    let before = crate::inspect_repo_badge_status(path);
+    let before = crate::inspect_repo_badge_status_with_cli(path, cli);
     if before.missing {
         return (
             BatchPullOutcome::Failed("Repository path not found".to_owned()),
@@ -1463,7 +1501,7 @@ pub fn batch_pull_repository(
         }
     };
 
-    let after = crate::inspect_repo_badge_status(path);
+    let after = crate::inspect_repo_badge_status_with_cli(path, cli);
     match pull_result {
         Ok(()) => {
             let after_head = head_oid_hex(&context);
@@ -1799,7 +1837,7 @@ pub fn abort_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> 
                 } else {
                     let _ = cli.output_unchecked(
                         &sub_dir,
-                        &["checkout", "--detach", &head_oid.to_string()],
+                        &["checkout", "--detach", "--", &head_oid.to_string()],
                         None,
                     );
                 }
@@ -2185,6 +2223,7 @@ pub fn add_submodule(
         OsStr::new(url),
     ];
     if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty()) {
+        validate_relative_submodule_path(Path::new(path))?;
         args.push(OsStr::new(path));
     }
     cli.run(&context.work_dir, &args)
@@ -2451,7 +2490,15 @@ fn validate_remote_url(url: &str) -> Result<(), CliError> {
         ));
     }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("ext::") || lower.starts_with("fd::") {
+    if lower.starts_with("ext::")
+        || lower.starts_with("fd::")
+        || (!lower.starts_with("http://")
+            && !lower.starts_with("https://")
+            && !lower.starts_with("ssh://")
+            && !lower.starts_with("git://")
+            && !lower.starts_with("file://")
+            && trimmed.contains("::"))
+    {
         return Err(invalid_remote_input(
             "unsupported remote transport helper in URL",
         ));
@@ -2666,9 +2713,11 @@ fn discard_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result
                 .and_then(|line| line.split_whitespace().nth(2))
                 .map(str::to_owned);
             if let Some(oid) = expected_oid
+                && oid.len() == 40
+                && oid.bytes().all(|b| b.is_ascii_hexdigit())
                 && sub_dir.join(".git").exists()
             {
-                cli.run(&sub_dir, &["checkout", "--force", "--detach", &oid])?;
+                cli.run(&sub_dir, &["checkout", "--force", "--detach", "--", &oid])?;
                 cli.run(&sub_dir, &["clean", "-fd"])?;
             } else {
                 return Err(CliError::Failed {

@@ -44,7 +44,7 @@ impl Drop for TerminalConcurrencyGuard {
 }
 
 pub(super) fn run_terminal_command(
-    allowed_root: &Path,
+    allowed_root: Option<&Path>,
     canonical_cwd: &Path,
     command: &str,
 ) -> Result<WireTerminalOutput, RpcError> {
@@ -67,7 +67,13 @@ pub(super) fn run_terminal_command(
 
     if let Some(cd_arg) = parse_simple_cd(trimmed) {
         let next_path = if cd_arg.is_empty() {
-            allowed_root.to_path_buf()
+            match allowed_root {
+                Some(root) => root.to_path_buf(),
+                None => std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| canonical_cwd.to_path_buf()),
+            }
         } else {
             let candidate = Path::new(cd_arg);
             if candidate.is_absolute() {
@@ -76,7 +82,11 @@ pub(super) fn run_terminal_command(
                 canonical_cwd.join(candidate)
             }
         };
-        match canonicalize_within_root(allowed_root, &next_path) {
+        let resolved = match allowed_root {
+            Some(root) => canonicalize_within_root(root, &next_path).map_err(|e| e.to_string()),
+            None => std::fs::canonicalize(&next_path).map_err(|e| e.to_string()),
+        };
+        match resolved {
             Ok(dir) if dir.is_dir() => {
                 return Ok(WireTerminalOutput {
                     stdout: String::new(),
@@ -111,8 +121,10 @@ pub(super) fn run_terminal_command(
 
     #[cfg(unix)]
     let mut cmd = {
+        use std::os::unix::process::CommandExt as _;
         let mut c = std::process::Command::new("/bin/sh");
         c.arg("-c").arg(command);
+        c.process_group(0);
         c
     };
     #[cfg(windows)]
@@ -136,8 +148,14 @@ pub(super) fn run_terminal_command(
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let stdout_thread = std::thread::spawn(move || read_capped(stdout_pipe, MAX_OUTPUT_BYTES));
-    let stderr_thread = std::thread::spawn(move || read_capped(stderr_pipe, MAX_OUTPUT_BYTES));
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::sync_channel(1);
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = stdout_tx.send(read_capped(stdout_pipe, MAX_OUTPUT_BYTES));
+    });
+    std::thread::spawn(move || {
+        let _ = stderr_tx.send(read_capped(stderr_pipe, MAX_OUTPUT_BYTES));
+    });
 
     let deadline = Instant::now() + COMMAND_TIMEOUT;
     let mut timed_out = false;
@@ -147,14 +165,15 @@ pub(super) fn run_terminal_command(
             Ok(None) => {
                 if Instant::now() >= deadline {
                     timed_out = true;
-                    let _ = child.kill();
+                    terminate_terminal_child(&mut child);
                     let _ = child.wait();
                     break 124;
                 }
                 std::thread::sleep(Duration::from_millis(15));
             }
             Err(err) => {
-                let _ = child.kill();
+                terminate_terminal_child(&mut child);
+                let _ = child.wait();
                 return Err(RpcError::new(
                     RpcErrorCode::Internal,
                     format!("failed waiting for shell command: {err}"),
@@ -163,8 +182,9 @@ pub(super) fn run_terminal_command(
         }
     };
 
-    let (stdout_bytes, stdout_trunc) = stdout_thread.join().unwrap_or_default();
-    let (stderr_bytes, stderr_trunc) = stderr_thread.join().unwrap_or_default();
+    let drain_wait = Duration::from_millis(250);
+    let (stdout_bytes, stdout_trunc) = stdout_rx.recv_timeout(drain_wait).unwrap_or_default();
+    let (stderr_bytes, stderr_trunc) = stderr_rx.recv_timeout(drain_wait).unwrap_or_default();
     let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
     let mut stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
     if timed_out {
@@ -180,6 +200,36 @@ pub(super) fn run_terminal_command(
         cwd: canonical_cwd.to_string_lossy().into_owned(),
         truncated: stdout_trunc || stderr_trunc,
     })
+}
+
+fn terminate_terminal_child(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let pgid = format!("-{}", child.id());
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", "--", &pgid])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", "--", &pgid])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 fn parse_simple_cd(trimmed: &str) -> Option<&str> {

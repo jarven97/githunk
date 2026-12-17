@@ -1,5 +1,8 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+#[cfg(not(target_family = "wasm"))]
+use std::fs;
+use std::io;
+#[cfg(not(target_family = "wasm"))]
+use std::io::ErrorKind;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,7 +21,6 @@ use crate::BottomPanelTab;
 const FILE_NAME: &str = "settings.json";
 const SETTINGS_VERSION: u8 = 1;
 pub const GROUPING_CACHE_PREFIX: &str = "githunk-branch-grouping-v1:";
-static NEXT_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub enum ThemePreference {
@@ -205,7 +207,8 @@ impl LanguagePreference {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BranchGroupingRule {
     pub id: String,
     pub pattern: String,
@@ -527,7 +530,8 @@ impl PullAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AuthorAliasGroup {
     pub id: String,
     #[serde(default)]
@@ -1138,25 +1142,33 @@ impl Default for AppSettings {
 
 impl AppSettings {
     pub fn load(path: &Path) -> Self {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    log::warn!("Could not read {}: {error}", path.display());
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = path;
+            Self::default()
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let text = match fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) => {
+                    if error.kind() != ErrorKind::NotFound {
+                        log::warn!("Could not read {}: {error}", path.display());
+                    }
+
+                    return Self::default();
                 }
+            };
 
-                return Self::default();
-            }
-        };
-
-        match serde_json::from_str::<Self>(&text) {
-            Ok(mut settings) => {
-                settings.version = SETTINGS_VERSION;
-                settings
-            }
-            Err(error) => {
-                log::warn!("Could not parse {}: {error}", path.display());
-                Self::default()
+            match serde_json::from_str::<Self>(&text) {
+                Ok(mut settings) => {
+                    settings.version = SETTINGS_VERSION;
+                    settings
+                }
+                Err(error) => {
+                    log::warn!("Could not parse {}: {error}", path.display());
+                    Self::default()
+                }
             }
         }
     }
@@ -1167,24 +1179,8 @@ pub fn save(path: &Path, settings: &AppSettings) -> io::Result<()> {
 }
 
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Path has no file name"))?;
-
-    fs::create_dir_all(parent)?;
-    let (temporary_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
-    let temporary = TemporaryFile::new(temporary_path);
-
-    file.write_all(&serde_json::to_vec(value)?)?;
-    file.sync_all()?;
-    drop(file);
-
-    replace_file(&temporary.path, path)?;
-    Ok(())
+    let bytes = serde_json::to_vec(value)?;
+    githunk_platform::write_atomic_bytes(path, &bytes)
 }
 
 pub fn default_path() -> PathBuf {
@@ -1362,107 +1358,4 @@ where
             BottomPanelTab::RepoLog
         }
     })
-}
-
-fn create_unique_file(
-    parent: &Path,
-    file_name: &std::ffi::OsStr,
-    extension: &str,
-) -> io::Result<(PathBuf, File)> {
-    loop {
-        let id = NEXT_FILE_ID.fetch_add(1, Ordering::Relaxed);
-        let mut name = file_name.to_os_string();
-        name.push(format!(".{}.{id}.{extension}", std::process::id()));
-        let path = parent.join(name);
-
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => return Ok((path, file)),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-fn replace_file(temporary: &Path, path: &Path) -> io::Result<()> {
-    #[cfg(not(target_os = "windows"))]
-    {
-        fs::rename(temporary, path)
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        match fs::rename(temporary, path) {
-            Ok(()) => Ok(()),
-            Err(error) if path.exists() => replace_existing_on_windows(temporary, path, error),
-            Err(error) => Err(error),
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn replace_existing_on_windows(
-    temporary: &Path,
-    path: &Path,
-    original_error: io::Error,
-) -> io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Settings path has no file name"))?;
-    let (backup_path, file) = create_unique_file(parent, file_name, "bak")?;
-    drop(file);
-    let mut backup = TemporaryFile::new(backup_path);
-
-    fs::copy(path, &backup.path)?;
-    fs::remove_file(path)?;
-
-    if let Err(error) = fs::rename(temporary, path) {
-        if let Err(restore_error) = fs::rename(&backup.path, path) {
-            backup.remove_on_drop = false;
-            log::warn!(
-                "Could not replace {} or restore its backup at {}: {restore_error}",
-                path.display(),
-                backup.path.display()
-            );
-        }
-
-        return Err(error);
-    }
-
-    log::warn!(
-        "Could not rename over {} directly: {original_error}; replaced it using a backup",
-        path.display()
-    );
-    Ok(())
-}
-
-struct TemporaryFile {
-    path: PathBuf,
-    remove_on_drop: bool,
-}
-
-impl TemporaryFile {
-    fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            remove_on_drop: true,
-        }
-    }
-}
-
-impl Drop for TemporaryFile {
-    fn drop(&mut self) {
-        if !self.remove_on_drop {
-            return;
-        }
-
-        match fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => log::warn!(
-                "Could not remove temporary file {}: {error}",
-                self.path.display()
-            ),
-        }
-    }
 }

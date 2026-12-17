@@ -12,9 +12,14 @@ futures.workspace = true
 githunk-backend = { path = "../backend" }
 githunk-executor = { path = "../executor" }
 githunk-git-types = { path = "../git_types" }
+githunk-logger = { path = "../logger" }
 githunk-remote-proto = { path = "../remote_proto", features = ["deflate", "git-types"] }
+githunk-review-ledger = { path = "../review_ledger" }
 githunk-review-model = { path = "../review_model" }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 githunk-remote-proto = { path = "../remote_proto", features = ["compression"] }

@@ -3,18 +3,20 @@ use std::sync::Arc;
 
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, ChangeKind, CommitLineStats, CommitSummary, ConflictStages, FileChange,
-    FileDiffData, IncrementalHeaderScanOutcome, PullMode, RawActivityAuthor, RefInfo, RefKind,
-    RepoActivityHeaderScan, RepoContext, RepoSummary, ResetMode, StashEntry, SubmoduleInfo,
-    WorktreeInfo,
+    ActivityRepoStatus, ChangeKind, CommitHistory, CommitInfo, CommitLineStats, CommitRefs,
+    CommitSummary, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp, ConflictStages,
+    FileChange, FileDiffData, HistoryVisibility, IncrementalHeaderScanOutcome, PullMode,
+    RawActivityAuthor, RefInfo, RefKind, ReflogEntry, RepoActivityHeaderScan, RepoContext,
+    RepoSummary, ResetMode, StashEntry, SubmoduleInfo, VisibilityTarget, WorkbenchWorktreeEntry,
 };
 
 use crate::messages::{
     WireActivityBranchScope, WireActivityCommitDetail, WireActivityCommitRecord,
     WireActivityHeaderScan, WireActivityRepoEntry, WireActivityRepoStatus, WireChangeKind,
-    WireCommitLineStats, WireCommitSummary, WireConflictStages, WireFileChange, WireFileDiffData,
-    WireHeaderScanOutcome, WirePullMode, WireRawActivityAuthor, WireRefInfo, WireRefKind,
-    WireRepoContext, WireRepoSummary, WireResetMode, WireStashEntry, WireSubmoduleInfo,
+    WireCommitHistory, WireCommitInfo, WireCommitLineStats, WireCommitSummary, WireConflictStages,
+    WireFileChange, WireFileDiffData, WireHeaderScanOutcome, WireHistoryVisibility, WirePullMode,
+    WireRawActivityAuthor, WireRefInfo, WireRefKind, WireReflogEntry, WireRepoContext,
+    WireRepoSummary, WireResetMode, WireStashEntry, WireSubmoduleInfo, WireVisibilityTarget,
     WireWorktreeInfo,
 };
 
@@ -138,7 +140,7 @@ pub fn stash_entry_from_wire(entry: WireStashEntry) -> StashEntry {
     }
 }
 
-pub fn worktree_info_to_wire(info: WorktreeInfo) -> WireWorktreeInfo {
+pub fn worktree_info_to_wire(info: WorkbenchWorktreeEntry) -> WireWorktreeInfo {
     WireWorktreeInfo {
         path: info.path,
         branch: info.branch,
@@ -147,8 +149,8 @@ pub fn worktree_info_to_wire(info: WorktreeInfo) -> WireWorktreeInfo {
     }
 }
 
-pub fn worktree_info_from_wire(info: WireWorktreeInfo) -> WorktreeInfo {
-    WorktreeInfo {
+pub fn worktree_info_from_wire(info: WireWorktreeInfo) -> WorkbenchWorktreeEntry {
+    WorkbenchWorktreeEntry {
         path: info.path,
         branch: info.branch,
         head_oid: info.head_oid,
@@ -457,6 +459,100 @@ pub fn conflict_stages_from_wire(stages: WireConflictStages) -> ConflictStages {
     }
 }
 
+pub fn reflog_entry_to_wire(entry: ReflogEntry) -> WireReflogEntry {
+    WireReflogEntry {
+        oid: entry.oid,
+        short_oid: entry.short_oid,
+        selector: entry.selector,
+        action: entry.action,
+        subject: entry.subject,
+        timestamp: entry.timestamp,
+    }
+}
+
+pub fn reflog_entry_from_wire(entry: WireReflogEntry) -> ReflogEntry {
+    ReflogEntry {
+        oid: entry.oid,
+        short_oid: entry.short_oid,
+        selector: entry.selector,
+        action: entry.action,
+        subject: entry.subject,
+        timestamp: entry.timestamp,
+    }
+}
+
+fn visibility_target_to_wire(target: &VisibilityTarget) -> WireVisibilityTarget {
+    match target {
+        VisibilityTarget::LocalBranch(name) => WireVisibilityTarget::LocalBranch(name.clone()),
+        VisibilityTarget::RemoteBranch(name) => WireVisibilityTarget::RemoteBranch(name.clone()),
+        VisibilityTarget::Remote(name) => WireVisibilityTarget::Remote(name.clone()),
+        VisibilityTarget::Tag(name) => WireVisibilityTarget::Tag(name.clone()),
+    }
+}
+
+fn visibility_target_from_wire(target: &WireVisibilityTarget) -> VisibilityTarget {
+    match target {
+        WireVisibilityTarget::LocalBranch(name) => VisibilityTarget::LocalBranch(name.clone()),
+        WireVisibilityTarget::RemoteBranch(name) => VisibilityTarget::RemoteBranch(name.clone()),
+        WireVisibilityTarget::Remote(name) => VisibilityTarget::Remote(name.clone()),
+        WireVisibilityTarget::Tag(name) => VisibilityTarget::Tag(name.clone()),
+    }
+}
+
+pub fn history_visibility_to_wire(vis: &HistoryVisibility) -> WireHistoryVisibility {
+    WireHistoryVisibility {
+        solo: vis.solo.iter().map(visibility_target_to_wire).collect(),
+        hidden: vis.hidden.iter().map(visibility_target_to_wire).collect(),
+    }
+}
+
+pub fn history_visibility_from_wire(vis: &WireHistoryVisibility) -> HistoryVisibility {
+    HistoryVisibility {
+        solo: vis.solo.iter().map(visibility_target_from_wire).collect(),
+        hidden: vis.hidden.iter().map(visibility_target_from_wire).collect(),
+    }
+}
+
+pub fn commit_history_to_wire(history: CommitHistory) -> WireCommitHistory {
+    WireCommitHistory {
+        head: history.head,
+        commits: history
+            .commits
+            .into_iter()
+            .map(|c| WireCommitInfo {
+                oid: c.oid,
+                parents: c.parents.into_vec(),
+                author_name: c.author.name().to_owned(),
+                author_email: c.author.email().to_owned(),
+                authored_at: c.authored_at.as_str().to_owned(),
+                subject: c.subject.as_str().to_owned(),
+                refs: c.refs.iter().map(|r| r.as_str().to_owned()).collect(),
+            })
+            .collect(),
+        truncated: history.truncated,
+    }
+}
+
+pub fn commit_history_from_wire(wire: WireCommitHistory) -> CommitHistory {
+    CommitHistory {
+        head: wire.head,
+        commits: wire
+            .commits
+            .into_iter()
+            .map(|c| CommitInfo {
+                oid: c.oid,
+                parents: c.parents.into_iter().collect(),
+                author: CompactAuthor::new(c.author_name, c.author_email),
+                authored_at: CompactTimestamp::from(c.authored_at),
+                subject: CompactSubject::from(c.subject),
+                body: CompactBody::default(),
+                refs: CommitRefs::from(c.refs),
+            })
+            .collect(),
+        truncated: wire.truncated,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,5 +628,68 @@ mod tests {
             files_changed: 3,
         };
         assert_eq!(line_stats_from_wire(line_stats_to_wire(stats)), stats);
+
+        let mut visibility = HistoryVisibility::default();
+        visibility
+            .solo
+            .push(VisibilityTarget::LocalBranch("main".to_owned()));
+        visibility
+            .solo
+            .push(VisibilityTarget::RemoteBranch("origin/dev".to_owned()));
+        visibility
+            .hidden
+            .push(VisibilityTarget::Remote("upstream".to_owned()));
+        visibility
+            .hidden
+            .push(VisibilityTarget::Tag("v1.0.0".to_owned()));
+        assert_eq!(
+            history_visibility_from_wire(&history_visibility_to_wire(&visibility)),
+            visibility
+        );
+
+        let oid_a = [0xaa; 20];
+        let oid_b = [0xbb; 20];
+        let oid_c = [0xcc; 20];
+        let history = CommitHistory {
+            head: Some(oid_a),
+            commits: vec![CommitInfo {
+                oid: oid_a,
+                parents: vec![oid_b, oid_c].into_iter().collect(),
+                author: CompactAuthor::new("Alice", "alice@example.com"),
+                authored_at: CompactTimestamp::from("2026-12-18 10:00:00 +0800"),
+                subject: CompactSubject::from("Merge branch 'feat'"),
+                body: CompactBody::default(),
+                refs: CommitRefs::from(vec![
+                    "HEAD -> main".to_owned(),
+                    "origin/main".to_owned(),
+                    "tag: v1.0.0".to_owned(),
+                ]),
+            }],
+            truncated: true,
+        };
+        let round_tripped = commit_history_from_wire(commit_history_to_wire(history.clone()));
+        assert_eq!(round_tripped.head, history.head);
+        assert_eq!(round_tripped.truncated, history.truncated);
+        assert_eq!(round_tripped.commits.len(), 1);
+        assert_eq!(round_tripped.commits[0].oid, history.commits[0].oid);
+        assert_eq!(round_tripped.commits[0].parents, history.commits[0].parents);
+        assert_eq!(round_tripped.commits[0].author.name(), "Alice");
+        assert_eq!(round_tripped.commits[0].author.email(), "alice@example.com");
+        assert_eq!(
+            round_tripped.commits[0].authored_at.as_str(),
+            "2026-12-18 10:00:00 +0800"
+        );
+        assert_eq!(
+            round_tripped.commits[0].subject.as_str(),
+            "Merge branch 'feat'"
+        );
+        assert_eq!(
+            round_tripped.commits[0]
+                .refs
+                .iter()
+                .map(|r| r.as_str())
+                .collect::<Vec<_>>(),
+            vec!["HEAD -> main", "origin/main", "tag: v1.0.0"]
+        );
     }
 }

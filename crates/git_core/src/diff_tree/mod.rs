@@ -113,8 +113,8 @@ pub fn load_worktree_file_diffs(
             Some(index) => index,
             None => cached_index.insert(repo.index_or_empty()?),
         };
-        let bytes = path.as_os_str().as_encoded_bytes();
-        let Some(entry) = index.entry_by_path(gix::bstr::BStr::new(bytes)) else {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        let Some(entry) = index.entry_by_path(gix::bstr::BStr::new(normalized.as_bytes())) else {
             return Ok(BlobSource::Missing);
         };
         read_blob(&repo, entry.id, entry.mode.bits())
@@ -795,6 +795,9 @@ fn read_worktree(root: &Path, path: &Path) -> Result<BlobSource, DiffError> {
             content,
             mode: 0o120000,
         });
+    }
+    if !metadata.file_type().is_file() {
+        return Ok(BlobSource::Missing);
     }
     let mut file = std::fs::File::open(&file_path)?;
     let metadata = file.metadata()?;

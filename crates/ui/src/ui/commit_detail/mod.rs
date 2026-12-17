@@ -250,10 +250,11 @@ fn render_single_commit_panes(
         .child(commit_card(
             None,
             &commit,
-            tab_state,
+            &props.tab,
             &ref_metadata,
             colors.info,
             colors,
+            cx,
         ))
         .into_any_element();
 

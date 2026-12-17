@@ -151,17 +151,68 @@ mod local_fs {
         }
     }
 
-    fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PlatformError> {
-        if let Some(parent) = path.parent() {
+    pub(super) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PlatformError> {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             fs::create_dir_all(parent)
                 .map_err(|err| PlatformError::Io(format!("{}: {err}", parent.display())))?;
         }
-        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-        fs::write(&tmp, bytes)
-            .map_err(|err| PlatformError::Io(format!("{}: {err}", tmp.display())))?;
-        if let Err(err) = fs::rename(&tmp, path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(PlatformError::Io(format!("{}: {err}", path.display())));
+        let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("githunk");
+        let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+        {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .map_err(|err| PlatformError::Io(format!("{}: {err}", tmp.display())))?;
+            file.write_all(bytes)
+                .map_err(|err| PlatformError::Io(format!("{}: {err}", tmp.display())))?;
+            file.sync_all()
+                .map_err(|err| PlatformError::Io(format!("{}: {err}", tmp.display())))?;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if let Err(err) = fs::rename(&tmp, path) {
+                let _ = fs::remove_file(&tmp);
+                return Err(PlatformError::Io(format!("{}: {err}", path.display())));
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            if let Err(err) = fs::rename(&tmp, path) {
+                if !path.exists() {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(PlatformError::Io(format!("{}: {err}", path.display())));
+                }
+                let backup =
+                    path.with_file_name(format!(".{file_name}.{}.{seq}.bak", std::process::id()));
+                let _ = fs::remove_file(&backup);
+                fs::rename(path, &backup)
+                    .map_err(|e| PlatformError::Io(format!("{}: {e}", path.display())))?;
+                match fs::rename(&tmp, path) {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&backup);
+                    }
+                    Err(replace_err) => {
+                        let _ = fs::rename(&backup, path);
+                        let _ = fs::remove_file(&tmp);
+                        return Err(PlatformError::Io(format!(
+                            "{}: {replace_err}",
+                            path.display()
+                        )));
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -219,6 +270,23 @@ mod local_fs {
 
 #[cfg(not(target_family = "wasm"))]
 pub use local_fs::{LocalFileSettingsStore, LocalFileWorkspaceStore};
+
+/// Atomically writes `bytes` to `path` via a sibling temporary file and rename.
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        local_fs::write_file_atomic(path, bytes)
+            .map_err(|error| std::io::Error::other(error.to_string()))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (path, bytes);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "atomic file writes are not supported on wasm32",
+        ))
+    }
+}
 
 /// Feature flags describing which native OS facilities are available on the
 /// current host runtime (`apps/desktop` vs `apps/web` vs headless tests).

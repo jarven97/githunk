@@ -43,7 +43,11 @@ fn apply_for_executable(
     const VALUE_NAME: &str = "GitHunk";
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    let mut cmd = Command::new("reg.exe");
+    let system_root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    let reg_exe = PathBuf::from(system_root).join("System32").join("reg.exe");
+    let mut cmd = Command::new(reg_exe);
     cmd.creation_flags(CREATE_NO_WINDOW);
     if launch_at_login {
         let command = format_windows_run_command(exe, silent_start);

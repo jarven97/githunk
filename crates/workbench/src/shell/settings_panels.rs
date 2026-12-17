@@ -140,18 +140,20 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn set_language(
-        &mut self,
-        language: LanguagePreference,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.settings_form.settings.language = language;
-        i18n::apply(language);
+    pub fn refresh_locale_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let recent_paths = self.tab_state.workspaces.repository_paths();
         (self.platform_callbacks.on_refresh_native_menus)(&recent_paths, cx);
+        let sidebar_group = self
+            .active_sidebar_panel
+            .sidebar_group()
+            .unwrap_or(SidebarGroup::Local);
+        self.search_inputs
+            .commit_summary_input
+            .update(cx, |input, cx| {
+                input.set_placeholder(t!("commit.summary_placeholder").to_string(), window, cx);
+            });
         self.search_inputs.commit_input.update(cx, |input, cx| {
-            input.set_placeholder(t!("commit.message_label").to_string(), window, cx);
+            input.set_placeholder(t!("commit.description_placeholder").to_string(), window, cx);
         });
         self.search_inputs
             .commit_search_input
@@ -161,7 +163,26 @@ impl AppShell {
         self.search_inputs
             .sidebar_search_input
             .update(cx, |input, cx| {
-                input.set_placeholder(t!("sidebar.search_placeholder").to_string(), window, cx);
+                input.set_placeholder(
+                    Self::sidebar_search_placeholder_for_group(sidebar_group),
+                    window,
+                    cx,
+                );
+            });
+        self.search_inputs
+            .repo_files_search_input
+            .update(cx, |input, cx| {
+                input.set_placeholder(t!("sidebar.repo_files_search").to_string(), window, cx);
+            });
+        self.search_inputs
+            .diff_search_left_input
+            .update(cx, |input, cx| {
+                input.set_placeholder(t!("diff.search_placeholder").to_string(), window, cx);
+            });
+        self.search_inputs
+            .diff_search_right_input
+            .update(cx, |input, cx| {
+                input.set_placeholder(t!("diff.search_placeholder").to_string(), window, cx);
             });
         for rule in &self.settings_form.branch_grouping_rule_inputs {
             rule.pattern().update(cx, |input, cx| {
@@ -203,6 +224,17 @@ impl AppShell {
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.refresh_locale(cx);
         });
+    }
+
+    pub fn set_language(
+        &mut self,
+        language: LanguagePreference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_form.settings.language = language;
+        i18n::apply(language);
+        self.refresh_locale_inputs(window, cx);
         self.save_settings();
         cx.notify();
     }
@@ -651,6 +683,7 @@ impl AppShell {
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.clear_caches(cx));
         }
+        self.pet_activity_cache = Default::default();
         self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
@@ -698,6 +731,7 @@ impl AppShell {
             self.settings_form.settings = parsed.clone();
             apply_theme(parsed.theme, Some(window), cx);
             i18n::apply(parsed.language);
+            self.refresh_locale_inputs(window, cx);
             apply_ui_zoom_to_window(parsed.ui_zoom, window, cx);
             apply_code_diff_font_size_to_window(parsed.code_diff_font_size, window, cx);
             self.file_tree_diff.diff_mode = parsed.diff_mode;

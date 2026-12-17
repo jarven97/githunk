@@ -47,13 +47,24 @@ pub async fn run_daemon(socket_path: &Path, state: ServerState) -> Result<()> {
     if let Some(parent) = socket_path.parent()
         && !parent.as_os_str().is_empty()
     {
+        let created = !parent.exists();
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create socket parent dir {}", parent.display()))?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("failed to chmod 0700 {}", parent.display()))?;
+        if created {
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("failed to chmod 0700 {}", parent.display()))?;
+        } else if let Ok(meta) = std::fs::metadata(parent)
+            && meta.permissions().mode() & 0o022 != 0
+        {
+            log::warn!(
+                "UDS parent directory {} is group/world writable ({:04o}); prefer a 0700 directory",
+                parent.display(),
+                meta.permissions().mode() & 0o777
+            );
+        }
     }
 
-    if socket_path.exists() {
+    if std::fs::symlink_metadata(socket_path).is_ok() {
         let _ = std::fs::remove_file(socket_path);
     }
 
@@ -138,6 +149,7 @@ async fn handle_connection(
         }
     });
 
+    let conn_in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
     let mut decoder = FrameDecoder::with_capacity(8192);
     let mut read_buf = [0u8; 8192];
 
@@ -166,16 +178,19 @@ async fn handle_connection(
             else {
                 break;
             };
-            let permit = match in_flight.clone().acquire_owned().await {
-                Ok(p) => p,
-                Err(_) => break 'read,
+            let Ok(conn_permit) = conn_in_flight.clone().acquire_owned().await else {
+                break 'read;
+            };
+            let Ok(global_permit) = in_flight.clone().acquire_owned().await else {
+                break 'read;
             };
             let state = state.clone();
             let session = session.clone();
             let tx = tx.clone();
             tokio::spawn(async move {
-                let _permit = permit;
+                let _conn_permit = conn_permit;
                 let response = dispatch_blocking(state, session, request).await;
+                drop(global_permit);
                 let _ = tx.send(response).await;
             });
         }

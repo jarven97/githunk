@@ -114,7 +114,7 @@ impl SidebarMenuTarget {
         (self.host.is_scope_active)(self.tab.read(cx).id, &self.worktree, cx)
     }
 
-    pub(super) fn can_run(&self, action: &SidebarGitAction, cx: &App) -> bool {
+    pub(super) fn is_action_enabled(&self, action: &SidebarGitAction, cx: &App) -> bool {
         if !self.is_active(cx) || self.tab.read(cx).busy.is_some() {
             return false;
         }
@@ -187,7 +187,7 @@ pub(super) fn sidebar_menu_action(
         .icon(Icon::new(icon))
         .disabled(disabled)
         .on_click(move |_, window, cx| {
-            if target.can_run(&action, cx) {
+            if target.is_action_enabled(&action, cx) {
                 (target.host.on_run_git_action)(
                     target.tab.clone(),
                     action.clone(),
@@ -294,7 +294,7 @@ pub fn build_stash_context_menu(
             icon,
             &target,
             action.clone(),
-            busy_or_stale || !target.can_run(&action, cx),
+            busy_or_stale || !target.is_action_enabled(&action, cx),
         ));
     }
     let drop = SidebarGitAction::Stash {
@@ -306,7 +306,7 @@ pub fn build_stash_context_menu(
         AssetIconName::TriangleAlert,
         &target,
         drop.clone(),
-        busy_or_stale || !target.can_run(&drop, cx),
+        busy_or_stale || !target.is_action_enabled(&drop, cx),
     ))
 }
 
@@ -569,7 +569,7 @@ pub(super) fn build_sidebar_context_menu(
                     AssetIconName::TriangleAlert,
                     target,
                     remove.clone(),
-                    busy_or_stale || !target.can_run(&remove, cx),
+                    busy_or_stale || !target.is_action_enabled(&remove, cx),
                 ));
         }
         SidebarTarget::Submodule {
@@ -618,7 +618,7 @@ pub(super) fn build_sidebar_context_menu(
                         icon,
                         target,
                         resolve.clone(),
-                        busy_or_stale || !target.can_run(&resolve, cx),
+                        busy_or_stale || !target.is_action_enabled(&resolve, cx),
                     ));
                 }
                 menu = menu.separator();
@@ -653,7 +653,7 @@ pub(super) fn build_sidebar_context_menu(
                     AssetIconName::Download,
                     target,
                     init.clone(),
-                    busy_or_stale || !target.can_run(&init, cx),
+                    busy_or_stale || !target.is_action_enabled(&init, cx),
                 ));
             } else {
                 let update = SidebarGitAction::UpdateSubmodule(relative.clone());
@@ -662,7 +662,7 @@ pub(super) fn build_sidebar_context_menu(
                     AssetIconName::RefreshCw,
                     target,
                     update.clone(),
-                    busy_or_stale || !target.can_run(&update, cx),
+                    busy_or_stale || !target.is_action_enabled(&update, cx),
                 ));
             }
             menu = menu
@@ -671,14 +671,14 @@ pub(super) fn build_sidebar_context_menu(
                     AssetIconName::GitCommitHorizontal,
                     target,
                     commit.clone(),
-                    busy_or_stale || !*dirty || !target.can_run(&commit, cx),
+                    busy_or_stale || !*dirty || !target.is_action_enabled(&commit, cx),
                 ))
                 .item(sidebar_menu_action(
                     crate::t!("sidebar_menu.discard_submodule").to_string(),
                     AssetIconName::RotateCcw,
                     target,
                     discard.clone(),
-                    busy_or_stale || !*dirty || !target.can_run(&discard, cx),
+                    busy_or_stale || !*dirty || !target.is_action_enabled(&discard, cx),
                 ))
                 .separator()
                 .item(sidebar_menu_action(
@@ -686,7 +686,7 @@ pub(super) fn build_sidebar_context_menu(
                     AssetIconName::Trash,
                     target,
                     remove.clone(),
-                    busy_or_stale || !target.can_run(&remove, cx),
+                    busy_or_stale || !target.is_action_enabled(&remove, cx),
                 ));
         }
     }

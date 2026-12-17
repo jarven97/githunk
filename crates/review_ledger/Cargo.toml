@@ -10,9 +10,10 @@ chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+web-time = "1.1"
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-log.workspace = true
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
 
 [lints]
 workspace = true

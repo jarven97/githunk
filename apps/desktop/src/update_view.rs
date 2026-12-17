@@ -422,18 +422,24 @@ impl Render for UpdateView {
     }
 }
 
-/// Open the update window using the first application window as its display.
+/// Open the update window using the first application window as its display,
+/// or centered on the primary display when launched silently with no main window.
 pub(crate) fn open_first(cx: &mut App) {
-    let Some(handle) = cx.windows().first().copied() else {
-        log::warn!("Cannot open updates before the application window exists");
+    if let Some(handle) = cx.windows().first().copied() {
+        let _ = handle.update(cx, |_, window, cx| open(window, cx));
         return;
-    };
-    let _ = handle.update(cx, |_, window, cx| open(window, cx));
+    }
+    open_with_display(None, cx);
 }
 
 /// Open or activate the single update window. The supplied window identifies
 /// the calling display; the update panel is a separate native window.
 pub(crate) fn open(window: &mut Window, cx: &mut App) {
+    let display_id = window.display(cx).map(|display| display.id());
+    open_with_display(display_id, cx);
+}
+
+fn open_with_display(display_id: Option<gpui_kit::DisplayId>, cx: &mut App) {
     if cx.try_global::<UpdateWindows>().is_none() {
         cx.set_global(UpdateWindows::default());
     }
@@ -444,7 +450,7 @@ pub(crate) fn open(window: &mut Window, cx: &mut App) {
         return;
     }
     let bounds = WindowBounds::Windowed(gpui_kit::Bounds::centered(
-        window.display(cx).map(|display| display.id()),
+        display_id,
         size(px(520.), px(580.)),
         cx,
     ));

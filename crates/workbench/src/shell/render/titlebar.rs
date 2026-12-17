@@ -142,6 +142,7 @@ impl AppShell {
             duplicates
         };
 
+        let default_origin = self.default_origin();
         let scrollable_tabs: Vec<(TitleBarTabItem, Option<String>)> = self
             .tab_state
             .tabs
@@ -156,7 +157,11 @@ impl AppShell {
                         repository_tab_label_for_path(root_path, &duplicate_repository_names)
                     });
                     let session_id = repo.session_id.clone();
-                    let remote_badge = repo.origin.short_badge_label();
+                    let remote_badge = if repo.origin == default_origin && !repo.origin.is_demo() {
+                        None
+                    } else {
+                        repo.origin.short_badge_label()
+                    };
                     let current_workspace_id = self
                         .tab_state
                         .workspaces

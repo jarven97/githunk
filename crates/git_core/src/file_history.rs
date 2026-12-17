@@ -13,15 +13,7 @@ const RECORD_SEP: char = '\x1e';
 const FIELD_SEP: char = '\x1f';
 
 fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    let trimmed = hex.trim();
-    if trimmed.len() != 40 {
-        return None;
-    }
-    let mut out = [0u8; 20];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    githunk_git_types::oid::parse_oid(hex)
 }
 
 /// Loads commit history for a single file, following renames (`git log --follow`).
@@ -97,13 +89,34 @@ pub fn load_line_history(
     end_line: usize,
     limit: usize,
 ) -> Result<Vec<FileHistoryEntry>, CliError> {
+    let canon_work_dir =
+        std::fs::canonicalize(&context.work_dir).unwrap_or_else(|_| context.work_dir.clone());
+    let resolved =
+        crate::resolve_worktree_path(&canon_work_dir, path).map_err(|source| CliError::Output {
+            program: format!("git log -L {}", path.display()),
+            source,
+        })?;
+    let rel = resolved.strip_prefix(&canon_work_dir).unwrap_or(path);
+    let rel_str = rel.to_string_lossy().replace('\\', "/");
+    if rel_str
+        .chars()
+        .any(|c| matches!(c, '\0' | '\r' | '\n' | ':'))
+    {
+        return Err(CliError::Output {
+            program: format!("git log -L {}", path.display()),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid characters in line-history path",
+            ),
+        });
+    }
     let lo = start_line.min(end_line).max(1);
     let hi = start_line.max(end_line).max(1);
     let limit_arg = format!("-n{}", limit.clamp(1, 200));
     let format_arg = format!(
         "--format={RECORD_SEP}%H{FIELD_SEP}%h{FIELD_SEP}%an{FIELD_SEP}%at{FIELD_SEP}%s{FIELD_SEP}"
     );
-    let range_spec = format!("{lo},{hi}:{}", path.to_string_lossy().replace('\\', "/"));
+    let range_spec = format!("{lo},{hi}:{rel_str}");
     let output = cli.output(
         &context.work_dir,
         &[

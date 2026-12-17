@@ -5,19 +5,42 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use chrono::{Datelike, Duration, Local, TimeZone, Utc};
-use serde::{Serialize, de::DeserializeOwned};
-
-use crate::model::{
+use chrono::{Datelike, Local, TimeZone, Utc};
+use githunk_review_ledger::{
     BranchReviewBookmark, ReviewLedgerError, ReviewLedgerStore, ReviewQuery, ReviewRecord,
     ReviewRecordSource, ReviewStoreStats, ReviewTarget,
 };
+use serde::{Serialize, de::DeserializeOwned};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
+fn canonicalize_store_key(root: &Path) -> PathBuf {
+    if let Ok(canon) = fs::canonicalize(root) {
+        return canon;
+    }
+    let mut suffix = Vec::new();
+    let mut cur = Some(root);
+    while let Some(p) = cur {
+        if let Ok(canon) = fs::canonicalize(p) {
+            let mut res = canon;
+            for part in suffix.into_iter().rev() {
+                res.push(part);
+            }
+            return res;
+        }
+        if let Some(name) = p.file_name() {
+            suffix.push(name.to_os_string());
+            cur = p.parent().filter(|parent| !parent.as_os_str().is_empty());
+        } else {
+            break;
+        }
+    }
+    root.to_path_buf()
+}
+
 fn store_lock_for(root: &Path) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-    let key = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let key = canonicalize_store_key(root);
     let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = registry
         .lock()
@@ -240,13 +263,16 @@ impl ReviewRecordSource for LocalReviewStore {
     fn query_records(&self, query: &ReviewQuery) -> Result<Vec<ReviewRecord>, ReviewLedgerError> {
         let mut records = match (query.since_ts, query.until_ts) {
             (Some(since), Some(until)) if since <= until => {
-                // Pad both ends by 1 day so local-vs-UTC shard boundary differences never skip a record.
+                // Pad both ends by 1 day so local-vs-UTC shard boundary differences never skip a record,
+                // and intersect against existing shard files so wide timestamp bounds remain O(existing shards).
                 let padded_since = since.saturating_sub(86_400);
                 let padded_until = until.saturating_add(86_400);
-                let target_months = months_between(padded_since, padded_until);
+                let existing_months = self.list_record_months()?;
                 let mut combined = Vec::new();
-                for (year, month) in target_months {
-                    combined.extend(self.load_records_for_month(year, month)?);
+                for (year, month) in existing_months {
+                    if month_shard_overlaps(year, month, padded_since, padded_until) {
+                        combined.extend(self.load_records_for_month(year, month)?);
+                    }
                 }
                 combined
             }
@@ -346,46 +372,26 @@ fn month_for_timestamp(ts: i64) -> (i32, u32) {
     (1970, 1)
 }
 
-fn months_between(start_ts: i64, end_ts: i64) -> Vec<(i32, u32)> {
-    let (start_y, start_m) = month_for_timestamp(start_ts);
-    let (end_y, end_m) = month_for_timestamp(end_ts);
-    let mut months = Vec::new();
-    let mut y = start_y;
-    let mut m = start_m;
-    while (y, m) <= (end_y, end_m) {
-        months.push((y, m));
-        if m == 12 {
-            y += 1;
-            m = 1;
-        } else {
-            m += 1;
-        }
-    }
-    // Also ensure UTC month boundaries are covered for records written near midnight.
-    if let (Some(utc_start), Some(utc_end)) = (
-        Utc.timestamp_opt(start_ts, 0).single(),
-        Utc.timestamp_opt(end_ts, 0).single(),
-    ) {
-        let mut cursor = utc_start.date_naive();
-        let last = utc_end.date_naive();
-        while cursor <= last {
-            let pair = (cursor.year(), cursor.month());
-            if !months.contains(&pair) {
-                months.push(pair);
-            }
-            cursor = match cursor.checked_add_signed(Duration::days(15)) {
-                Some(next) => next,
-                None => break,
-            };
-        }
-        let end_pair = (last.year(), last.month());
-        if !months.contains(&end_pair) {
-            months.push(end_pair);
-        }
-    }
-    months.sort();
-    months.dedup();
-    months
+fn month_shard_overlaps(year: i32, month: u32, start_ts: i64, end_ts: i64) -> bool {
+    let Some(month_start) = Utc.with_ymd_and_hms(year, month, 1, 0, 0, 0).single() else {
+        return true;
+    };
+    let (next_year, next_month) = if month == 12 {
+        (year.saturating_add(1), 1)
+    } else {
+        (year, month + 1)
+    };
+    let Some(next_start) = Utc
+        .with_ymd_and_hms(next_year, next_month, 1, 0, 0, 0)
+        .single()
+    else {
+        return true;
+    };
+    // Pad each UTC month by 1 day on both sides to account for local timezone offsets
+    // when shards are named from Local timestamps.
+    let shard_low = month_start.timestamp().saturating_sub(86_400);
+    let shard_high = next_start.timestamp().saturating_add(86_400);
+    start_ts <= shard_high && end_ts >= shard_low
 }
 
 fn parse_month_shard_name(name: &str) -> Option<(i32, u32)> {
@@ -489,8 +495,21 @@ fn replace_existing_on_windows(
     drop(file);
     let mut backup = TemporaryFile::new(backup_path);
 
-    fs::copy(path, &backup.path)?;
-    fs::remove_file(path)?;
+    match fs::copy(path, &backup.path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            if fs::rename(temporary, path).is_ok() {
+                return Ok(());
+            }
+            return Err(original_error);
+        }
+        Err(error) => return Err(error),
+    }
+    match fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
 
     if let Err(error) = fs::rename(temporary, path) {
         if let Err(restore_error) = fs::rename(&backup.path, path) {
@@ -539,5 +558,261 @@ impl Drop for TemporaryFile {
                 self.path.display()
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use chrono::{Local, TimeZone};
+    use githunk_review_ledger::{
+        ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewSource, ReviewVerdict,
+    };
+
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "githunk-review-ledger-{label}-{}-{ts}-{id}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sample_author(name: &str, email: &str) -> ReviewAuthorRef {
+        ReviewAuthorRef {
+            name: name.to_owned(),
+            email: email.to_owned(),
+        }
+    }
+
+    fn sample_record(id: &str, repo_id: &str, created_at: i64) -> ReviewRecord {
+        ReviewRecord {
+            id: id.to_owned(),
+            source: ReviewSource::Local,
+            repo_id: repo_id.to_owned(),
+            submodule_path: None,
+            target: ReviewTarget::CommitRange {
+                base_oid: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2".to_owned(),
+                target_oid: "b8f12c90e5f6a1b2c3d4e5f6a1b2c3d4e5f6b8f1".to_owned(),
+                branch_name: Some("feat-pay".to_owned()),
+            },
+            reviewer: sample_author("Jarven", "jarven@example.com"),
+            reviewees: vec![sample_author("Alice", "alice@example.com")],
+            verdict: ReviewVerdict::ChangesRequested,
+            summary: "需要补齐幂等校验".to_owned(),
+            comments: vec![
+                ReviewComment {
+                    id: "c1".to_owned(),
+                    path: "crates/pay/src/checkout.rs".to_owned(),
+                    side: Some("modified".to_owned()),
+                    start_line: Some(42),
+                    end_line: Some(48),
+                    severity: ReviewSeverity::Blocker,
+                    category: ReviewCategory::Bug,
+                    body: "扣款重试路径未做幂等键校验。".to_owned(),
+                    target_author: Some(sample_author("Alice", "alice@example.com")),
+                    resolved: false,
+                    created_at,
+                },
+                ReviewComment {
+                    id: "c2".to_owned(),
+                    path: "crates/pay/src/checkout.rs".to_owned(),
+                    side: Some("modified".to_owned()),
+                    start_line: Some(91),
+                    end_line: Some(91),
+                    severity: ReviewSeverity::Note,
+                    category: ReviewCategory::General,
+                    body: "这里命名很清晰。".to_owned(),
+                    target_author: None,
+                    resolved: false,
+                    created_at: created_at + 1,
+                },
+            ],
+            total_files: 3,
+            covered_commits: 4,
+            covered_insertions: 120,
+            covered_deletions: 18,
+            created_at,
+            updated_at: created_at,
+        }
+    }
+
+    #[test]
+    fn saves_upserts_queries_across_monthly_shards_and_deletes_records() {
+        let dir = TempDir::new("records");
+        let store = LocalReviewStore::new(&dir.0);
+
+        let nov_ts = Local
+            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        let oct_ts = Local
+            .with_ymd_and_hms(2026, 12, 15, 10, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+
+        let mut rec_nov = sample_record("r-nov", "repo-githunk", nov_ts);
+        let rec_oct = sample_record("r-oct", "repo-other", oct_ts);
+        store.save_record(&rec_nov).unwrap();
+        store.save_record(&rec_oct).unwrap();
+
+        // Compact JSON: no pretty-printing newlines
+        let raw_shard = std::fs::read_to_string(dir.0.join("records-2027-01.json")).unwrap();
+        assert!(!raw_shard.contains('\n'));
+        assert!(!raw_shard.contains("\"resolved\":false"));
+        assert!(!raw_shard.contains("submodule_path"));
+
+        // Upsert existing record in same shard
+        rec_nov.summary = "updated".to_owned();
+        store.save_record(&rec_nov).unwrap();
+
+        let all = store.load_all_records().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].id, "r-nov");
+        assert_eq!(all[0].summary, "updated");
+
+        let counts = all[0].issue_counts();
+        assert_eq!(counts.blockers, 1);
+        assert_eq!(counts.notes, 1);
+        assert_eq!(counts.total_issues(), 1);
+
+        let mut repo_ids = HashSet::new();
+        repo_ids.insert("repo-githunk".to_owned());
+        let queried = store
+            .query_records(&ReviewQuery {
+                since_ts: Some(nov_ts - 3600),
+                until_ts: Some(nov_ts + 3600),
+                repo_ids: Some(repo_ids),
+            })
+            .unwrap();
+        assert_eq!(queried.len(), 1);
+        assert_eq!(queried[0].id, "r-nov");
+
+        // find_latest_record_for_target distinguishes submodule_path
+        let found = store
+            .find_latest_record_for_target("repo-githunk", None, &rec_nov.target)
+            .unwrap();
+        assert_eq!(found.as_ref().map(|r| r.id.as_str()), Some("r-nov"));
+        let found_sub = store
+            .find_latest_record_for_target("repo-githunk", Some("crates/sub"), &rec_nov.target)
+            .unwrap();
+        assert!(found_sub.is_none());
+
+        assert!(store.delete_record("r-oct", oct_ts).unwrap());
+        assert!(!store.delete_record("r-oct", oct_ts).unwrap());
+        assert_eq!(store.load_all_records().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn bookmarks_persist_and_remove_cleanly() {
+        let dir = TempDir::new("bookmarks");
+        let store = LocalReviewStore::new(&dir.0);
+        let common_dir = PathBuf::from("/repos/githunk/.git");
+
+        let bookmark = BranchReviewBookmark {
+            repo_common_dir: common_dir.clone(),
+            branch_ref: "refs/heads/feat-pay".to_owned(),
+            last_reviewed_oid: "b8f12c90".to_owned(),
+            base_branch: Some("main".to_owned()),
+            last_review_id: "r1".to_owned(),
+            updated_at: 200,
+        };
+        store.upsert_bookmark(bookmark.clone()).unwrap();
+        assert_eq!(
+            store
+                .bookmark_for(&common_dir, "refs/heads/feat-pay")
+                .unwrap(),
+            Some(bookmark)
+        );
+        assert_eq!(store.stats().total_bookmarks, 1);
+
+        assert!(
+            store
+                .remove_bookmark(&common_dir, "refs/heads/feat-pay")
+                .unwrap()
+        );
+        assert_eq!(store.stats().total_bookmarks, 0);
+    }
+
+    #[test]
+    fn corrupt_shard_refuses_overwrite_and_preserves_original_bytes() {
+        let dir = TempDir::new("corrupt-shard");
+        let store = LocalReviewStore::new(&dir.0);
+        let ts = Local
+            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        let shard = dir.0.join("records-2027-01.json");
+        let corrupt = "{not valid json";
+        std::fs::write(&shard, corrupt).unwrap();
+
+        let rec = sample_record("r-new", "repo-githunk", ts);
+        assert!(matches!(
+            store.save_record(&rec),
+            Err(ReviewLedgerError::Json(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&shard).unwrap(), corrupt);
+    }
+
+    #[test]
+    fn concurrent_saves_preserve_all_records() {
+        let dir = TempDir::new("concurrent-records");
+        let store = LocalReviewStore::new(&dir.0);
+        let ts = Local
+            .with_ymd_and_hms(2027, 1, 18, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let store = store.clone();
+                scope.spawn(move || {
+                    let rec = sample_record(&format!("r-{i}"), "repo-githunk", ts);
+                    store.save_record(&rec).unwrap();
+                });
+            }
+        });
+        assert_eq!(store.load_all_records().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn wide_query_finds_saved_records_across_large_bounds() {
+        let dir = TempDir::new("wide-query");
+        let store = LocalReviewStore::new(&dir.0);
+        let rec = sample_record("r-wide", "repo|one", 1_700_000_000);
+        store.save_record(&rec).unwrap();
+        let found = store
+            .query_records(&ReviewQuery {
+                since_ts: Some(0),
+                until_ts: Some(i64::MAX / 2),
+                ..ReviewQuery::default()
+            })
+            .unwrap();
+        assert_eq!(found.len(), 1);
     }
 }

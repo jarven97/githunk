@@ -6,15 +6,7 @@ use crate::context::RepoContext;
 pub use githunk_git_types::ReflogEntry;
 
 fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    let trimmed = hex.trim();
-    if trimmed.len() != 40 {
-        return None;
-    }
-    let mut out = [0u8; 20];
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    githunk_git_types::oid::parse_oid(hex)
 }
 
 /// Loads up to `limit` entries from the `HEAD` reflog, reading `.git/logs/HEAD`

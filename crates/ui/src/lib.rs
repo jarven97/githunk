@@ -23,7 +23,7 @@ pub use types::{
     AppTabId, BASE_REM_SIZE, BottomPanelTab, CommitGraphColumn, CommitHistoryAction,
     CurrentCodeDiffFontSize, CurrentUiZoom, DEFAULT_APP_FONT_SIZE, DragInsertSide,
     SIDEBAR_COLLAPSE_SLACK, SIDEBAR_COLLAPSE_THRESHOLD, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH,
-    SIDEBAR_RAIL_WIDTH, SettingsSection, current_code_diff_font_size,
+    SIDEBAR_RAIL_WIDTH, SettingsSection, base_code_diff_font_size_f32, current_code_diff_font_size,
     current_code_diff_font_size_f32, current_ui_zoom, layout_history_graph_with_colors,
     new_repo_id,
 };
@@ -49,6 +49,10 @@ static COMMIT_BODY_LOADER_HOOK: std::sync::OnceLock<CommitBodyLoader> = std::syn
 
 pub fn set_commit_body_loader_hook(hook: CommitBodyLoader) {
     let _ = COMMIT_BODY_LOADER_HOOK.set(hook);
+}
+
+pub(crate) fn has_commit_body_loader() -> bool {
+    COMMIT_BODY_LOADER_HOOK.get().is_some()
 }
 
 pub(crate) fn load_commit_body(

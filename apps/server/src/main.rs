@@ -1,6 +1,7 @@
 mod auth;
 mod daemon;
 mod dispatch;
+mod embedded_web;
 mod proxy;
 mod storage;
 mod web;
@@ -35,8 +36,9 @@ enum Command {
     Daemon {
         #[arg(long)]
         socket: PathBuf,
+        /// Restrict repository access to this root directory (omit to allow any local path).
         #[arg(long)]
-        root: PathBuf,
+        root: Option<PathBuf>,
         #[arg(long)]
         read_only: bool,
         #[arg(long)]
@@ -55,10 +57,9 @@ enum Command {
     Web {
         #[arg(long, default_value = "127.0.0.1:4173")]
         listen: SocketAddr,
+        /// Restrict repository access to this root directory (optional on loopback; required on non-loopback).
         #[arg(long)]
-        root: PathBuf,
-        #[arg(long)]
-        static_dir: Option<PathBuf>,
+        root: Option<PathBuf>,
         #[arg(long)]
         read_only: bool,
         #[arg(long)]
@@ -81,6 +82,33 @@ enum Command {
     },
 }
 
+fn resolve_web_root(listen: SocketAddr, root: Option<PathBuf>) -> Result<Option<PathBuf>> {
+    if root.is_none() && !listen.ip().is_loopback() {
+        anyhow::bail!(
+            "--root is required when listening on non-loopback address {listen}; omit --root only on loopback addresses"
+        );
+    }
+    Ok(root)
+}
+
+fn raise_file_descriptor_headroom() {
+    match githunk_git_core::ensure_file_descriptor_headroom() {
+        Ok(report) => {
+            if report.previous_soft != report.current_soft {
+                log::info!(
+                    "raised RLIMIT_NOFILE soft={:?} -> {:?} (hard={:?})",
+                    report.previous_soft,
+                    report.current_soft,
+                    report.hard
+                );
+            }
+        }
+        Err(error) => {
+            log::warn!("failed to raise RLIMIT_NOFILE: {error}");
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -95,6 +123,7 @@ async fn main() -> Result<()> {
             trust_repo_hooks,
             allow_terminal,
         } => {
+            raise_file_descriptor_headroom();
             let resolved_token =
                 auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
             let state = ServerState::new(ServerConfig {
@@ -109,7 +138,6 @@ async fn main() -> Result<()> {
         Command::Web {
             listen,
             root,
-            static_dir,
             read_only,
             auth_token,
             auth_token_file,
@@ -118,6 +146,8 @@ async fn main() -> Result<()> {
             allow_terminal,
             trust_proxy,
         } => {
+            let allowed_root = resolve_web_root(listen, root)?;
+            raise_file_descriptor_headroom();
             let resolved = auth::resolve_web_auth_token(
                 listen,
                 auth_token,
@@ -133,13 +163,13 @@ async fn main() -> Result<()> {
             let effective_allow_terminal =
                 !read_only && (allow_terminal || listen.ip().is_loopback());
             let state = ServerState::new(ServerConfig {
-                allowed_root: root,
+                allowed_root,
                 read_only,
                 auth_token: resolved.token,
                 trust_repo_hooks,
                 allow_terminal: effective_allow_terminal,
             });
-            web::run_web(listen, state, static_dir, trust_proxy).await
+            web::run_web(listen, state, trust_proxy).await
         }
     }
 }
@@ -220,7 +250,7 @@ mod tests {
         std::fs::write(repo.join("hello.txt"), "modified\n").unwrap();
 
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: true,
             auth_token: Some("secret-token".to_owned()),
             trust_repo_hooks: false,
@@ -356,7 +386,7 @@ mod tests {
         std::fs::write(repo.join("hello.txt"), "updated\n").unwrap();
 
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: false,
             auth_token: None,
             trust_repo_hooks: false,
@@ -441,16 +471,15 @@ mod tests {
         use tower::ServiceExt;
 
         let root = temp_dir("githunk-server-web");
-        std::fs::write(root.join("index.html"), "<html>ok</html>").unwrap();
 
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: true,
             auth_token: Some("tok".to_owned()),
             trust_repo_hooks: false,
             allow_terminal: false,
         });
-        let app = web::build_router(state, Some(root.clone()), true);
+        let app = web::build_router(state, true);
 
         // Unauthenticated /api/health reports auth_required=true, authenticated=false.
         let health_resp = app
@@ -485,6 +514,10 @@ mod tests {
         let health_bytes = health_resp.into_body().collect().await.unwrap().to_bytes();
         let health_json = String::from_utf8(health_bytes.to_vec()).unwrap();
         assert!(health_json.contains("\"status\":\"ok\""));
+        assert!(health_json.contains(&format!(
+            "\"server_version\":\"{}\"",
+            env!("CARGO_PKG_VERSION")
+        )));
         assert!(health_json.contains("\"read_only\":true"));
         assert!(health_json.contains("\"auth_required\":true"));
         assert!(health_json.contains("\"authenticated\":false"));
@@ -566,24 +599,7 @@ mod tests {
             .unwrap();
         assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
 
-        // Static file & path traversal checks.
-        let index_resp = app
-            .clone()
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(index_resp.status(), StatusCode::OK);
-        assert_eq!(
-            index_resp.headers().get("content-type").unwrap(),
-            "text/html; charset=utf-8"
-        );
-        assert_eq!(
-            index_resp.headers().get("cache-control").unwrap(),
-            "no-cache"
-        );
-        let index_bytes = index_resp.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(&index_bytes[..], b"<html>ok</html>");
-
+        // Path traversal check on static handler.
         let traversal_resp = app
             .clone()
             .oneshot(
@@ -597,6 +613,46 @@ mod tests {
         assert_eq!(traversal_resp.status(), StatusCode::BAD_REQUEST);
 
         let evil_origin = format!("{}://evil.example.com", "https");
+        let cross_origin_auth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/auth")
+                    .header("host", "git.example.com")
+                    .header("origin", &evil_origin)
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"token":"tok"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cross_origin_auth.status(), StatusCode::FORBIDDEN);
+
+        let unauth_ws = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/ws")
+                    .header("host", "git.example.com")
+                    .header("origin", "https://git.example.com")
+                    .header("upgrade", "websocket")
+                    .header("connection", "upgrade")
+                    .header("sec-websocket-version", "13")
+                    .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_ws.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            unauth_ws.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
+        assert_eq!(unauth_ws.headers().get("x-frame-options").unwrap(), "DENY");
+        assert!(unauth_ws.headers().contains_key("content-security-policy"));
+
         let cross_origin_ws = app
             .oneshot(
                 Request::builder()
@@ -618,6 +674,48 @@ mod tests {
     }
 
     #[test]
+    fn scoped_server_rejects_local_or_helper_clone_urls() {
+        let root =
+            std::env::temp_dir().join(format!("githunk_srv_clone_sec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = ServerState::new(ServerConfig {
+            allowed_root: Some(root.clone()),
+            read_only: false,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        });
+        let session = state.new_session();
+        let dest = root.join("cloned").to_string_lossy().into_owned();
+        for bad_url in [
+            "file:///etc/passwd",
+            "/tmp/local-repo",
+            "ext::sh -c id",
+            "--upload-pack=evil",
+        ] {
+            let resp = state.handle_request(
+                &session,
+                RequestEnvelope {
+                    id: 1,
+                    request: RpcRequest::CloneRepository {
+                        url: bad_url.to_owned(),
+                        destination: dest.clone(),
+                        branch: None,
+                        recursive: false,
+                    },
+                },
+            );
+            assert_eq!(
+                resp.result.unwrap_err().code,
+                RpcErrorCode::InvalidRequest,
+                "expected InvalidRequest for {bad_url}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn websocket_origin_validation_blocks_cross_origin() {
         assert!(web::is_origin_allowed(None, Some("127.0.0.1:4173")));
         let same_host = "git.example.com";
@@ -634,7 +732,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: true,
             auth_token: None,
             trust_repo_hooks: false,
@@ -690,7 +788,7 @@ mod tests {
         let sub = root.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: false,
             auth_token: None,
             trust_repo_hooks: false,
@@ -755,7 +853,7 @@ mod tests {
         }
 
         let disabled = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: false,
             auth_token: None,
             trust_repo_hooks: false,
@@ -796,7 +894,7 @@ mod tests {
         std::fs::write(repo.join("second.txt"), "new file\n").unwrap();
 
         let state = ServerState::new(ServerConfig {
-            allowed_root: root.clone(),
+            allowed_root: Some(root.clone()),
             read_only: true,
             auth_token: None,
             trust_repo_hooks: false,
@@ -831,5 +929,180 @@ mod tests {
             other => panic!("unexpected response: {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn xff_rate_limit_key_uses_rightmost_proxy_ip() {
+        let mut headers_with_xff = axum::http::HeaderMap::new();
+        headers_with_xff.insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_static("1.2.3.4, 198.51.100.7"),
+        );
+        assert_eq!(
+            web::client_rate_limit_key(&headers_with_xff, None, true),
+            "198.51.100.7"
+        );
+    }
+
+    #[test]
+    fn loopback_host_validation_blocks_dns_rebinding() {
+        for allowed in [
+            Some("localhost"),
+            Some("localhost:4173"),
+            Some("127.0.0.1:4173"),
+            Some("127.0.0.2"),
+            Some("[::1]:4173"),
+            Some("[::1]"),
+        ] {
+            assert!(
+                web::is_loopback_host(allowed),
+                "expected allowed: {allowed:?}"
+            );
+        }
+        for rejected in [
+            Some("evil.test:4173"),
+            Some("127.0.0.1.evil.test:4173"),
+            Some("192.168.1.1:4173"),
+            None,
+            Some(""),
+            Some("::1"),
+        ] {
+            assert!(
+                !web::is_loopback_host(rejected),
+                "expected rejected: {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn web_root_resolution_requires_root_on_non_loopback() {
+        let loopback: SocketAddr = "127.0.0.1:4173".parse().unwrap();
+        let all_ifaces: SocketAddr = "0.0.0.0:4173".parse().unwrap();
+
+        assert_eq!(resolve_web_root(loopback, None).unwrap(), None);
+        assert!(resolve_web_root(all_ifaces, None).is_err());
+        assert_eq!(
+            resolve_web_root(all_ifaces, Some(PathBuf::from("/srv/repos"))).unwrap(),
+            Some(PathBuf::from("/srv/repos"))
+        );
+    }
+
+    #[test]
+    fn unrestricted_server_shares_full_workspaces_json_without_filtering() {
+        let data_dir = temp_dir("githunk-server-unrestricted-data");
+        let repo_a = temp_dir("githunk-server-unrestricted-a");
+        let repo_b = temp_dir("githunk-server-unrestricted-b");
+        init_git_repo(&repo_a);
+        init_git_repo(&repo_b);
+
+        let raw_ws = serde_json::json!({
+            "version": 1,
+            "repositories": [
+                { "id": "r_a", "path": repo_a.display().to_string() },
+                { "id": "r_b", "path": repo_b.display().to_string() }
+            ],
+            "workspaces": [],
+            "tabs": ["hub", "r_a", "r_b"]
+        })
+        .to_string();
+        std::fs::write(data_dir.join("workspaces.json"), &raw_ws).unwrap();
+
+        let state = ServerState::new(ServerConfig {
+            allowed_root: None,
+            read_only: false,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        })
+        .with_data_dir(data_dir.clone());
+        let session = state.new_session();
+
+        let loaded = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::LoadWorkspaces,
+            },
+        );
+        assert_eq!(
+            loaded.result.unwrap(),
+            RpcResponse::JsonDocument(Some(raw_ws))
+        );
+
+        for (id, repo) in [(2, &repo_a), (3, &repo_b)] {
+            let open = state.handle_request(
+                &session,
+                RequestEnvelope {
+                    id,
+                    request: RpcRequest::OpenRepo {
+                        path: repo.to_string_lossy().into_owned(),
+                    },
+                },
+            );
+            assert!(matches!(open.result.unwrap(), RpcResponse::RepoOpened(_)));
+        }
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&repo_a);
+        let _ = std::fs::remove_dir_all(&repo_b);
+    }
+
+    #[tokio::test]
+    async fn web_static_handler_serves_embedded_assets() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        #[cfg(feature = "embedded-web")]
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+
+        let state = ServerState::new(ServerConfig {
+            allowed_root: None,
+            read_only: true,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        });
+        let app = web::build_router(state, false);
+
+        let root_resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        #[cfg(feature = "embedded-web")]
+        {
+            assert_eq!(root_resp.status(), StatusCode::OK);
+            assert_eq!(
+                root_resp.headers().get("content-type").unwrap(),
+                "text/html; charset=utf-8"
+            );
+            assert_eq!(
+                root_resp.headers().get("cache-control").unwrap(),
+                "no-cache"
+            );
+            let body = root_resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(!body.is_empty());
+
+            let js_resp = app
+                .oneshot(
+                    Request::builder()
+                        .uri("/pkg/githunk_web.js")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(js_resp.status(), StatusCode::OK);
+            assert_eq!(
+                js_resp.headers().get("content-type").unwrap(),
+                "text/javascript; charset=utf-8"
+            );
+        }
+
+        #[cfg(not(feature = "embedded-web"))]
+        {
+            assert_eq!(root_resp.status(), StatusCode::NOT_FOUND);
+        }
     }
 }

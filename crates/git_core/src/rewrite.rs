@@ -68,6 +68,10 @@ pub fn load_rebase_plan(
     Ok(items)
 }
 
+fn is_valid_rebase_oid(oid: &str) -> bool {
+    (4..=40).contains(&oid.len()) && oid.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Executes a full interactive rebase plan (supporting reorder, pick, reword,
 /// squash, fixup, and drop) without spawning an external interactive editor.
 pub fn execute_interactive_rebase(
@@ -78,6 +82,14 @@ pub fn execute_interactive_rebase(
 ) -> Result<(), RewriteError> {
     if plan.is_empty() {
         return Err(RewriteError::Unreachable);
+    }
+    for item in plan {
+        if !is_valid_rebase_oid(&item.oid) {
+            return Err(RewriteError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid rebase commit oid: {}", item.oid),
+            )));
+        }
     }
     let resolved_base = match base_oid {
         Some(base) => Some(resolve(cli, context, base)?),
@@ -94,9 +106,9 @@ pub fn execute_interactive_rebase(
         .collect();
 
     let directory = scratch_dir()?;
-    let todo_path = directory.join("todo");
+    let todo_path = directory.path().join("todo");
     std::fs::write(&todo_path, todo_lines.join("\n") + "\n")?;
-    let sequence_editor = script(&directory, "sequence-editor", &todo_path)?;
+    let sequence_editor = script(directory.path(), "sequence-editor", &todo_path)?;
 
     let mut editor_messages: Vec<Option<String>> = Vec::new();
     let mut i = 0;
@@ -108,9 +120,14 @@ pub fn execute_interactive_rebase(
             }
             RebaseAction::Squash => {
                 let mut group_msg = plan[i].new_message.clone();
-                while i + 1 < plan.len() && plan[i + 1].action == RebaseAction::Squash {
+                while i + 1 < plan.len()
+                    && matches!(
+                        plan[i + 1].action,
+                        RebaseAction::Squash | RebaseAction::Fixup
+                    )
+                {
                     i += 1;
-                    if plan[i].new_message.is_some() {
+                    if plan[i].action == RebaseAction::Squash && plan[i].new_message.is_some() {
                         group_msg = plan[i].new_message.clone();
                     }
                 }
@@ -122,7 +139,7 @@ pub fn execute_interactive_rebase(
             }
         }
     }
-    let commit_editor = sequential_message_editor(&directory, &editor_messages)?;
+    let commit_editor = sequential_message_editor(directory.path(), &editor_messages)?;
 
     let to_env = |path: &Path| path.to_string_lossy().replace('\\', "/");
     let mut args = vec!["rebase".to_string(), "-i".into(), "--autostash".into()];
@@ -131,20 +148,19 @@ pub fn execute_interactive_rebase(
         None => args.push("--root".into()),
     }
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let result = cli.run_with_environment(
+    cli.run_with_rewrite_editor_env(
         &context.work_dir,
         &args,
         &[
             ("GIT_SEQUENCE_EDITOR", to_env(&sequence_editor).as_str()),
             ("GIT_EDITOR", to_env(&commit_editor).as_str()),
         ],
-    );
-    let _ = std::fs::remove_dir_all(&directory);
-    result.map_err(RewriteError::Cli)
+    )
+    .map_err(RewriteError::Cli)
 }
 
 pub fn continue_rebase(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run_with_environment(
+    cli.run_with_rewrite_editor_env(
         &context.work_dir,
         &["rebase", "--continue"],
         &[("GIT_EDITOR", "true")],
@@ -182,12 +198,13 @@ pub fn rewrite(
         Some(base) => Some((resolve(cli, context, base)?, format!("{base}..HEAD"))),
         None => None,
     };
+    let resolved_oid = resolve(cli, context, oid)?;
     let commits = commits_in(
         cli,
         context,
         range.as_ref().map(|(_, range)| range.as_str()),
     )?;
-    if !commits.iter().any(|commit| commit.as_str() == oid) {
+    if !commits.iter().any(|commit| commit == &resolved_oid) {
         // The commit sits on a branch that is not part of the checked out
         // history; rebasing HEAD cannot reach it.
         return Err(RewriteError::Unreachable);
@@ -202,22 +219,22 @@ pub fn rewrite(
     if operation == Rewrite::MoveUp {
         let index = commits
             .iter()
-            .position(|commit| commit.as_str() == oid)
+            .position(|commit| commit == &resolved_oid)
             .ok_or(RewriteError::Unreachable)?;
         if index + 1 >= commits.len() {
             return Err(RewriteError::HeadCommit);
         }
     }
-    let todo = todo_for(&commits, oid, operation);
+    let todo = todo_for(&commits, &resolved_oid, operation);
     let directory = scratch_dir()?;
-    let todo_path = directory.join("todo");
+    let todo_path = directory.path().join("todo");
     std::fs::write(&todo_path, todo.join("\n") + "\n")?;
-    let message_path = directory.join("message");
+    let message_path = directory.path().join("message");
     if let Some(message) = message {
         std::fs::write(&message_path, message)?;
     }
-    let sequence_editor = script(&directory, "sequence-editor", &todo_path)?;
-    let commit_editor = script(&directory, "commit-editor", &message_path)?;
+    let sequence_editor = script(directory.path(), "sequence-editor", &todo_path)?;
+    let commit_editor = script(directory.path(), "commit-editor", &message_path)?;
     let to_env = |path: &Path| path.to_string_lossy().replace('\\', "/");
     let mut args = vec!["rebase".to_string(), "-i".into(), "--autostash".into()];
     match &range {
@@ -225,16 +242,15 @@ pub fn rewrite(
         None => args.push("--root".into()),
     }
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let result = cli.run_with_environment(
+    cli.run_with_rewrite_editor_env(
         &context.work_dir,
         &args,
         &[
             ("GIT_SEQUENCE_EDITOR", to_env(&sequence_editor).as_str()),
             ("GIT_EDITOR", to_env(&commit_editor).as_str()),
         ],
-    );
-    let _ = std::fs::remove_dir_all(&directory);
-    result.map_err(RewriteError::Cli)
+    )
+    .map_err(RewriteError::Cli)
 }
 
 /// Rewrites the todo list Git prepared so it matches what the user asked for.
@@ -404,14 +420,50 @@ pub fn abort_rebase(cli: &GitCli, context: &RepoContext) -> Result<(), CliError>
     Ok(())
 }
 
-fn scratch_dir() -> std::io::Result<PathBuf> {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!("githunk-rewrite-{}-{nonce}", std::process::id()));
-    std::fs::create_dir_all(&path)?;
-    Ok(path)
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch_dir() -> std::io::Result<ScratchDir> {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    for attempt in 0..32u32 {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = base.join(format!("githunk-rewrite-{pid}-{nonce}-{attempt}"));
+        let res = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt as _;
+                std::fs::DirBuilder::new().mode(0o700).create(&path)
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::create_dir(&path)
+            }
+        };
+        match res {
+            Ok(()) => return Ok(ScratchDir(path)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not allocate unique scratch directory",
+    ))
 }
 
 /// A sequence editor that replaces Git's todo list with `source` verbatim, so
@@ -711,5 +763,25 @@ mod tests {
         assert!(resolve(&cli, &ctx, "-n").is_err());
         assert!(is_merge_free(&cli, &ctx, "--branches").is_err());
         assert!(first_parent(&cli, &ctx, "--tags").is_err());
+    }
+
+    #[test]
+    fn interactive_rebase_rejects_injected_oid_payloads() {
+        let repo = TestRepo::new();
+        let base = repo.commit("base.txt", "base");
+        let ctx = repo.context();
+        let cli = GitCli::default();
+        let marker = repo.0.join("pwned.txt");
+        let injected = RebasePlanItem {
+            oid: format!("deadbeef\nexec touch {}", marker.display()),
+            short_oid: "deadbeef".to_owned(),
+            summary: "x".to_owned(),
+            author: "a".to_owned(),
+            action: RebaseAction::Pick,
+            new_message: None,
+        };
+        let err = execute_interactive_rebase(&cli, &ctx, Some(&base), &[injected]).unwrap_err();
+        assert!(matches!(err, RewriteError::Io(_)));
+        assert!(!marker.exists());
     }
 }

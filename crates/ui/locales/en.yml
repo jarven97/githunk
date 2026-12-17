@@ -64,7 +64,7 @@ settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
 settings.code_diff_font_size.label: Code & diff font size
-settings.code_diff_font_size.description: Independent font size for diff, blame, file preview, and conflict editor (10–24px).
+settings.code_diff_font_size.description: Base font size for diff, blame, file preview, and conflict editor (10–24px), scaled with UI zoom.
 settings.code_diff_font_size.reset: Reset
 settings.highlight_commit_chain.label: Highlight related commits in graph
 settings.highlight_commit_chain.description: Dim unrelated commits and graph lines when selecting a commit in the commit graph.
@@ -278,6 +278,11 @@ sidebar.expand_group: Expand
 sidebar.group_action: "%{action} %{title}"
 sidebar.show_group: "Show %{title} (%{count})"
 sidebar.search_placeholder: Search branches, tags…
+sidebar.search_placeholder_branches: Search branches…
+sidebar.search_placeholder_tags: Search tags…
+sidebar.search_placeholder_stashes: Search stashes…
+sidebar.search_placeholder_worktrees: Search worktrees…
+sidebar.search_placeholder_submodules: Search submodules…
 sidebar.search_no_results: No matching items
 sidebar.more_actions: More actions
 sidebar.empty_group: No items
@@ -808,6 +813,7 @@ log_panel.app_empty: No application log entries recorded yet.
 log_panel.app_empty_alerts: No warnings or errors recorded yet.
 log_panel.no_repo: Open a repository to view repository execution logs.
 log_panel.status_action: action
+log_panel.status_running: Running
 log_panel.status_ok: ok
 log_panel.status_exit: "exit %{code}"
 log_panel.status_failed: failed
@@ -1026,9 +1032,9 @@ settings.keymap.action.close_diff: "Close Diff / Return to Graph"
 settings.keymap.action.save_conflict: "Save Resolved Conflict"
 settings.keymap.action.conflict_undo: "Conflict Editor: Undo"
 settings.keymap.action.conflict_redo: "Conflict Editor: Redo"
-settings.keymap.action.zoom_in: "Zoom In / Increase Diff Font"
-settings.keymap.action.zoom_out: "Zoom Out / Decrease Diff Font"
-settings.keymap.action.zoom_reset: "Reset Zoom / Diff Font"
+settings.keymap.action.zoom_in: "Zoom In"
+settings.keymap.action.zoom_out: "Zoom Out"
+settings.keymap.action.zoom_reset: "Reset Zoom"
 settings.keymap.action.prev_workspace_group: "Previous Workspace Group"
 settings.keymap.action.next_workspace_group: "Next Workspace Group"
 command_palette.action.theme: "Theme: %{name}"

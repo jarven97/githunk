@@ -329,6 +329,7 @@ impl Render for AppShell {
             self.focus_handle.focus(window, cx);
         }
 
+        self.workspace_dock.set_dock_active(has_repository_tab, cx);
         let titlebar = self.render_titlebar(active, window, cx);
         let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
@@ -527,25 +528,13 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|app, _: &ZoomIn, window, cx| {
-                if app.is_code_diff_zoom_context(window, cx) {
-                    app.code_diff_font_size_in(window, cx);
-                } else {
-                    app.zoom_in(window, cx);
-                }
+                app.zoom_in(window, cx);
             }))
             .on_action(cx.listener(|app, _: &ZoomOut, window, cx| {
-                if app.is_code_diff_zoom_context(window, cx) {
-                    app.code_diff_font_size_out(window, cx);
-                } else {
-                    app.zoom_out(window, cx);
-                }
+                app.zoom_out(window, cx);
             }))
             .on_action(cx.listener(|app, _: &ZoomReset, window, cx| {
-                if app.is_code_diff_zoom_context(window, cx) {
-                    app.code_diff_font_size_reset(window, cx);
-                } else {
-                    app.zoom_reset(window, cx);
-                }
+                app.zoom_reset(window, cx);
             }))
             .on_action(cx.listener(|app, _: &NextWorkspaceGroup, _, cx| {
                 app.switch_workspace_group(1, cx);

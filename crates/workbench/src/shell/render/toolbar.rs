@@ -570,7 +570,7 @@ impl AppShell {
                     .peek_redo()
                     .map(|entry| t!("toolbar.redo_action", action = &entry.label).to_string())
                     .unwrap_or_else(|| t!("toolbar.redo_empty").to_string());
-                (tab.can_undo(), undo_tip, tab.can_redo(), redo_tip)
+                (tab.has_undo(), undo_tip, tab.has_redo(), redo_tip)
             })
             .unwrap_or_else(|| {
                 (

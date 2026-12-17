@@ -1,20 +1,21 @@
 //! Process-local file descriptor headroom.
 //!
 //! Raises the inherited soft `RLIMIT_NOFILE` limit at startup before background
-//! worker pools or child Git processes are spawned. Uses `rustix` (zero
-//! `unsafe`), never lowers an existing or unlimited limit, and never modifies
-//! the hard limit. Failure is nonfatal so restricted sandboxes keep running.
+//! worker pools, sockets, or child Git processes are spawned. Uses `rustix`
+//! (zero `unsafe`), never lowers an existing or unlimited limit, and never
+//! modifies the hard limit. Failure is nonfatal so restricted sandboxes keep
+//! running.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NofileHeadroom {
-    pub(crate) previous_soft: Option<u64>,
-    pub(crate) current_soft: Option<u64>,
-    pub(crate) hard: Option<u64>,
+pub struct NofileHeadroom {
+    pub previous_soft: Option<u64>,
+    pub current_soft: Option<u64>,
+    pub hard: Option<u64>,
 }
 
-/// Raise the inherited soft descriptor limit before worker threads or child
-/// Git processes start.
-pub(crate) fn ensure_file_descriptor_headroom() -> std::io::Result<NofileHeadroom> {
+/// Raise the inherited soft descriptor limit before worker threads, sockets,
+/// or child Git processes start.
+pub fn ensure_file_descriptor_headroom() -> std::io::Result<NofileHeadroom> {
     #[cfg(unix)]
     {
         use rustix::process::{Resource, getrlimit, setrlimit};

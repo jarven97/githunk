@@ -446,6 +446,13 @@ pub(super) fn snapped_row_height(window: &gpui_kit::Window) -> Pixels {
     ))
 }
 
+pub(super) fn snapped_lane_step(window: &gpui_kit::Window) -> Pixels {
+    px(snap_physical_pixels(
+        f32::from(gpui_kit::rems(BASE_LANE_STEP / 16.0).to_pixels(window.rem_size())),
+        window.scale_factor(),
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_body(
     view: &Entity<CommitGraphBodyView>,
@@ -485,7 +492,7 @@ pub(super) fn sync_body(
     };
 
     *row_height_out = f32::from(snapped_row_height(window));
-    *lane_step_out = f32::from(px(snap_physical_pixels(BASE_LANE_STEP, scale_factor)));
+    *lane_step_out = f32::from(snapped_lane_step(window));
     *offset_y_out = f32::from((-scroll_offset.y).max(px(0.0)));
 
     if unchanged {
@@ -636,7 +643,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let colors = cx.theme().colors;
 
         let row_height = snapped_row_height(window);
-        let lane_step = px(snap_physical_pixels(BASE_LANE_STEP, window.scale_factor()));
+        let lane_step = snapped_lane_step(window);
         let graph_visible = visible_columns.contains(&CommitGraphColumn::Graph);
         let graph_viewport_width = if graph_visible {
             px(column_widths[CommitGraphColumn::Graph.index()])
@@ -1028,13 +1035,13 @@ impl gpui_kit::Render for CommitGraphBodyView {
             let stack_width = stack.bounds.size.width;
             let stack_height = stack.bounds.size.height;
             let stack_row_height = stack.row_height;
-            let hovered_idx = stack.hovered_index;
+            let hovered_ix = stack.hovered_index;
             let rows = stack
                 .badges
                 .iter()
                 .enumerate()
                 .map(|(idx, badge)| {
-                    let is_hovered = hovered_idx == Some(idx);
+                    let is_hovered = hovered_ix == Some(idx);
                     let checkout_target = badge.checkout_target.clone();
                     let is_tag = matches!(
                         badge.menu_target,

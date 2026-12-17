@@ -326,10 +326,19 @@ pub fn validate_remote_form(
     if fetch_url.is_empty() {
         return Some(crate::t!("remote_dialog.fetch_url_required").to_string());
     }
-    if fetch_url.starts_with('-') || push_url.is_some_and(|url| url.starts_with('-')) {
+    if is_invalid_remote_url(fetch_url) || push_url.is_some_and(is_invalid_remote_url) {
         return Some(crate::t!("remote_dialog.url_invalid").to_string());
     }
     None
+}
+
+pub(crate) fn is_invalid_remote_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains(['\0', '\n', '\r']) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("ext::") || lower.starts_with("fd::")
 }
 
 pub fn confirm_remove_remote(
@@ -359,4 +368,19 @@ pub fn confirm_remove_remote(
                 })
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_invalid_remote_url;
+
+    #[test]
+    fn remote_url_validator_blocks_flags_control_chars_and_dangerous_schemes() {
+        assert!(!is_invalid_remote_url("https://github.com/org/repo.git"));
+        assert!(!is_invalid_remote_url("git@github.com:org/repo.git"));
+        assert!(is_invalid_remote_url("-oProxyCommand=evil"));
+        assert!(is_invalid_remote_url("https://example.com\nfoo"));
+        assert!(is_invalid_remote_url("ext::sh -c evil"));
+        assert!(is_invalid_remote_url("FD::3"));
+    }
 }

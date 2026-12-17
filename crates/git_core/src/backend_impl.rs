@@ -5,7 +5,7 @@ use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, ChangeKind, CommitLineStats,
     CommitSummary, FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RefKind,
-    RepoActivityHeaderScan, RepoContext, StashEntry, SubmoduleInfo, WorktreeInfo,
+    RepoActivityHeaderScan, RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 
 use crate::activity::{
@@ -100,14 +100,73 @@ impl LocalRepoBackend {
     }
 
     fn git_show_blob(&self, spec: &str) -> Result<Option<Vec<u8>>, BackendError> {
+        let size_out = self
+            .cli
+            .output_unchecked(
+                &self.context.work_dir,
+                &["cat-file", "-s", "--", spec],
+                None,
+            )
+            .map_err(|e| BackendError::Git(e.to_string()))?;
+        if !size_out.status.success() {
+            return Ok(None);
+        }
+        let size_bytes = String::from_utf8_lossy(&size_out.stdout)
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(0);
+        if size_bytes > MAX_DIFF_BLOB_BYTES {
+            return Ok(Some(vec![0u8; 1]));
+        }
         let out = self
             .cli
-            .output_unchecked(&self.context.work_dir, &["show", spec], None)
+            .output_unchecked(
+                &self.context.work_dir,
+                &["cat-file", "blob", "--", spec],
+                None,
+            )
             .map_err(|e| BackendError::Git(e.to_string()))?;
         if !out.status.success() {
             return Ok(None);
         }
         Ok(Some(out.stdout))
+    }
+
+    fn read_worktree_diff_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>, BackendError> {
+        use std::io::Read as _;
+
+        let resolved = crate::resolve_worktree_path(&self.context.work_dir, path)
+            .map_err(|e| BackendError::InvalidInput(e.to_string()))?;
+        let meta = match std::fs::symlink_metadata(&resolved) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(BackendError::Io(err.to_string())),
+        };
+        if meta.file_type().is_symlink() {
+            // Only read symlink target path text when the target itself stays inside
+            // work_dir, or reject escaping symlinks.
+            if crate::resolve_worktree_open_target(&self.context.work_dir, path).is_err() {
+                return Err(BackendError::InvalidInput(format!(
+                    "symlink target escapes repository: {}",
+                    path.display()
+                )));
+            }
+            let target =
+                std::fs::read_link(&resolved).map_err(|e| BackendError::Io(e.to_string()))?;
+            return Ok(Some(target.to_string_lossy().into_owned().into_bytes()));
+        }
+        if !meta.file_type().is_file() {
+            return Ok(None);
+        }
+        if meta.len() > MAX_DIFF_BLOB_BYTES as u64 {
+            return Ok(Some(vec![0u8; 1]));
+        }
+        let file = std::fs::File::open(&resolved).map_err(|e| BackendError::Io(e.to_string()))?;
+        let mut buf = Vec::new();
+        file.take((MAX_DIFF_BLOB_BYTES as u64).saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| BackendError::Io(e.to_string()))?;
+        Ok(Some(buf))
     }
 }
 
@@ -246,7 +305,7 @@ impl RepoBackend for LocalRepoBackend {
         Ok(stashes)
     }
 
-    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, BackendError> {
+    fn list_worktrees(&self) -> Result<Vec<WorkbenchWorktreeEntry>, BackendError> {
         let out = self
             .cli
             .output_unchecked(
@@ -267,7 +326,7 @@ impl RepoBackend for LocalRepoBackend {
             if line.is_empty() {
                 if let Some(path) = current_path.take() {
                     let is_main = worktrees.is_empty();
-                    worktrees.push(WorktreeInfo {
+                    worktrees.push(WorkbenchWorktreeEntry {
                         path,
                         branch: current_branch.take(),
                         head_oid: current_head.take(),
@@ -333,7 +392,7 @@ impl RepoBackend for LocalRepoBackend {
             .cli
             .output_unchecked(
                 &self.context.work_dir,
-                &["log", "--all", "--topo-order", &limit_arg, format],
+                &["log", "--all", &limit_arg, format],
                 None,
             )
             .map_err(|e| BackendError::Git(e.to_string()))?;
@@ -385,8 +444,8 @@ impl RepoBackend for LocalRepoBackend {
                 Some(b) => Some(b),
                 None => self.git_show_blob(&format!("HEAD:{rel}"))?,
             };
-            let full_path = self.context.work_dir.join(path);
-            let new_bytes = std::fs::read(&full_path).ok();
+            let full_path_bytes = self.read_worktree_diff_bytes(path)?;
+            let new_bytes = full_path_bytes;
             let (old_content, old_bin) = bytes_to_text_or_binary(old_bytes);
             let (new_content, new_bin) = bytes_to_text_or_binary(new_bytes);
             Ok(FileDiffData {
@@ -399,53 +458,27 @@ impl RepoBackend for LocalRepoBackend {
     }
 
     fn commit_changes(&self, oid: &str) -> Result<Vec<FileChange>, BackendError> {
-        if oid.is_empty() || oid.starts_with('-') {
+        let trimmed = oid.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
             return Err(BackendError::InvalidInput(format!("invalid oid: {oid}")));
         }
-        let out = self
-            .cli
-            .output(
-                &self.context.work_dir,
-                &[
-                    "diff-tree",
-                    "--no-commit-id",
-                    "--name-status",
-                    "-r",
-                    "--root",
-                    oid,
-                ],
-                None,
-            )
-            .map_err(|e| BackendError::Git(e.to_string()))?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        let mut files = Vec::new();
-        for line in text.lines() {
-            let parts: Vec<&str> = line.split('\t').collect();
-            if parts.len() < 2 {
-                continue;
-            }
-            let status_code = parts[0].chars().next().unwrap_or('M');
-            let kind = match status_code {
-                'A' => ChangeKind::Added,
-                'D' => ChangeKind::Deleted,
-                'T' => ChangeKind::TypeChanged,
-                'U' => ChangeKind::Conflict,
-                _ => ChangeKind::Modified,
-            };
-            let (path, old_path) = if (status_code == 'R' || status_code == 'C') && parts.len() >= 3
-            {
-                (PathBuf::from(parts[2]), Some(PathBuf::from(parts[1])))
-            } else {
-                (PathBuf::from(parts[1]), None)
-            };
-            files.push(FileChange {
-                path,
-                old_path,
-                staged: Some(kind),
-                unstaged: None,
-            });
-        }
-        Ok(files)
+        let parsed = if let Some(parsed) = githunk_git_types::parse_oid(trimmed) {
+            parsed
+        } else {
+            let out = self
+                .cli
+                .output(
+                    &self.context.work_dir,
+                    &["rev-parse", "--verify", &format!("{trimmed}^{{commit}}")],
+                    None,
+                )
+                .map_err(|e| BackendError::Git(e.to_string()))?;
+            let resolved = String::from_utf8_lossy(&out.stdout);
+            githunk_git_types::parse_oid(resolved.trim())
+                .ok_or_else(|| BackendError::InvalidInput(format!("invalid oid: {oid}")))?
+        };
+        crate::load_commit_files(&self.context, &self.cli, parsed)
+            .map_err(|e| BackendError::Git(e.to_string()))
     }
 
     fn commit_file_diff(&self, oid: &str, path: &Path) -> Result<FileDiffData, BackendError> {
@@ -522,7 +555,7 @@ impl RepoBackend for LocalRepoBackend {
                 "invalid branch name: {name}"
             )));
         }
-        let mut args = vec!["branch", trimmed];
+        let mut args = vec!["branch", "--", trimmed];
         if let Some(start) = start_point.map(str::trim).filter(|s| !s.is_empty()) {
             if start.starts_with('-') {
                 return Err(BackendError::InvalidInput(format!(
@@ -546,7 +579,11 @@ impl RepoBackend for LocalRepoBackend {
         }
         let flag = if force { "-D" } else { "-d" };
         self.cli
-            .output(&self.context.work_dir, &["branch", flag, trimmed], None)
+            .output(
+                &self.context.work_dir,
+                &["branch", flag, "--", trimmed],
+                None,
+            )
             .map(|_| ())
             .map_err(|e| BackendError::Git(e.to_string()))
     }
@@ -560,7 +597,11 @@ impl RepoBackend for LocalRepoBackend {
             ));
         }
         self.cli
-            .output(&self.context.work_dir, &["branch", "-m", from, to], None)
+            .output(
+                &self.context.work_dir,
+                &["branch", "-m", "--", from, to],
+                None,
+            )
             .map(|_| ())
             .map_err(|e| BackendError::Git(e.to_string()))
     }
@@ -614,5 +655,145 @@ impl RepoBackend for LocalRepoBackend {
             .output(&self.context.work_dir, &["stash", "drop", &stash_ref], None)
             .map(|_| ())
             .map_err(|e| BackendError::Git(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::RepoContextExt;
+    use std::process::Command;
+
+    fn make_temp_repo(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-backend-impl-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(dir.join("tracked.txt"), "hello\n").unwrap();
+        assert!(
+            Command::new("git")
+                .args(["add", "tracked.txt"])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "init"
+                ])
+                .current_dir(&dir)
+                .status()
+                .unwrap()
+                .success()
+        );
+        dir
+    }
+
+    #[test]
+    fn file_diff_rejects_dot_git_traversal_and_escaping_symlinks() {
+        let repo = make_temp_repo("safety");
+        let outside = std::env::temp_dir().join(format!(
+            "githunk-backend-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(&outside, "top-secret\n").unwrap();
+
+        let ctx = RepoContext::open(&repo).unwrap();
+        let backend = LocalRepoBackend::new(ctx, GitCli::restricted());
+
+        assert!(backend.file_diff(Path::new(".git/config"), false).is_err());
+        assert!(backend.file_diff(Path::new("../outside"), false).is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, repo.join("escape_link")).unwrap();
+            assert!(backend.file_diff(Path::new("escape_link"), false).is_err());
+        }
+
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn commit_changes_loads_root_and_child_commits() {
+        let repo = make_temp_repo("commit-changes");
+        let ctx = RepoContext::open(&repo).unwrap();
+        let backend = LocalRepoBackend::new(ctx, GitCli::default());
+
+        let root_oid = backend.head_hex().unwrap().expect("HEAD exists");
+        let root_changes = backend
+            .commit_changes(&root_oid)
+            .expect("root commit changes should load");
+        assert_eq!(root_changes.len(), 1);
+        assert_eq!(root_changes[0].path, Path::new("tracked.txt"));
+
+        std::fs::write(repo.join("tracked.txt"), "hello\nworld\n").unwrap();
+        std::fs::write(repo.join("added.txt"), "new\n").unwrap();
+        assert!(
+            Command::new("git")
+                .args(["add", "."])
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "commit",
+                    "-q",
+                    "-m",
+                    "second"
+                ])
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let second_oid = backend.head_hex().unwrap().expect("second HEAD exists");
+        let second_changes = backend
+            .commit_changes(&second_oid)
+            .expect("child commit changes should load");
+        let paths: Vec<&Path> = second_changes.iter().map(|c| c.path.as_path()).collect();
+        assert!(paths.contains(&Path::new("tracked.txt")));
+        assert!(paths.contains(&Path::new("added.txt")));
+
+        let short_changes = backend
+            .commit_changes(&second_oid[..7])
+            .expect("short oid should also resolve");
+        assert_eq!(short_changes.len(), second_changes.len());
+
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

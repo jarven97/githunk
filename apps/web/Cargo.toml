@@ -13,18 +13,47 @@ crate-type = ["cdylib", "rlib"]
 githunk-activity = { path = "../../crates/activity" }
 githunk-backend = { path = "../../crates/backend" }
 githunk-git-types = { path = "../../crates/git_types" }
+githunk-pet = { path = "../../crates/pet" }
 githunk-platform = { path = "../../crates/platform" }
 githunk-remote-client = { path = "../../crates/remote_client" }
 githunk-ui = { path = "../../crates/ui" }
 githunk-workbench = { path = "../../crates/workbench" }
+futures.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 chrono = { workspace = true, features = ["wasmbind"] }
+gpui-kit = { workspace = true, features = ["syntect"] }
+js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["History", "Location", "Navigator", "Window"] }
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "BlobPropertyBag",
+    "CanvasGradient",
+    "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "EventTarget",
+    "History",
+    "HtmlAnchorElement",
+    "HtmlCanvasElement",
+    "HtmlDivElement",
+    "HtmlElement",
+    "Location",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "PointerEvent",
+    "UiEvent",
+    "Url",
+    "VisibilityState",
+    "WheelEvent",
+    "Window",
+] }
 
 [lints]
 workspace = true

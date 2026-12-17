@@ -38,7 +38,7 @@ gix = { version = "=0.91.0", default-features = false, features = ["revision", "
 gix-imara-diff = "0.3.4"
 notify = "9.0"
 lru = "0.19"
-smallvec = "1.16"
+smallvec = { version = "1.16", features = ["serde"] }
 parking_lot = "0.13"
 thiserror = "2.0"
 anyhow = "1"

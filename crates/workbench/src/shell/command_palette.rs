@@ -142,11 +142,16 @@ impl AppShell {
                             .submodules
                             .iter()
                             .filter_map(|sub_rel| {
-                                let abs_path = tab.active_worktree.join(sub_rel);
-                                abs_path.join(".git").exists().then(|| {
+                                Self::resolve_submodule_entry_path(
+                                    self.host.as_ref(),
+                                    &tab.origin,
+                                    &tab.active_worktree,
+                                    std::path::Path::new(sub_rel),
+                                )
+                                .map(|path| {
                                     ui::CommandPaletteSubmodule {
                                         name: sub_rel.clone(),
-                                        path: abs_path,
+                                        path,
                                     }
                                 })
                             })
@@ -178,9 +183,9 @@ impl AppShell {
                 unstaged_count,
                 staged_count,
                 stash_count,
-                can_commit: tab.can_commit(),
-                can_undo: tab.can_undo(),
-                can_redo: tab.can_redo(),
+                can_commit: tab.is_committable(),
+                can_undo: tab.has_undo(),
+                can_redo: tab.has_redo(),
                 has_head: tab.snapshot.as_ref().and_then(|s| s.head).is_some(),
                 has_visibility_filter: !tab.history_visibility().is_empty(),
                 sidebar_collapsed: tab.is_sidebar_collapsed(),

@@ -23,15 +23,11 @@ githunk-review-model = { path = "../review_model" }
 githunk-ui = { path = "../ui" }
 chrono.workspace = true
 futures.workspace = true
-image.workspace = true
 log.workspace = true
-lsp-types.workspace = true
 lru.workspace = true
-regex.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-smallvec.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
@@ -42,9 +38,11 @@ arborium-vue.workspace = true
 arborium-scss.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui-kit.workspace = true
+gpui-kit = { workspace = true, features = ["syntect"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+githunk-git-core = { path = "../git_core" }
+githunk-terminal = { path = "../terminal", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
 
 [lints]

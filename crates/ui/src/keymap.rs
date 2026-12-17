@@ -343,46 +343,49 @@ pub fn default_path() -> PathBuf {
 
 impl KeymapStore {
     pub fn load(path: &Path) -> Self {
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        let Ok(mut store) = serde_json::from_str::<Self>(&raw) else {
-            return Self::default();
-        };
-        if store.version == 0 {
-            store.version = KEYMAP_SCHEMA_VERSION;
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = path;
+            Self::default()
         }
-        // Drop unknown action IDs gracefully while normalizing valid overrides.
-        store.bindings.retain(|id, entry| {
-            if action_spec(id).is_none() {
-                return false;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                return Self::default();
+            };
+            let Ok(mut store) = serde_json::from_str::<Self>(&raw) else {
+                return Self::default();
+            };
+            if store.version == 0 {
+                store.version = KEYMAP_SCHEMA_VERSION;
             }
-            if !entry.unbound {
-                entry.keystrokes = entry
-                    .keystrokes
-                    .iter()
-                    .filter_map(|ks| normalize_binding_string(ks))
-                    .collect();
-                if entry.keystrokes.is_empty() {
+            // Drop unknown action IDs gracefully while normalizing valid overrides.
+            store.bindings.retain(|id, entry| {
+                if action_spec(id).is_none() {
                     return false;
                 }
-            } else {
-                entry.keystrokes.clear();
-            }
-            true
-        });
-        store
+                if !entry.unbound {
+                    entry.keystrokes = entry
+                        .keystrokes
+                        .iter()
+                        .filter_map(|ks| normalize_binding_string(ks))
+                        .collect();
+                    if entry.keystrokes.is_empty() {
+                        return false;
+                    }
+                } else {
+                    entry.keystrokes.clear();
+                }
+                true
+            });
+            store
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let content = serde_json::to_string_pretty(self)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, content)?;
-        std::fs::rename(&tmp, path)
+        githunk_platform::write_atomic_bytes(path, content.as_bytes())
     }
 
     pub fn effective_keystrokes(&self, action_id: &str) -> Vec<String> {

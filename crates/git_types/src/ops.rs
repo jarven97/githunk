@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlameLine {
     /// 1-based line number in the blamed file.
     pub line: usize,
@@ -21,7 +23,7 @@ pub struct BlameLine {
     pub content: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileBlame {
     pub lines: Vec<BlameLine>,
     pub min_time: i64,
@@ -50,7 +52,7 @@ impl FileBlame {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rewrite {
     /// Replaces the commit message, keeping the tree and the parents.
     Message,
@@ -62,7 +64,7 @@ pub enum Rewrite {
     MoveUp,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RebaseAction {
     Pick,
     Reword,
@@ -83,7 +85,7 @@ impl RebaseAction {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RebasePlanItem {
     pub oid: String,
     pub short_oid: String,
@@ -93,14 +95,14 @@ pub struct RebasePlanItem {
     pub new_message: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResetMode {
     Soft,
     Mixed,
     Hard,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PullMode {
     FetchAll,
     #[default]
@@ -110,7 +112,7 @@ pub enum PullMode {
 }
 
 /// Strategy used when batch-pulling repositories inside a Workbench workspace.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchPullStrategy {
     /// Safe default: only fast-forward clean branches (`git pull --ff-only`).
     #[default]
@@ -120,7 +122,7 @@ pub enum BatchPullStrategy {
 }
 
 /// Per-repository outcome reported by batch-pulling a repository.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BatchPullOutcome {
     Updated,
     UpToDate,
@@ -132,13 +134,13 @@ pub enum BatchPullOutcome {
     Failed(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorktreeRemovalBlocker {
     Changes,
     Submodules,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileHistoryEntry {
     pub oid: [u8; 20],
     pub short_oid: String,
@@ -151,7 +153,7 @@ pub struct FileHistoryEntry {
     pub patch: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReflogEntry {
     pub oid: [u8; 20],
     pub short_oid: String,
@@ -161,7 +163,7 @@ pub struct ReflogEntry {
     pub timestamp: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BisectMark {
     Good,
     Bad,
@@ -178,7 +180,7 @@ impl BisectMark {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BisectStatus {
     pub active: bool,
     pub current_short_oid: Option<String>,
@@ -186,7 +188,7 @@ pub struct BisectStatus {
     pub last_message: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommitPatchKind {
     FormatPatch,
     ParentDiff,
@@ -196,7 +198,7 @@ pub enum CommitPatchKind {
 /// watcher notification, so callers can run a targeted incremental refresh
 /// instead of rescanning refs, remotes, submodules, stashes, and linked
 /// worktrees on every ordinary file save.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchScope(u8);
 
 impl WatchScope {
@@ -232,12 +234,20 @@ impl WatchScope {
         Self(self.0 | other.0)
     }
 
+    pub const fn from_bits_truncate(bits: u8) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
     pub const fn is_worktree_files_only(self) -> bool {
         self.0 == Self::WORKTREE_FILES.0
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WatchEvent {
     Changed(WatchScope),
     Failed(String),

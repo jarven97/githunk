@@ -127,11 +127,12 @@ pub fn format_review_markdown(
                 && !excerpt.trim().is_empty()
             {
                 let lang = fence_language(path);
-                let _ = writeln!(out, "   ```{lang}");
+                let marker = backtick_fence(excerpt);
+                let _ = writeln!(out, "   {marker}{lang}");
                 for line in clean_code_excerpt_lines(excerpt, lang) {
                     let _ = writeln!(out, "   {line}");
                 }
-                let _ = writeln!(out, "   ```");
+                let _ = writeln!(out, "   {marker}");
             }
         }
     }
@@ -202,12 +203,13 @@ pub fn format_single_comment_markdown(
         let lang = fence_language(&comment.path);
         let is_diff = looks_like_diff_excerpt(excerpt, lang);
         let fence = if is_diff { "diff" } else { lang };
+        let marker = backtick_fence(excerpt);
         let _ = writeln!(out);
-        let _ = writeln!(out, "```{fence}");
+        let _ = writeln!(out, "{marker}{fence}");
         for line in excerpt.lines() {
             let _ = writeln!(out, "{line}");
         }
-        let _ = writeln!(out, "```");
+        let _ = writeln!(out, "{marker}");
     }
 
     out
@@ -305,8 +307,10 @@ pub fn format_multi_repo_review_markdown(
             };
             let _ = writeln!(
                 out,
-                "| `{}` | {target_label} | {verdict_label} | {} | {} | {} | {} |",
-                item.repo_display_name,
+                "| `{}` | {} | {} | {} | {} | {} | {} |",
+                escape_markdown_table_cell(item.repo_display_name),
+                escape_markdown_table_cell(&target_label),
+                escape_markdown_table_cell(verdict_label),
                 counts.blockers,
                 counts.majors,
                 counts.suggestions,
@@ -467,6 +471,24 @@ fn fence_language(path: &str) -> &'static str {
         "sh" | "bash" | "zsh" => "bash",
         _ => "",
     }
+}
+
+fn backtick_fence(excerpt: &str) -> String {
+    let mut max_run = 0usize;
+    let mut run = 0usize;
+    for ch in excerpt.chars() {
+        if ch == '`' {
+            run += 1;
+            max_run = max_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    "`".repeat(max_run.max(2) + 1)
+}
+
+fn escape_markdown_table_cell(value: &str) -> String {
+    value.replace('|', "\\|").replace(['\r', '\n'], " ")
 }
 
 fn clean_code_excerpt_lines<'a>(excerpt: &'a str, lang: &str) -> Vec<&'a str> {

@@ -13,17 +13,13 @@ mod dock;
 mod drag_drop;
 mod events;
 mod global_hotkey;
-mod open_in;
 mod pet_window;
 mod pet_window_platform;
 mod platform_host;
-mod resource_limits;
 pub(crate) use githunk_ui::{actions, i18n, keymap, settings};
 #[cfg(test)]
-mod state;
+mod desktop_tests;
 mod tray;
-#[cfg(test)]
-mod ui;
 mod update_view;
 mod workspaces;
 
@@ -36,25 +32,23 @@ use std::time::Instant;
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
-rust_i18n::i18n!("locales", fallback = "en");
+rust_i18n::i18n!("../../crates/ui/locales", fallback = "en");
 
-#[cfg(test)]
-pub(crate) use actions::*;
-#[cfg(not(test))]
 use actions::{
     CheckUpdates, OpenCommandPalette, OpenRecentRepository, OpenRepository, OpenSettings, QuitApp,
     Refresh,
 };
-#[cfg(test)]
-pub(crate) use app::*;
 pub(crate) use app::{CurrentUiZoom, StartupConfig, apply_theme, register_extra_languages};
-#[cfg(test)]
-use state::repo_tab::{ActiveDiff, RepoTab};
+
+type MainWindowReadyCallback =
+    Box<dyn FnOnce(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, &mut App) + 'static>;
 
 #[derive(Default)]
 struct MainWindowState {
     window: Option<WindowHandle<gpui_kit::base::Root>>,
     app: Option<Entity<GitHunk>>,
+    opening: bool,
+    pending: Vec<MainWindowReadyCallback>,
     _pet_window_manager: Option<Entity<pet_window::PetFloatingWindowManager>>,
 }
 
@@ -269,6 +263,7 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
             .take()
             .unwrap_or_else(platform_host::load_startup_config);
         let app = cx.new(|cx| platform_host::new_desktop_app(startup, window, cx));
+        let app_id = app.entity_id();
         app.update(cx, |_, cx| {
             cx.observe_window_bounds(window, |app, window, _| {
                 let Some(next) = saved_bounds_from_window(window) else {
@@ -313,6 +308,17 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         );
         *app_view_for_build.borrow_mut() = Some(app);
         let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
+        cx.observe_release(&root, move |_, cx| {
+            if cx.has_global::<MainWindowState>() {
+                let state = cx.global_mut::<MainWindowState>();
+                if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
+                    state.window = None;
+                    state.app = None;
+                    state._pet_window_manager = None;
+                }
+            }
+        })
+        .detach();
         window.activate_window();
         build_timings_for_cb.set(WindowBuildTimings {
             app_new_ms,
@@ -339,14 +345,56 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
                 context_menu_host,
                 cx,
             );
+            let pending = if cx.has_global::<MainWindowState>() {
+                std::mem::take(&mut cx.global_mut::<MainWindowState>().pending)
+            } else {
+                Vec::new()
+            };
             cx.set_global(MainWindowState {
                 window: Some(handle),
                 app: Some(app.clone()),
+                opening: false,
+                pending,
                 _pet_window_manager: Some(pet_window_manager),
             });
         });
         Ok((handle, app, timings))
     })
+}
+
+fn finish_opening_main_window(
+    result: MainWindowOpenResult,
+    cx: &mut App,
+) -> Option<(
+    WindowHandle<gpui_kit::base::Root>,
+    Entity<GitHunk>,
+    WindowBuildTimings,
+)> {
+    match result {
+        Ok((handle, app, timings)) => {
+            app.update(cx, |app, cx| app.start_session(cx));
+            let pending = if cx.has_global::<MainWindowState>() {
+                let state = cx.global_mut::<MainWindowState>();
+                state.opening = false;
+                std::mem::take(&mut state.pending)
+            } else {
+                Vec::new()
+            };
+            for callback in pending {
+                callback(handle, app.clone(), cx);
+            }
+            Some((handle, app, timings))
+        }
+        Err(error) => {
+            if cx.has_global::<MainWindowState>() {
+                let state = cx.global_mut::<MainWindowState>();
+                state.opening = false;
+                state.pending.clear();
+            }
+            log::error!("failed to open GitHunk window: {error}");
+            None
+        }
+    }
 }
 
 /// Ensures the live main window exists (bringing it to the foreground or
@@ -371,15 +419,32 @@ fn with_main_window(
         on_ready(handle, app, cx);
         return;
     }
+    if cx
+        .try_global::<MainWindowState>()
+        .is_some_and(|state| state.opening)
+    {
+        cx.global_mut::<MainWindowState>()
+            .pending
+            .push(Box::new(on_ready));
+        return;
+    }
+    if cx.try_global::<MainWindowState>().is_none() {
+        cx.set_global(MainWindowState::default());
+    }
+    {
+        let state = cx.global_mut::<MainWindowState>();
+        state.window = None;
+        state.app = None;
+        state._pet_window_manager = None;
+        state.opening = true;
+        state.pending.push(Box::new(on_ready));
+    }
     let open_task = create_main_window(None, cx);
-    cx.spawn(async move |cx| match open_task.await {
-        Ok((handle, app, _)) => {
-            cx.update(|cx| {
-                app.update(cx, |app, cx| app.start_session(cx));
-                on_ready(handle, app, cx);
-            });
-        }
-        Err(error) => log::error!("failed to open GitHunk window: {error}"),
+    cx.spawn(async move |cx| {
+        let res = open_task.await;
+        cx.update(|cx| {
+            let _ = finish_opening_main_window(res, cx);
+        });
     })
     .detach();
 }
@@ -451,7 +516,7 @@ fn main() {
                 if cli::try_forward_to_running_instance(&paths) {
                     return;
                 }
-                if detach && cli::spawn_detached_gui(&paths).is_ok() {
+                if detach && cli::spawn_detached_gui(&paths, silent).is_ok() {
                     return;
                 }
                 (paths, silent)
@@ -461,7 +526,7 @@ fn main() {
     // Raise the soft file-descriptor limit before worker pools or child Git
     // processes start so multi-repository sessions do not exhaust macOS's
     // default 256-FD soft limit.
-    let fd_headroom = resource_limits::ensure_file_descriptor_headroom();
+    let fd_headroom = githunk_git_core::ensure_file_descriptor_headroom();
     // Initialize the subprocess spawner and isolated Git worker pools on the
     // main thread (unmasked signal mask) before GPUI dispatches background work
     // onto macOS GCD queues, which block `SIGCHLD` and would otherwise hang
@@ -605,11 +670,17 @@ fn main() {
         }
 
         let window_started = Instant::now();
+        cx.set_global(MainWindowState {
+            opening: true,
+            ..Default::default()
+        });
         let open_task = create_main_window(Some(startup_config), cx);
         cx.spawn(async move |cx| {
-            let (_, app, window_timings) = open_task.await.expect("failed to open GitHunk window");
+            let open_res = open_task.await;
             let window_ms = window_started.elapsed().as_millis() as u64;
             cx.update(|cx| {
+                let (_, app, window_timings) =
+                    finish_opening_main_window(open_res, cx).expect("failed to open GitHunk window");
                 githunk_updater::schedule_automatic_check(cx);
                 app_log::timed(
                     "app",
@@ -629,17 +700,11 @@ fn main() {
                     ),
                     app_started,
                 );
-                app.update(cx, |app, cx| {
-                    app.start_session(cx);
-                    if !cli_paths.is_empty() {
-                        app.open_repositories(cli_paths, cx);
-                    }
-                });
+                if !cli_paths.is_empty() {
+                    app.update(cx, |app, cx| app.open_repositories(cli_paths, cx));
+                }
             });
         })
         .detach();
     });
 }
-
-#[cfg(test)]
-mod tests;

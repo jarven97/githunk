@@ -346,6 +346,7 @@ fn push_scope_args(
                 return Ok(false);
             }
             args.push(trimmed.to_owned());
+            args.push("--".to_owned());
             Ok(true)
         }
     }
@@ -974,7 +975,19 @@ pub fn merge_base_oid(
                 .and_then(|id| id.detach().as_slice().try_into().ok()));
         }
     }
-    let output = cli.output_unchecked(&context.work_dir, &["merge-base", left, right], None)?;
+    let left = left.trim();
+    let right = right.trim();
+    if left.is_empty()
+        || left.starts_with('-')
+        || left.chars().any(char::is_whitespace)
+        || right.is_empty()
+        || right.starts_with('-')
+        || right.chars().any(char::is_whitespace)
+    {
+        return Ok(None);
+    }
+    let output =
+        cli.output_unchecked(&context.work_dir, &["merge-base", "--", left, right], None)?;
     if !output.status.success() {
         return Ok(None);
     }

@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use web_time::{SystemTime, UNIX_EPOCH};
 
 static NEXT_LEDGER_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -209,14 +210,14 @@ pub struct BranchReviewBookmark {
     pub updated_at: i64,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ReviewQuery {
     pub since_ts: Option<i64>,
     pub until_ts: Option<i64>,
     pub repo_ids: Option<HashSet<String>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewStoreStats {
     pub total_records: usize,
     pub total_bookmarks: usize,
@@ -257,13 +258,28 @@ pub trait ReviewLedgerStore: ReviewRecordSource {
     fn stats(&self) -> ReviewStoreStats;
 }
 
+fn session_nonce() -> u64 {
+    static NONCE: OnceLock<u64> = OnceLock::new();
+    *NONCE.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        let addr = (&NEXT_LEDGER_ID as *const AtomicU64) as usize as u64;
+        let mut z = nanos ^ addr.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    })
+}
+
 pub fn new_ledger_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let seq = NEXT_LEDGER_ID.fetch_add(1, Ordering::Relaxed);
-    format!("{nanos:x}-{}-{seq}", std::process::id())
+    format!("{nanos:x}-{:x}-{seq}", session_nonce())
 }
 
 pub fn draft_key_for_commit(repo_id: &str, submodule_path: Option<&str>, oid_hex: &str) -> String {
@@ -282,5 +298,19 @@ pub fn draft_key_for_range(
     match submodule_path {
         Some(sub) if !sub.is_empty() => format!("range:{repo_id}:{sub}:{base_hex}..{target_hex}"),
         _ => format!("range:{repo_id}:{base_hex}..{target_hex}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_ledger_id;
+
+    #[test]
+    fn new_ledger_id_generates_unique_non_empty_ids() {
+        let first = new_ledger_id();
+        let second = new_ledger_id();
+        assert!(!first.is_empty());
+        assert!(!second.is_empty());
+        assert_ne!(first, second);
     }
 }

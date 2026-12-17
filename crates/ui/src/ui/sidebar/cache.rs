@@ -287,6 +287,7 @@ fn compute_group_fingerprint(tab: &RepoTab, key: &SidebarKey, group: SidebarGrou
         }
         SidebarGroup::Submodules => {
             snapshot.submodules.hash(&mut h);
+            snapshot.initialized_submodules.hash(&mut h);
             for relative in &snapshot.submodules {
                 let dirty = snapshot.changes.iter().any(|c| c.path == *relative);
                 dirty.hash(&mut h);
@@ -467,7 +468,7 @@ pub(super) fn entry_id(tab_id: u64, group: SidebarGroup, identity: &str) -> Elem
 }
 
 pub(super) fn submodule_path(work_dir: &Path, relative: &Path) -> Option<PathBuf> {
-    submodule_target(work_dir, relative).filter(|path| path.exists())
+    submodule_target(work_dir, relative)
 }
 
 pub(super) fn submodule_target(work_dir: &Path, relative: &Path) -> Option<PathBuf> {
@@ -482,17 +483,23 @@ pub(super) fn submodule_target(work_dir: &Path, relative: &Path) -> Option<PathB
     {
         return None;
     }
-    let work_dir = std::fs::canonicalize(work_dir).ok()?;
-    let path = work_dir.join(relative);
-    if path.exists() {
-        let path = std::fs::canonicalize(path).ok()?;
-        return (path != work_dir && path.starts_with(work_dir)).then_some(path);
+    let raw = relative.to_str()?;
+    if raw.contains('\0') {
+        return None;
     }
-    let file_name = path.file_name()?;
-    let parent = std::fs::canonicalize(path.parent()?).ok()?;
-    parent
-        .starts_with(work_dir)
-        .then_some(parent.join(file_name))
+    let mut joined = work_dir.to_path_buf();
+    let mut has_segment = false;
+    for segment in raw.split(['/', '\\']) {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." || segment.contains(':') {
+            return None;
+        }
+        joined.push(segment);
+        has_segment = true;
+    }
+    has_segment.then_some(joined)
 }
 
 pub(super) fn branch_entries(
@@ -727,7 +734,10 @@ pub(super) fn build_single_group_cache(
                 .iter()
                 .filter_map(|relative| {
                     let path = submodule_target(work_dir, Path::new(relative))?;
-                    let initialized = path.join(".git").exists();
+                    let initialized = snapshot
+                        .initialized_submodules
+                        .iter()
+                        .any(|path| path == relative);
                     let conflicted = snapshot
                         .changes
                         .iter()
@@ -793,4 +803,28 @@ pub(super) fn build_single_group_cache(
 #[cfg(test)]
 pub(super) fn group_caches(tab: &RepoTab, key: &SidebarKey) -> [GroupCache; 6] {
     std::array::from_fn(|idx| build_single_group_cache(tab, key, SidebarGroup::ALL[idx]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn submodule_target_rejects_traversal_and_normalizes_separators_lexically() {
+        let root = Path::new("/tmp/nonexistent-githunk-repo");
+        assert_eq!(
+            submodule_target(root, Path::new("vendor/gpui-kit")),
+            Some(root.join("vendor").join("gpui-kit"))
+        );
+        assert_eq!(
+            submodule_target(root, Path::new(r"vendor\gpui-kit")),
+            Some(root.join("vendor").join("gpui-kit"))
+        );
+        assert!(submodule_target(root, Path::new("")).is_none());
+        assert!(submodule_target(root, Path::new(".")).is_none());
+        assert!(submodule_target(root, Path::new("../outside")).is_none());
+        assert!(submodule_target(root, Path::new(r"vendor\..\outside")).is_none());
+        assert!(submodule_target(root, Path::new("C:/outside")).is_none());
+        assert!(submodule_target(root, Path::new("a\0b")).is_none());
+    }
 }

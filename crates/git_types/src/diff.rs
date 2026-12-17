@@ -2,15 +2,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use githunk_review_model::DiffRow;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubmoduleDiff {
     pub before_oid: Option<String>,
     pub after_oid: Option<String>,
     pub dirty: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DiffImageFormat {
     Png,
     Jpeg,
@@ -39,20 +40,20 @@ impl DiffImageFormat {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageDiffSide {
     pub format: DiffImageFormat,
     pub bytes: Arc<Vec<u8>>,
     pub size_bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageDiff {
     pub before: Option<ImageDiffSide>,
     pub after: Option<ImageDiffSide>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConflictStages {
     /// Stage 1: Common ancestor (Base), if present in the Git index.
     pub base: Option<Arc<String>>,
@@ -64,7 +65,7 @@ pub struct ConflictStages {
     pub working: Arc<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileDiff {
     pub path: PathBuf,
     pub rows: Arc<Vec<DiffRow>>,
@@ -97,7 +98,7 @@ impl FileDiff {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepoFilePreviewContent {
     Text {
         text: Arc<String>,
@@ -118,7 +119,7 @@ pub enum RepoFilePreviewContent {
     Missing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoFilePreview {
     pub path: PathBuf,
     pub size_bytes: u64,

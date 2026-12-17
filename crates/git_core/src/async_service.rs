@@ -519,8 +519,9 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         &self,
         path: PathBuf,
     ) -> BoxFuture<'_, Result<RepoBadgeStatus, BackendError>> {
+        let cli = self.cli();
         self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
-            Ok(crate::inspect_repo_badge_status(&path))
+            Ok(crate::inspect_repo_badge_status_with_cli(&path, &cli))
         })
     }
 
@@ -754,7 +755,16 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         context: RepoContext,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
-            Ok(std::fs::read_to_string(context.git_dir.join("MERGE_MSG")).ok())
+            let Ok(canon_git_dir) = std::fs::canonicalize(&context.git_dir) else {
+                return Ok(None);
+            };
+            let Ok(canon_msg) = std::fs::canonicalize(context.git_dir.join("MERGE_MSG")) else {
+                return Ok(None);
+            };
+            if !canon_msg.starts_with(&canon_git_dir) {
+                return Ok(None);
+            }
+            Ok(std::fs::read_to_string(&canon_msg).ok())
         })
     }
 
@@ -804,15 +814,17 @@ impl AsyncRepoReadService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
-            if let Some(hex) = crate::operations::resolve_ref_hex(&context, &reference) {
+            let trimmed = reference.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.contains('\0') {
+                return Err(BackendError::InvalidInput(format!(
+                    "invalid reference: {reference}"
+                )));
+            }
+            if let Some(hex) = crate::operations::resolve_ref_hex(&context, trimmed) {
                 return Ok(Some(hex));
             }
             let out = cli
-                .output_unchecked(
-                    &context.work_dir,
-                    &["rev-parse", "--verify", &reference],
-                    None,
-                )
+                .output_unchecked(&context.work_dir, &["rev-parse", "--verify", trimmed], None)
                 .map_err(map_cli_err)?;
             if !out.status.success() {
                 return Ok(None);
@@ -1217,8 +1229,16 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
             GitExecutorPool::Interactive,
             context.common_dir.clone(),
             move || {
+                let rev = revision.trim();
+                if rev.is_empty() || rev.starts_with('-') || rev.contains(['\0', '\n', '\r']) {
+                    return Err(BackendError::InvalidInput(format!(
+                        "invalid revision: {revision}"
+                    )));
+                }
+                crate::resolve_worktree_path(&context.work_dir, &path)
+                    .map_err(|e| BackendError::InvalidInput(e.to_string()))?;
                 let path_str = path.to_string_lossy();
-                cli.run(&context.work_dir, &["checkout", &revision, "--", &path_str])
+                cli.run(&context.work_dir, &["checkout", rev, "--", &path_str])
                     .map_err(map_cli_err)
             },
         )
@@ -1496,9 +1516,7 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::BackgroundFetch, move || {
-            MutationGate::global().with_read(&context.common_dir, || {
-                crate::fetch_all_background(&cli, &context).map_err(map_cli_err)
-            })
+            crate::fetch_all_background(&cli, &context).map_err(map_cli_err)
         })
     }
 
@@ -1510,10 +1528,8 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::BackgroundFetch, move || {
-            MutationGate::global().with_read(&context.common_dir, || {
-                crate::fetch_all_background_with_timeout(&cli, &context, timeout, cancel.as_ref())
-                    .map_err(map_cli_err)
-            })
+            crate::fetch_all_background_with_timeout(&cli, &context, timeout, cancel.as_ref())
+                .map_err(map_cli_err)
         })
     }
 
@@ -1603,7 +1619,14 @@ impl AsyncRepoWriteService for LocalAsyncGitService {
     ) -> BoxFuture<'_, Result<(BatchPullOutcome, RepoBadgeStatus), BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::BackgroundFetch, move || {
-            Ok(crate::batch_pull_repository(&cli, &path, strategy))
+            use crate::context::RepoContextExt as _;
+            if let Ok(ctx) = RepoContext::open(&path) {
+                Ok(MutationGate::global().with_write(&ctx.common_dir, || {
+                    crate::batch_pull_repository(&cli, &path, strategy)
+                }))
+            } else {
+                Ok(crate::batch_pull_repository(&cli, &path, strategy))
+            }
         })
     }
 
@@ -2392,7 +2415,6 @@ mod tests {
 
     #[test]
     fn async_service_opens_stages_diffs_commits_and_evicts() {
-        let _cache_guard = crate::repo_cache_tests::test_lock().lock();
         let repo = TempGitRepo::new("core");
         let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
         let bundle = service.into_bundle();
@@ -2477,7 +2499,6 @@ mod tests {
 
     #[test]
     fn async_watch_subscribe_emits_change_and_stops_on_drop() {
-        let _cache_guard = crate::repo_cache_tests::test_lock().lock();
         let repo = TempGitRepo::new("watch");
         let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
         let bundle = service.into_bundle();
@@ -2498,7 +2519,6 @@ mod tests {
 
     #[test]
     fn set_cli_propagates_to_linked_activity_backend_and_discovery_works() {
-        let _cache_guard = crate::repo_cache_tests::test_lock().lock();
         let repo = TempGitRepo::new("async-activity");
         let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
         let activity = service.activity_backend();

@@ -737,7 +737,7 @@ impl AppShell {
             use_fast_first_page,
             pinned_colors,
         )) = tab.update(cx, |tab, _| {
-            if tab.can_shrink_history_window(top_row) {
+            if tab.is_history_window_shrinkable(top_row) {
                 tab.reset_history_target_for_refresh();
             }
             let snapshot = tab.snapshot.as_ref()?;
@@ -1292,7 +1292,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         let top_row = self.commit_graph_top_row();
-        if tab.read(cx).can_shrink_history_window(top_row)
+        if tab.read(cx).is_history_window_shrinkable(top_row)
             && tab.update(cx, |tab, _| tab.request_shrink_to_initial_window())
         {
             return self.load_history(tab, cx);
@@ -1679,6 +1679,18 @@ impl AppShell {
         cx.notify();
     }
 
+    pub fn sidebar_search_placeholder_for_group(group: SidebarGroup) -> String {
+        match group {
+            SidebarGroup::Local | SidebarGroup::Remote => {
+                t!("sidebar.search_placeholder_branches").to_string()
+            }
+            SidebarGroup::Tags => t!("sidebar.search_placeholder_tags").to_string(),
+            SidebarGroup::Stashes => t!("sidebar.search_placeholder_stashes").to_string(),
+            SidebarGroup::Worktrees => t!("sidebar.search_placeholder_worktrees").to_string(),
+            SidebarGroup::Submodules => t!("sidebar.search_placeholder_submodules").to_string(),
+        }
+    }
+
     fn active_sidebar_group(&self) -> SidebarGroup {
         self.active_sidebar_panel
             .sidebar_group()
@@ -1705,6 +1717,12 @@ impl AppShell {
                     .search_inputs
                     .sidebar_search_debounce_gen
                     .wrapping_add(1);
+                let placeholder = Self::sidebar_search_placeholder_for_group(group);
+                self.search_inputs
+                    .sidebar_search_input
+                    .update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx);
+                    });
             }
             self.search_inputs.sidebar_search_input_scope = scope;
             self.search_inputs.sidebar_search_last_synced_query = query.clone();

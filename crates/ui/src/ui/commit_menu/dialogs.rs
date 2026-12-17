@@ -19,7 +19,7 @@ pub(super) fn name_dialog_action(
         .icon(Icon::new(icon))
         .disabled(disabled)
         .on_click(move |_, window, cx| {
-            if can_use_action(&target, cx) {
+            if is_action_available(&target, cx) {
                 open_name_dialog(&target, kind, window, cx);
             }
         })
@@ -42,7 +42,7 @@ pub(super) fn reset_menu_item(
         .disabled(disabled)
         .on_click(move |_, window, cx| {
             if hard_reset {
-                if can_use_action(&target, cx) {
+                if is_action_available(&target, cx) {
                     confirm_hard_reset(&target, window, cx);
                 }
             } else {
@@ -361,34 +361,39 @@ pub(super) fn open_name_dialog(
         InputState::new(window, cx)
             .placeholder(crate::t!("commit_menu.tag_message_placeholder").to_string())
     });
+    let validation_error = cx.new(|_| Option::<String>::None);
     let focus_name = name_input.clone();
     window.defer(cx, move |window, cx| {
         focus_name.read(cx).focus_handle(cx).focus(window, cx);
     });
     let submit_name = name_input.clone();
     let submit_message = message_input.clone();
+    let submit_error = validation_error.clone();
     let submit = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
         let name = submit_name.read(cx).value().trim().to_string();
         let message = annotated.then(|| submit_message.read(cx).value().trim().to_string());
         if name.is_empty() {
-            target.tab.update(cx, |tab, cx| {
-                tab.error = Some(match kind {
-                    NameDialogKind::Branch => {
-                        crate::t!("commit_menu.branch_name_required").to_string()
-                    }
-                    _ => crate::t!("commit_menu.tag_name_required").to_string(),
-                });
+            let msg = match kind {
+                NameDialogKind::Branch => crate::t!("commit_menu.branch_name_required").to_string(),
+                _ => crate::t!("commit_menu.tag_name_required").to_string(),
+            };
+            submit_error.update(cx, |error, cx| {
+                *error = Some(msg);
                 cx.notify();
             });
             return false;
         }
         if message.as_ref().is_some_and(|message| message.is_empty()) {
-            target.tab.update(cx, |tab, cx| {
-                tab.error = Some(crate::t!("commit_menu.tag_message_required").to_string());
+            submit_error.update(cx, |error, cx| {
+                *error = Some(crate::t!("commit_menu.tag_message_required").to_string());
                 cx.notify();
             });
             return false;
         }
+        submit_error.update(cx, |error, cx| {
+            *error = None;
+            cx.notify();
+        });
         let action = match kind {
             NameDialogKind::Branch => CommitHistoryAction::CreateBranch(name),
             NameDialogKind::Tag => CommitHistoryAction::CreateTag {
@@ -400,8 +405,9 @@ pub(super) fn open_name_dialog(
         run_action(&target, action, cx)
     };
     let colors = cx.theme().colors;
-    window.open_dialog(cx, move |dialog, window, _cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let submit = submit.clone();
+        let error_message = validation_error.read(cx).clone();
         dialog
             .title(title.clone())
             .child(
@@ -454,6 +460,9 @@ pub(super) fn open_name_dialog(
                                     .cleanable(true)
                                     .w_full(),
                             )
+                    })
+                    .when_some(error_message, |content, msg| {
+                        content.child(div().text_xs().text_color(colors.danger).child(msg))
                     }),
             )
             .footer(
@@ -498,21 +507,27 @@ pub(super) fn open_text_dialog(
             select.update(cx, |input, cx| input.select_all(window, cx));
         });
     }
+    let validation_error = cx.new(|_| Option::<String>::None);
     let focus_input = input.clone();
     window.defer(cx, move |window, cx| {
         focus_input.read(cx).focus_handle(cx).focus(window, cx);
     });
     let submit_input = input.clone();
+    let submit_error = validation_error.clone();
     let required = crate::t!("commit_menu.text_required").to_string();
     let submit = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
         let value = submit_input.read(cx).value().trim().to_string();
         if value.is_empty() {
-            target.tab.update(cx, |tab, cx| {
-                tab.error = Some(required.clone());
+            submit_error.update(cx, |error, cx| {
+                *error = Some(required.clone());
                 cx.notify();
             });
             return false;
         }
+        submit_error.update(cx, |error, cx| {
+            *error = None;
+            cx.notify();
+        });
         if branch_scoped {
             run_branch_action(&target, action(value), cx)
         } else {
@@ -520,8 +535,9 @@ pub(super) fn open_text_dialog(
         }
     };
     let colors = cx.theme().colors;
-    window.open_dialog(cx, move |dialog, window, _cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let submit = submit.clone();
+        let error_message = validation_error.read(cx).clone();
         dialog
             .title(title.clone())
             .child(
@@ -541,7 +557,10 @@ pub(super) fn open_text_dialog(
                             .prefix(Icon::new(icon))
                             .cleanable(true)
                             .w_full(),
-                    ),
+                    )
+                    .when_some(error_message, |content, msg| {
+                        content.child(div().text_xs().text_color(colors.danger).child(msg))
+                    }),
             )
             .footer(
                 DialogFooter::new()
@@ -598,20 +617,26 @@ pub(super) fn open_annotate_tag_dialog(
     let confirm = crate::t!("commit_menu.annotate_tag", name = &tag).to_string();
     let required = crate::t!("commit_menu.tag_message_required").to_string();
     let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    let validation_error = cx.new(|_| Option::<String>::None);
     let focus_input = input.clone();
     window.defer(cx, move |window, cx| {
         focus_input.read(cx).focus_handle(cx).focus(window, cx);
     });
     let submit_input = input.clone();
+    let submit_error = validation_error.clone();
     let submit = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
         let message = submit_input.read(cx).value().trim().to_string();
         if message.is_empty() {
-            target.tab.update(cx, |tab, cx| {
-                tab.error = Some(required.clone());
+            submit_error.update(cx, |error, cx| {
+                *error = Some(required.clone());
                 cx.notify();
             });
             return false;
         }
+        submit_error.update(cx, |error, cx| {
+            *error = None;
+            cx.notify();
+        });
         run_branch_action(
             &target,
             CommitHistoryAction::AnnotateTag {
@@ -622,8 +647,9 @@ pub(super) fn open_annotate_tag_dialog(
         )
     };
     let colors = cx.theme().colors;
-    window.open_dialog(cx, move |dialog, window, _cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let submit = submit.clone();
+        let error_message = validation_error.read(cx).clone();
         dialog
             .title(title.clone())
             .child(
@@ -643,7 +669,10 @@ pub(super) fn open_annotate_tag_dialog(
                             .prefix(Icon::new(IconName::Tag))
                             .cleanable(true)
                             .w_full(),
-                    ),
+                    )
+                    .when_some(error_message, |content, msg| {
+                        content.child(div().text_xs().text_color(colors.danger).child(msg))
+                    }),
             )
             .footer(
                 DialogFooter::new()
@@ -744,6 +773,7 @@ pub(super) fn open_worktree_dialog(
         InputState::new(window, cx)
             .placeholder(crate::t!("commit_menu.worktree_branch_placeholder").to_string())
     });
+    let validation_error = cx.new(|_| Option::<String>::None);
     let focus_path = path_input.clone();
     window.defer(cx, move |window, cx| {
         focus_path.read(cx).focus_handle(cx).focus(window, cx);
@@ -752,16 +782,21 @@ pub(super) fn open_worktree_dialog(
     });
     let submit_path = path_input.clone();
     let submit_branch = branch_input.clone();
+    let submit_error = validation_error.clone();
     let start = start.clone();
     let submit = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
         let path = submit_path.read(cx).value().trim().to_string();
         if path.is_empty() {
-            target.tab.update(cx, |tab, cx| {
-                tab.error = Some(crate::t!("commit_menu.worktree_path_required").to_string());
+            submit_error.update(cx, |error, cx| {
+                *error = Some(crate::t!("commit_menu.worktree_path_required").to_string());
                 cx.notify();
             });
             return false;
         }
+        submit_error.update(cx, |error, cx| {
+            *error = None;
+            cx.notify();
+        });
         let branch = submit_branch.read(cx).value().trim().to_string();
         run_action(
             &target,
@@ -775,8 +810,9 @@ pub(super) fn open_worktree_dialog(
     };
     let colors = cx.theme().colors;
     let description = crate::t!("commit_menu.from_commit", oid = short).to_string();
-    window.open_dialog(cx, move |dialog, _window, _cx| {
+    window.open_dialog(cx, move |dialog, _window, cx| {
         let submit = submit.clone();
+        let error_message = validation_error.read(cx).clone();
         dialog
             .title(crate::t!("commit_menu.worktree_title").to_string())
             .child(
@@ -860,7 +896,10 @@ pub(super) fn open_worktree_dialog(
                             .prefix(Icon::new(IconName::GitBranch))
                             .cleanable(true)
                             .w_full(),
-                    ),
+                    )
+                    .when_some(error_message, |content, msg| {
+                        content.child(div().text_xs().text_color(colors.danger).child(msg))
+                    }),
             )
             .footer(
                 DialogFooter::new()

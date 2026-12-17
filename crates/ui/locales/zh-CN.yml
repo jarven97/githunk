@@ -64,7 +64,7 @@ settings.theme.system: 跟随系统
 settings.theme.light: 浅色
 settings.theme.dark: 深色
 settings.code_diff_font_size.label: 代码与 Diff 字号
-settings.code_diff_font_size.description: 独立控制 Diff、Blame、文件预览与冲突编辑器的字体大小（10–24px），不受全局界面缩放影响。
+settings.code_diff_font_size.description: 控制 Diff、Blame、文件预览与冲突编辑器的基准字体大小（10–24px），并跟随全局界面缩放。
 settings.code_diff_font_size.reset: 重置
 settings.highlight_commit_chain.label: 提交图高亮关联提交
 settings.highlight_commit_chain.description: 在提交图中点击某个提交时，降低无关提交文字与分支连线的透明度以突出关联提交链。
@@ -278,6 +278,11 @@ sidebar.expand_group: 展开
 sidebar.group_action: "%{action}%{title}"
 sidebar.show_group: "显示%{title}（%{count}）"
 sidebar.search_placeholder: 搜索分支、标签…
+sidebar.search_placeholder_branches: 搜索分支…
+sidebar.search_placeholder_tags: 搜索标签…
+sidebar.search_placeholder_stashes: 搜索贮藏…
+sidebar.search_placeholder_worktrees: 搜索工作树…
+sidebar.search_placeholder_submodules: 搜索子模块…
 sidebar.search_no_results: 未找到匹配项
 sidebar.more_actions: 更多操作
 sidebar.empty_group: 暂无内容
@@ -808,6 +813,7 @@ log_panel.app_empty: 尚无应用运行日志。
 log_panel.app_empty_alerts: 尚无警告或错误日志。
 log_panel.no_repo: 请先打开一个仓库以查看仓库执行日志。
 log_panel.status_action: 操作
+log_panel.status_running: 运行中
 log_panel.status_ok: 成功
 log_panel.status_exit: "退出 %{code}"
 log_panel.status_failed: 失败
@@ -1026,9 +1032,9 @@ settings.keymap.action.close_diff: "关闭 Diff / 返回提交图"
 settings.keymap.action.save_conflict: "保存冲突解决结果"
 settings.keymap.action.conflict_undo: "冲突编辑器：撤销"
 settings.keymap.action.conflict_redo: "冲突编辑器：重做"
-settings.keymap.action.zoom_in: "放大界面 / 增大 Diff 字号"
-settings.keymap.action.zoom_out: "缩小界面 / 减小 Diff 字号"
-settings.keymap.action.zoom_reset: "重置缩放 / Diff 字号"
+settings.keymap.action.zoom_in: "放大界面"
+settings.keymap.action.zoom_out: "缩小界面"
+settings.keymap.action.zoom_reset: "重置界面缩放"
 settings.keymap.action.prev_workspace_group: "切换到上一个工作区分组"
 settings.keymap.action.next_workspace_group: "切换到下一个工作区分组"
 command_palette.action.theme: "主题：%{name}"
