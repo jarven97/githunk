@@ -3753,9 +3753,14 @@ impl AppShell {
         if let Some(warmup) = self.platform_callbacks.on_warmup_environment.clone() {
             let app_weak = cx.weak_entity();
             let on_ready: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx| {
-                let _ = app_weak.update(cx, |app, cx| {
-                    app.sync_activity_host_state(cx);
-                    cx.notify();
+                let app_weak = app_weak.clone();
+                // Defer so hosts that invoke `on_ready` synchronously during
+                // `start_session` never re-entrantly lease `AppShell`.
+                cx.defer(move |cx| {
+                    let _ = app_weak.update(cx, |app, cx| {
+                        app.sync_activity_host_state(cx);
+                        cx.notify();
+                    });
                 });
             });
             warmup(on_ready, cx);
