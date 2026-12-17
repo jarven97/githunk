@@ -54,6 +54,26 @@ pub(crate) fn canvas_gradient_endpoints(
     )
 }
 
+/// Computes `(dom_layer_visible, handoff_to_overlay)` for the Web pet host.
+///
+/// While a context menu or modal is open over a visible FreeRoam pet, the DOM
+/// `<canvas>` (`z-index: 5`) hides so it never covers GPUI popups, and hands
+/// rendering off to the in-window `PetRoamOverlayView` (priority 2 <
+/// `POPUP_PRIORITY`) so the pet stays visible behind the menu/modal.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub(crate) fn web_pet_layer_visibility(
+    window_visible: bool,
+    species_visible: bool,
+    is_free_roam: bool,
+    modal_open: bool,
+    menu_open: bool,
+) -> (bool, bool) {
+    let pet_active_in_roam = window_visible && species_visible && is_free_roam;
+    let dom_layer_visible = pet_active_in_roam && !modal_open && !menu_open;
+    let handoff_to_overlay = pet_active_in_roam && !dom_layer_visible;
+    (dom_layer_visible, handoff_to_overlay)
+}
+
 /// Main-window GPUI overlay hosting the right-click `PopupMenu` when the user
 /// right-clicks the independent DOM Canvas 2D pet.
 pub(crate) struct WebPetContextMenuHost {
@@ -138,9 +158,9 @@ mod wasm_host {
     use futures::channel::mpsc;
     use githunk_pet::{
         BubbleHorizontalAlign, PetController, PetDrawTarget, PetFill, PetHabitatMode,
-        PetPathSegment, PetRuntimeState, ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX,
-        bubble_horizontal_align, capture_roam_frame, detect_touch_zone, paint_pet_scene_to,
-        paint_standalone_toy_to,
+        PetPathSegment, PetRoamOverlayView, PetRuntimeState, ROAM_PET_BASE_H_PX,
+        ROAM_PET_BASE_W_PX, bubble_horizontal_align, capture_roam_frame, detect_touch_zone,
+        paint_pet_scene_to, paint_standalone_toy_to,
     };
     use gpui_kit::component::ActiveTheme as _;
     use gpui_kit::{App, point};
@@ -708,16 +728,25 @@ mod wasm_host {
         pub(crate) fn sync(
             &self,
             pet_controller: &Entity<PetController>,
+            pet_overlay: &Entity<PetRoamOverlayView>,
             context_menu_host: &Entity<WebPetContextMenuHost>,
-            cx: &App,
+            cx: &mut App,
         ) {
+            let (layer_visible, handoff_to_overlay) = {
+                let ctrl = pet_controller.read(cx);
+                let menu_open = context_menu_host.read(cx).is_open();
+                web_pet_layer_visibility(
+                    ctrl.is_window_visible(),
+                    ctrl.settings.species.is_visible(),
+                    ctrl.runtime.habitat == PetHabitatMode::FreeRoam,
+                    ctrl.modal_open,
+                    menu_open,
+                )
+            };
+            pet_overlay.update(cx, |ov, cx| {
+                ov.set_floating_window_active(!handoff_to_overlay, cx);
+            });
             let ctrl = pet_controller.read(cx);
-            let menu_open = context_menu_host.read(cx).is_open();
-            let layer_visible = ctrl.is_window_visible()
-                && ctrl.settings.species.is_visible()
-                && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
-                && !ctrl.modal_open
-                && !menu_open;
 
             let mut cache = self.cache.borrow_mut();
             if cache.layer_visible != layer_visible {
@@ -969,6 +998,7 @@ mod wasm_host {
     pub(crate) fn apply_dom_command(
         cmd: WebPetDomCommand,
         pet_controller: &Entity<PetController>,
+        pet_overlay: &Entity<PetRoamOverlayView>,
         context_menu_host: &Entity<WebPetContextMenuHost>,
         canvas_host: &WebPetCanvasHost,
         window: &mut Window,
@@ -1001,7 +1031,7 @@ mod wasm_host {
                 });
             }
             WebPetDomCommand::HoverChanged => {
-                canvas_host.sync(pet_controller, context_menu_host, cx);
+                canvas_host.sync(pet_controller, pet_overlay, context_menu_host, cx);
             }
             WebPetDomCommand::Wheel(delta_y) => {
                 pet_controller.update(cx, |ctrl, cx| {
@@ -1034,7 +1064,7 @@ mod wasm_host {
                 });
             }
             WebPetDomCommand::ViewportResized => {
-                canvas_host.sync(pet_controller, context_menu_host, cx);
+                canvas_host.sync(pet_controller, pet_overlay, context_menu_host, cx);
             }
         }
     }
@@ -1066,5 +1096,37 @@ mod tests {
         let (x0, y0, x1, y1) = canvas_gradient_endpoints(90.0, 0.0, 10.0, 40.0, 50.0);
         assert!((y0 - 30.0).abs() < 1e-3 && (y1 - 30.0).abs() < 1e-3);
         assert!((x0 - 0.0).abs() < 1e-3 && (x1 - 40.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn web_pet_layer_hands_off_to_overlay_while_context_menu_or_modal_is_open() {
+        // Normal roaming: DOM canvas renders pet, in-window overlay stays suppressed.
+        assert_eq!(
+            web_pet_layer_visibility(true, true, true, false, false),
+            (true, false)
+        );
+        // Right-click context menu open: DOM canvas hides, overlay renders pet behind menu.
+        assert_eq!(
+            web_pet_layer_visibility(true, true, true, false, true),
+            (false, true)
+        );
+        // Modal/dialog open: DOM canvas hides, overlay renders pet behind modal.
+        assert_eq!(
+            web_pet_layer_visibility(true, true, true, true, false),
+            (false, true)
+        );
+        // Tab hidden, pet disabled, or docked: both layers stay hidden.
+        assert_eq!(
+            web_pet_layer_visibility(false, true, true, false, true),
+            (false, false)
+        );
+        assert_eq!(
+            web_pet_layer_visibility(true, false, true, false, true),
+            (false, false)
+        );
+        assert_eq!(
+            web_pet_layer_visibility(true, true, false, false, true),
+            (false, false)
+        );
     }
 }

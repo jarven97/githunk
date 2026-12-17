@@ -600,22 +600,25 @@ impl WebShellHost {
                             ctrl.set_window_visible(visible, cx);
                         });
                     }
-                    host.sync(&pet_controller, &context_menu_host, cx);
+                    host.sync(&pet_controller, &pet_overlay, &context_menu_host, cx);
 
                     let host_ctrl = Rc::clone(host);
+                    let overlay_ctrl = pet_overlay.clone();
                     let menu_ctrl = context_menu_host.clone();
                     subscriptions.push(cx.observe(&pet_controller, move |_, pet_ctrl, cx| {
-                        host_ctrl.sync(&pet_ctrl, &menu_ctrl, cx);
+                        host_ctrl.sync(&pet_ctrl, &overlay_ctrl, &menu_ctrl, cx);
                     }));
 
                     let host_menu = Rc::clone(host);
                     let pet_for_menu = pet_controller.clone();
+                    let overlay_menu = pet_overlay.clone();
                     subscriptions.push(cx.observe(&context_menu_host, move |_, menu_host, cx| {
-                        host_menu.sync(&pet_for_menu, &menu_host, cx);
+                        host_menu.sync(&pet_for_menu, &overlay_menu, &menu_host, cx);
                     }));
 
                     let host_cmds = Rc::clone(host);
                     let pet_for_cmds = pet_controller.clone();
+                    let overlay_for_cmds = pet_overlay.clone();
                     let menu_for_cmds = context_menu_host.clone();
                     cx.spawn(async move |_, cx| {
                         use futures::StreamExt as _;
@@ -624,6 +627,7 @@ impl WebShellHost {
                                 pet_canvas::apply_dom_command(
                                     cmd,
                                     &pet_for_cmds,
+                                    &overlay_for_cmds,
                                     &menu_for_cmds,
                                     &host_cmds,
                                     window,
