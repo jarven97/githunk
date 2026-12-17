@@ -56,8 +56,8 @@ mod tests {
         ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityMetric, ActivityTimeRange,
         ActivityWeekStart, AuthorAliasGroupConfig, AuthorIdentityResolver, HeatmapCellKind,
         HeatmapLevel, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
-        build_monthly_report, compute_streaks, parse_alias_emails, quantize_heatmap_level,
-        validate_alias_groups,
+        build_monthly_report, build_pet_activity_summary, compute_streaks, parse_alias_emails,
+        quantize_heatmap_level, validate_alias_groups,
     };
 
     struct TempDir(PathBuf);
@@ -419,6 +419,56 @@ mod tests {
             String::from_utf8(format_monthly_report_csv_bytes(&quoted_report)[3..].to_vec())
                 .unwrap();
         assert!(quoted_csv.contains("\"Alice, \"\"Admin\"\"\nLine\""));
+
+        let mut formula_report = report.clone();
+        formula_report.rows[0].display_name = "=CMD|'/C calc'!A0".to_owned();
+        formula_report.rows[0].emails = vec![" @SUM(A1),\"x\"".to_owned(), "+123".to_owned()];
+        let formula_csv =
+            String::from_utf8(format_monthly_report_csv_bytes(&formula_report)[3..].to_vec())
+                .unwrap();
+        assert!(formula_csv.contains("'=CMD|'/C calc'!A0"));
+        assert!(formula_csv.contains("\"' @SUM(A1),\"\"x\"\"; +123\""));
+    }
+
+    #[test]
+    fn pet_activity_summary_returns_zero_when_configured_self_has_no_commits() {
+        let resolver = AuthorIdentityResolver::new(&[], &HashSet::from(["me@work.com".to_owned()]));
+        let scan = RepoActivityHeaderScan {
+            common_dir: PathBuf::from("/repos/other/.git"),
+            refs_fingerprint: 1,
+            tip_oids: Vec::new(),
+            authors: vec![RawActivityAuthor {
+                name: Arc::from("Other"),
+                email: Arc::from("other@work.com"),
+            }],
+            commits: vec![ActivityCommitRecord {
+                oid: oid(99),
+                author_ix: 0,
+                authored_ts: ts_at(2026, 12, 12, 10),
+                committed_ts: ts_at(2026, 12, 12, 10),
+                is_merge: false,
+            }],
+        };
+        let stats = HashMap::from([(
+            oid(99),
+            CommitLineStats {
+                insertions: 10,
+                deletions: 2,
+                files_changed: 1,
+            },
+        )]);
+        let input = RepoActivityInput {
+            common_dir: Path::new("/repos/other/.git"),
+            work_dir: Path::new("/repos/other"),
+            display_name: "other",
+            scan: &scan,
+            line_stats: &stats,
+        };
+        let summary =
+            build_pet_activity_summary(&[input], &resolver, ActivityDateBasis::AuthorDate, None);
+        assert!(summary.days.is_empty());
+        assert_eq!(summary.early_bird_commits, 0);
+        assert_eq!(summary.night_owl_commits, 0);
     }
 
     #[test]
@@ -487,10 +537,25 @@ mod tests {
             super::ActivityLabels::localized().tab_title.as_ref(),
             "活跃度"
         );
+        let sample_report = super::MonthlyReport {
+            start_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            end_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(),
+            days_in_range: 31,
+            rows: Vec::new(),
+            summary: super::MonthlyReportSummary::default(),
+        };
+        let md_zh = super::export::format_monthly_report_markdown(&sample_report, "All", |_| {
+            "repo".to_owned()
+        });
+        assert!(md_zh.contains("产出与 Code Review 报表"));
         super::set_locale("en");
         assert_eq!(
             super::ActivityLabels::localized().tab_title.as_ref(),
             "Activity"
         );
+        let md_en = super::export::format_monthly_report_markdown(&sample_report, "All", |_| {
+            "repo".to_owned()
+        });
+        assert!(md_en.contains("Output & Code Review Report"));
     }
 }

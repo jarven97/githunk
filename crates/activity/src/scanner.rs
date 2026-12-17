@@ -590,16 +590,21 @@ pub async fn load_or_scan_repo_line_stats_async(
             .await
     } else {
         backend
-            .scan_line_stats_for_oids(context.clone(), missing_oids)
+            .scan_line_stats_for_oids(context.clone(), missing_oids.clone())
             .await
     };
 
     match result {
-        Ok(stats) => RepoLineStatsTaskOutcome {
-            common_dir: context.common_dir.clone(),
-            stats,
-            error: None,
-        },
+        Ok(mut stats) => {
+            for oid in &missing_oids {
+                stats.entry(*oid).or_default();
+            }
+            RepoLineStatsTaskOutcome {
+                common_dir: context.common_dir.clone(),
+                stats,
+                error: None,
+            }
+        }
         Err(error) => RepoLineStatsTaskOutcome {
             common_dir: context.common_dir.clone(),
             stats: HashMap::new(),

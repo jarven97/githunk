@@ -4,6 +4,52 @@ use githunk_review_ledger::ReviewRecord;
 
 use crate::model::MonthlyReport;
 
+fn escape_markdown_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\r' | '\n' | '\t' => out.push(' '),
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\\' | '`' | '*' | '_' | '[' | ']' | '|' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn format_inline_code_span(raw: &str) -> String {
+    let sanitized: String = raw
+        .chars()
+        .filter_map(|c| match c {
+            '\r' | '\n' | '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    let mut max_run = 0usize;
+    let mut run = 0usize;
+    for ch in sanitized.chars() {
+        if ch == '`' {
+            run += 1;
+            max_run = max_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat(max_run + 1);
+    if sanitized.starts_with('`') || sanitized.ends_with('`') {
+        format!("{fence} {sanitized} {fence}")
+    } else {
+        format!("{fence}{sanitized}{fence}")
+    }
+}
+
 pub fn format_monthly_report_markdown(
     report: &MonthlyReport,
     scope_label: &str,
@@ -12,12 +58,20 @@ pub fn format_monthly_report_markdown(
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "# 产出与 Code Review 报表（{} ~ {}）",
-        report.start_date.format("%Y-%m-%d"),
-        report.end_date.format("%Y-%m-%d")
+        "# {}",
+        rust_i18n::t!(
+            "activity.export_md.title",
+            start = report.start_date.format("%Y-%m-%d").to_string(),
+            end = report.end_date.format("%Y-%m-%d").to_string()
+        )
     );
     let _ = writeln!(out);
-    let _ = writeln!(out, "- 统计范围：{scope_label}");
+    let safe_scope = escape_markdown_text(scope_label);
+    let _ = writeln!(
+        out,
+        "- {}",
+        rust_i18n::t!("activity.export_md.scope", scope = safe_scope)
+    );
     let approval_str = report
         .summary
         .overall_approval_rate
@@ -25,21 +79,22 @@ pub fn format_monthly_report_markdown(
         .unwrap_or_else(|| "—".to_owned());
     let _ = writeln!(
         out,
-        "- 团队汇总：参与 **{}** 人 | 总提交 **{}** | 代码 **+{} / -{}** | 完成审阅 **{}** 次 | 问题 **{} 阻断 / {} 一般 / {} 建议** | 一次通过率 **{approval_str}**",
-        report.summary.member_count,
-        report.summary.total_commits,
-        report.summary.total_insertions,
-        report.summary.total_deletions,
-        report.summary.total_reviews,
-        report.summary.total_blockers,
-        report.summary.total_majors,
-        report.summary.total_suggestions,
+        "- {}",
+        rust_i18n::t!(
+            "activity.export_md.summary",
+            members = report.summary.member_count,
+            commits = report.summary.total_commits,
+            ins = report.summary.total_insertions,
+            del = report.summary.total_deletions,
+            reviews = report.summary.total_reviews,
+            blockers = report.summary.total_blockers,
+            majors = report.summary.total_majors,
+            suggestions = report.summary.total_suggestions,
+            rate = approval_str
+        )
     );
     let _ = writeln!(out);
-    let _ = writeln!(
-        out,
-        "| 人员 | 提交数 | 代码变更 (+/-) | 活跃天数 | 大提交 | 被审次数 | 一次通过率 | 问题 (阻/般/建) | 审阅他人 |"
-    );
+    let _ = writeln!(out, "{}", rust_i18n::t!("activity.export_md.table_header"));
     let _ = writeln!(
         out,
         "| --- | --: | --- | --: | --: | --: | --: | --- | --: |"
@@ -50,7 +105,7 @@ pub fn format_monthly_report_markdown(
             .approval_rate
             .map(|value| format!("{value:.0}%"))
             .unwrap_or_else(|| "—".to_owned());
-        let name = row.display_name.replace('|', "\\|");
+        let name = escape_markdown_text(&row.display_name);
         let _ = writeln!(
             out,
             "| {name} | {} | +{} / -{} | {} | {} | {} | {rate} | {} / {} / {} | {} |",
@@ -78,17 +133,21 @@ pub fn format_monthly_report_markdown(
                         | githunk_review_ledger::ReviewSeverity::Major
                 ) {
                     let sev = match comment.severity {
-                        githunk_review_ledger::ReviewSeverity::Blocker => "阻断",
-                        githunk_review_ledger::ReviewSeverity::Major => "一般",
-                        _ => "",
+                        githunk_review_ledger::ReviewSeverity::Blocker => {
+                            rust_i18n::t!("activity.review.severity_blocker").to_string()
+                        }
+                        githunk_review_ledger::ReviewSeverity::Major => {
+                            rust_i18n::t!("activity.review.severity_major").to_string()
+                        }
+                        _ => String::new(),
                     };
                     let line = format_comment_line_suffix(comment.start_line, comment.end_line);
+                    let code_repo = format_inline_code_span(&repo_name);
+                    let code_path = format_inline_code_span(&format!("{}{line}", comment.path));
+                    let safe_author = escape_markdown_text(&row.display_name);
+                    let safe_body = escape_markdown_text(comment.body.trim());
                     highlights.push(format!(
-                        "- **{}** [`{}`] `[{sev}]` `{}{line}`: {}",
-                        row.display_name,
-                        repo_name,
-                        comment.path,
-                        comment.body.trim().replace('\n', " ")
+                        "- **{safe_author}** [{code_repo}] `[{sev}]` {code_path}: {safe_body}"
                     ));
                 }
             }
@@ -96,7 +155,11 @@ pub fn format_monthly_report_markdown(
     }
     if !highlights.is_empty() {
         let _ = writeln!(out);
-        let _ = writeln!(out, "## 阻断 / 一般问题摘录");
+        let _ = writeln!(
+            out,
+            "{}",
+            rust_i18n::t!("activity.export_md.highlights_heading")
+        );
         for item in highlights {
             let _ = writeln!(out, "{item}");
         }
@@ -154,10 +217,37 @@ pub fn format_monthly_report_csv_bytes(report: &MonthlyReport) -> Vec<u8> {
 }
 
 fn csv_escape(value: &str) -> String {
-    if value.contains([',', '"', '\n', '\r']) {
-        let escaped = value.replace('"', "\"\"");
+    let guarded = if value
+        .trim_start_matches(' ')
+        .starts_with(['=', '+', '-', '@', '\t', '\r'])
+    {
+        std::borrow::Cow::Owned(format!("'{value}"))
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    };
+    if guarded.contains([',', '"', '\n', '\r']) {
+        let escaped = guarded.replace('"', "\"\"");
         format!("\"{escaped}\"")
     } else {
-        value.to_owned()
+        guarded.into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_escaping_blocks_html_table_and_code_breakout() {
+        let escaped = escape_markdown_text("Alice\n| injected |\r<script>x</script>[p](q)");
+        assert!(!escaped.contains('\n'));
+        assert!(!escaped.contains('\r'));
+        assert!(!escaped.contains("<script>"));
+        assert!(escaped.contains("&lt;script&gt;"));
+        assert!(escaped.contains("\\|"));
+        assert!(escaped.contains("\\[p\\]"));
+
+        assert_eq!(format_inline_code_span("a`b\nc"), "``a`b c``");
+        assert_eq!(format_inline_code_span("`backtick`"), "`` `backtick` ``");
     }
 }

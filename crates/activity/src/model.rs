@@ -263,6 +263,10 @@ impl AuthorIdentityResolver {
         }
     }
 
+    pub fn has_configured_self(&self) -> bool {
+        !self.self_emails.is_empty() || !self.self_group_ids.is_empty()
+    }
+
     pub fn me_canonical_ids(&self) -> HashSet<String> {
         let mut ids = HashSet::new();
         for email in &self.self_emails {
@@ -1806,7 +1810,7 @@ pub fn build_pet_activity_summary(
             if commit.is_merge {
                 continue;
             }
-            if any_me
+            if (any_me || resolver.has_configured_self())
                 && !author_is_me
                     .get(commit.author_ix as usize)
                     .copied()

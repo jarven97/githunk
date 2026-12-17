@@ -632,9 +632,9 @@ impl ActivityView {
             }
         }
 
-        if let Some((email, name)) = &self.pending_target_author {
+        if let Some((email, name)) = self.pending_target_author.take() {
             let resolver = self.identity_resolver();
-            let resolved = resolver.resolve(name, email);
+            let resolved = resolver.resolve(&name, &email);
             self.selected_authors.clear();
             self.selected_authors.insert(resolved.canonical_id);
         }
@@ -2891,6 +2891,7 @@ impl ActivityView {
                                 .small()
                                 .tooltip(filter_tip.clone())
                                 .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
                                     on_filter(wd.clone(), emails.clone(), window, cx);
                                 }),
                             )
@@ -2967,6 +2968,7 @@ impl ActivityView {
                             .small()
                             .tooltip(open_tip)
                             .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
                                 on_open(work_dir.clone(), window, cx);
                             }),
                         )
@@ -3261,8 +3263,11 @@ impl Render for ActivityView {
                                 .collect();
                             let mut set =
                                 v.selected_repos.take().unwrap_or_else(|| all_ready.clone());
+                            set.retain(|path| all_ready.contains(path));
                             if checked {
-                                set.insert(common_dir);
+                                if all_ready.contains(&common_dir) {
+                                    set.insert(common_dir);
+                                }
                             } else {
                                 set.remove(&common_dir);
                             }

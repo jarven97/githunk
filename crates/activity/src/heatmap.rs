@@ -255,7 +255,7 @@ impl Element for ActivityHeatmap {
         let is_dark = cx.theme().mode.is_dark();
         let palette = HeatmapPalette::from_theme(&colors, is_dark);
 
-        let font = gpui_kit::Font::default();
+        let font = window.text_style().font();
         for label in &self.grid.month_labels {
             let month_ix = label.month.saturating_sub(1) as usize;
             let text = self

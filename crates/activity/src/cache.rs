@@ -1,8 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use githunk_git_types::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
+
+const MAX_CACHED_REPOS: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiskCacheSummary {
@@ -15,9 +17,22 @@ pub struct DiskCacheSummary {
 pub struct ActivityMemoryCache {
     headers: HashMap<(PathBuf, ActivityBranchScope, bool), Arc<RepoActivityHeaderScan>>,
     line_stats: HashMap<PathBuf, Arc<HashMap<[u8; 20], CommitLineStats>>>,
+    repo_order: VecDeque<PathBuf>,
 }
 
 impl ActivityMemoryCache {
+    fn touch_repo(&mut self, common_dir: &Path) {
+        if let Some(ix) = self.repo_order.iter().position(|dir| dir == common_dir) {
+            self.repo_order.remove(ix);
+        }
+        self.repo_order.push_back(common_dir.to_path_buf());
+        while self.repo_order.len() > MAX_CACHED_REPOS {
+            if let Some(evicted) = self.repo_order.pop_front() {
+                self.headers.retain(|(dir, _, _), _| dir != &evicted);
+                self.line_stats.remove(&evicted);
+            }
+        }
+    }
     pub fn get_headers(
         &self,
         common_dir: &Path,
@@ -68,12 +83,13 @@ impl ActivityMemoryCache {
         use_mailmap: bool,
         scan: RepoActivityHeaderScan,
     ) {
+        let common_dir = scan.common_dir.clone();
         // Evict previous (scope, use_mailmap) snapshots for the same repo so
         // toggling options doesn't pin multiple full-history commit vectors.
-        self.headers
-            .retain(|(dir, _, _), _| dir != &scan.common_dir);
-        let key = (scan.common_dir.clone(), scope, use_mailmap);
+        self.headers.retain(|(dir, _, _), _| dir != &common_dir);
+        let key = (common_dir.clone(), scope, use_mailmap);
         self.headers.insert(key, Arc::new(scan));
+        self.touch_repo(&common_dir);
     }
 
     pub fn line_stats_for(&self, common_dir: &Path) -> Option<&HashMap<[u8; 20], CommitLineStats>> {
@@ -97,15 +113,20 @@ impl ActivityMemoryCache {
             .entry(common_dir.to_path_buf())
             .or_insert_with(|| Arc::new(HashMap::new()));
         Arc::make_mut(entry).extend(stats);
+        self.touch_repo(common_dir);
     }
 
     pub fn invalidate_repo(&mut self, common_dir: &Path) {
         self.headers.retain(|(dir, _, _), _| dir != common_dir);
+        if !self.line_stats.contains_key(common_dir) {
+            self.repo_order.retain(|dir| dir != common_dir);
+        }
     }
 
     pub fn clear(&mut self) {
         self.headers.clear();
         self.line_stats.clear();
+        self.repo_order.clear();
     }
 }
 
@@ -707,6 +728,64 @@ mod disk {
                 )
                 .is_none()
             );
+        }
+
+        #[test]
+        fn activity_memory_cache_evicts_oldest_repos_beyond_cap() {
+            let mut cache = ActivityMemoryCache::default();
+            let total = super::MAX_CACHED_REPOS + 4;
+            for ix in 0..total {
+                let dir = PathBuf::from(format!("/tmp/activity-repo-{ix}/.git"));
+                let scan = RepoActivityHeaderScan {
+                    common_dir: dir.clone(),
+                    refs_fingerprint: ix as u64,
+                    tip_oids: Vec::new(),
+                    authors: Vec::new(),
+                    commits: Vec::new(),
+                };
+                cache.put_headers(ActivityBranchScope::LocalBranchesAndHead, false, scan);
+                let mut stats = HashMap::new();
+                stats.insert(
+                    [ix as u8; 20],
+                    CommitLineStats {
+                        insertions: ix as u32 + 1,
+                        deletions: 0,
+                        files_changed: 1,
+                    },
+                );
+                cache.merge_line_stats(&dir, stats);
+            }
+
+            assert!(cache.repo_order.len() <= super::MAX_CACHED_REPOS);
+            assert_eq!(cache.headers.len(), super::MAX_CACHED_REPOS);
+            assert_eq!(cache.line_stats.len(), super::MAX_CACHED_REPOS);
+
+            for ix in 0..4 {
+                let evicted = PathBuf::from(format!("/tmp/activity-repo-{ix}/.git"));
+                assert!(
+                    cache
+                        .get_headers_any_fp(
+                            &evicted,
+                            &ActivityBranchScope::LocalBranchesAndHead,
+                            false
+                        )
+                        .is_none()
+                );
+                assert!(cache.line_stats_for(&evicted).is_none());
+            }
+            for ix in 4..total {
+                let retained = PathBuf::from(format!("/tmp/activity-repo-{ix}/.git"));
+                assert!(
+                    cache
+                        .get_headers_any_fp(
+                            &retained,
+                            &ActivityBranchScope::LocalBranchesAndHead,
+                            false
+                        )
+                        .is_some()
+                );
+                assert!(cache.line_stats_for(&retained).is_some());
+            }
         }
     }
 }

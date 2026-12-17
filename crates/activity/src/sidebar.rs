@@ -696,7 +696,14 @@ fn render_repo_multi_list(
         .count();
     let selected_count = match props.selected_repos {
         None => ready_count,
-        Some(set) => set.len().min(ready_count),
+        Some(set) => props
+            .repos
+            .iter()
+            .filter(|entry| match &entry.status {
+                ActivityRepoStatus::Ready { context, .. } => set.contains(&context.common_dir),
+                _ => false,
+            })
+            .count(),
     };
     let all_selected = ready_count > 0 && selected_count >= ready_count;
     let some_selected = selected_count > 0 && selected_count < ready_count;
