@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
 use githunk_git_types::{
-    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, FileChange,
-    IncrementalHeaderScanOutcome, RepoActivityHeaderScan, RepoContext,
+    ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
+    FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
+    RepoContext, RepoSummary, StashEntry, SubmoduleInfo, WorktreeInfo,
 };
 use githunk_remote_proto::{
     PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,
@@ -15,8 +16,10 @@ use githunk_remote_proto::{
 
 use githunk_remote_proto::convert::{
     activity_repo_entry_from_wire, branch_scope_to_wire, commit_detail_from_wire,
-    file_change_from_wire, header_scan_outcome_from_wire, line_stats_from_wire,
-    repo_context_from_wire, repo_context_to_wire,
+    commit_summary_from_wire, file_change_from_wire, file_diff_data_from_wire,
+    header_scan_outcome_from_wire, line_stats_from_wire, ref_info_from_wire,
+    repo_context_from_wire, repo_context_to_wire, repo_summary_from_wire, stash_entry_from_wire,
+    submodule_info_from_wire, worktree_info_from_wire,
 };
 
 /// Synchronous RPC transport implemented by native UDS/SSH clients,
@@ -74,6 +77,15 @@ impl RemoteClient {
         }
     }
 
+    pub fn discover_repos(&self) -> Result<Vec<RepoSummary>, BackendError> {
+        match self.call(RpcRequest::DiscoverRepos)? {
+            RpcResponse::DiscoveredRepos(repos) => {
+                Ok(repos.into_iter().map(repo_summary_from_wire).collect())
+            }
+            other => Err(unexpected_response("DiscoveredRepos", other)),
+        }
+    }
+
     pub fn open_repo(&self, path: impl AsRef<Path>) -> Result<RepoContext, BackendError> {
         match self.call(RpcRequest::OpenRepo {
             path: path.as_ref().to_string_lossy().into_owned(),
@@ -93,6 +105,48 @@ impl RemoteClient {
     pub fn activity_backend(&self) -> RemoteActivityBackend {
         RemoteActivityBackend {
             client: self.clone(),
+        }
+    }
+
+    pub fn load_settings_json(&self) -> Result<Option<String>, BackendError> {
+        match self.call(RpcRequest::LoadSettings)? {
+            RpcResponse::JsonDocument(doc) => Ok(doc),
+            other => Err(unexpected_response("JsonDocument", other)),
+        }
+    }
+
+    pub fn save_settings_json(&self, json: String) -> Result<(), BackendError> {
+        match self.call(RpcRequest::SaveSettings { json })? {
+            RpcResponse::Unit => Ok(()),
+            other => Err(unexpected_response("Unit", other)),
+        }
+    }
+
+    pub fn load_keymap_json(&self) -> Result<Option<String>, BackendError> {
+        match self.call(RpcRequest::LoadKeymap)? {
+            RpcResponse::JsonDocument(doc) => Ok(doc),
+            other => Err(unexpected_response("JsonDocument", other)),
+        }
+    }
+
+    pub fn save_keymap_json(&self, json: String) -> Result<(), BackendError> {
+        match self.call(RpcRequest::SaveKeymap { json })? {
+            RpcResponse::Unit => Ok(()),
+            other => Err(unexpected_response("Unit", other)),
+        }
+    }
+
+    pub fn load_workspaces_json(&self) -> Result<Option<String>, BackendError> {
+        match self.call(RpcRequest::LoadWorkspaces)? {
+            RpcResponse::JsonDocument(doc) => Ok(doc),
+            other => Err(unexpected_response("JsonDocument", other)),
+        }
+    }
+
+    pub fn save_workspaces_json(&self, json: String) -> Result<(), BackendError> {
+        match self.call(RpcRequest::SaveWorkspaces { json })? {
+            RpcResponse::Unit => Ok(()),
+            other => Err(unexpected_response("Unit", other)),
         }
     }
 }
@@ -157,6 +211,110 @@ impl RepoBackend for RemoteRepoBackend {
         match self.client.call(RpcRequest::Commit {
             repo_path: self.repo_path(),
             message: message.to_owned(),
+        })? {
+            RpcResponse::Unit => Ok(()),
+            other => Err(unexpected_response("Unit", other)),
+        }
+    }
+
+    fn list_refs(&self) -> Result<Vec<RefInfo>, BackendError> {
+        match self.client.call(RpcRequest::ListRefs {
+            repo_path: self.repo_path(),
+        })? {
+            RpcResponse::Refs(list) => Ok(list.into_iter().map(ref_info_from_wire).collect()),
+            other => Err(unexpected_response("Refs", other)),
+        }
+    }
+
+    fn list_stashes(&self) -> Result<Vec<StashEntry>, BackendError> {
+        match self.client.call(RpcRequest::ListStashes {
+            repo_path: self.repo_path(),
+        })? {
+            RpcResponse::Stashes(list) => Ok(list.into_iter().map(stash_entry_from_wire).collect()),
+            other => Err(unexpected_response("Stashes", other)),
+        }
+    }
+
+    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, BackendError> {
+        match self.client.call(RpcRequest::ListWorktrees {
+            repo_path: self.repo_path(),
+        })? {
+            RpcResponse::Worktrees(list) => {
+                Ok(list.into_iter().map(worktree_info_from_wire).collect())
+            }
+            other => Err(unexpected_response("Worktrees", other)),
+        }
+    }
+
+    fn list_submodules(&self) -> Result<Vec<SubmoduleInfo>, BackendError> {
+        match self.client.call(RpcRequest::ListSubmodules {
+            repo_path: self.repo_path(),
+        })? {
+            RpcResponse::Submodules(list) => {
+                Ok(list.into_iter().map(submodule_info_from_wire).collect())
+            }
+            other => Err(unexpected_response("Submodules", other)),
+        }
+    }
+
+    fn list_commits(&self, limit: usize) -> Result<Vec<CommitSummary>, BackendError> {
+        match self.client.call(RpcRequest::ListCommits {
+            repo_path: self.repo_path(),
+            limit: limit.min(u32::MAX as usize) as u32,
+        })? {
+            RpcResponse::Commits(list) => {
+                Ok(list.into_iter().map(commit_summary_from_wire).collect())
+            }
+            other => Err(unexpected_response("Commits", other)),
+        }
+    }
+
+    fn file_diff(&self, path: &Path, staged: bool) -> Result<FileDiffData, BackendError> {
+        match self.client.call(RpcRequest::FileDiff {
+            repo_path: self.repo_path(),
+            relative_path: path.to_string_lossy().into_owned(),
+            staged,
+        })? {
+            RpcResponse::FileDiff(diff) => Ok(file_diff_data_from_wire(diff)),
+            other => Err(unexpected_response("FileDiff", other)),
+        }
+    }
+
+    fn commit_changes(&self, oid: &str) -> Result<Vec<FileChange>, BackendError> {
+        match self.client.call(RpcRequest::CommitChanges {
+            repo_path: self.repo_path(),
+            oid: oid.to_owned(),
+        })? {
+            RpcResponse::Changes(list) => Ok(list.into_iter().map(file_change_from_wire).collect()),
+            other => Err(unexpected_response("Changes", other)),
+        }
+    }
+
+    fn commit_file_diff(&self, oid: &str, path: &Path) -> Result<FileDiffData, BackendError> {
+        match self.client.call(RpcRequest::CommitFileDiff {
+            repo_path: self.repo_path(),
+            oid: oid.to_owned(),
+            relative_path: path.to_string_lossy().into_owned(),
+        })? {
+            RpcResponse::FileDiff(diff) => Ok(file_diff_data_from_wire(diff)),
+            other => Err(unexpected_response("FileDiff", other)),
+        }
+    }
+
+    fn checkout_ref(&self, ref_name: &str) -> Result<(), BackendError> {
+        match self.client.call(RpcRequest::CheckoutRef {
+            repo_path: self.repo_path(),
+            ref_name: ref_name.to_owned(),
+        })? {
+            RpcResponse::Unit => Ok(()),
+            other => Err(unexpected_response("Unit", other)),
+        }
+    }
+
+    fn discard_file(&self, path: &Path) -> Result<(), BackendError> {
+        match self.client.call(RpcRequest::DiscardFile {
+            repo_path: self.repo_path(),
+            relative_path: path.to_string_lossy().into_owned(),
         })? {
             RpcResponse::Unit => Ok(()),
             other => Err(unexpected_response("Unit", other)),

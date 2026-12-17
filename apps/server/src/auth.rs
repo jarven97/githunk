@@ -131,11 +131,15 @@ pub fn resolve_daemon_auth_token(
     Ok(None)
 }
 
+const RATE_LIMIT_MAX_TRACKED_KEYS: usize = 4096;
+
 /// Sliding-window failed-authentication rate limiter keyed by client address.
+/// Bounds tracked keys to prevent memory exhaustion under spoofed client keys.
 #[derive(Clone, Debug)]
 pub struct AuthRateLimiter {
     window: Duration,
     max_failures: usize,
+    max_tracked_keys: usize,
     entries: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
 }
 
@@ -147,9 +151,14 @@ impl Default for AuthRateLimiter {
 
 impl AuthRateLimiter {
     pub fn new(window: Duration, max_failures: usize) -> Self {
+        Self::with_capacity(window, max_failures, RATE_LIMIT_MAX_TRACKED_KEYS)
+    }
+
+    pub fn with_capacity(window: Duration, max_failures: usize, max_tracked_keys: usize) -> Self {
         Self {
             window,
             max_failures,
+            max_tracked_keys: max_tracked_keys.max(1),
             entries: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -162,6 +171,10 @@ impl AuthRateLimiter {
             return true;
         };
         prune_old(queue, now, self.window);
+        if queue.is_empty() {
+            map.remove(key);
+            return true;
+        }
         queue.len() < self.max_failures
     }
 
@@ -169,6 +182,9 @@ impl AuthRateLimiter {
     pub fn record_failure(&self, key: &str) {
         let now = Instant::now();
         let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if !map.contains_key(key) && map.len() >= self.max_tracked_keys {
+            evict_stale_or_oldest(&mut map, now, self.window, self.max_tracked_keys);
+        }
         let queue = map.entry(key.to_owned()).or_default();
         prune_old(queue, now, self.window);
         queue.push_back(now);
@@ -178,6 +194,35 @@ impl AuthRateLimiter {
     pub fn clear(&self, key: &str) {
         let mut map = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(key);
+    }
+
+    #[cfg(test)]
+    pub fn tracked_key_count(&self) -> usize {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+fn evict_stale_or_oldest(
+    map: &mut HashMap<String, VecDeque<Instant>>,
+    now: Instant,
+    window: Duration,
+    max_keys: usize,
+) {
+    map.retain(|_, queue| {
+        prune_old(queue, now, window);
+        !queue.is_empty()
+    });
+    while map.len() >= max_keys {
+        let oldest_key = map
+            .iter()
+            .min_by_key(|(_, q)| q.back().copied())
+            .map(|(k, _)| k.clone());
+        match oldest_key {
+            Some(k) => {
+                map.remove(&k);
+            }
+            None => break,
+        }
     }
 }
 

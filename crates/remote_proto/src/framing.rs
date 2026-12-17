@@ -209,6 +209,7 @@ pub struct FrameDecoder {
 
 impl FrameDecoder {
     const COMPACT_THRESHOLD: usize = 64 * 1024;
+    const SHRINK_THRESHOLD: usize = 1024 * 1024;
 
     pub fn new() -> Self {
         Self::default()
@@ -279,12 +280,20 @@ impl FrameDecoder {
         if self.read_pos == self.buf.len() {
             self.buf.clear();
             self.read_pos = 0;
+            if self.buf.capacity() > Self::SHRINK_THRESHOLD {
+                self.buf.shrink_to(Self::COMPACT_THRESHOLD);
+            }
         } else if self.read_pos >= Self::COMPACT_THRESHOLD && self.read_pos * 2 >= self.buf.len() {
             let remaining = self.buf.len() - self.read_pos;
             self.buf.copy_within(self.read_pos.., 0);
             self.buf.truncate(remaining);
             self.read_pos = 0;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.buf.capacity()
     }
 }
 
@@ -326,4 +335,31 @@ pub fn read_frame_from<R: Read, T: DeserializeOwned>(
         .read_exact(&mut payload)
         .map_err(|e| FrameError::Io(e.to_string()))?;
     decode_payload(flags, &payload, MAX_FRAME_SIZE).map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_decoder_shrinks_capacity_after_large_frame() {
+        let mut decoder = FrameDecoder::new();
+        let big_payload = vec![0x5Au8; FrameDecoder::SHRINK_THRESHOLD + 64 * 1024];
+        let encoded = encode_frame(&big_payload, false).expect("encode large frame");
+        decoder.push(&encoded);
+        assert!(decoder.capacity() > FrameDecoder::SHRINK_THRESHOLD);
+
+        let decoded: Vec<u8> = decoder
+            .try_decode_next(MAX_FRAME_SIZE)
+            .expect("decode large frame")
+            .expect("complete frame");
+        assert_eq!(decoded.len(), big_payload.len());
+        assert_eq!(decoder.buffered_len(), 0);
+        assert!(
+            decoder.capacity() <= FrameDecoder::SHRINK_THRESHOLD,
+            "expected capacity <= {}, got {}",
+            FrameDecoder::SHRINK_THRESHOLD,
+            decoder.capacity()
+        );
+    }
 }

@@ -64,6 +64,7 @@ struct WebAppState {
     static_dir: Option<PathBuf>,
     in_flight: Arc<Semaphore>,
     rate_limiter: AuthRateLimiter,
+    trust_proxy: bool,
 }
 
 /// Validates that a WebSocket upgrade request originates from the same host
@@ -86,12 +87,13 @@ pub fn is_origin_allowed(origin: Option<&str>, host: Option<&str>) -> bool {
     origin_host.eq_ignore_ascii_case(host)
 }
 
-pub fn build_router(state: ServerState, static_dir: Option<PathBuf>) -> Router {
+pub fn build_router(state: ServerState, static_dir: Option<PathBuf>, trust_proxy: bool) -> Router {
     let app_state = WebAppState {
         server: state,
         static_dir,
         in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
         rate_limiter: AuthRateLimiter::default(),
+        trust_proxy,
     };
 
     Router::new()
@@ -126,29 +128,35 @@ fn cookie_token(headers: &HeaderMap) -> Option<&str> {
     extract_cookie_value(raw, SESSION_COOKIE_NAME)
 }
 
-fn is_secure_request(headers: &HeaderMap) -> bool {
-    headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+fn is_secure_request(headers: &HeaderMap, trust_proxy: bool) -> bool {
+    (trust_proxy
+        && headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("https")))
         || headers
             .get(ORIGIN)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.starts_with("https://"))
 }
 
-fn client_rate_limit_key(headers: &HeaderMap, connect_info: Option<SocketAddr>) -> String {
-    if let Some(addr) = connect_info {
-        return addr.ip().to_string();
-    }
-    if let Some(forwarded) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+fn client_rate_limit_key(
+    headers: &HeaderMap,
+    connect_info: Option<SocketAddr>,
+    trust_proxy: bool,
+) -> String {
+    if trust_proxy
+        && let Some(forwarded) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
         return forwarded.to_owned();
+    }
+    if let Some(addr) = connect_info {
+        return addr.ip().to_string();
     }
     "local".to_owned()
 }
@@ -187,7 +195,7 @@ async fn auth_handler(
     Json(payload): Json<AuthRequest>,
 ) -> Response {
     let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
-    let key = client_rate_limit_key(&headers, peer);
+    let key = client_rate_limit_key(&headers, peer, app.trust_proxy);
     if !app.rate_limiter.check_allowed(&key) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -215,7 +223,7 @@ async fn auth_handler(
     }
 
     app.rate_limiter.clear(&key);
-    let cookie = build_session_cookie(token, is_secure_request(&headers));
+    let cookie = build_session_cookie(token, is_secure_request(&headers, app.trust_proxy));
     let Ok(cookie_header) = HeaderValue::from_str(&cookie) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -235,8 +243,8 @@ async fn auth_handler(
         .into_response()
 }
 
-async fn logout_handler(headers: HeaderMap) -> Response {
-    let cookie = build_clear_session_cookie(is_secure_request(&headers));
+async fn logout_handler(State(app): State<WebAppState>, headers: HeaderMap) -> Response {
+    let cookie = build_clear_session_cookie(is_secure_request(&headers, app.trust_proxy));
     let Ok(cookie_header) = HeaderValue::from_str(&cookie) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -561,12 +569,13 @@ pub async fn run_web(
     listen: SocketAddr,
     state: ServerState,
     static_dir: Option<PathBuf>,
+    trust_proxy: bool,
 ) -> Result<()> {
     let listener = TcpListener::bind(listen)
         .await
         .with_context(|| format!("failed to bind web server on {listen}"))?;
     log::info!("githunk-server web listening on {listen}");
-    let app = build_router(state, static_dir);
+    let app = build_router(state, static_dir, trust_proxy);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

@@ -1,0 +1,1150 @@
+mod host;
+mod terminal;
+mod validation;
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use githunk_backend::{ActivityBackend, RepoBackend};
+use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
+use githunk_git_types::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
+use githunk_remote_proto::{
+    MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError,
+    RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireBatchFileDiffTarget,
+    WireRepoContext, canonicalize_within_root, validate_repo_relative_path, validate_root_path,
+};
+
+use githunk_remote_proto::convert::{
+    activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
+    commit_detail_to_wire, commit_summary_to_wire, conflict_stages_to_wire, file_change_to_wire,
+    file_diff_data_to_wire, header_scan_outcome_to_wire, line_stats_to_wire, pull_mode_from_wire,
+    ref_info_to_wire, repo_context_from_wire, repo_context_to_wire, repo_summary_to_wire,
+    reset_mode_from_wire, stash_entry_to_wire, submodule_info_to_wire, worktree_info_to_wire,
+};
+
+use self::host::{open_path_in_editor_on_host, reveal_path_on_host};
+use self::validation::{
+    constant_time_eq, map_backend_error, map_path_error, parse_oid_hex, validate_json_object,
+    validate_ref_arg,
+};
+
+/// Maximum frame payload accepted before a connection completes authentication.
+pub const MAX_UNAUTH_FRAME_SIZE: usize = 64 * 1024;
+const MAX_DISCOVERED_REPOS: usize = 32;
+const MAX_ACTIVITY_CACHE_REPOS: usize = 16;
+const MAX_BATCH_DIFF_TARGETS: usize = 256;
+
+#[derive(Clone, Debug)]
+pub struct ServerConfig {
+    pub allowed_root: PathBuf,
+    pub read_only: bool,
+    pub auth_token: Option<String>,
+    pub trust_repo_hooks: bool,
+    pub allow_terminal: bool,
+}
+
+/// Per-connection authentication state shared safely across concurrent RPC tasks.
+#[derive(Clone)]
+pub struct SessionAuth {
+    authenticated: Arc<AtomicBool>,
+}
+
+impl SessionAuth {
+    pub fn new(initially_authenticated: bool) -> Self {
+        Self {
+            authenticated: Arc::new(AtomicBool::new(initially_authenticated)),
+        }
+    }
+
+    pub fn is_authenticated(&self) -> bool {
+        self.authenticated.load(Ordering::Acquire)
+    }
+
+    pub fn mark_authenticated(&self) {
+        self.authenticated.store(true, Ordering::Release);
+    }
+}
+
+/// Bounded in-memory LRU cache of per-repository activity line stats so repeated
+/// `ActivityScanLineStatsForOids` requests avoid re-reading disk on every call.
+#[derive(Default)]
+struct ActivityLineStatsLru {
+    order: VecDeque<PathBuf>,
+    entries: HashMap<PathBuf, HashMap<[u8; 20], CommitLineStats>>,
+}
+
+impl ActivityLineStatsLru {
+    fn get_or_load(
+        &mut self,
+        cache_dir: &Path,
+        common_dir: &Path,
+    ) -> HashMap<[u8; 20], CommitLineStats> {
+        if let Some(existing) = self.entries.get(common_dir).cloned() {
+            self.touch(common_dir);
+            return existing;
+        }
+        let loaded = crate::storage::load_line_stats_cache(cache_dir, common_dir);
+        self.insert(common_dir.to_path_buf(), loaded.clone());
+        loaded
+    }
+
+    fn insert(&mut self, common_dir: PathBuf, map: HashMap<[u8; 20], CommitLineStats>) {
+        if self.entries.contains_key(&common_dir) {
+            self.entries.insert(common_dir.clone(), map);
+            self.touch(&common_dir);
+            return;
+        }
+        while self.entries.len() >= MAX_ACTIVITY_CACHE_REPOS {
+            if let Some(evicted) = self.order.pop_front() {
+                self.entries.remove(&evicted);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(common_dir.clone());
+        self.entries.insert(common_dir, map);
+    }
+
+    fn touch(&mut self, common_dir: &Path) {
+        if let Some(pos) = self.order.iter().position(|p| p == common_dir)
+            && let Some(key) = self.order.remove(pos)
+        {
+            self.order.push_back(key);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ServerState {
+    config: Arc<ServerConfig>,
+    cli: GitCli,
+    activity: Arc<LocalActivityBackend>,
+    data_dir: Arc<PathBuf>,
+    line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
+}
+
+impl ServerState {
+    pub fn new(config: ServerConfig) -> Self {
+        let cli = if config.trust_repo_hooks {
+            GitCli::default()
+        } else {
+            GitCli::restricted()
+        };
+        let activity = Arc::new(LocalActivityBackend::new(cli.clone()));
+        Self {
+            config: Arc::new(config),
+            cli,
+            activity,
+            data_dir: Arc::new(crate::storage::default_data_dir()),
+            line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = Arc::new(data_dir);
+        self
+    }
+
+    pub fn new_session(&self) -> SessionAuth {
+        SessionAuth::new(self.config.auth_token.is_none())
+    }
+
+    pub fn capabilities(&self) -> ServerCapabilities {
+        ServerCapabilities {
+            protocol_version: PROTOCOL_VERSION,
+            server_version: env!("CARGO_PKG_VERSION").to_owned(),
+            read_only: self.config.read_only,
+            compression_zstd: cfg!(all(not(target_family = "wasm"))),
+            max_frame_size: MAX_FRAME_SIZE as u32,
+            max_in_flight: MAX_IN_FLIGHT as u32,
+        }
+    }
+
+    pub fn is_authorized(&self, token: Option<&str>) -> bool {
+        match &self.config.auth_token {
+            None => true,
+            Some(expected) => token.is_some_and(|got| constant_time_eq(expected, got)),
+        }
+    }
+
+    pub fn handle_request(
+        &self,
+        session: &SessionAuth,
+        envelope: RequestEnvelope,
+    ) -> ResponseEnvelope {
+        let id = envelope.id;
+        let result = self.dispatch(session, envelope.request);
+        ResponseEnvelope { id, result }
+    }
+
+    fn dispatch(
+        &self,
+        session: &SessionAuth,
+        request: RpcRequest,
+    ) -> Result<RpcResponse, RpcError> {
+        match &request {
+            RpcRequest::Handshake { .. } | RpcRequest::Ping => {}
+            _ if !session.is_authenticated() => {
+                return Err(RpcError::new(
+                    RpcErrorCode::Unauthorized,
+                    "authentication required; send Handshake first",
+                ));
+            }
+            _ => {}
+        }
+
+        match request {
+            RpcRequest::Handshake {
+                protocol_version,
+                client_name: _,
+                auth_token,
+            } => {
+                if protocol_version != PROTOCOL_VERSION {
+                    return Err(RpcError::new(
+                        RpcErrorCode::ProtocolMismatch,
+                        format!(
+                            "unsupported protocol version {protocol_version}, expected {PROTOCOL_VERSION}"
+                        ),
+                    ));
+                }
+                if !session.is_authenticated() && !self.is_authorized(auth_token.as_deref()) {
+                    return Err(RpcError::new(
+                        RpcErrorCode::Unauthorized,
+                        "invalid or missing auth token",
+                    ));
+                }
+                session.mark_authenticated();
+                Ok(RpcResponse::Handshake(self.capabilities()))
+            }
+            RpcRequest::Ping => Ok(RpcResponse::Pong),
+            RpcRequest::DiscoverRepos => {
+                let repos = self.discover_repos_under_root();
+                Ok(RpcResponse::DiscoveredRepos(
+                    repos.into_iter().map(repo_summary_to_wire).collect(),
+                ))
+            }
+            RpcRequest::OpenRepo { path } => {
+                let ctx = self.resolve_allowed_repo(&path)?;
+                Ok(RpcResponse::RepoOpened(repo_context_to_wire(&ctx)))
+            }
+            RpcRequest::ListChanges { repo_path } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let changes = backend.list_changes().map_err(map_backend_error)?;
+                Ok(RpcResponse::Changes(
+                    changes.into_iter().map(file_change_to_wire).collect(),
+                ))
+            }
+            RpcRequest::HeadHex { repo_path } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let head = backend.head_hex().map_err(map_backend_error)?;
+                Ok(RpcResponse::HeadHex(head))
+            }
+            RpcRequest::ListRefs { repo_path } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let refs = backend.list_refs().map_err(map_backend_error)?;
+                Ok(RpcResponse::Refs(
+                    refs.into_iter().map(ref_info_to_wire).collect(),
+                ))
+            }
+            RpcRequest::ListStashes { repo_path } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let stashes = backend.list_stashes().map_err(map_backend_error)?;
+                Ok(RpcResponse::Stashes(
+                    stashes.into_iter().map(stash_entry_to_wire).collect(),
+                ))
+            }
+            RpcRequest::ListWorktrees { repo_path } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let worktrees = backend.list_worktrees().map_err(map_backend_error)?;
+                Ok(RpcResponse::Worktrees(
+                    worktrees.into_iter().map(worktree_info_to_wire).collect(),
+                ))
+            }
+            RpcRequest::ListSubmodules { repo_path } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let submodules = backend.list_submodules().map_err(map_backend_error)?;
+                Ok(RpcResponse::Submodules(
+                    submodules.into_iter().map(submodule_info_to_wire).collect(),
+                ))
+            }
+            RpcRequest::ListCommits { repo_path, limit } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let commits = backend
+                    .list_commits(limit as usize)
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::Commits(
+                    commits.into_iter().map(commit_summary_to_wire).collect(),
+                ))
+            }
+            RpcRequest::FileDiff {
+                repo_path,
+                relative_path,
+                staged,
+            } => {
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                let diff = backend
+                    .file_diff(Path::new(&relative_path), staged)
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::FileDiff(file_diff_data_to_wire(diff)))
+            }
+            RpcRequest::CommitChanges { repo_path, oid } => {
+                let backend = self.open_repo_backend(&repo_path)?;
+                let changes = backend.commit_changes(&oid).map_err(map_backend_error)?;
+                Ok(RpcResponse::Changes(
+                    changes.into_iter().map(file_change_to_wire).collect(),
+                ))
+            }
+            RpcRequest::CommitFileDiff {
+                repo_path,
+                oid,
+                relative_path,
+            } => {
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                let diff = backend
+                    .commit_file_diff(&oid, Path::new(&relative_path))
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::FileDiff(file_diff_data_to_wire(diff)))
+            }
+            RpcRequest::BatchFileDiffs { repo_path, targets } => {
+                if targets.len() > MAX_BATCH_DIFF_TARGETS {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        format!(
+                            "batch diff target count {} exceeds limit {MAX_BATCH_DIFF_TARGETS}",
+                            targets.len()
+                        ),
+                    ));
+                }
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let backend = LocalRepoBackend::new(ctx.clone(), self.cli.clone());
+                let mut diffs = Vec::with_capacity(targets.len());
+                for target in targets {
+                    let diff = match target {
+                        WireBatchFileDiffTarget::Worktree {
+                            relative_path,
+                            staged,
+                        } => {
+                            validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                            backend
+                                .file_diff(Path::new(&relative_path), staged)
+                                .map_err(map_backend_error)?
+                        }
+                        WireBatchFileDiffTarget::Commit { oid, relative_path } => {
+                            validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                            backend
+                                .commit_file_diff(&oid, Path::new(&relative_path))
+                                .map_err(map_backend_error)?
+                        }
+                        WireBatchFileDiffTarget::CommitPair {
+                            base_oid,
+                            target_oid,
+                            relative_path,
+                        } => {
+                            validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                            let _ = parse_oid_hex(&base_oid, "base_oid")?;
+                            let _ = parse_oid_hex(&target_oid, "target_oid")?;
+                            build_commit_pair_file_diff(
+                                &self.cli,
+                                &ctx.work_dir,
+                                &base_oid,
+                                &target_oid,
+                                relative_path,
+                            )
+                        }
+                    };
+                    diffs.push(file_diff_data_to_wire(diff));
+                }
+                Ok(RpcResponse::BatchFileDiffs(diffs))
+            }
+            RpcRequest::StageFile {
+                repo_path,
+                relative_path,
+            } => {
+                self.ensure_writable()?;
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend
+                    .stage_file(Path::new(&relative_path))
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::UnstageFile {
+                repo_path,
+                relative_path,
+            } => {
+                self.ensure_writable()?;
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend
+                    .unstage_file(Path::new(&relative_path))
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::DiscardFile {
+                repo_path,
+                relative_path,
+            } => {
+                self.ensure_writable()?;
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend
+                    .discard_file(Path::new(&relative_path))
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::CheckoutRef {
+                repo_path,
+                ref_name,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&ref_name, "ref name")?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend
+                    .checkout_ref(ref_name.trim())
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::Commit { repo_path, message } => {
+                self.ensure_writable()?;
+                if message.trim().is_empty() {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        "commit message cannot be empty",
+                    ));
+                }
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend.commit(&message).map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::ActivityResolveRepos { roots } => {
+                let mut resolved_roots = Vec::with_capacity(roots.len());
+                for root in &roots {
+                    resolved_roots.push(self.validate_and_canonicalize_dir(root)?);
+                }
+                let entries = self.activity.resolve_repositories(&resolved_roots);
+                Ok(RpcResponse::ActivityRepos(
+                    entries
+                        .into_iter()
+                        .map(activity_repo_entry_to_wire)
+                        .collect(),
+                ))
+            }
+            RpcRequest::ActivityReadUserEmails { repo_roots } => {
+                let mut resolved_roots = Vec::with_capacity(repo_roots.len());
+                for root in &repo_roots {
+                    resolved_roots.push(self.validate_and_canonicalize_dir(root)?);
+                }
+                let mut emails: Vec<String> = self
+                    .activity
+                    .read_configured_user_emails(&resolved_roots)
+                    .into_iter()
+                    .collect();
+                emails.sort();
+                Ok(RpcResponse::UserEmails(emails))
+            }
+            RpcRequest::ActivityScanHeadersIncremental {
+                context,
+                scope,
+                use_mailmap,
+                cached_fingerprint,
+            } => {
+                let ctx = self.validate_wire_context(&context)?;
+                let scope = branch_scope_from_wire(&scope);
+                let cached = cached_fingerprint
+                    .map(|fp| cached_scan_from_fingerprint(ctx.common_dir.clone(), fp));
+                let outcome = self
+                    .activity
+                    .scan_headers_incremental(&ctx, &scope, use_mailmap, cached.as_ref())
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::HeaderScan(header_scan_outcome_to_wire(
+                    outcome,
+                )))
+            }
+            RpcRequest::ActivityScanLineStatsForOids { context, oids } => {
+                let ctx = self.validate_wire_context(&context)?;
+                let cache_dir = crate::storage::activity_cache_dir(&self.data_dir);
+                let mut cached = {
+                    let mut lru = self
+                        .line_stats_lru
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    lru.get_or_load(&cache_dir, &ctx.common_dir)
+                };
+                let missing: Vec<[u8; 20]> = oids
+                    .iter()
+                    .copied()
+                    .filter(|oid| !cached.contains_key(oid))
+                    .collect();
+                if !missing.is_empty() {
+                    let scanned = self
+                        .activity
+                        .scan_line_stats_for_oids(&ctx, &missing)
+                        .map_err(map_backend_error)?;
+                    if !scanned.is_empty() {
+                        cached.extend(scanned);
+                        if !self.config.read_only {
+                            let _ = crate::storage::save_line_stats_cache(
+                                &cache_dir,
+                                &ctx.common_dir,
+                                &cached,
+                            );
+                        }
+                        let mut lru = self
+                            .line_stats_lru
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        lru.insert(ctx.common_dir.clone(), cached.clone());
+                    }
+                }
+                let results = oids
+                    .into_iter()
+                    .filter_map(|oid| cached.get(&oid).map(|s| (oid, line_stats_to_wire(*s))))
+                    .collect();
+                Ok(RpcResponse::LineStats(results))
+            }
+            RpcRequest::ActivityScanLineStatsSince {
+                context,
+                scope,
+                since_ts,
+            } => {
+                let ctx = self.validate_wire_context(&context)?;
+                let scope = branch_scope_from_wire(&scope);
+                let map = self
+                    .activity
+                    .scan_line_stats_since(&ctx, &scope, since_ts)
+                    .map_err(map_backend_error)?;
+                if !self.config.read_only && !map.is_empty() {
+                    let cache_dir = crate::storage::activity_cache_dir(&self.data_dir);
+                    let mut cached = {
+                        let mut lru = self
+                            .line_stats_lru
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        lru.get_or_load(&cache_dir, &ctx.common_dir)
+                    };
+                    cached.extend(map.iter().map(|(&oid, &stats)| (oid, stats)));
+                    let _ =
+                        crate::storage::save_line_stats_cache(&cache_dir, &ctx.common_dir, &cached);
+                    let mut lru = self
+                        .line_stats_lru
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    lru.insert(ctx.common_dir.clone(), cached);
+                }
+                Ok(RpcResponse::LineStats(
+                    map.into_iter()
+                        .map(|(oid, stats)| (oid, line_stats_to_wire(stats)))
+                        .collect(),
+                ))
+            }
+            RpcRequest::ActivityLoadCommitsSummary {
+                context,
+                oids,
+                use_mailmap,
+            } => {
+                let ctx = self.validate_wire_context(&context)?;
+                let details = self
+                    .activity
+                    .load_commits_summary(&ctx, &oids, use_mailmap)
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::CommitsSummary(
+                    details.into_iter().map(commit_detail_to_wire).collect(),
+                ))
+            }
+            RpcRequest::LoadSettings => {
+                let path = crate::storage::settings_path(&self.data_dir);
+                let doc = crate::storage::read_optional_utf8(&path).map_err(|e| {
+                    RpcError::new(RpcErrorCode::Internal, format!("read settings failed: {e}"))
+                })?;
+                Ok(RpcResponse::JsonDocument(doc))
+            }
+            RpcRequest::SaveSettings { json } => {
+                self.ensure_writable()?;
+                validate_json_object(&json, "settings")?;
+                let path = crate::storage::settings_path(&self.data_dir);
+                crate::storage::write_atomic_bytes(&path, json.as_bytes()).map_err(|e| {
+                    RpcError::new(RpcErrorCode::Internal, format!("save settings failed: {e}"))
+                })?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::LoadKeymap => {
+                let path = crate::storage::keymap_path(&self.data_dir);
+                let doc = crate::storage::read_optional_utf8(&path).map_err(|e| {
+                    RpcError::new(RpcErrorCode::Internal, format!("read keymap failed: {e}"))
+                })?;
+                Ok(RpcResponse::JsonDocument(doc))
+            }
+            RpcRequest::SaveKeymap { json } => {
+                self.ensure_writable()?;
+                validate_json_object(&json, "keymap")?;
+                let path = crate::storage::keymap_path(&self.data_dir);
+                crate::storage::write_atomic_bytes(&path, json.as_bytes()).map_err(|e| {
+                    RpcError::new(RpcErrorCode::Internal, format!("save keymap failed: {e}"))
+                })?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::LoadWorkspaces => {
+                let path = crate::storage::workspaces_path(&self.data_dir);
+                let raw = crate::storage::read_optional_utf8(&path).map_err(|e| {
+                    RpcError::new(
+                        RpcErrorCode::Internal,
+                        format!("read workspaces failed: {e}"),
+                    )
+                })?;
+                let filtered = match raw {
+                    Some(text) => Some(
+                        crate::storage::filter_workspaces_json_within_root(
+                            &text,
+                            &self.config.allowed_root,
+                        )
+                        .map_err(|e| RpcError::new(RpcErrorCode::Internal, e))?,
+                    ),
+                    None => None,
+                };
+                Ok(RpcResponse::JsonDocument(filtered))
+            }
+            RpcRequest::SaveWorkspaces { json } => {
+                self.ensure_writable()?;
+                let filtered = crate::storage::filter_workspaces_json_within_root(
+                    &json,
+                    &self.config.allowed_root,
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::InvalidRequest, e))?;
+                let path = crate::storage::workspaces_path(&self.data_dir);
+                crate::storage::write_atomic_bytes(&path, filtered.as_bytes()).map_err(|e| {
+                    RpcError::new(
+                        RpcErrorCode::Internal,
+                        format!("save workspaces failed: {e}"),
+                    )
+                })?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::Fetch { repo_path } => {
+                self.ensure_writable()?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend.fetch(false).map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::Pull { repo_path } => {
+                self.ensure_writable()?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend.pull(false).map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::Push { repo_path } => {
+                self.ensure_writable()?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend.push(false).map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::StashPush { repo_path, message } => {
+                self.ensure_writable()?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                backend
+                    .stash_save(message.as_deref(), false)
+                    .map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::StashPop {
+                repo_path,
+                reference,
+            } => {
+                self.ensure_writable()?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                let index = reference.as_deref().and_then(|s| {
+                    let s = s.trim();
+                    s.strip_prefix("stash@{")
+                        .and_then(|r| r.strip_suffix('}'))
+                        .unwrap_or(s)
+                        .parse::<usize>()
+                        .ok()
+                });
+                backend.stash_pop(index).map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::RevealInFileManager {
+                repo_path,
+                rel_path,
+            } => {
+                self.ensure_writable()?;
+                let target = self.resolve_allowed_target(&repo_path, rel_path.as_deref())?;
+                reveal_path_on_host(&target)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::OpenInEditor {
+                repo_path,
+                rel_path,
+                editor,
+            } => {
+                self.ensure_writable()?;
+                let target = self.resolve_allowed_target(&repo_path, rel_path.as_deref())?;
+                open_path_in_editor_on_host(&target, editor.as_deref())?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::CreateBranch {
+                repo_path,
+                name,
+                start_point,
+                checkout,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&name, "branch name")?;
+                let backend = self.open_repo_backend(&repo_path)?;
+                let base = start_point
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(b) = base {
+                    validate_ref_arg(b, "start point")?;
+                }
+                backend
+                    .create_branch(name.trim(), base)
+                    .map_err(map_backend_error)?;
+                if checkout {
+                    backend
+                        .checkout_ref(name.trim())
+                        .map_err(map_backend_error)?;
+                }
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::CreateTag {
+                repo_path,
+                name,
+                target,
+                message,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&name, "tag name")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let oid = target
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("HEAD");
+                validate_ref_arg(oid, "tag target")?;
+                let msg = message.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                githunk_git_core::operations::create_tag(&self.cli, &ctx, name.trim(), oid, msg)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::StageAll { repo_path } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::stage_all_changes(&self.cli, &ctx)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::UnstageAll { repo_path } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::unstage_all_changes(&self.cli, &ctx)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::DiscardAll { repo_path } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::discard_all_changes(&self.cli, &ctx)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::StagePatch { repo_path, patch } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::stage_patch(&self.cli, &ctx, &patch)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::UnstagePatch { repo_path, patch } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::unstage_patch(&self.cli, &ctx, &patch)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::DiscardPatch { repo_path, patch } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::discard_patch(&self.cli, &ctx, &patch)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::CommitWithOptions {
+                repo_path,
+                message,
+                no_verify,
+                amend,
+            } => {
+                self.ensure_writable()?;
+                if message.trim().is_empty() {
+                    return Err(RpcError::new(
+                        RpcErrorCode::InvalidRequest,
+                        "commit message cannot be empty",
+                    ));
+                }
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::commit(&self.cli, &ctx, &message, no_verify, amend)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::DeleteBranch { repo_path, name } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&name, "branch name")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::delete_branch(&self.cli, &ctx, name.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::RenameBranch {
+                repo_path,
+                from,
+                to,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&from, "source branch")?;
+                validate_ref_arg(&to, "target branch")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::rename_branch(
+                    &self.cli,
+                    &ctx,
+                    from.trim(),
+                    to.trim(),
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::DeleteTag { repo_path, name } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&name, "tag name")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::delete_tag(&self.cli, &ctx, name.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::StashApply {
+                repo_path,
+                reference,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&reference, "stash reference")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::stash_apply(&self.cli, &ctx, reference.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::StashDrop {
+                repo_path,
+                reference,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&reference, "stash reference")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::stash_drop(&self.cli, &ctx, reference.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::MergeBranch { repo_path, branch } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&branch, "branch name")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::merge_branch(&self.cli, &ctx, branch.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::RebaseOnto { repo_path, target } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&target, "rebase target")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::rebase_onto(&self.cli, &ctx, target.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::CherryPick { repo_path, oid } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&oid, "commit oid")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::cherry_pick_commit(&self.cli, &ctx, oid.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::RevertCommit { repo_path, oid } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&oid, "commit oid")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::revert_commit(&self.cli, &ctx, oid.trim())
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::ResetCommit {
+                repo_path,
+                oid,
+                mode,
+            } => {
+                self.ensure_writable()?;
+                validate_ref_arg(&oid, "commit oid")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::reset_commit(
+                    &self.cli,
+                    &ctx,
+                    oid.trim(),
+                    reset_mode_from_wire(mode),
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::PullWithMode { repo_path, mode } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::pull_with_mode(
+                    &self.cli,
+                    &ctx,
+                    pull_mode_from_wire(mode),
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::PushForce { repo_path } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::push_force(&self.cli, &ctx)
+                    .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::ConflictStages {
+                repo_path,
+                relative_path,
+            } => {
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let stages =
+                    githunk_git_core::load_conflict_stages(&ctx, Path::new(&relative_path))
+                        .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::ConflictStages(conflict_stages_to_wire(stages)))
+            }
+            RpcRequest::WriteResolvedFile {
+                repo_path,
+                relative_path,
+                content,
+            } => {
+                self.ensure_writable()?;
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                githunk_git_core::operations::write_resolved_file(
+                    &self.cli,
+                    &ctx,
+                    Path::new(&relative_path),
+                    &content,
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::CommitPairChanges {
+                repo_path,
+                base_oid,
+                target_oid,
+            } => {
+                let base = parse_oid_hex(&base_oid, "base_oid")?;
+                let target = parse_oid_hex(&target_oid, "target_oid")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let changes = githunk_git_core::load_commit_pair_files(
+                    &ctx,
+                    &self.cli,
+                    CommitPair { base, target },
+                )
+                .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+                Ok(RpcResponse::Changes(
+                    changes.into_iter().map(file_change_to_wire).collect(),
+                ))
+            }
+            RpcRequest::CommitPairFileDiff {
+                repo_path,
+                base_oid,
+                target_oid,
+                relative_path,
+            } => {
+                validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
+                let _ = parse_oid_hex(&base_oid, "base_oid")?;
+                let _ = parse_oid_hex(&target_oid, "target_oid")?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let diff = build_commit_pair_file_diff(
+                    &self.cli,
+                    &ctx.work_dir,
+                    &base_oid,
+                    &target_oid,
+                    relative_path,
+                );
+                Ok(RpcResponse::FileDiff(file_diff_data_to_wire(diff)))
+            }
+            RpcRequest::RunTerminalCommand { cwd, command } => {
+                self.ensure_writable()?;
+                self.ensure_terminal_allowed()?;
+                let canonical_cwd = self.validate_and_canonicalize_dir(&cwd)?;
+                let output = terminal::run_terminal_command(
+                    &self.config.allowed_root,
+                    &canonical_cwd,
+                    &command,
+                )?;
+                Ok(RpcResponse::TerminalOutput(output))
+            }
+        }
+    }
+
+    fn discover_repos_under_root(&self) -> Vec<RepoSummary> {
+        let Ok(root) = std::fs::canonicalize(&self.config.allowed_root) else {
+            return Vec::new();
+        };
+        let mut results = Vec::new();
+        if let Some(summary) = self.probe_repo_summary(&root) {
+            results.push(summary);
+            return results;
+        }
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            return results;
+        };
+        let mut dirs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            if results.len() >= MAX_DISCOVERED_REPOS {
+                break;
+            }
+            let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if name.starts_with('.') || name == "target" || name == "node_modules" {
+                continue;
+            }
+            if let Some(summary) = self.probe_repo_summary(&dir) {
+                results.push(summary);
+            }
+        }
+        results
+    }
+
+    fn probe_repo_summary(&self, dir: &Path) -> Option<RepoSummary> {
+        if !dir.join(".git").exists() {
+            return None;
+        }
+        let ctx = RepoContext::open(dir).ok()?;
+        let canonical = canonicalize_within_root(&self.config.allowed_root, &ctx.work_dir).ok()?;
+        let name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("repository")
+            .to_owned();
+        let head_branch = self
+            .cli
+            .output_unchecked(&canonical, &["symbolic-ref", "--short", "HEAD"], None)
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .filter(|s| !s.is_empty());
+        Some(RepoSummary {
+            path: canonical.to_string_lossy().into_owned(),
+            name,
+            head_branch,
+        })
+    }
+
+    fn ensure_writable(&self) -> Result<(), RpcError> {
+        if self.config.read_only {
+            Err(RpcError::new(
+                RpcErrorCode::ReadOnly,
+                "server is running in read-only mode",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn ensure_terminal_allowed(&self) -> Result<(), RpcError> {
+        if !self.config.allow_terminal {
+            Err(RpcError::new(
+                RpcErrorCode::Unauthorized,
+                "remote terminal execution is disabled (start server with --allow-terminal)",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn validate_and_canonicalize_dir(&self, raw: &str) -> Result<PathBuf, RpcError> {
+        validate_root_path(raw).map_err(map_path_error)?;
+        canonicalize_within_root(&self.config.allowed_root, Path::new(raw)).map_err(map_path_error)
+    }
+
+    fn resolve_allowed_repo(&self, raw: &str) -> Result<RepoContext, RpcError> {
+        let canonical = self.validate_and_canonicalize_dir(raw)?;
+        let ctx = RepoContext::open(&canonical)
+            .map_err(|e| RpcError::new(RpcErrorCode::NotFound, format!("cannot open repo: {e}")))?;
+        canonicalize_within_root(&self.config.allowed_root, &ctx.work_dir)
+            .map_err(map_path_error)?;
+        Ok(ctx)
+    }
+
+    fn open_repo_backend(&self, raw: &str) -> Result<LocalRepoBackend, RpcError> {
+        let ctx = self.resolve_allowed_repo(raw)?;
+        Ok(LocalRepoBackend::new(ctx, self.cli.clone()))
+    }
+
+    fn resolve_allowed_target(
+        &self,
+        repo_path: &str,
+        rel_path: Option<&str>,
+    ) -> Result<PathBuf, RpcError> {
+        let ctx = self.resolve_allowed_repo(repo_path)?;
+        let Some(rel) = rel_path.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(ctx.work_dir);
+        };
+        validate_repo_relative_path(rel).map_err(map_path_error)?;
+        canonicalize_within_root(&ctx.work_dir, &ctx.work_dir.join(rel)).map_err(map_path_error)
+    }
+
+    fn validate_wire_context(&self, wire: &WireRepoContext) -> Result<RepoContext, RpcError> {
+        let _ = self.validate_and_canonicalize_dir(&wire.work_dir)?;
+        let _ = self.validate_and_canonicalize_dir(&wire.git_dir)?;
+        let _ = self.validate_and_canonicalize_dir(&wire.common_dir)?;
+        Ok(repo_context_from_wire(wire))
+    }
+}
+
+fn build_commit_pair_file_diff(
+    cli: &GitCli,
+    work_dir: &Path,
+    base_oid: &str,
+    target_oid: &str,
+    relative_path: String,
+) -> FileDiffData {
+    let old_bytes = read_git_blob(cli, work_dir, base_oid.trim(), &relative_path);
+    let new_bytes = read_git_blob(cli, work_dir, target_oid.trim(), &relative_path);
+    let is_binary = old_bytes.as_deref().is_some_and(|b| b.contains(&0))
+        || new_bytes.as_deref().is_some_and(|b| b.contains(&0));
+    if is_binary {
+        FileDiffData {
+            path: relative_path,
+            old_content: None,
+            new_content: None,
+            is_binary: true,
+        }
+    } else {
+        FileDiffData {
+            path: relative_path,
+            old_content: old_bytes.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            new_content: new_bytes.map(|b| String::from_utf8_lossy(&b).into_owned()),
+            is_binary: false,
+        }
+    }
+}
+
+fn read_git_blob(cli: &GitCli, work_dir: &Path, oid: &str, relative_path: &str) -> Option<Vec<u8>> {
+    let spec = format!("{oid}:{relative_path}");
+    let out = cli
+        .output_unchecked(work_dir, &["show", &spec], None)
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}

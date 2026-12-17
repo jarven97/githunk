@@ -65,6 +65,74 @@ pub struct WireFileChange {
     pub unstaged: Option<WireChangeKind>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireRefKind {
+    LocalBranch,
+    RemoteBranch,
+    Tag,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRefInfo {
+    pub name: String,
+    pub full_name: String,
+    pub kind: WireRefKind,
+    pub target_oid: String,
+    pub is_head: bool,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireStashEntry {
+    pub index: usize,
+    pub oid: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireWorktreeInfo {
+    pub path: String,
+    pub branch: Option<String>,
+    pub head_oid: Option<String>,
+    pub is_main: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireSubmoduleInfo {
+    pub name: String,
+    pub path: String,
+    pub head_oid: Option<String>,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireCommitSummary {
+    pub oid: String,
+    pub parents: Vec<String>,
+    pub author_name: String,
+    pub author_email: String,
+    pub timestamp: i64,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireFileDiffData {
+    pub path: String,
+    pub old_content: Option<String>,
+    pub new_content: Option<String>,
+    pub is_binary: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRepoSummary {
+    pub path: String,
+    pub name: String,
+    pub head_branch: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireActivityBranchScope {
     LocalBranchesAndHead,
@@ -136,6 +204,55 @@ pub struct WireActivityCommitDetail {
     pub subject: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WirePullMode {
+    FetchAll,
+    FastForwardIfPossible,
+    FastForwardOnly,
+    Rebase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireConflictStages {
+    pub base: Option<String>,
+    pub current: Option<String>,
+    pub incoming: Option<String>,
+    pub working: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireTerminalOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i32,
+    pub cwd: String,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireBatchFileDiffTarget {
+    Worktree {
+        relative_path: String,
+        staged: bool,
+    },
+    Commit {
+        oid: String,
+        relative_path: String,
+    },
+    CommitPair {
+        base_oid: String,
+        target_oid: String,
+        relative_path: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestEnvelope {
     pub id: u64,
@@ -150,6 +267,7 @@ pub enum RpcRequest {
         auth_token: Option<String>,
     },
     Ping,
+    DiscoverRepos,
     OpenRepo {
         path: String,
     },
@@ -159,6 +277,36 @@ pub enum RpcRequest {
     HeadHex {
         repo_path: String,
     },
+    ListRefs {
+        repo_path: String,
+    },
+    ListStashes {
+        repo_path: String,
+    },
+    ListWorktrees {
+        repo_path: String,
+    },
+    ListSubmodules {
+        repo_path: String,
+    },
+    ListCommits {
+        repo_path: String,
+        limit: u32,
+    },
+    FileDiff {
+        repo_path: String,
+        relative_path: String,
+        staged: bool,
+    },
+    CommitChanges {
+        repo_path: String,
+        oid: String,
+    },
+    CommitFileDiff {
+        repo_path: String,
+        oid: String,
+        relative_path: String,
+    },
     StageFile {
         repo_path: String,
         relative_path: String,
@@ -166,6 +314,14 @@ pub enum RpcRequest {
     UnstageFile {
         repo_path: String,
         relative_path: String,
+    },
+    DiscardFile {
+        repo_path: String,
+        relative_path: String,
+    },
+    CheckoutRef {
+        repo_path: String,
+        ref_name: String,
     },
     Commit {
         repo_path: String,
@@ -197,6 +353,160 @@ pub enum RpcRequest {
         oids: Vec<[u8; 20]>,
         use_mailmap: bool,
     },
+    LoadSettings,
+    SaveSettings {
+        json: String,
+    },
+    LoadKeymap,
+    SaveKeymap {
+        json: String,
+    },
+    LoadWorkspaces,
+    SaveWorkspaces {
+        json: String,
+    },
+    Fetch {
+        repo_path: String,
+    },
+    Pull {
+        repo_path: String,
+    },
+    Push {
+        repo_path: String,
+    },
+    StashPush {
+        repo_path: String,
+        message: Option<String>,
+    },
+    StashPop {
+        repo_path: String,
+        reference: Option<String>,
+    },
+    RevealInFileManager {
+        repo_path: String,
+        rel_path: Option<String>,
+    },
+    OpenInEditor {
+        repo_path: String,
+        rel_path: Option<String>,
+        editor: Option<String>,
+    },
+    CreateBranch {
+        repo_path: String,
+        name: String,
+        start_point: Option<String>,
+        checkout: bool,
+    },
+    CreateTag {
+        repo_path: String,
+        name: String,
+        target: Option<String>,
+        message: Option<String>,
+    },
+    StageAll {
+        repo_path: String,
+    },
+    UnstageAll {
+        repo_path: String,
+    },
+    DiscardAll {
+        repo_path: String,
+    },
+    StagePatch {
+        repo_path: String,
+        patch: Vec<u8>,
+    },
+    UnstagePatch {
+        repo_path: String,
+        patch: Vec<u8>,
+    },
+    DiscardPatch {
+        repo_path: String,
+        patch: Vec<u8>,
+    },
+    CommitWithOptions {
+        repo_path: String,
+        message: String,
+        no_verify: bool,
+        amend: bool,
+    },
+    DeleteBranch {
+        repo_path: String,
+        name: String,
+    },
+    RenameBranch {
+        repo_path: String,
+        from: String,
+        to: String,
+    },
+    DeleteTag {
+        repo_path: String,
+        name: String,
+    },
+    StashApply {
+        repo_path: String,
+        reference: String,
+    },
+    StashDrop {
+        repo_path: String,
+        reference: String,
+    },
+    MergeBranch {
+        repo_path: String,
+        branch: String,
+    },
+    RebaseOnto {
+        repo_path: String,
+        target: String,
+    },
+    CherryPick {
+        repo_path: String,
+        oid: String,
+    },
+    RevertCommit {
+        repo_path: String,
+        oid: String,
+    },
+    ResetCommit {
+        repo_path: String,
+        oid: String,
+        mode: WireResetMode,
+    },
+    PullWithMode {
+        repo_path: String,
+        mode: WirePullMode,
+    },
+    PushForce {
+        repo_path: String,
+    },
+    ConflictStages {
+        repo_path: String,
+        relative_path: String,
+    },
+    WriteResolvedFile {
+        repo_path: String,
+        relative_path: String,
+        content: String,
+    },
+    CommitPairChanges {
+        repo_path: String,
+        base_oid: String,
+        target_oid: String,
+    },
+    CommitPairFileDiff {
+        repo_path: String,
+        base_oid: String,
+        target_oid: String,
+        relative_path: String,
+    },
+    RunTerminalCommand {
+        cwd: String,
+        command: String,
+    },
+    BatchFileDiffs {
+        repo_path: String,
+        targets: Vec<WireBatchFileDiffTarget>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,15 +519,26 @@ pub struct ResponseEnvelope {
 pub enum RpcResponse {
     Handshake(ServerCapabilities),
     Pong,
+    DiscoveredRepos(Vec<WireRepoSummary>),
     RepoOpened(WireRepoContext),
     Changes(Vec<WireFileChange>),
     HeadHex(Option<String>),
+    Refs(Vec<WireRefInfo>),
+    Stashes(Vec<WireStashEntry>),
+    Worktrees(Vec<WireWorktreeInfo>),
+    Submodules(Vec<WireSubmoduleInfo>),
+    Commits(Vec<WireCommitSummary>),
+    FileDiff(WireFileDiffData),
+    BatchFileDiffs(Vec<WireFileDiffData>),
     Unit,
     ActivityRepos(Vec<WireActivityRepoEntry>),
     UserEmails(Vec<String>),
     HeaderScan(WireHeaderScanOutcome),
     LineStats(Vec<([u8; 20], WireCommitLineStats)>),
     CommitsSummary(Vec<WireActivityCommitDetail>),
+    JsonDocument(Option<String>),
+    ConflictStages(WireConflictStages),
+    TerminalOutput(WireTerminalOutput),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

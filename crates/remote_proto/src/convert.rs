@@ -3,15 +3,19 @@ use std::sync::Arc;
 
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, ChangeKind, CommitLineStats, FileChange, IncrementalHeaderScanOutcome,
-    RawActivityAuthor, RepoActivityHeaderScan, RepoContext,
+    ActivityRepoStatus, ChangeKind, CommitLineStats, CommitSummary, ConflictStages, FileChange,
+    FileDiffData, IncrementalHeaderScanOutcome, PullMode, RawActivityAuthor, RefInfo, RefKind,
+    RepoActivityHeaderScan, RepoContext, RepoSummary, ResetMode, StashEntry, SubmoduleInfo,
+    WorktreeInfo,
 };
 
 use crate::messages::{
     WireActivityBranchScope, WireActivityCommitDetail, WireActivityCommitRecord,
     WireActivityHeaderScan, WireActivityRepoEntry, WireActivityRepoStatus, WireChangeKind,
-    WireCommitLineStats, WireFileChange, WireHeaderScanOutcome, WireRawActivityAuthor,
-    WireRepoContext,
+    WireCommitLineStats, WireCommitSummary, WireConflictStages, WireFileChange, WireFileDiffData,
+    WireHeaderScanOutcome, WirePullMode, WireRawActivityAuthor, WireRefInfo, WireRefKind,
+    WireRepoContext, WireRepoSummary, WireResetMode, WireStashEntry, WireSubmoduleInfo,
+    WireWorktreeInfo,
 };
 
 pub fn repo_context_to_wire(ctx: &RepoContext) -> WireRepoContext {
@@ -73,6 +77,158 @@ pub fn file_change_from_wire(change: WireFileChange) -> FileChange {
         old_path: change.old_path.map(PathBuf::from),
         staged: change.staged.map(change_kind_from_wire),
         unstaged: change.unstaged.map(change_kind_from_wire),
+    }
+}
+
+pub fn ref_kind_to_wire(kind: RefKind) -> WireRefKind {
+    match kind {
+        RefKind::LocalBranch => WireRefKind::LocalBranch,
+        RefKind::RemoteBranch => WireRefKind::RemoteBranch,
+        RefKind::Tag => WireRefKind::Tag,
+    }
+}
+
+pub fn ref_kind_from_wire(kind: WireRefKind) -> RefKind {
+    match kind {
+        WireRefKind::LocalBranch => RefKind::LocalBranch,
+        WireRefKind::RemoteBranch => RefKind::RemoteBranch,
+        WireRefKind::Tag => RefKind::Tag,
+    }
+}
+
+pub fn ref_info_to_wire(info: RefInfo) -> WireRefInfo {
+    WireRefInfo {
+        name: info.name,
+        full_name: info.full_name,
+        kind: ref_kind_to_wire(info.kind),
+        target_oid: info.target_oid,
+        is_head: info.is_head,
+        upstream: info.upstream,
+        ahead: info.ahead,
+        behind: info.behind,
+    }
+}
+
+pub fn ref_info_from_wire(info: WireRefInfo) -> RefInfo {
+    RefInfo {
+        name: info.name,
+        full_name: info.full_name,
+        kind: ref_kind_from_wire(info.kind),
+        target_oid: info.target_oid,
+        is_head: info.is_head,
+        upstream: info.upstream,
+        ahead: info.ahead,
+        behind: info.behind,
+    }
+}
+
+pub fn stash_entry_to_wire(entry: StashEntry) -> WireStashEntry {
+    WireStashEntry {
+        index: entry.index,
+        oid: entry.oid,
+        message: entry.message,
+    }
+}
+
+pub fn stash_entry_from_wire(entry: WireStashEntry) -> StashEntry {
+    StashEntry {
+        index: entry.index,
+        oid: entry.oid,
+        message: entry.message,
+    }
+}
+
+pub fn worktree_info_to_wire(info: WorktreeInfo) -> WireWorktreeInfo {
+    WireWorktreeInfo {
+        path: info.path,
+        branch: info.branch,
+        head_oid: info.head_oid,
+        is_main: info.is_main,
+    }
+}
+
+pub fn worktree_info_from_wire(info: WireWorktreeInfo) -> WorktreeInfo {
+    WorktreeInfo {
+        path: info.path,
+        branch: info.branch,
+        head_oid: info.head_oid,
+        is_main: info.is_main,
+    }
+}
+
+pub fn submodule_info_to_wire(info: SubmoduleInfo) -> WireSubmoduleInfo {
+    WireSubmoduleInfo {
+        name: info.name,
+        path: info.path,
+        head_oid: info.head_oid,
+        status: info.status,
+    }
+}
+
+pub fn submodule_info_from_wire(info: WireSubmoduleInfo) -> SubmoduleInfo {
+    SubmoduleInfo {
+        name: info.name,
+        path: info.path,
+        head_oid: info.head_oid,
+        status: info.status,
+    }
+}
+
+pub fn commit_summary_to_wire(summary: CommitSummary) -> WireCommitSummary {
+    WireCommitSummary {
+        oid: summary.oid,
+        parents: summary.parents,
+        author_name: summary.author_name,
+        author_email: summary.author_email,
+        timestamp: summary.timestamp,
+        subject: summary.subject,
+        body: summary.body,
+    }
+}
+
+pub fn commit_summary_from_wire(summary: WireCommitSummary) -> CommitSummary {
+    CommitSummary {
+        oid: summary.oid,
+        parents: summary.parents,
+        author_name: summary.author_name,
+        author_email: summary.author_email,
+        timestamp: summary.timestamp,
+        subject: summary.subject,
+        body: summary.body,
+    }
+}
+
+pub fn file_diff_data_to_wire(diff: FileDiffData) -> WireFileDiffData {
+    WireFileDiffData {
+        path: diff.path,
+        old_content: diff.old_content,
+        new_content: diff.new_content,
+        is_binary: diff.is_binary,
+    }
+}
+
+pub fn file_diff_data_from_wire(diff: WireFileDiffData) -> FileDiffData {
+    FileDiffData {
+        path: diff.path,
+        old_content: diff.old_content,
+        new_content: diff.new_content,
+        is_binary: diff.is_binary,
+    }
+}
+
+pub fn repo_summary_to_wire(summary: RepoSummary) -> WireRepoSummary {
+    WireRepoSummary {
+        path: summary.path,
+        name: summary.name,
+        head_branch: summary.head_branch,
+    }
+}
+
+pub fn repo_summary_from_wire(summary: WireRepoSummary) -> RepoSummary {
+    RepoSummary {
+        path: summary.path,
+        name: summary.name,
+        head_branch: summary.head_branch,
     }
 }
 
@@ -249,6 +405,58 @@ pub fn cached_scan_from_fingerprint(
     }
 }
 
+pub fn pull_mode_to_wire(mode: PullMode) -> WirePullMode {
+    match mode {
+        PullMode::FetchAll => WirePullMode::FetchAll,
+        PullMode::FastForwardIfPossible => WirePullMode::FastForwardIfPossible,
+        PullMode::FastForwardOnly => WirePullMode::FastForwardOnly,
+        PullMode::Rebase => WirePullMode::Rebase,
+    }
+}
+
+pub fn pull_mode_from_wire(mode: WirePullMode) -> PullMode {
+    match mode {
+        WirePullMode::FetchAll => PullMode::FetchAll,
+        WirePullMode::FastForwardIfPossible => PullMode::FastForwardIfPossible,
+        WirePullMode::FastForwardOnly => PullMode::FastForwardOnly,
+        WirePullMode::Rebase => PullMode::Rebase,
+    }
+}
+
+pub fn reset_mode_to_wire(mode: ResetMode) -> WireResetMode {
+    match mode {
+        ResetMode::Soft => WireResetMode::Soft,
+        ResetMode::Mixed => WireResetMode::Mixed,
+        ResetMode::Hard => WireResetMode::Hard,
+    }
+}
+
+pub fn reset_mode_from_wire(mode: WireResetMode) -> ResetMode {
+    match mode {
+        WireResetMode::Soft => ResetMode::Soft,
+        WireResetMode::Mixed => ResetMode::Mixed,
+        WireResetMode::Hard => ResetMode::Hard,
+    }
+}
+
+pub fn conflict_stages_to_wire(stages: ConflictStages) -> WireConflictStages {
+    WireConflictStages {
+        base: stages.base.map(|s| (*s).clone()),
+        current: stages.current.map(|s| (*s).clone()),
+        incoming: stages.incoming.map(|s| (*s).clone()),
+        working: (*stages.working).clone(),
+    }
+}
+
+pub fn conflict_stages_from_wire(stages: WireConflictStages) -> ConflictStages {
+    ConflictStages {
+        base: stages.base.map(Arc::new),
+        current: stages.current.map(Arc::new),
+        incoming: stages.incoming.map(Arc::new),
+        working: Arc::new(stages.working),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,6 +481,46 @@ mod tests {
         assert_eq!(
             file_change_from_wire(file_change_to_wire(change.clone())),
             change
+        );
+
+        let ref_info = RefInfo {
+            name: "main".to_owned(),
+            full_name: "refs/heads/main".to_owned(),
+            kind: RefKind::LocalBranch,
+            target_oid: "0".repeat(40),
+            is_head: true,
+            upstream: Some("origin/main".to_owned()),
+            ahead: 1,
+            behind: 2,
+        };
+        assert_eq!(
+            ref_info_from_wire(ref_info_to_wire(ref_info.clone())),
+            ref_info
+        );
+
+        let commit = CommitSummary {
+            oid: "a".repeat(40),
+            parents: vec!["b".repeat(40)],
+            author_name: "Dev".to_owned(),
+            author_email: "dev@example.com".to_owned(),
+            timestamp: 1_700_000_000,
+            subject: "feat: test".to_owned(),
+            body: "details".to_owned(),
+        };
+        assert_eq!(
+            commit_summary_from_wire(commit_summary_to_wire(commit.clone())),
+            commit
+        );
+
+        let diff = FileDiffData {
+            path: "src/lib.rs".to_owned(),
+            old_content: Some("a\n".to_owned()),
+            new_content: Some("b\n".to_owned()),
+            is_binary: false,
+        };
+        assert_eq!(
+            file_diff_data_from_wire(file_diff_data_to_wire(diff.clone())),
+            diff
         );
 
         let scope = ActivityBranchScope::SingleRef("refs/heads/main".to_owned());

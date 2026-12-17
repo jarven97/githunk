@@ -13,8 +13,9 @@ pub use messages::{
     PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,
     RpcResponse, ServerCapabilities, ServerEvent, WireActivityBranchScope,
     WireActivityCommitDetail, WireActivityCommitRecord, WireActivityHeaderScan,
-    WireActivityRepoEntry, WireActivityRepoStatus, WireChangeKind, WireCommitLineStats,
-    WireFileChange, WireHeaderScanOutcome, WireRawActivityAuthor, WireRepoContext,
+    WireActivityRepoEntry, WireActivityRepoStatus, WireBatchFileDiffTarget, WireChangeKind,
+    WireCommitLineStats, WireConflictStages, WireFileChange, WireHeaderScanOutcome, WirePullMode,
+    WireRawActivityAuthor, WireRepoContext, WireResetMode, WireTerminalOutput,
 };
 pub use path_safety::{PathSafetyError, validate_repo_relative_path, validate_root_path};
 

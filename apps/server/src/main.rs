@@ -2,6 +2,7 @@ mod auth;
 mod daemon;
 mod dispatch;
 mod proxy;
+mod storage;
 mod web;
 
 use std::net::SocketAddr;
@@ -46,6 +47,9 @@ enum Command {
         /// Allow repository-configured git hooks, fsmonitor, and sshCommand.
         #[arg(long)]
         trust_repo_hooks: bool,
+        /// Allow remote terminal command execution (requires writable mode).
+        #[arg(long)]
+        allow_terminal: bool,
     },
     /// Serve the Web frontend and binary WebSocket RPC endpoint.
     Web {
@@ -68,6 +72,12 @@ enum Command {
         /// Allow repository-configured git hooks, fsmonitor, and sshCommand.
         #[arg(long)]
         trust_repo_hooks: bool,
+        /// Allow remote terminal command execution (requires writable mode; disabled by default on non-loopback).
+        #[arg(long)]
+        allow_terminal: bool,
+        /// Trust reverse-proxy headers (X-Forwarded-For / X-Forwarded-Proto) for rate limiting and Secure cookies.
+        #[arg(long)]
+        trust_proxy: bool,
     },
 }
 
@@ -83,6 +93,7 @@ async fn main() -> Result<()> {
             auth_token,
             auth_token_file,
             trust_repo_hooks,
+            allow_terminal,
         } => {
             let resolved_token =
                 auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
@@ -91,6 +102,7 @@ async fn main() -> Result<()> {
                 read_only,
                 auth_token: resolved_token,
                 trust_repo_hooks,
+                allow_terminal,
             });
             daemon::run_daemon(&socket, state).await
         }
@@ -103,6 +115,8 @@ async fn main() -> Result<()> {
             auth_token_file,
             without_connection_token,
             trust_repo_hooks,
+            allow_terminal,
+            trust_proxy,
         } => {
             let resolved = auth::resolve_web_auth_token(
                 listen,
@@ -116,13 +130,16 @@ async fn main() -> Result<()> {
                 eprintln!("GitHunk Web listening on {listen}");
                 eprintln!("Connection token (enter in browser sign-in prompt): {token}");
             }
+            let effective_allow_terminal =
+                !read_only && (allow_terminal || listen.ip().is_loopback());
             let state = ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,
                 auth_token: resolved.token,
                 trust_repo_hooks,
+                allow_terminal: effective_allow_terminal,
             });
-            web::run_web(listen, state, static_dir).await
+            web::run_web(listen, state, static_dir, trust_proxy).await
         }
     }
 }
@@ -207,6 +224,7 @@ mod tests {
             read_only: true,
             auth_token: Some("secret-token".to_owned()),
             trust_repo_hooks: false,
+            allow_terminal: false,
         });
         let session = state.new_session();
 
@@ -342,6 +360,7 @@ mod tests {
             read_only: false,
             auth_token: None,
             trust_repo_hooks: false,
+            allow_terminal: false,
         });
         let session = state.new_session();
 
@@ -429,8 +448,9 @@ mod tests {
             read_only: true,
             auth_token: Some("tok".to_owned()),
             trust_repo_hooks: false,
+            allow_terminal: false,
         });
-        let app = web::build_router(state, Some(root.clone()));
+        let app = web::build_router(state, Some(root.clone()), true);
 
         // Unauthenticated /api/health reports auth_required=true, authenticated=false.
         let health_resp = app
@@ -606,5 +626,210 @@ mod tests {
         assert!(web::is_origin_allowed(Some(&same_origin), Some(same_host)));
         assert!(!web::is_origin_allowed(Some(&evil_origin), Some(same_host)));
         assert!(!web::is_origin_allowed(Some(&same_origin), None));
+    }
+
+    #[test]
+    fn readonly_mode_blocks_host_open_and_terminal_rpcs() {
+        let root = std::env::temp_dir().join(format!("githunk_srv_ro_sec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = ServerState::new(ServerConfig {
+            allowed_root: root.clone(),
+            read_only: true,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: true,
+        });
+        let session = state.new_session();
+        let root_str = root.to_string_lossy().into_owned();
+
+        let reveal = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::RevealInFileManager {
+                    repo_path: root_str.clone(),
+                    rel_path: None,
+                },
+            },
+        );
+        assert_eq!(reveal.result.unwrap_err().code, RpcErrorCode::ReadOnly);
+
+        let editor = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 2,
+                request: RpcRequest::OpenInEditor {
+                    repo_path: root_str.clone(),
+                    rel_path: None,
+                    editor: Some("vscode".to_owned()),
+                },
+            },
+        );
+        assert_eq!(editor.result.unwrap_err().code, RpcErrorCode::ReadOnly);
+
+        let term = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 3,
+                request: RpcRequest::RunTerminalCommand {
+                    cwd: root_str,
+                    command: "echo hi".to_owned(),
+                },
+            },
+        );
+        assert_eq!(term.result.unwrap_err().code, RpcErrorCode::ReadOnly);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn terminal_rpc_runs_commands_and_sandboxes_cd() {
+        let root = std::env::temp_dir().join(format!("githunk_srv_term_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sub = root.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let state = ServerState::new(ServerConfig {
+            allowed_root: root.clone(),
+            read_only: false,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: true,
+        });
+        let session = state.new_session();
+        let root_str = root.to_string_lossy().into_owned();
+
+        let echo = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::RunTerminalCommand {
+                    cwd: root_str.clone(),
+                    command: "echo hello-githunk".to_owned(),
+                },
+            },
+        );
+        match echo.result.unwrap() {
+            RpcResponse::TerminalOutput(out) => {
+                assert_eq!(out.exit_code, 0);
+                assert!(out.stdout.contains("hello-githunk"));
+                assert!(!out.truncated);
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
+        let cd_inside = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 2,
+                request: RpcRequest::RunTerminalCommand {
+                    cwd: root_str.clone(),
+                    command: "cd sub".to_owned(),
+                },
+            },
+        );
+        match cd_inside.result.unwrap() {
+            RpcResponse::TerminalOutput(out) => {
+                assert_eq!(out.exit_code, 0);
+                assert!(out.cwd.ends_with("sub"));
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
+        let cd_escape = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 3,
+                request: RpcRequest::RunTerminalCommand {
+                    cwd: root_str.clone(),
+                    command: "cd ..".to_owned(),
+                },
+            },
+        );
+        match cd_escape.result.unwrap() {
+            RpcResponse::TerminalOutput(out) => {
+                assert_eq!(out.exit_code, 1);
+                assert!(!out.stderr.is_empty());
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+
+        let disabled = ServerState::new(ServerConfig {
+            allowed_root: root.clone(),
+            read_only: false,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        });
+        let disabled_session = disabled.new_session();
+        let blocked = disabled.handle_request(
+            &disabled_session,
+            RequestEnvelope {
+                id: 4,
+                request: RpcRequest::RunTerminalCommand {
+                    cwd: root_str,
+                    command: "echo blocked".to_owned(),
+                },
+            },
+        );
+        assert_eq!(blocked.result.unwrap_err().code, RpcErrorCode::Unauthorized);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn auth_rate_limiter_bounds_tracked_keys() {
+        let limiter =
+            auth::AuthRateLimiter::with_capacity(std::time::Duration::from_secs(60), 5, 8);
+        for i in 0..32 {
+            limiter.record_failure(&format!("198.51.100.{i}"));
+        }
+        assert!(limiter.tracked_key_count() <= 8);
+    }
+
+    #[test]
+    fn batch_file_diffs_returns_multiple_diffs_in_one_rpc() {
+        let root = temp_dir("githunk-server-batch-diff");
+        let repo = root.join("repo");
+        init_git_repo(&repo);
+        std::fs::write(repo.join("hello.txt"), "changed\n").unwrap();
+        std::fs::write(repo.join("second.txt"), "new file\n").unwrap();
+
+        let state = ServerState::new(ServerConfig {
+            allowed_root: root.clone(),
+            read_only: true,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        });
+        let session = state.new_session();
+        let resp = state.handle_request(
+            &session,
+            RequestEnvelope {
+                id: 1,
+                request: RpcRequest::BatchFileDiffs {
+                    repo_path: repo.to_string_lossy().into_owned(),
+                    targets: vec![
+                        githunk_remote_proto::WireBatchFileDiffTarget::Worktree {
+                            relative_path: "hello.txt".to_owned(),
+                            staged: false,
+                        },
+                        githunk_remote_proto::WireBatchFileDiffTarget::Worktree {
+                            relative_path: "second.txt".to_owned(),
+                            staged: false,
+                        },
+                    ],
+                },
+            },
+        );
+        match resp.result.unwrap() {
+            RpcResponse::BatchFileDiffs(diffs) => {
+                assert_eq!(diffs.len(), 2);
+                assert_eq!(diffs[0].path, "hello.txt");
+                assert_eq!(diffs[1].path, "second.txt");
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
