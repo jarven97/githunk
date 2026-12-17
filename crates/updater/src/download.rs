@@ -61,7 +61,6 @@ impl fmt::Display for Cancelled {
 impl std::error::Error for Cancelled {}
 
 pub(super) struct Body {
-    child: Arc<Mutex<Option<std::process::Child>>>,
     stdout: std::process::ChildStdout,
     stderr: Option<std::thread::JoinHandle<String>>,
     cancel: CancelToken,
@@ -97,6 +96,8 @@ impl Body {
             .map_err(|_| anyhow::anyhow!("curl stderr reader failed"))?;
         self.cancel.check()?;
         let mut child = self
+            .cancel
+            .0
             .child
             .lock()
             .map_err(|_| anyhow::anyhow!("curl lock poisoned"))?
@@ -114,7 +115,7 @@ impl Body {
 
 impl Drop for Body {
     fn drop(&mut self) {
-        if let Ok(mut child) = self.child.lock()
+        if let Ok(mut child) = self.cancel.0.child.lock()
             && let Some(mut child) = child.take()
         {
             let _ = child.kill();
@@ -197,15 +198,15 @@ pub(super) fn get(
         }
         String::from_utf8_lossy(&captured).into_owned()
     });
-    let child = Arc::new(Mutex::new(Some(child)));
-    if cancel.is_cancelled()
-        && let Ok(mut child) = child.lock()
-        && let Some(child) = child.as_mut()
-    {
-        let _ = child.kill();
+    if let Ok(mut slot) = cancel.0.child.lock() {
+        *slot = Some(child);
+        if cancel.is_cancelled()
+            && let Some(c) = slot.as_mut()
+        {
+            let _ = c.kill();
+        }
     }
     Ok(Body {
-        child,
         stdout,
         stderr: Some(stderr),
         cancel: cancel.clone(),

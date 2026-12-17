@@ -110,7 +110,23 @@ pub(crate) fn run_update_installer_helper() {
             .extension()
             .is_none_or(|extension| !extension.eq_ignore_ascii_case("exe"))
     {
-        eprintln!("Update helper: package is outside its work directory.");
+        eprintln!("Update helper: setup package or helper path is invalid.");
+        std::process::exit(1);
+    }
+    let exe_str = exe.to_string_lossy();
+    let Ok(canon_exe) = fs::canonicalize(&exe) else {
+        eprintln!("Update helper: target executable does not exist.");
+        std::process::exit(1);
+    };
+    if !canon_exe.is_file()
+        || canon_exe
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("exe"))
+        || exe_str
+            .chars()
+            .any(|c| c.is_control() || c == '\'' || c == '"')
+    {
+        eprintln!("Update helper: invalid relaunch executable path.");
         std::process::exit(1);
     }
     if let Err(error) = wait_for_process(pid) {
@@ -121,8 +137,11 @@ pub(crate) fn run_update_installer_helper() {
         eprintln!("Update helper: package verification failed: {error:#}");
         std::process::exit(1);
     }
-    let script = installer_script(&setup, &exe, pid, size, &sha256);
-    let status = Command::new("powershell.exe")
+    let script = installer_script(&setup, &canon_exe, pid, size, &sha256);
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let status = Command::new(windows_powershell_path())
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .status();
     match status {
@@ -135,18 +154,52 @@ pub(crate) fn run_update_installer_helper() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn windows_powershell_path() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|root| {
+            PathBuf::from(root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        })
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"))
+}
+
 #[cfg(any(target_os = "windows", test))]
-pub(super) fn installer_script(
-    setup: &Path,
-    exe: &Path,
-    pid: u32,
-    size: u64,
-    sha256: &str,
-) -> String {
+pub(super) fn encode_powershell_utf16le_base64(script: &str) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(b2 & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn elevated_installer_script(setup: &Path, size: u64, sha256: &str) -> String {
     format!(
         r#"$ErrorActionPreference='Stop'; $secureDir=$null
 try {{
-  $p=Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ $p.WaitForExit() }}
   $secureDir=Join-Path $env:ProgramFiles ('GitHunk-update-' + [guid]::NewGuid().ToString('N'))
   [IO.Directory]::CreateDirectory($secureDir) | Out-Null
   $acl=New-Object Security.AccessControl.DirectorySecurity
@@ -175,15 +228,33 @@ try {{
     $destination.Dispose(); $source.Dispose(); $hasher.Dispose()
   }}
   if ($total -ne {size} -or $actual -ne '{sha256}') {{ throw 'Downloaded installer verification failed.' }}
-  $p=Start-Process -FilePath $verifiedSetup -ArgumentList '/S' -Verb Runas -Wait -PassThru
+  $p=Start-Process -FilePath $verifiedSetup -ArgumentList '/S' -Wait -PassThru
   if ($p.ExitCode -ne 0) {{ exit $p.ExitCode }}
-  Start-Process -FilePath {exe}
 }} finally {{
   if ($secureDir -and [IO.Directory]::Exists($secureDir)) {{ Remove-Item -LiteralPath $secureDir -Recurse -Force }}
 }}"#,
         setup = powershell_quote(setup),
-        exe = powershell_quote(exe),
         sha256 = sha256.to_ascii_lowercase(),
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn installer_script(
+    setup: &Path,
+    exe: &Path,
+    pid: u32,
+    size: u64,
+    sha256: &str,
+) -> String {
+    let encoded = encode_powershell_utf16le_base64(&elevated_installer_script(setup, size, sha256));
+    format!(
+        r#"$ErrorActionPreference='Stop'
+$p=Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ $p.WaitForExit() }}
+$ps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$proc=Start-Process -FilePath $ps -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-EncodedCommand','{encoded}') -Verb RunAs -Wait -PassThru
+if ($proc.ExitCode -ne 0) {{ exit $proc.ExitCode }}
+Start-Process -FilePath {exe}"#,
+        exe = powershell_quote(exe),
     )
 }
 
@@ -194,10 +265,13 @@ pub(super) fn powershell_quote(path: &Path) -> String {
 
 #[cfg(target_os = "windows")]
 pub(super) fn wait_for_process(pid: u32) -> Result<()> {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let script = format!(
         "$p=Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ $p.WaitForExit() }}"
     );
-    let status = Command::new("powershell.exe")
+    let status = Command::new(windows_powershell_path())
+        .creation_flags(CREATE_NO_WINDOW)
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .status()?;
     if status.success() {

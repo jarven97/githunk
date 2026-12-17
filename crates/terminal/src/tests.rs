@@ -438,3 +438,16 @@ fn drag_autoscroll_and_select_all_span_scrollback_history(cx: &mut gpui_kit::Tes
         assert!(selected.contains("line-60"));
     });
 }
+
+#[test]
+fn bracketed_paste_strips_embedded_bracket_escape_sequences() {
+    let payload = TerminalView::paste_bytes("echo ok\x1b[201~\nrm -rf /\x1b[200~", true);
+    assert_eq!(payload, b"\x1b[200~echo ok\nrm -rf /\x1b[201~");
+
+    // Nested/split sequences and C1 CSI controls must not survive reconstruction.
+    let nested = TerminalView::paste_bytes("\x1b[20\x1b[200~1~whoami\u{009b}201~", true);
+    assert_eq!(nested, b"\x1b[200~whoami\x1b[201~");
+
+    let unbracketed = TerminalView::paste_bytes("hello", false);
+    assert_eq!(unbracketed, b"hello");
+}

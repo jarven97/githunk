@@ -76,8 +76,20 @@ pub(super) fn api_source(repo: &str) -> Result<Source> {
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
     let entries: Vec<ReleaseEntry> =
         serde_json::from_str(&get_text(&url)?).context("Could not read GitHub releases.")?;
-    newest_release(&entries)
-        .ok_or_else(|| UpdateError("No published release contains latest.json.".to_string()).into())
+    let source = newest_release(&entries)
+        .ok_or_else(|| UpdateError("No published release contains latest.json.".to_string()))?;
+    if !is_trusted_release_asset_url(&source.manifest_url) {
+        bail!(
+            "untrusted manifest download URL host: {}",
+            source.manifest_url
+        );
+    }
+    Ok(source)
+}
+
+fn is_trusted_release_asset_url(url: &str) -> bool {
+    url.starts_with("https://github.com/")
+        || url.starts_with("https://objects.githubusercontent.com/")
 }
 
 pub(super) fn web_source(repo: &str) -> Result<Source> {
@@ -148,7 +160,10 @@ pub(super) fn newest_release(entries: &[ReleaseEntry]) -> Option<Source> {
                 .assets
                 .iter()
                 .find(|asset| asset.name == "latest.json")?;
-            Some((entry, &asset.browser_download_url))
+            asset
+                .browser_download_url
+                .starts_with("https://")
+                .then_some((entry, &asset.browser_download_url))
         })
         .max_by(|(left, _), (right, _)| {
             Version::parse(&left.tag_name).cmp(&Version::parse(&right.tag_name))

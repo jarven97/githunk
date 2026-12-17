@@ -39,16 +39,35 @@ fn format_windows_cmd_launch_arg(program: &Path, dir: &Path) -> std::io::Result<
         )
     })?;
     for value in [program_str, dir_str] {
-        if value.contains(['\r', '\n', '\0', '"']) {
+        if value.contains(['\r', '\n', '\0', '"', '%']) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "path contains characters unsupported by cmd.exe quoting",
             ));
         }
     }
+    let quote_arg = |s: &str| -> String {
+        let trailing_slashes = s.chars().rev().take_while(|&c| c == '\\').count();
+        format!("\"{s}{}\"", "\\".repeat(trailing_slashes))
+    };
     Ok(OsString::from(format!(
-        "\"\"{program_str}\" \"{dir_str}\"\""
+        "\"{} {}\"",
+        quote_arg(program_str),
+        quote_arg(dir_str),
     )))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_powershell_path() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(|root| {
+            PathBuf::from(root)
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join("powershell.exe")
+        })
+        .unwrap_or_else(|| PathBuf::from("powershell.exe"))
 }
 
 #[cfg(target_os = "windows")]
@@ -496,7 +515,8 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
                 cmd.arg("-a").arg(app.default_label);
             }
         }
-        cmd.arg(dir)
+        cmd.arg("--")
+            .arg(dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -540,8 +560,12 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
             c
         } else if file_name == "pwsh.exe" || file_name == "powershell.exe" {
             let mut c = Command::new(&program);
-            c.args(["-NoExit", "-Command", "Set-Location -LiteralPath $args[0]"])
-                .arg(dir);
+            c.args([
+                "-NoExit",
+                "-Command",
+                "Set-Location -LiteralPath $env:GITHUNK_TARGET_DIR",
+            ])
+            .env("GITHUNK_TARGET_DIR", dir);
             c
         } else if file_name == "cmd.exe" {
             let mut c = Command::new(&program);
@@ -549,7 +573,7 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
             c
         } else {
             let mut c = Command::new(&program);
-            c.arg(dir);
+            c.arg("--").arg(dir);
             c
         };
 
@@ -564,6 +588,7 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
     {
         if app.id == "finder" {
             Command::new("xdg-open")
+                .arg("--")
                 .arg(dir)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -579,7 +604,7 @@ pub fn open_directory_in_app(app: &DetectedExternalApp, dir: &Path) -> std::io::
         if app.kind == ExternalAppKind::Terminal {
             cmd.current_dir(dir);
         } else {
-            cmd.arg(dir);
+            cmd.arg("--").arg(dir);
         }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -885,22 +910,21 @@ fn extract_windows_app_icon_png(exe_path: &Path, dest_png: &Path) -> bool {
     }
     let tmp_path = unique_icon_tmp_path(dest_png);
     let script = r#"
-param([string]$ExePath, [string]$OutPath)
 Add-Type -AssemblyName System.Drawing
-$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($ExePath)
+$icon = [System.Drawing.Icon]::ExtractAssociatedIcon($env:GITHUNK_ICON_SRC)
 if ($null -eq $icon) { exit 1 }
 $bmp = $icon.ToBitmap()
 $resized = New-Object System.Drawing.Bitmap(64, 64)
 $g = [System.Drawing.Graphics]::FromImage($resized)
 $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
 $g.DrawImage($bmp, 0, 0, 64, 64)
-$resized.Save($OutPath, [System.Drawing.Imaging.ImageFormat]::Png)
+$resized.Save($env:GITHUNK_ICON_DST, [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose()
 $resized.Dispose()
 $bmp.Dispose()
 $icon.Dispose()
 "#;
-    let status = Command::new("powershell.exe")
+    let status = Command::new(windows_powershell_path())
         .creation_flags(CREATE_NO_WINDOW)
         .args([
             "-NoProfile",
@@ -909,11 +933,9 @@ $icon.Dispose()
             "Hidden",
             "-Command",
             script,
-            "-ExePath",
         ])
-        .arg(exe_path)
-        .arg("-OutPath")
-        .arg(&tmp_path)
+        .env("GITHUNK_ICON_SRC", exe_path)
+        .env("GITHUNK_ICON_DST", &tmp_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -972,7 +994,18 @@ mod tests {
             )
         );
         assert!(
-            format_windows_cmd_launch_arg(Path::new("code.cmd"), Path::new("bad\"path"),).is_err()
+            format_windows_cmd_launch_arg(Path::new("code.cmd"), Path::new("bad\"path")).is_err()
+        );
+        assert!(
+            format_windows_cmd_launch_arg(Path::new("code.cmd"), Path::new(r"C:\%TEMP%\repo"))
+                .is_err()
+        );
+        let trailing =
+            format_windows_cmd_launch_arg(Path::new(r"C:\bin\code.cmd"), Path::new(r"C:\repo\"))
+                .unwrap();
+        assert_eq!(
+            trailing,
+            OsString::from(r#"""C:\bin\code.cmd" "C:\repo\\"""#)
         );
     }
 

@@ -321,6 +321,41 @@ fn cancellation_interrupts_a_blocked_download() {
 }
 
 #[test]
+fn cancellation_interrupts_before_first_byte() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/hang", listener.local_addr().unwrap());
+    let (started_tx, started_rx) = mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (_stream, _) = listener.accept().unwrap();
+        started_tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_secs(10));
+    });
+    let directory = work_dir("cancel-before-byte").unwrap();
+    let staging = directory.join("package.dmg");
+    let mut asset = asset(b"abc");
+    asset.url = url;
+    let cancel = CancelToken::default();
+    let worker_cancel = cancel.clone();
+    let worker_staging = staging.clone();
+    let worker = std::thread::spawn(move || {
+        download(&asset, &worker_staging, &AtomicU64::new(0), &worker_cancel)
+    });
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let start = std::time::Instant::now();
+    cancel.cancel();
+    let error = worker.join().unwrap().unwrap_err();
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "cancellation took {:?}",
+        start.elapsed()
+    );
+    assert!(error.is::<Cancelled>());
+    assert!(!staging.exists());
+    fs::remove_dir_all(directory).unwrap();
+    drop(server);
+}
+
+#[test]
 fn safe_names_and_staging_paths() {
     assert_eq!(
         url_file_name("https://x/a/GitHunk.dmg?token=x"),
@@ -340,19 +375,27 @@ fn safe_names_and_staging_paths() {
 #[test]
 fn elevated_installer_revalidates_a_protected_copy() {
     let sha = "AB".repeat(32);
-    let script = installer_script(
-        Path::new("C:\\Users\\O'Brien\\setup.exe"),
-        Path::new("C:\\Program Files\\GitHunk\\GitHunk.exe"),
-        42,
-        123,
-        &sha,
-    );
-    assert!(script.contains("[IO.FileShare]::Read"));
-    assert!(script.contains("$total -ne 123 -or $actual -ne 'ab"));
-    assert!(script.contains("SetAccessRuleProtection($true,$false)"));
-    assert!(script.contains("Start-Process -FilePath $verifiedSetup"));
-    assert!(script.contains("'C:\\Users\\O''Brien\\setup.exe'"));
-    assert!(!script.contains("Start-Process -FilePath 'C:\\Users\\O''Brien\\setup.exe'"));
+    let setup = Path::new("C:\\Users\\O'Brien\\setup.exe");
+    let exe = Path::new("C:\\Program Files\\GitHunk\\GitHunk.exe");
+    let elevated = elevated_installer_script(setup, 123, &sha);
+    assert!(elevated.contains("[IO.FileShare]::Read"));
+    assert!(elevated.contains("$total -ne 123 -or $actual -ne 'ab"));
+    assert!(elevated.contains("SetAccessRuleProtection($true,$false)"));
+    assert!(elevated.contains("Start-Process -FilePath $verifiedSetup -ArgumentList '/S'"));
+    assert!(!elevated.contains("-Verb RunAs"));
+    assert!(!elevated.contains("-Verb Runas"));
+    assert!(elevated.contains("'C:\\Users\\O''Brien\\setup.exe'"));
+    assert!(!elevated.contains("Start-Process -FilePath 'C:\\Users\\O''Brien\\setup.exe'"));
+    assert!(!elevated.contains("GitHunk.exe"));
+
+    let outer = installer_script(setup, exe, 42, 123, &sha);
+    let expected_encoded = encode_powershell_utf16le_base64(&elevated);
+    assert!(outer.contains("-Verb RunAs"));
+    assert!(outer.contains("-EncodedCommand"));
+    assert!(outer.contains(&expected_encoded));
+    assert!(!outer.contains("Set-Acl"));
+    assert!(!outer.contains("GitHunk-update-"));
+    assert!(outer.contains("Start-Process -FilePath 'C:\\Program Files\\GitHunk\\GitHunk.exe'"));
 }
 
 #[test]

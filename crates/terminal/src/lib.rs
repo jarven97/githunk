@@ -426,6 +426,32 @@ impl TerminalView {
             .join("\n")
     }
 
+    fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(text.len() + 12);
+        if bracketed {
+            bytes.extend_from_slice(b"\x1b[200~");
+            let mut sanitized = text.to_owned();
+            loop {
+                let next = sanitized
+                    .replace("\x1b[201~", "")
+                    .replace("\x1b[200~", "")
+                    .replace("\u{009b}201~", "")
+                    .replace("\u{009b}200~", "");
+                if next.len() == sanitized.len() {
+                    sanitized = next;
+                    break;
+                }
+                sanitized = next;
+            }
+            sanitized.retain(|ch| ch != '\x1b' && ch != '\u{009b}');
+            bytes.extend_from_slice(sanitized.as_bytes());
+            bytes.extend_from_slice(b"\x1b[201~");
+        } else {
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        bytes
+    }
+
     fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;
@@ -437,14 +463,7 @@ impl TerminalView {
                 .mode()
                 .contains(TermMode::BRACKETED_PASTE)
         });
-        let mut bytes = Vec::with_capacity(text.len() + 12);
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[200~");
-        }
-        bytes.extend_from_slice(text.as_bytes());
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[201~");
-        }
+        let bytes = Self::paste_bytes(text, bracketed);
         self.write_bytes(bytes);
         self.scroll_to_bottom();
         cx.notify();
@@ -470,7 +489,10 @@ impl TerminalView {
                 self.write_bytes(text.into_bytes());
             }
             TerminalEvent::ClipboardStore(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                const MAX_OSC52_CLIPBOARD_BYTES: usize = 1_048_576;
+                if text.len() <= MAX_OSC52_CLIPBOARD_BYTES {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
             }
             TerminalEvent::Bell => {
                 cx.emit(TerminalViewEvent::Bell);

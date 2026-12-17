@@ -41,7 +41,10 @@ use source::{Source, evaluate, fetch_manifest, platform_key, resolve_source};
 #[cfg(test)]
 use {
     download::{curl_protocol_options, hex, verify_values},
-    installer::{InstallerArgs, installer_args, installer_script},
+    installer::{
+        InstallerArgs, elevated_installer_script, encode_powershell_utf16le_base64, installer_args,
+        installer_script,
+    },
     source::{
         ReleaseEntry, atom_source, atom_tags, expanded_manifest_url, newest_release,
         parse_manifest, parse_repo, select_asset,
@@ -403,7 +406,9 @@ pub fn check(manual: bool, cx: &mut App) {
         let path = state.last_check_path.clone();
         let timestamp = state.last_check;
         if let Some(timestamp) = timestamp {
-            save_check(&path, timestamp);
+            cx.background_executor()
+                .spawn(async move { save_check(&path, timestamp) })
+                .detach();
         }
     }
     cx.refresh_windows();
@@ -699,10 +704,6 @@ pub fn install_ready(cx: &mut App) {
     })() else {
         return;
     };
-    if let Err(error) = verify_file(&archive, size, &sha256) {
-        fail(id, error, cx);
-        return;
-    }
     if let Some(job) = &mut cx.global_mut::<UpdateState>().job {
         job.phase = Phase::Installing;
     }
@@ -715,32 +716,49 @@ pub fn install_ready(cx: &mut App) {
         }
     };
     let helper = work.join("githunk-update-helper.exe");
-    if let Err(error) = fs::copy(&exe, &helper) {
-        fail(
-            id,
-            UpdateError(format!("Could not create the update helper: {error}")).into(),
-            cx,
-        );
-        return;
-    }
-    let mut command = Command::new(&helper);
-    command
-        .arg(UPDATE_INSTALL_ARG)
-        .arg(&archive)
-        .arg(&exe)
-        .arg(std::process::id().to_string())
-        .arg(&sha256)
-        .arg(size.to_string());
-    use std::os::windows::process::CommandExt as _;
-    command.creation_flags(0x0000_0008 | 0x0000_0200);
-    match command.spawn() {
-        Ok(_) => cx.quit(),
-        Err(error) => fail(
-            id,
-            UpdateError(format!("Could not start the update helper: {error}")).into(),
-            cx,
-        ),
-    }
+    let archive_bg = archive.clone();
+    let sha256_bg = sha256.clone();
+    let exe_bg = exe.clone();
+    let helper_bg = helper.clone();
+    cx.spawn(async move |cx| {
+        let prepared = cx
+            .background_executor()
+            .spawn(async move {
+                verify_file(&archive_bg, size, &sha256_bg)?;
+                fs::copy(&exe_bg, &helper_bg).map_err(|error| {
+                    anyhow::Error::from(UpdateError(format!(
+                        "Could not create the update helper: {error}"
+                    )))
+                })?;
+                anyhow::Ok(())
+            })
+            .await;
+        cx.update(|cx| {
+            if let Err(error) = prepared {
+                fail(id, error, cx);
+                return;
+            }
+            let mut command = Command::new(&helper);
+            command
+                .arg(UPDATE_INSTALL_ARG)
+                .arg(&archive)
+                .arg(&exe)
+                .arg(std::process::id().to_string())
+                .arg(&sha256)
+                .arg(size.to_string());
+            use std::os::windows::process::CommandExt as _;
+            command.creation_flags(0x0000_0008 | 0x0000_0200);
+            match command.spawn() {
+                Ok(_) => cx.quit(),
+                Err(error) => fail(
+                    id,
+                    UpdateError(format!("Could not start the update helper: {error}")).into(),
+                    cx,
+                ),
+            }
+        });
+    })
+    .detach();
 }
 
 #[cfg(any(test, feature = "test-support"))]
