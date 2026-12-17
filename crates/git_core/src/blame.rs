@@ -5,55 +5,7 @@ use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
 use crate::error::CliError;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlameLine {
-    /// 1-based line number in the blamed file.
-    pub line: usize,
-    /// 20-byte commit OID (`None` for uncommitted working tree lines).
-    pub oid: Option<[u8; 20]>,
-    /// Short 7-character commit hash (`"0000000"` for uncommitted lines).
-    pub short_oid: String,
-    pub author: String,
-    pub author_mail: String,
-    /// Author timestamp in Unix seconds.
-    pub author_time: i64,
-    pub summary: String,
-    /// Parent commit 40-char hex SHA from `previous <sha> <filename>`, if any.
-    pub previous_oid: Option<String>,
-    /// File path in the parent commit from `previous <sha> <filename>`, if any.
-    pub previous_filename: Option<PathBuf>,
-    /// Exact source line text emitted by `git blame --line-porcelain`.
-    pub content: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FileBlame {
-    pub lines: Vec<BlameLine>,
-    pub min_time: i64,
-    pub max_time: i64,
-}
-
-impl FileBlame {
-    pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-
-    /// Looks up blame metadata for a 1-based line number.
-    pub fn line(&self, line_number: usize) -> Option<&BlameLine> {
-        if line_number == 0 {
-            return None;
-        }
-        if let Some(entry) = self.lines.get(line_number - 1)
-            && entry.line == line_number
-        {
-            return Some(entry);
-        }
-        self.lines
-            .binary_search_by_key(&line_number, |entry| entry.line)
-            .ok()
-            .and_then(|idx| self.lines.get(idx))
-    }
-}
+pub use githunk_git_types::ops::{BlameLine, FileBlame};
 
 /// Runs `git blame --line-porcelain` for `path` at `rev` (or the working tree when `rev` is `None`).
 pub fn load_file_blame(

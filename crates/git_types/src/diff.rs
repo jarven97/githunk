@@ -1,0 +1,126 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use githunk_review_model::DiffRow;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmoduleDiff {
+    pub before_oid: Option<String>,
+    pub after_oid: Option<String>,
+    pub dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+    Gif,
+    Svg,
+    Bmp,
+    Tiff,
+    Ico,
+}
+
+impl DiffImageFormat {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "webp" => Some(Self::Webp),
+            "gif" => Some(Self::Gif),
+            "svg" => Some(Self::Svg),
+            "bmp" => Some(Self::Bmp),
+            "tif" | "tiff" => Some(Self::Tiff),
+            "ico" => Some(Self::Ico),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageDiffSide {
+    pub format: DiffImageFormat,
+    pub bytes: Arc<Vec<u8>>,
+    pub size_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageDiff {
+    pub before: Option<ImageDiffSide>,
+    pub after: Option<ImageDiffSide>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictStages {
+    /// Stage 1: Common ancestor (Base), if present in the Git index.
+    pub base: Option<Arc<String>>,
+    /// Stage 2: Current (Ours), if present in the Git index.
+    pub current: Option<Arc<String>>,
+    /// Stage 3: Incoming (Theirs), if present in the Git index.
+    pub incoming: Option<Arc<String>>,
+    /// Working tree text containing conflict markers.
+    pub working: Arc<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileDiff {
+    pub path: PathBuf,
+    pub rows: Arc<Vec<DiffRow>>,
+    pub patch: Arc<String>,
+    pub full_patch: Arc<String>,
+    pub added: u32,
+    pub removed: u32,
+    pub fingerprint: u64,
+    pub submodule: Option<SubmoduleDiff>,
+    pub image: Option<ImageDiff>,
+    pub markdown_preview: Option<Arc<String>>,
+    pub markdown_before: Option<Arc<String>>,
+    pub conflict_stages: Option<ConflictStages>,
+}
+
+impl FileDiff {
+    /// Returns `true` when two diffs represent the same file content, patch,
+    /// and metadata so UI refreshes can skip resetting scroll or fold state.
+    pub fn is_equivalent_to(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.fingerprint == other.fingerprint
+            && self.added == other.added
+            && self.removed == other.removed
+            && (Arc::ptr_eq(&self.patch, &other.patch) || *self.patch == *other.patch)
+            && (Arc::ptr_eq(&self.full_patch, &other.full_patch)
+                || *self.full_patch == *other.full_patch)
+            && self.submodule == other.submodule
+            && self.image == other.image
+            && self.conflict_stages == other.conflict_stages
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoFilePreviewContent {
+    Text {
+        text: Arc<String>,
+        line_count: usize,
+        is_markdown: bool,
+    },
+    Image(ImageDiffSide),
+    Binary {
+        size_bytes: u64,
+    },
+    TooLarge {
+        size_bytes: u64,
+    },
+    Submodule {
+        oid: Option<String>,
+        dirty: bool,
+    },
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoFilePreview {
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    pub content: RepoFilePreviewContent,
+}

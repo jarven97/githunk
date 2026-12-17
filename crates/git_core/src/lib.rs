@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod async_service;
 pub mod backend_impl;
 pub mod bisect;
 pub mod blame;
@@ -166,6 +167,9 @@ pub use activity::{
     scan_repo_activity_headers_incremental, scan_repo_line_stats_for_oids,
     scan_repo_line_stats_since,
 };
+pub use async_service::{
+    LocalAsyncActivityBackend, LocalAsyncGitService, discover_workspace_repositories,
+};
 pub use backend_impl::{LocalActivityBackend, LocalRepoBackend};
 pub use cli_runner::{
     CliError, GitCli, ShellEnvironment, capture_login_shell_environment,
@@ -228,7 +232,7 @@ pub use operations::{
 };
 
 #[cfg(test)]
-mod repo_cache_tests {
+pub(crate) mod repo_cache_tests {
     use super::*;
     use std::process::Command;
 
@@ -267,7 +271,7 @@ mod repo_cache_tests {
         repo_cache().lock().iter().any(|entry| entry.dir == dir)
     }
 
-    fn test_lock() -> &'static Mutex<()> {
+    pub(crate) fn test_lock() -> &'static Mutex<()> {
         static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         TEST_LOCK.get_or_init(|| Mutex::new(()))
     }

@@ -24,7 +24,8 @@ pub use model::{
 pub use sidebar::render_navigation_rail;
 pub use types::{
     ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
-    ActivityRepoSnapshotInput, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
+    ActivityRepoSnapshotInput, AsyncActivityBackend, AsyncFormatReviewMarkdownFn,
+    AsyncReviewStoreFn, BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
     REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
 };
 pub use view::ActivityView;

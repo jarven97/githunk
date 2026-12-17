@@ -6,8 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+githunk-review-model = { path = "../review_model" }
 regex.workspace = true
 serde.workspace = true
+smallvec.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

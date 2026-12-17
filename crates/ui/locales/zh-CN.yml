@@ -1,0 +1,1305 @@
+_version: 1
+hub.title: GitHunk 工作台
+hub.subtitle: 按工作区管理你的 Git 仓库，快速切换与审阅改动。
+hub.open: 打开仓库
+hub.open_workspace: 打开工作区
+hub.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
+hub.drop_hint: 也可以将仓库文件夹拖入此窗口
+hub.remove_repo: 从工作台移除
+hub.rename_repo: 重命名仓库…
+hub.rename_repo_title: 重命名仓库
+hub.rename_repo_placeholder: 自定义显示名称（留空恢复默认目录名）
+hub.rename_repo_hint: 仅修改 GitHunk 内的显示别名，不会重命名本地文件夹或 Git 仓库。
+hub.rename_repo_reset: 恢复默认名称
+hub.recent: 最近仓库
+hub.empty_recent: 最近打开的仓库会显示在这里。
+hub.open_error: 无法打开 %{error}
+hub.refresh_statuses: 刷新仓库状态
+hub.cancel_queued_syncs: 取消排队中的后台同步任务
+sync.never: 尚未同步
+sync.just_now: 刚刚
+sync.minutes_ago: "%{count} 分钟前"
+sync.hours_ago: "%{count} 小时前"
+sync.days_ago: "%{count} 天前"
+sync.last_synced: "上次同步：%{time}"
+sync.refresh_tooltip_synced: "刷新（上次同步：%{time}）"
+sync.refresh_tooltip_never: "刷新（尚未同步）"
+sync.last_error_tooltip: "上次同步失败：%{error}"
+hub.status_missing: 路径不存在
+hub.status_clean: 干净
+hub.status_no_upstream: 未关联上游
+hub.status_worktree: Worktree
+hub.status_detached: 游离 HEAD
+common.choose_directory: 选择目录…
+settings.title: 设置
+settings.general: 通用
+settings.reset.title: 恢复默认设置
+settings.reset.description: 将主题、语言、分支分组规则、自定义命令、Diff、图谱列及面板布局恢复为默认值。
+settings.reset.action: 恢复默认设置
+settings.reset.confirm_title: 确认恢复默认设置？
+settings.reset.confirm_body: 所有自定义偏好、分支分组规则、自定义命令和布局配置都将重置为默认值。
+settings.logs.title: 日志存储
+settings.logs.description: 日志不设长度上限直接落盘，打开控制台时按需从文件流式读取。
+settings.logs.summary: "%{files} 个日志文件 · %{size}"
+settings.logs.retention_label: 保留时长
+settings.logs.retention_7: 7 天
+settings.logs.retention_30: 30 天
+settings.logs.retention_90: 90 天
+settings.logs.retention_forever: 永久保留
+settings.logs.clear: 清理日志文件
+settings.logs.open_folder: 打开日志目录
+settings.auto_refresh.title: 仓库自动刷新
+settings.auto_refresh.description: 定期在后台刷新当前仓库的分支、提交历史和工作区状态。
+settings.auto_refresh.interval_label: 刷新间隔
+settings.auto_refresh.off: 关闭
+settings.auto_refresh.30s: 30 秒
+settings.auto_refresh.1m: 1 分钟
+settings.auto_refresh.5m: 5 分钟
+settings.auto_refresh.10m: 10 分钟
+settings.auto_refresh.15m: 15 分钟
+settings.auto_refresh.30m: 30 分钟
+settings.appearance: 外观
+settings.appearance.description: 选择 GitHunk 的外观。
+settings.theme.system: 跟随系统
+settings.theme.light: 浅色
+settings.theme.dark: 深色
+settings.code_diff_font_size.label: 代码与 Diff 字号
+settings.code_diff_font_size.description: 独立控制 Diff、Blame、文件预览与冲突编辑器的字体大小（10–24px），不受全局界面缩放影响。
+settings.code_diff_font_size.reset: 重置
+settings.highlight_commit_chain.label: 提交图高亮关联提交
+settings.highlight_commit_chain.description: 在提交图中点击某个提交时，降低无关提交文字与分支连线的透明度以突出关联提交链。
+settings.pet.title: 桌面宠物
+settings.pet.description: 由真实 Git 活跃度驱动的桌面伴侣，默认停靠在底部状态栏，也可脱离到全窗口自由漫游，并用动作响应 Git 忙碌与完成状态。
+settings.pet.species: 宠物形象
+settings.pet.nickname: 宠物昵称
+settings.pet.nickname_placeholder: 自定义昵称（留空使用默认名称，最多 16 字）
+settings.pet.accessory: 配饰装扮
+settings.pet.accessory_locked: "未解锁 — 通过活跃度里程碑解锁"
+settings.pet.habitat: 栖息位置
+settings.pet.habitat_docked: 停靠在状态栏
+settings.pet.habitat_roam: 全窗口自由漫游
+settings.pet.allow_wander: 允许自主漫游
+settings.pet.allow_wander_desc: 在全窗口自由模式下，宠物会按心情偶尔自主跑到安全位置并避开光标。
+settings.pet.wander_zone: 漫游区域偏好
+settings.pet.wander_zone_edges: 边缘与角落优先
+settings.pet.wander_zone_full: 全窗口自由
+settings.pet.activity_scope: 活跃度统计口径
+settings.pet.activity_scope_all: 所有仓库汇总
+settings.pet.activity_scope_current: 仅当前仓库
+settings.pet.weekend_freeze: 工作日连击保护
+settings.pet.weekend_freeze_desc: 周六、周日未提交不断连击，也不计入犯困休眠天数。
+settings.pet.typing_accompaniment: 输入敲键陪伴
+settings.pet.workspace_awareness: 工作区状态感知
+settings.pet.reduced_motion: 减弱动效
+settings.language: 语言
+settings.language.description: 选择 GitHunk 使用的语言。
+settings.language.auto: 自动
+settings.language.zh_cn: 简体中文
+settings.language.en: English
+settings.branch_grouping.label: 分支分组规则
+settings.branch_grouping.description: 规则按顺序应用于本地分支路径及每个远程内的分支路径。可使用正则表达式；空规则和非法规则会被忽略。
+settings.branch_grouping.placeholder: "/"
+settings.branch_grouping.rule_label: 规则 %{position}
+settings.branch_grouping.add_rule: 添加规则
+settings.branch_grouping.remove_rule: 删除规则
+settings.branch_grouping.empty: 暂无分组规则。分支路径将显示为平铺名称。
+settings.branch_grouping.invalid_regex: "非法正则表达式：%{error}。此规则已被忽略。"
+common.loading: 加载中…
+files.title: 文件
+files.reviewed: 已审阅 %{reviewed}/%{total}
+files.view_list: 列表
+files.view_tree: 树
+files.expand_all: 全部展开
+files.collapse_all: 全部折叠
+files.stage_all: 全部暂存
+files.unstage_all: 取消全部暂存
+files.list_view: 列表视图
+files.tree_view: 树视图
+files.discard_all: 全部丢弃
+files.discard_all_confirm_title: 确认全部丢弃？
+files.discard_all_confirm_description: "这将永久丢弃工作区中全部 %{count} 项未提交改动，且无法撤销。"
+files.discarding: 正在丢弃改动…
+files.discarded: 已丢弃改动
+files.discard_changes: 丢弃改动
+files.discard_changes_confirm_title: 确认丢弃改动？
+files.discard_changes_confirm_description: "这将永久丢弃 %{path} 中的未提交改动，且无法撤销。"
+files.stashing_file: 正在储藏文件…
+files.stashed_file: 已储藏文件
+files.stashing_dir: 正在储藏目录…
+files.stashed_dir: 已储藏目录
+files.stash_dir_conflict_blocked: "目录 '%{dir}' 内存在未解决的冲突，已拦截部分储藏。"
+files.ignore: 忽略
+files.ignored_pattern: "已将 '%{pattern}' 添加到 .gitignore"
+files.open_default: 用默认程序打开
+files.show_in_finder: 在访达中显示
+files.copy_path: 复制文件路径
+files.copied_path: 已复制文件路径
+files.copied_patch: 已复制文件补丁
+files.delete_file: 删除文件
+files.delete_file_confirm_title: 确认删除文件？
+files.delete_file_confirm_description: "这将从磁盘永久删除 %{path}，且无法撤销。"
+files.deleted_file: 已删除文件
+commit.title: 提交
+commit.action: 提交
+commit.commit_and_merge: 提交并合并
+commit.amend: 修改上次提交
+commit.amend_action: 修改提交
+commit.staged_count: 已暂存 %{count} 个
+commit.summary_label: 提交摘要
+commit.summary_placeholder: 提交摘要
+commit.description_label: 详细描述
+commit.description_placeholder: 详细描述（可选）
+commit.message_label: 提交信息
+commit.no_verify: 跳过 Git hook
+commit.push_after_commit: 提交后自动推送
+commit.template: 模板
+commit.template_tooltip: 从 git commit.template 加载提交模板
+commit.template_loaded: 已加载提交模板
+commit.template_missing: 当前仓库未配置 git commit.template
+commit.amend_draft_kept: 已保留现有草稿，未载入 HEAD 提交信息。
+commit.amend_no_head: HEAD 不存在，无法修改提交。
+commit.loading_head_message: 正在载入 HEAD 提交信息…
+commit.amending: 正在修改提交…
+commit.staging: 正在暂存…
+commit.unstaging: 正在取消暂存…
+commit.committing: 正在提交…
+commit.switching_branch: 正在切换分支…
+commit.popping_stash: 正在恢复储藏…
+commit.stashing_changes: 正在储藏改动…
+commit.fetching: 正在获取…
+commit.pulling: 正在拉取…
+commit.pushing: 正在推送…
+diff.no_file_selected: 未选择文件
+diff.loading: 正在加载差异…
+diff.load_failed: "无法加载差异：%{error}"
+diff.select_file_hint: 选择文件以查看改动
+diff.mode_split: 并排
+diff.mode_unified: 统一
+diff.close: 关闭差异视图
+diff.previous_change: 上一处变更
+diff.next_change: 下一处变更
+diff.stage: 暂存
+diff.unstage: 取消暂存
+diff.preview: 预览
+diff.diff: 差异
+diff.visual: 预览
+diff.patch: 补丁
+diff.expand_context: 展开上下文
+diff.collapse_context: 收起上下文
+diff.inline_char: 按字符对比
+diff.inline_word: 按词对比
+diff.inline_lines: 整行对比
+diff.copy_patch: 复制补丁
+diff.copied_patch: 已复制补丁
+diff.submodule_title: 子模块提交
+diff.submodule_before: 原提交
+diff.submodule_after: 当前提交
+diff.submodule_dirty: 有未提交改动
+diff.submodule_open: 打开子模块
+diff.image_before: 修改前
+diff.image_after: 修改后
+diff.image_deleted: 图片已删除
+diff.not_present: 此版本不存在
+image.zoom_out: 缩小
+image.zoom_in: 放大
+image.reset_zoom: 重置缩放与位置
+image.fit: 重置
+diff.search: 在差异中搜索
+diff.search_placeholder: 查找…
+diff.search_match_case: 区分大小写
+diff.search_whole_word: 全字匹配
+diff.search_regex: 使用正则表达式
+diff.search_no_results: 无结果
+diff.search_previous: 上一个匹配项（Shift+Enter）
+diff.search_next: 下一个匹配项（Enter）
+diff.search_close: 关闭（Esc）
+diff.selection_match_count: "%{total} 处匹配"
+diff.selection_multi_count: "已选 %{selected} / %{total}"
+diff.select_next_match: 选中下一个匹配项（Cmd/Ctrl+D）
+diff.clear_selection_matches: 清除多选匹配（Esc）
+diff.search_side_before: 左侧
+diff.search_side_after: 右侧
+blame.toggle: Blame
+blame.tooltip: 显示/隐藏 Git Blame 追溯信息
+blame.loading: 正在加载 Blame 信息…
+blame.unavailable: 当前文件暂无可用的 Blame 信息
+blame.uncommitted: 未提交改动
+blame.hover_hint: 悬停或点击代码行查看 Blame 信息
+blame.open_commit: 在提交图谱中查看此提交
+blame.annotate_previous: 追溯上一版本
+blame.back: 返回上一级
+blame.reset_current: 回到当前版本
+blame.revision_label: "Blame @ %{rev}"
+blame.open_full_view: 打开完整 Blame 视图
+preview.loading: 正在加载文件…
+preview.load_failed: "无法加载文件：%{error}"
+preview.close: 关闭预览
+preview.source: 源码
+preview.lines: "%{count} 行"
+preview.binary_title: 二进制文件
+preview.binary_description: "二进制文件（%{size}）无法以文本形式预览。"
+preview.too_large_title: 文件过大，无法内联预览
+preview.too_large_description: "当前文件大小为 %{size}，已超出内联预览上限。"
+preview.missing: 工作树中未找到该文件。
+commit_detail.title: 提交详情
+commit_detail.one_selected: 已选择 1 个提交
+commit_detail.two_selected: 已选择 2 个提交
+commit_detail.worktree_comparison: 提交与工作树比较
+commit_detail.working_tree: 工作树
+commit_detail.commit: 提交
+commit_detail.author: 作者
+commit_detail.authored: 编写时间
+commit_detail.parent: 父提交
+commit_detail.none: 无
+commit_detail.compact_meta: "%{date} · %{author}"
+commit_detail.swap_comparison: 交换比较方向
+commit_detail.select_another: 选择另一个提交进行比较
+commit_detail.select_file: 选择文件进行比较
+commit_detail.changed_files: 改动文件
+commit_detail.loading_files: 正在加载文件…
+commit_detail.no_changed_files: 没有改动文件
+commit_detail.select_commit: 选择提交以查看详情
+commit_detail.close: 关闭提交详情
+commit_detail.copy_message: 复制提交信息
+sidebar.tags: 标签
+sidebar.stashes: 储藏
+sidebar.branches: 分支
+sidebar.remote: 远程
+sidebar.local: 本地
+sidebar.worktrees: 工作树
+sidebar.submodules: 子模块
+sidebar.submodule_uninitialized: 未初始化
+sidebar.submodule_uncommitted: 未提交
+sidebar.submodule_conflicted: 冲突
+sidebar.collapse: 收起侧栏
+sidebar.expand: 展开侧栏
+sidebar.collapse_group: 收起
+sidebar.expand_group: 展开
+sidebar.group_action: "%{action}%{title}"
+sidebar.show_group: "显示%{title}（%{count}）"
+sidebar.search_placeholder: 搜索分支、标签…
+sidebar.search_no_results: 未找到匹配项
+sidebar.more_actions: 更多操作
+sidebar.empty_group: 暂无内容
+sidebar.add_remote: "添加远程仓库…"
+sidebar.add_worktree: "添加工作树…"
+sidebar.add_submodule: "添加子模块…"
+sidebar.activity_git_refs: Git 引用与分支
+sidebar.activity_file_tree: 仓库文件树
+sidebar.repo_files_search: 搜索文件…
+sidebar_menu.context_action: "%{name}，右键菜单"
+sidebar_menu.deleting_tag: 正在删除标签…
+sidebar_menu.tag_deleted: "已删除标签 %{name}"
+sidebar_menu.applying_stash: 正在应用储藏…
+sidebar_menu.stash_applied: 已应用储藏
+sidebar_menu.popping_stash: 正在弹出储藏…
+sidebar_menu.dropping_stash: 正在丢弃储藏…
+sidebar_menu.stash_dropped: 已丢弃储藏
+sidebar_menu.removing_worktree: 正在移除工作树…
+sidebar_menu.adding_submodule: 正在添加子模块…
+sidebar_menu.submodule_added: 已添加子模块
+sidebar_menu.worktree_removed: 已移除工作树
+sidebar_menu.initializing_submodule: 正在初始化子模块…
+sidebar_menu.submodule_initialized: 已初始化子模块
+sidebar_menu.updating_submodule: 正在更新子模块…
+sidebar_menu.submodule_updated: 已更新子模块
+sidebar_menu.committing_submodule: 正在提交子模块…
+sidebar_menu.submodule_committed: 已提交子模块
+sidebar_menu.removing_submodule: 正在删除子模块…
+sidebar_menu.submodule_removed: 已删除子模块
+sidebar_menu.remove_submodule_title: 删除子模块？
+sidebar_menu.remove_submodule_description: "删除子模块 %{path}？这会反初始化该子模块、将其从 .gitmodules 和工作区移除，并清理其缓存的 git 模块目录。"
+sidebar_menu.remove_submodule: 删除子模块
+sidebar_menu.delete_tag_title: 删除标签？
+sidebar_menu.delete_tag_description: "从当前仓库删除标签 %{name}。"
+sidebar_menu.delete_tag: 删除标签
+sidebar_menu.drop_stash_title: 丢弃储藏？
+sidebar_menu.drop_stash_description: "丢弃 %{reference}？GitHunk 将无法恢复其中保存的改动。"
+sidebar_menu.drop_stash: 丢弃储藏
+sidebar_menu.remove_worktree_title: 移除工作树？
+sidebar_menu.remove_worktree_description: "移除位于 %{path} 的工作树？Git 会拒绝移除有改动或锁定的工作树。"
+sidebar_menu.remove_worktree: 移除工作树
+sidebar_menu.checkout_tag: "检出 %{name}"
+sidebar_menu.view_tag_commit: "查看 %{name} 的提交"
+sidebar_menu.apply_stash: "应用 %{reference}"
+sidebar_menu.pop_stash: "弹出 %{reference}"
+sidebar_menu.open_worktree: "打开 %{path}"
+sidebar_menu.copy_path: 复制路径
+sidebar_menu.path_copied: 已复制路径
+sidebar_menu.open_submodule: 打开子模块
+sidebar_menu.init_submodule: 初始化
+sidebar_menu.update_submodule: 更新
+sidebar_menu.commit_submodule: 提交改动…
+sidebar_menu.discard_submodule: 丢弃改动
+sidebar_menu.discarding_submodule: 正在丢弃子模块改动…
+sidebar_menu.submodule_discarded: 已丢弃子模块改动
+sidebar_menu.discard_submodule_title: 丢弃子模块改动？
+sidebar_menu.discard_submodule_description: "丢弃子模块 %{path} 中所有未提交的改动，并将其重置回父仓库记录的提交？此操作无法撤销。"
+sidebar_menu.invalid_ref: "无法将 %{reference} 解析为提交"
+sidebar_menu.fetch_remote: "拉取 %{name}"
+sidebar_menu.edit_remote: "编辑 %{name}…"
+sidebar_menu.remove_remote: "移除 %{name}…"
+sidebar_menu.copy_remote_link: "复制远程链接：%{name}"
+sidebar_menu.remote_link_copied: 已复制远程链接
+sidebar_menu.fetching_remote: "正在拉取 %{name}…"
+sidebar_menu.remote_fetched: "已拉取 %{name}"
+sidebar_menu.adding_remote: "正在添加远程 %{name}…"
+sidebar_menu.remote_added: "已添加远程 %{name}"
+sidebar_menu.editing_remote: "正在更新远程 %{name}…"
+sidebar_menu.remote_updated: "已更新远程 %{name}"
+sidebar_menu.removing_remote: "正在移除远程 %{name}…"
+sidebar_menu.remote_removed: "已移除远程 %{name}"
+sidebar_menu.remove_remote_title: "移除远程仓库 %{name}？"
+sidebar_menu.remove_remote_description: "将移除 %{name} 的本地远程配置及其远程跟踪分支，远端服务器不受影响。"
+sidebar_menu.remove_remote_confirm: 移除
+sidebar_menu.hide: 隐藏
+sidebar_menu.show: 显示
+sidebar_menu.solo: Solo
+sidebar_menu.stop_solo: 退出 Solo
+remote_dialog.add_title: 添加远程仓库
+remote_dialog.edit_title: "编辑远程仓库 %{name}"
+remote_dialog.name_label: 名称
+remote_dialog.name_placeholder: origin
+remote_dialog.fetch_url_label: 拉取地址（Fetch URL）
+remote_dialog.fetch_url_placeholder: "https://github.com/org/repo.git"
+remote_dialog.push_url_label: 推送地址（Push URL，选填）
+remote_dialog.push_url_placeholder: 留空则与拉取地址相同
+remote_dialog.add_submit: 添加
+remote_dialog.save_submit: 保存
+remote_dialog.name_required: 请输入远程仓库名称。
+remote_dialog.name_invalid: "远程名称不能包含空格或以 '-' 开头。"
+remote_dialog.name_exists: "远程仓库 %{name} 已存在。"
+remote_dialog.fetch_url_required: 请输入拉取地址。
+remote_dialog.url_invalid: "地址不能以 '-' 开头。"
+remote_checkout.diverged_title: "本地分支“%{local}”已存在"
+remote_checkout.diverged_description: "本地分支“%{local}”当前位于 %{local_oid}，而远程分支“%{remote}”位于 %{remote_oid}。是否将本地分支重置到远程分支位置，或直接切换到现有本地分支？"
+remote_checkout.reset_local: 将本地重置到此处
+remote_checkout.switch_local: "切换到“%{local}”"
+remote_checkout.reset_complete: "已将“%{local}”重置到远程分支"
+push_rejected.title: 推送被拒绝：远程分支有更新
+push_rejected.description: 远程分支包含本地尚未同步的新提交。建议先拉取（Pull）合并远程更新，或者选择强制推送以覆盖远程分支？
+push_rejected.description_branch: "远程分支“%{remote}/%{remote_branch}”包含本地分支“%{local}”尚未同步的新提交。是否先拉取远程更新，或强制推送覆盖远程分支？"
+push_rejected.pull: 拉取 (Pull)
+push_rejected.force_push: 强制推送
+push_rejected.force_pushing: 正在强制推送…
+push_rejected.force_push_complete: 强制推送完成
+pull_no_tracking.title: 选择远程与分支并拉取
+pull_no_tracking.description: "当前本地分支“%{local}”尚未关联远程跟踪分支。请选择要拉取并设为上游的远程仓库和分支。"
+pull_no_tracking.description_detached: 当前处于分离 HEAD 状态且未关联远程分支。请选择要拉取的远程仓库和分支。
+pull_no_tracking.remote_label: 远程仓库
+pull_no_tracking.branch_label: 远程分支
+pull_no_tracking.branch_placeholder: 例如：main 或 dev
+pull_no_tracking.tracking_hint: "将从 “%{remote}/%{branch}” 拉取更新，并将其设为 “%{local}” 的上游分支。"
+pull_no_tracking.branch_required: 请输入远程分支名称。
+pull_no_tracking.submit: 拉取并关联上游
+pull_no_tracking.submit_detached: 拉取
+push_no_upstream.title: 选择远程与分支并推送
+push_no_upstream.description: "当前本地分支“%{local}”尚未关联远程分支。请选择要推送并设为上游的远程仓库和目标分支名。"
+push_no_upstream.remote_label: 远程仓库
+push_no_upstream.branch_label: 远程分支
+push_no_upstream.branch_placeholder: 例如：main 或 dev
+push_no_upstream.tracking_hint: "将把本地分支 “%{local}” 推送到 “%{remote}/%{branch}” 并设为上游分支。"
+push_no_upstream.branch_required: 请输入远程分支名称。
+push_no_upstream.submit: 推送并关联上游
+push_upstream_mismatch.title: 上游分支名称不匹配
+push_upstream_mismatch.description: "当前本地分支“%{local}”关联的上游分支是“%{upstream}”（名称不一致）。请选择要推送并重新关联的远程仓库和目标分支名。"
+submodule_dialog.add_title: 添加子模块
+submodule_dialog.url_label: 仓库地址（URL）
+submodule_dialog.url_placeholder: "https://github.com/org/repo.git"
+submodule_dialog.path_label: 路径（选填）
+submodule_dialog.path_placeholder: "libs/repo"
+submodule_dialog.add_submit: 添加
+submodule_dialog.url_required: 请输入子模块仓库地址。
+submodule_dialog.commit_title: "提交子模块：%{path}"
+submodule_dialog.commit_message_label: 提交说明
+submodule_dialog.commit_message_placeholder: "chore: update submodule %{path}"
+submodule_dialog.commit_message_required: 请输入提交说明。
+submodule_dialog.commit_submit: 提交
+graph.no_commits: 暂无提交
+graph.loading_history: 正在加载历史…
+graph.history_not_loaded: 提交历史尚未加载
+graph.search_commits: "搜索提交（since: until: author: no-merges）"
+graph.search_empty: 0/0
+graph.search_position: "%{position}/%{count}"
+graph.previous_match: 上一个提交匹配项
+graph.previous_match_tooltip: 上一个匹配项（Shift+Enter）
+graph.next_match: 下一个提交匹配项
+graph.next_match_tooltip: 下一个匹配项（Enter）
+graph.author: 作者
+graph.filter_authors: 筛选作者
+graph.no_authors: 未找到作者
+graph.unknown_author: 未知作者
+graph.author_one_commit: "%{name} · 1 次提交"
+graph.author_commit_count: "%{name} · %{count} 次提交"
+graph.author_one_commit_detail: "%{name} · %{email} · 1 次提交"
+graph.author_detail: "%{name} · %{email} · %{count} 次提交"
+graph.clear_author_filter: 清除作者筛选
+graph.solo_banner: "Solo：%{name}"
+graph.solo_auto_exited: "已自动退出 Solo 并定位至 %{branch}"
+graph.hidden_banner: "已隐藏：%{name}"
+graph.visibility_more: "%{names} 等 +%{count}"
+graph.column_refs: 引用
+graph.column_graph: 分支图
+graph.column_description: 描述
+graph.column_date: 日期
+graph.column_author: 作者
+graph.column_commit: 哈希
+graph.reset_columns: 重置列布局
+tabs.close: 关闭
+tabs.close_others: 关闭其他
+tabs.close_to_right: 关闭右侧
+tabs.close_to_left: 关闭左侧
+tabs.close_all: 关闭全部
+graph.date: "%{year}年%{month}月%{day}日"
+update.title: 更新
+update.window_title: GitHunk 更新
+update.check: 检查更新
+update.close: 关闭
+update.cancel: 取消
+update.cancel_download: 取消下载
+update.not_now: 暂不
+update.update_now: 立即更新
+update.download_prerelease: 下载预发布版
+update.reveal_finder: 在 Finder 中显示
+update.install_restart: 安装并重启
+update.open_release_page: 打开发布页面
+update.checking: 正在检查 GitHub 发布…
+update.check_failed: 无法检查更新
+update.check_failed_hint: 请检查网络连接后重试。已安装的版本未发生更改。
+update.check_description: 检查 GitHub 上的新版本。
+update.up_to_date: GitHunk %{version} 已是最新版本。
+update.installed_version: 已安装版本 %{version}
+update.available: GitHunk %{version} 可更新
+update.prerelease: 预发布版
+update.prerelease_warning: "%{version} 是预发布版，可能不如当前版本稳定。"
+update.downloading: "正在下载 — %{downloaded} MB / %{total} MB（%{percent}%）"
+update.download_complete: 下载完成并已验证。
+update.finder_handoff: 磁盘映像将在 Finder 中显示，安装由你手动完成。
+update.waiting_installer: 正在等待安装程序…
+update.failed: "更新失败：%{error}"
+update.no_release_notes: 未提供发布说明。
+update.no_asset: 此发布版本没有适用于你平台的已验证安装包。请打开发布页面手动下载。
+update.not_configured: 此构建未配置更新仓库。请在构建时设置 GITHUNK_UPDATE_REPO。
+tray.show_window: 显示 GitHunk
+tray.open_repository: 打开仓库
+tray.recent_repositories: 最近打开
+tray.no_recent_repositories: 暂无最近仓库
+tray.refresh: 刷新
+tray.settings: 设置…
+tray.check_updates: 检查更新
+tray.quit: 退出
+menu.file: 文件
+common.open_repository: 打开 Git 仓库
+common.refresh: 刷新
+hub.tab: 工作台
+workspace.new: 新建工作区
+workspace.edit: 编辑工作区
+workspace.delete: 删除工作区
+workspace.open_all: 全部打开
+workspace.pull_all: 批量拉取
+workspace.pull_all_ff_tooltip: "以 --ff-only 安全拉取所有干净仓库"
+workspace.pull_all_rebase: Rebase 拉取
+workspace.pull_all_rebase_tooltip: "使用 --rebase --autostash 批量拉取工作区仓库"
+workspace.pulling_all: 拉取中…
+hub.pull_queued: 排队中
+hub.pull_pulling: 拉取中…
+hub.pull_updated: 已更新
+hub.pull_up_to_date: 已是最新
+hub.pull_skipped_dirty: 已跳过（有改动）
+hub.pull_skipped_busy: 已跳过（操作中）
+hub.pull_skipped_detached: 已跳过（游离）
+hub.pull_skipped_no_upstream: 无上游
+hub.pull_diverged: 已分叉 · 点击打开
+hub.pull_failed: 拉取失败
+workspace.ungrouped: 未分组仓库
+workspace.empty_group: 该工作区暂无仓库
+workspace.repo_count: "%{count} 个仓库"
+workspace.reused_notice: "已打开现有工作区 %{name}"
+workspace.created_notice: "已创建工作区 %{name}"
+workspace.name_label: 工作区名称
+workspace.name_placeholder: 例如：前端项目、个人项目
+workspace.name_required: 请输入工作区名称。
+workspace.color_label: 颜色标识
+workspace.repos_label: 包含的仓库
+workspace.repos_empty: 打开任意仓库后即可在此勾选归属。
+workspace.create_title: 新建工作区
+workspace.edit_title: 编辑工作区
+workspace.save: 保存
+workspace.create_submit: 创建
+workspace.move_to: 移动到工作区
+workspace.remove_from_group: 移出工作区
+workspace.collapse_group: 折叠工作区标签
+workspace.expand_group: 展开工作区标签
+workspace.close_group_tabs: 关闭组内全部标签
+workspace.tab_mode_grouped: 标签栏：按工作区分组（点击切换默认列表）
+workspace.tab_mode_flat: 标签栏：默认仓库列表（点击按工作区分组）
+workspace.color.blue: 蓝色
+workspace.color.red: 红色
+workspace.color.yellow: 黄色
+workspace.color.green: 绿色
+workspace.color.pink: 粉色
+workspace.color.purple: 紫色
+workspace.color.cyan: 青色
+workspace.color.orange: 橙色
+workspace.export_reviews: 合并导出本工作区批注…
+navigation.switch_worktree: 切换工作树
+navigation.switch_branch: 切换分支
+navigation.search_branch: 搜索分支
+navigation.search_repository: 搜索仓库
+titlebar.close_tab: "关闭%{name}"
+toolbar.fetch: 获取
+toolbar.pull: 拉取
+toolbar.pull_tooltip: 从远程拉取改动
+toolbar.pull_options: 拉取选项
+toolbar.pull_fetch_all: 获取全部（Fetch All）
+toolbar.pull_ff: 拉取（尽可能快进）
+toolbar.pull_ff_only: 拉取（仅快进）
+toolbar.pull_rebase: 拉取（变基 Rebase）
+toolbar.push: 推送
+toolbar.push_tooltip: 将提交推送到远程
+toolbar.branch: 分支
+toolbar.stash: 储藏
+toolbar.stash_tooltip: 储藏当前工作树的改动
+toolbar.pop: 恢复
+toolbar.pop_tooltip: 恢复当前工作树中最新的储藏
+toolbar.undo: 撤销
+toolbar.undo_tooltip: 撤销上一次 Git 操作
+toolbar.undo_action: "撤销：%{action}"
+toolbar.undo_empty: 没有可撤销的操作
+toolbar.undoing: "正在撤销 %{action}…"
+toolbar.undone: "已撤销 %{action}"
+toolbar.redo: 重做
+toolbar.redo_tooltip: 重做上一次撤销的 Git 操作
+toolbar.redo_action: "重做：%{action}"
+toolbar.redo_empty: 没有可重做的操作
+toolbar.redoing: "正在重做 %{action}…"
+toolbar.redone: "已重做 %{action}"
+undo.head_moved_externally: "无法撤销：HEAD 已被外部操作修改，请通过 Reflog 恢复。"
+undo.dirty_confirm_title: "工作区存在未提交改动，仍要撤销？"
+undo.dirty_confirm_description: "当前工作区有未提交的改动，撤销「%{action}」可能会覆盖或影响未暂存修改。是否继续？"
+undo.dirty_confirm_ok: "继续撤销"
+undo.dirty_worktree_blocked: "当前工作区有未提交改动，请先储藏或提交后再撤销。"
+toolbar.open: 打开
+open_in.finder: 访达
+open_in.terminal: 终端
+open_in.tooltip: 在 %{app} 中打开
+open_in.open_with: 打开方式
+open_in.menu_label: 选择打开仓库的应用
+footer.changed: "%{count} 个改动"
+graph.filter_by_author: 按作者姓名或邮箱筛选
+commit.created: 提交已创建
+commit.amended: 提交已修改
+commit.no_stash: 没有可恢复的储藏
+commit.stash_popped: 储藏已恢复
+commit.no_changes_to_stash: 没有可储藏的改动
+commit.changes_stashed: 改动已储藏
+commit.branch_switched: 分支已切换
+commit.fetch_complete: 获取完成
+commit.pull_complete: 拉取完成
+commit.push_complete: 推送完成
+commit.cannot_parse_diff: "无法解析差异：%{error}"
+commit.file_watcher: "文件监听：%{error}"
+common.cancel: 取消
+common.create: 创建
+common.save: 保存
+commit_menu.checkout: 检出
+commit_menu.create_branch: 在此创建分支
+commit_menu.delete_branch: 删除分支
+commit_menu.delete_branch_named: "删除 %{name}"
+commit_menu.delete_branch_title: "删除分支 %{name}？"
+commit_menu.delete_branch_description: "将从仓库中删除本地分支 %{name}。GitHunk 无法为你恢复它。"
+commit_menu.delete_branch_is_current: 删除分支（当前检出的分支不能删除）
+commit_menu.delete_branch_no_local: 删除分支（此提交没有本地分支）
+commit_menu.deleting_branch: 正在删除分支…
+commit_menu.branch_deleted: "已删除分支 %{name}"
+commit_menu.cherry_pick: Cherry pick 此提交
+commit_menu.reset: 重置到此提交
+commit_menu.reset_named: "把 %{name} 重置到这个提交"
+commit_menu.pull: 拉取（尽可能快进）
+commit_menu.pull_named: "拉取（快进）%{name}"
+commit_menu.push: 推送
+commit_menu.push_named: "推送 %{name}"
+commit_menu.merge_into: "合并 %{source} 到 %{target}"
+commit_menu.merging: 正在合并分支…
+commit_menu.merged: "已合并 %{name}"
+commit_menu.set_upstream: 设置上游分支
+commit_menu.checkout_named: "检出 %{name}"
+commit_menu.checkout_detached: 检出此提交（分离 HEAD）
+commit_menu.worktree: 从此创建 worktree
+commit_menu.worktree_named: "基于 %{name}"
+commit_menu.worktree_commit: 基于此提交
+commit_menu.worktree_title: 创建 worktree
+commit_menu.worktree_path_label: 目录
+commit_menu.worktree_path_required: 请输入目录路径。
+commit_menu.worktree_branch_label: 新分支名（留空则分离 HEAD）
+commit_menu.worktree_branch_placeholder: feature/my-worktree
+commit_menu.edit_message: 修改提交信息
+commit_menu.edit_message_title: "修改 %{oid} 的提交信息"
+commit_menu.edit_message_description: 只改写这条提交的信息，其后的提交会重放到新的哈希上。
+commit_menu.commit_message_label: 提交信息
+commit_menu.commit_message_placeholder: 说明这次改动的原因
+commit_menu.text_required: 请输入内容。
+commit_menu.drop_commit: 删除此提交（Drop）
+commit_menu.move_up: 上移一层
+commit_menu.move_down: 下移一层
+commit_menu.apply_patch: 应用补丁（从剪贴板）
+commit_menu.rename_branch: 重命名分支
+commit_menu.rename_named: "重命名 %{name}"
+commit_menu.rename_branch_title: "重命名分支 %{name}"
+commit_menu.rename_branch_description: 只改本地分支名，远程分支不受影响。
+commit_menu.rename_branch_label: 新名称
+commit_menu.rename_branch_unavailable: 重命名分支（此提交没有其它本地分支）
+commit_menu.delete_remote_branch: 删除远程分支
+commit_menu.delete_remote_branch_unavailable: 删除远程分支（此提交没有远程分支）
+commit_menu.delete_remote_branch_title: "删除远程分支 %{name}？"
+commit_menu.delete_remote_branch_description: "将在 %{remote} 上删除分支 %{name}，其他协作者会立刻受到影响。"
+commit_menu.delete_both: 删除本地与远程分支
+commit_menu.delete_both_named: "删除 %{name} 和 %{remote}"
+commit_menu.delete_both_unavailable: 删除本地与远程分支（没有同名的远程分支）
+commit_menu.delete_both_title: "删除 %{name} 及其远程分支？"
+commit_menu.delete_both_description: "将同时删除本地分支 %{name} 和远程分支 %{remote}。"
+commit_menu.solo: Solo
+commit_menu.solo_named: "只看 %{name}"
+commit_menu.solo_stop_named: "取消只看 %{name}"
+commit_menu.solo_with_remote: "只看 %{branch} + %{remote}"
+commit_menu.solo_more_hint: 可在左侧搜索栏中查找其它分支
+commit_menu.solo_exit: 退出 Solo
+commit_menu.hide: 隐藏
+commit_menu.hide_named: "隐藏 %{name}"
+commit_menu.show_named: "显示 %{name}"
+commit_menu.abort_rebase: 中止 Rebase
+commit_menu.aborting_rebase: 正在中止 Rebase…
+commit_menu.rebase_aborted: 已中止 Rebase
+commit_menu.deleting_remote_branch: 正在删除远程分支…
+commit_menu.renaming_branch: 正在重命名分支…
+commit_menu.setting_upstream: 正在设置上游分支…
+commit_menu.creating_worktree: 正在创建 worktree…
+commit_menu.applying_patch: 正在应用补丁…
+commit_menu.editing_message: 正在改写提交信息…
+commit_menu.dropping_commit: 正在删除提交…
+commit_menu.moving_commit_up: 正在上移提交…
+commit_menu.moving_commit: 正在下移提交…
+commit_menu.branch_checked_out: "已切换到分支 %{name}"
+commit_menu.branch_renamed: "已将 %{from} 重命名为 %{to}"
+commit_menu.remote_branch_deleted: "已删除远程分支 %{name}"
+commit_menu.branch_deleted_everywhere: "已删除 %{name} 和 %{remote}"
+commit_menu.upstream_set: "已设置上游 %{name}"
+commit_menu.worktree_created: "已创建 worktree %{path}"
+commit_menu.patch_applied: 已应用补丁
+commit_menu.message_edited: 已改写提交信息
+commit_menu.commit_dropped: 已删除该提交
+commit_menu.commit_moved_up: 已上移该提交
+commit_menu.commit_moved: 已下移该提交
+commit_menu.reset_soft: Soft — 保留全部改动
+commit_menu.reset_mixed: Mixed — 保留工作区改动，重置暂存区
+commit_menu.reset_hard: Hard — 丢弃全部改动
+commit_menu.revert: 还原提交
+commit_menu.create_tag: 在此创建标签
+commit_menu.create_annotated_tag: 在此创建附注标签
+commit_menu.delete_tag: 删除标签
+commit_menu.delete_tag_named: "删除标签 %{name}"
+commit_menu.delete_remote_tag: 删除远程标签
+commit_menu.delete_remote_tag_named: "删除远程标签 %{name}（%{remote}）"
+commit_menu.delete_remote_tag_title: "删除远程标签 %{name}？"
+commit_menu.delete_remote_tag_description: "将在远程仓库 %{remote} 上删除标签 %{name}，其他协作者会立刻受到影响。"
+commit_menu.delete_tag_everywhere: 删除本地与远程标签
+commit_menu.delete_tag_everywhere_named: "删除标签 %{name}（本地 + %{remote}）"
+commit_menu.delete_tag_everywhere_title: "删除本地与远程标签 %{name}？"
+commit_menu.delete_tag_everywhere_description: "将同时删除本地标签 %{name} 以及远程仓库 %{remote} 上的标签 %{name}。"
+commit_menu.deleting_remote_tag: 正在删除远程标签…
+commit_menu.remote_tag_deleted: "已删除 %{remote} 上的远程标签 %{name}"
+commit_menu.tag_deleted_everywhere: "已删除本地与远程标签 %{name}"
+commit_menu.push_tag: 推送标签
+commit_menu.push_tag_named: "推送 %{name} 到 %{remote}"
+commit_menu.pushing_tag: 正在推送标签…
+commit_menu.tag_pushed: "已推送标签 %{name} 到 %{remote}"
+commit_menu.annotate_tag: "编辑 %{name} 附注"
+commit_menu.annotate_tag_title: "为标签 %{name} 添加/编辑附注"
+commit_menu.annotate_tag_description: 将此标签更新为同一提交上的附注标签。
+commit_menu.annotating_tag: 正在更新标签附注…
+commit_menu.tag_annotated: "已更新标签 %{name} 附注"
+commit_menu.rebase_onto: "将 %{current} 变基到 %{target}"
+commit_menu.interactive_rebase_onto: "将 %{current} 交互式变基到 %{target}…"
+commit_menu.rebase_onto_commit: "将 %{current} 变基到此提交"
+commit_menu.rebasing: 正在变基…
+commit_menu.rebased: "已变基到 %{target}"
+commit_menu.copy_tag_name: 复制标签名
+commit_menu.copy_tag_link: "复制此标签在远程 %{remote} 上的链接"
+commit_menu.copy_branch_link: "复制此分支在远程 %{remote} 上的链接"
+commit_menu.delete_tag_locally: "删除本地标签 %{name}"
+commit_menu.delete_tag_from_remote: "从 %{remote} 删除标签 %{name}"
+commit_menu.worktree_from_commit: 从此提交创建 worktree
+commit_menu.worktree_from_branch: "基于 %{name} 创建 worktree"
+commit_menu.submenu_rewrite: 历史改写
+commit_menu.submenu_compare_review: 对比与审阅
+commit_menu.submenu_copy_patch: 复制与补丁
+commit_menu.submenu_copy: 复制
+commit_menu.submenu_tag: 创建标签
+commit_menu.branch_name_label: 分支名称
+commit_menu.branch_name_placeholder: feature/my-branch
+commit_menu.tag_name_label: 标签名称
+commit_menu.tag_name_placeholder: v1.0.0
+commit_menu.tag_message_label: 附注信息
+commit_menu.tag_message_placeholder: 发布 v1.0.0
+commit_menu.from_commit: "基于提交 %{oid}"
+commit_menu.branch_name_required: 请输入分支名称。
+commit_menu.tag_name_required: 请输入标签名称。
+commit_menu.tag_message_required: 请输入附注信息。
+commit_menu.hard_reset_title: 确定硬重置当前工作树？
+commit_menu.hard_reset_description: "将重置到 %{oid}，并丢弃所有已暂存和未暂存改动。GitHunk 无法为你撤销此操作。"
+commit_menu.hard_reset_confirm: 丢弃改动并硬重置
+commit_menu.checking_out: 正在检出提交…
+commit_menu.creating_branch: 正在创建分支…
+commit_menu.creating_tag: 正在创建标签…
+commit_menu.cherry_picking: 正在 Cherry pick 提交…
+commit_menu.resetting: 正在重置到提交…
+commit_menu.reverting: 正在还原提交…
+commit_menu.checked_out: 已检出提交，当前为分离 HEAD
+commit_menu.branch_created: "已创建分支 %{name}"
+commit_menu.tag_created: "已创建标签 %{name}"
+commit_menu.cherry_picked: 已完成 Cherry pick
+commit_menu.reset_complete: 重置完成
+commit_menu.reverted: 已创建还原提交
+commit_menu.no_commit: 此位置没有提交
+commit_menu.copy_branch: 复制分支名
+commit_menu.copy_branch_unavailable: 复制分支名（无分支引用）
+commit_menu.copy_sha: 复制提交 SHA
+commit_menu.copy_short_sha: 复制短 SHA
+commit_menu.copy_remote_link: 复制此提交在远程上的链接
+commit_menu.copy_remote_link_unavailable: 复制此提交在远程上的链接（无受支持的远程）
+commit_menu.create_patch_from_commit: 从提交创建补丁
+commit_menu.create_patch: 创建补丁
+commit_menu.compare_worktree: 比较提交与工作目录
+commit_menu.compare_default_branch: "与默认分支 %{branch} 对比"
+commit_menu.compare_merge_base: "与 %{branch} 分叉基点对比"
+commit_menu.compare_already_at_base: "当前提交已是与 %{branch} 的分叉基点"
+commit_menu.compare_no_merge_base: "未找到与 %{branch} 的共同祖先"
+commit_menu.branch_copied: 已复制分支名
+commit_menu.sha_copied: 已复制提交 SHA
+commit_menu.short_sha_copied: 已复制短 SHA
+commit_menu.link_copied: 已复制提交链接
+commit_menu.format_patch_copied: format-patch 已复制到剪贴板
+commit_menu.patch_copied: 相对父提交的补丁已复制到剪贴板
+graph.loading_repository: 正在加载仓库…
+graph.wip_label: // WIP
+graph.merge_wip_label: // 合并中
+log_panel.button: 控制台
+log_panel.tooltip: 切换控制台
+log_panel.title: 控制台
+log_panel.tab_terminal: 终端
+log_panel.tab_repo: 仓库日志
+log_panel.tab_app: APP 日志
+log_panel.filter_all: 全部
+log_panel.filter_errors: 错误
+log_panel.filter_warnings: 警告
+log_panel.app_empty_warnings: 暂无警告日志。
+log_panel.app_empty_errors: 暂无错误日志。
+log_panel.app_filter_alerts: 警告/错误
+log_panel.copy_all: 复制全部
+log_panel.copy_entry: 复制此条日志
+log_panel.copy_detail: 复制详情
+log_panel.copied: 日志已复制到剪贴板
+log_panel.entry_copied: 日志条目已复制到剪贴板
+log_panel.clear: 清空
+log_panel.close: 关闭控制台
+log_panel.empty: 当前仓库尚无执行日志。
+log_panel.empty_errors: 当前仓库没有失败的命令。
+log_panel.app_empty: 尚无应用运行日志。
+log_panel.app_empty_alerts: 尚无警告或错误日志。
+log_panel.no_repo: 请先打开一个仓库以查看仓库执行日志。
+log_panel.status_action: 操作
+log_panel.status_ok: 成功
+log_panel.status_exit: "退出 %{code}"
+log_panel.status_failed: 失败
+log_panel.exit_terminated_by_signal: "进程被信号终止，未输出任何 stdout 或 stderr 信息。"
+log_panel.exit_no_output: "进程以退出码 %{code} 结束，未输出任何 stdout 或 stderr 信息。"
+log_panel.exit_failed_no_output: "命令执行失败，未输出任何 stdout 或 stderr 信息。"
+terminal.new: 新建终端
+terminal.close: 关闭终端
+terminal.restart: 重启
+terminal.clear: 清屏
+common.dismiss: 关闭
+common.remove: 删除
+worktree.main: 主工作树
+worktree.linked: 关联工作树
+worktree.breadcrumb_main: "主工作树"
+worktree.breadcrumb_linked: "工作树：%{name}"
+worktree.back_to_main: "返回主工作树（%{name}）"
+worktree.status_uncommitted: "%{count} 个未提交变更"
+worktree.status_ahead: "领先 %{count} 个提交"
+worktree.status_behind: "落后 %{count} 个提交"
+dock.sidebar: 侧边栏
+dock.history: 提交历史
+dock.inspector: 检查器
+inspector.collapse: 收起检查器
+inspector.expand: 展开检查器
+hub.activity: 活跃度与 Review 统计
+commit_menu.view_author_activity: 查看作者活跃度
+settings.activity.title: 活跃度统计
+settings.activity.defaults_title: 默认统计口径
+settings.activity.defaults_description: 配置活跃度统计的默认分支范围、周起始日与报表大提交阈值。
+settings.activity.large_commit_threshold: 大提交告警阈值
+settings.activity.threshold_lines: "> %{count} 行"
+settings.activity.aliases_title: 自定义邮箱别名分组
+settings.activity.aliases_description: 将同一成员的多个提交邮箱合并为一个统计身份。组内任意邮箱命中本地/全局 git user.email 时，整组自动计入「我」。
+settings.activity.aliases_empty: 暂无自定义别名分组。
+settings.activity.alias_add: 添加别名分组
+settings.activity.alias_name_label: 显示名称
+settings.activity.alias_name_placeholder: 例如：Jarven
+settings.activity.alias_emails_label: 邮箱列表（英文逗号或分号分隔）
+settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
+settings.activity.alias_conflict: "重复邮箱 %{email} 已被分组 %{group} 占用"
+settings.activity.cache_title: 行数统计磁盘缓存
+settings.activity.cache_summary: "已缓存 %{repos} 个仓库 · %{commits} 个提交 · %{size}"
+settings.activity.cache_clear: 清理统计缓存
+activity.tab: 活跃度
+activity.branch_scope: 分支范围
+activity.scope_local_and_head: 全部本地分支 + HEAD
+activity.scope_head_only: 仅当前 HEAD
+activity.scope_all_refs: 全部分支含远程
+activity.include_merges: 包含 Merge 提交
+activity.use_mailmap: 应用 .mailmap
+activity.week_start: 周起始日
+activity.week_sunday: 周日
+activity.week_monday: 周一
+activity.date_basis: 时间口径
+activity.date_author: 作者时间
+activity.date_committer: 提交时间
+review.menu.incremental: "增量审阅（自上次已审起）"
+review.menu.compare_base: "相对基准分支审阅…"
+review.menu.clear_bookmark: "清除分支审阅书签"
+review.verdict_label: 审阅结论
+review.verdict.approved: 通过
+review.verdict.commented: 有意见通过
+review.verdict.changes_requested: 需修改
+review.severity.blocker: 阻断
+review.severity.major: 一般
+review.severity.suggestion: 建议
+review.severity.note: 备注
+review.category.bug: 缺陷
+review.category.security: 安全
+review.category.performance: 性能
+review.category.design: 设计
+review.category.style: 风格
+review.category.test: 测试
+review.category.general: 其他
+review.summary_label: 审阅总结
+review.summary_placeholder: "概述本次审阅的整体结论…"
+review.comment_label: 批注内容
+review.comment_placeholder: "描述问题或建议…"
+review.comment_add: 添加批注
+review.comment_cancel: 取消
+review.comment_delete: 删除批注
+review.comment_file_level: 文件级
+review.copy_markdown: 复制 Markdown 意见
+review.copied: 已复制 Markdown 意见
+review.save: 保存审阅
+review.saved: 审阅已保存
+review.save_failed: "保存审阅失败：%{error}"
+review.reviewer_me: 我
+review.bookmark.advance: "推进 %{branch} 审阅书签至 %{oid}"
+review.bookmark.toggle: 推进审阅书签
+review.bookmark.cleared: 已清除分支审阅书签
+review.bookmark.rebased_fallback: "分支历史已重写，已回退为基于 %{base} 的完整范围对比"
+review.no_base_branch: 未找到可用的基准分支
+review.branch_missing: "分支 %{branch} 已不存在"
+review.nothing_to_review: 该分支自上次审阅后暂无新提交
+command_palette.title: 命令面板
+command_palette.tooltip: "命令面板（Cmd/Ctrl+Shift+P）· 文件搜索（Cmd/Ctrl+P）"
+command_palette.placeholder: "输入文件名搜索文件，或以 > 开头搜索命令、分支、工作树、仓库…"
+command_palette.empty: 没有匹配的结果
+command_palette.count: "%{count} 项结果"
+command_palette.hints: "> 命令与分支 · 文件名 · ↑↓ · ↵ · Esc"
+command_palette.mode.commands: 命令
+command_palette.mode.files: 文件
+command_palette.group.recent: 最近使用
+command_palette.group.tabs: 已打开标签页
+command_palette.group.files: 工作区文件
+command_palette.group.git: Git
+command_palette.group.branches: 分支
+command_palette.group.worktrees: 工作树
+command_palette.group.submodules: 子模块
+command_palette.group.navigation: 打开与导航
+command_palette.group.view: 视图与面板
+command_palette.group.settings: 偏好设置
+command_palette.group.pet: 桌面宠物
+command_palette.group.unavailable: 当前不可用
+command_palette.category.tab: 标签页
+command_palette.category.file: 文件
+command_palette.category.repo: 仓库
+command_palette.category.git: Git
+command_palette.category.branch: 分支
+command_palette.category.worktree: 工作树
+command_palette.category.submodule: 子模块
+command_palette.category.view: 视图
+command_palette.category.terminal: 终端
+command_palette.category.settings: 设置
+command_palette.category.pet: 宠物
+command_palette.action.refresh: 刷新仓库
+command_palette.action.commit: 提交已暂存改动
+command_palette.action.stash: 储藏当前改动
+command_palette.action.pop_stash: 恢复最新储藏
+command_palette.action.undo: 撤销上一步 Git 操作
+command_palette.action.redo: 重做 Git 操作
+command_palette.action.jump_to_head: 跳转到 HEAD 提交
+command_palette.action.solo_current_branch: Solo 当前分支
+command_palette.action.solo_current_branch_remote: Solo 当前分支 + 远程
+command_palette.action.solo_branch: "Solo %{branch}"
+command_palette.action.clear_visibility: 显示全部分支（清除 Solo / 隐藏）
+command_palette.action.create_workspace: 新建工作区
+command_palette.action.focus_branch_search: 搜索分支
+command_palette.action.toggle_tab_bar_mode: 切换标签栏工作区分组模式
+command_palette.action.reset_graph_columns: 重置提交图谱列布局
+command_palette.action.switch_branch: "切换到 %{branch}"
+command_palette.action.switch_tab: "切换到 %{name}"
+command_palette.action.return_to_parent: 返回上级仓库
+command_palette.action.return_to_parent_named: "返回上级仓库（%{name}）"
+command_palette.action.close_current_tab: 关闭当前标签页
+command_palette.action.close_other_tabs: 关闭其他标签页
+command_palette.action.close_tabs_right: 关闭右侧标签页
+command_palette.action.close_all_tabs: 关闭全部标签页
+command_palette.action.search_sidebar: 打开侧边栏搜索
+command_palette.action.open_diff_search: 打开差异内搜索
+command_palette.action.close_diff_search: 关闭差异内搜索
+command_palette.action.diff_next_hunk: "Diff：下一个变更块"
+command_palette.action.diff_prev_hunk: "Diff：上一个变更块"
+command_palette.action.diff_stage_hunk: "Diff：暂存当前变更块"
+command_palette.action.diff_unstage_hunk: "Diff：取消暂存当前变更块"
+command_palette.action.diff_discard_hunk: "Diff：丢弃当前变更块"
+command_palette.action.diff_split: 切换为并排差异视图
+command_palette.action.diff_unified: 切换为统一差异视图
+command_palette.action.show_graph: 关闭差异并返回提交图谱
+command_palette.action.open_sidebar: 打开侧边栏
+command_palette.action.close_sidebar: 关闭侧边栏
+command_palette.action.open_inspector: 打开检查器
+command_palette.action.close_inspector: 关闭检查器
+command_palette.action.open_log_panel: 打开控制台
+command_palette.action.close_log_panel: 关闭控制台
+command_palette.action.open_terminal: 打开终端
+command_palette.action.close_terminal: 关闭当前终端
+command_palette.action.open_settings_general: 打开通用设置
+command_palette.action.open_settings_activity: 打开活跃度设置
+command_palette.action.install_cli: "Shell 命令：在 PATH 中安装 'githunk' 命令"
+command_palette.action.uninstall_cli: "Shell 命令：从 PATH 中卸载 'githunk' 命令"
+settings.cli.title: "命令行工具 (githunk)"
+settings.cli.description: "将 'githunk' 命令安装到系统 PATH，便于在终端直接打开仓库（如 githunk .）"
+settings.cli.install: "安装 'githunk'"
+settings.cli.uninstall: "卸载 'githunk'"
+settings.cli.status_checking: "正在检查 CLI 状态…"
+settings.cli.status_installed: "已安装于 %{path}"
+settings.cli.status_not_installed: "未安装（目标路径：%{path}）"
+settings.cli.status_conflict: "%{path} 已被占用（当前指向 %{existing}）"
+settings.cli.installed_notice: "已将 'githunk' 命令安装到 %{path}"
+settings.cli.uninstalled_notice: "已从 %{path} 移除 'githunk' 命令"
+settings.cli.install_failed: "安装 CLI 失败：%{error}"
+settings.cli.uninstall_failed: "卸载 CLI 失败：%{error}"
+settings.keymap.title: "快捷键"
+settings.keymap.description: "自定义 GitHunk 操作的快捷键。修改会立即生效并保存至 keymap.json。"
+settings.keymap.hint: "点击快捷键输入框后按下任意组合键（按 Esc 取消，点击 × 清除绑定）。"
+settings.keymap.reset_all: "全部重置"
+settings.keymap.record: "录制"
+settings.keymap.recording: "请按下快捷键..."
+settings.keymap.unbind: "解绑"
+settings.keymap.unbound: "未绑定"
+settings.keymap.reset: "重置"
+settings.keymap.conflict_warning: "与以下操作冲突：%{actions}"
+settings.keymap.category.navigation: "导航"
+settings.keymap.category.git: "Git 操作"
+settings.keymap.category.search: "搜索"
+settings.keymap.category.diff: "差异与冲突"
+settings.keymap.category.view: "视图与缩放"
+settings.keymap.action.open_repository: "打开仓库"
+settings.keymap.action.command_palette: "打开命令面板"
+settings.keymap.action.file_palette: "快速打开文件"
+settings.keymap.action.open_activity: "打开活跃度"
+settings.keymap.action.refresh: "刷新仓库"
+settings.keymap.action.commit: "提交更改"
+settings.keymap.action.search_commits: "搜索提交 / Diff"
+settings.keymap.action.search_branches: "搜索分支"
+settings.keymap.action.diff_select_next_match: "Diff：选中下一处匹配"
+settings.keymap.action.diff_next_hunk: "Diff：下一个变更块"
+settings.keymap.action.diff_prev_hunk: "Diff：上一个变更块"
+settings.keymap.action.diff_stage_hunk: "Diff：暂存变更块"
+settings.keymap.action.diff_unstage_hunk: "Diff：取消暂存变更块"
+settings.keymap.action.diff_discard_hunk: "Diff：丢弃变更块"
+settings.keymap.action.close_diff: "关闭 Diff / 返回提交图"
+settings.keymap.action.save_conflict: "保存冲突解决结果"
+settings.keymap.action.conflict_undo: "冲突编辑器：撤销"
+settings.keymap.action.conflict_redo: "冲突编辑器：重做"
+settings.keymap.action.zoom_in: "放大界面 / 增大 Diff 字号"
+settings.keymap.action.zoom_out: "缩小界面 / 减小 Diff 字号"
+settings.keymap.action.zoom_reset: "重置缩放 / Diff 字号"
+settings.keymap.action.prev_workspace_group: "切换到上一个工作区分组"
+settings.keymap.action.next_workspace_group: "切换到下一个工作区分组"
+command_palette.action.theme: "主题：%{name}"
+command_palette.action.pet_wake: 唤出桌面宠物
+command_palette.action.pet_toggle_focus: 开始/结束专注（25 分钟）
+conflict.progress: "已解决 %{resolved} / %{total} 处冲突"
+conflict.all_resolved: "全部 %{count} 处冲突已解决 — 可以保存并暂存"
+conflict.no_markers: "未检测到冲突标记 — 可以直接暂存"
+conflict.accept_all_current: 全部采用当前更改
+conflict.accept_all_incoming: 全部采用传入更改
+conflict.accept_all_both: 全部保留双方更改
+conflict.reset: 重置
+conflict.save_and_stage: 保存并暂存
+conflict.saving_resolved: 正在保存已解决的文件…
+conflict.file_resolved: "已解决并暂存 %{path}"
+conflict.merge_banner_conflicts: "正在合并 · %{count} 个冲突文件"
+conflict.merge_banner_ready: "冲突已全部解决，可以完成合并"
+conflict.abort_merge: 中止合并
+conflict.complete_merge: 完成合并
+conflict.aborting_merge: 正在中止合并…
+conflict.merge_aborted: 已中止合并
+conflict.completing_merge: 正在完成合并…
+conflict.merge_completed: 合并已完成
+conflict.mode_inline: 行内
+conflict.mode_2plus1: 2+1
+conflict.mode_3col: 三栏
+conflict.show_base: Base 对照
+conflict.show_base_tooltip: 显示/隐藏共同祖先（Base）对照
+conflict.prev_unresolved: 上一处未解决冲突
+conflict.next_unresolved: 下一处未解决冲突
+conflict.queue_badge: "剩余 %{remaining} 个冲突文件"
+conflict.pane_current: 当前更改 (Ours)
+conflict.pane_incoming: 传入更改 (Theirs)
+conflict.pane_result: 合并结果（可编辑）
+conflict.accept_current: 采用当前
+conflict.accepted_current: 已采用当前 ✓
+conflict.accept_incoming: 采用传入
+conflict.accepted_incoming: 已采用传入 ✓
+conflict.both_current_first: 保留双方 (C→I)
+conflict.both_incoming_first: 保留双方 (I→C)
+conflict.base_ancestor: 共同祖先 (Base)
+conflict.base_empty: （Base 中为空）
+conflict.empty_side: （空）
+conflict.manual_edited: 已手动编辑
+conflict.sync_from_choices: 恢复为勾选结果
+conflict.edit_inline: 手动编辑
+conflict.back_to_hunks: 返回冲突块
+conflict.undo: 撤销
+conflict.redo: 重做
+conflict.rebase_banner_conflicts: "正在变基 · %{count} 个冲突文件"
+conflict.rebase_banner_ready: "冲突已全部解决，可以继续变基"
+conflict.cherry_pick_banner_conflicts: "正在 Cherry-pick · %{count} 个冲突文件"
+conflict.cherry_pick_banner_ready: "冲突已全部解决，可以继续 Cherry-pick"
+conflict.abort_cherry_pick: 中止 Cherry-pick
+conflict.continue_cherry_pick: 继续 Cherry-pick
+conflict.aborting_cherry_pick: 正在中止 Cherry-pick…
+conflict.cherry_pick_aborted: 已中止 Cherry-pick
+conflict.continuing_cherry_pick: 正在继续 Cherry-pick…
+conflict.cherry_pick_completed: Cherry-pick 已完成
+conflict.revert_banner_conflicts: "正在还原 · %{count} 个冲突文件"
+conflict.revert_banner_ready: "冲突已全部解决，可以继续还原"
+conflict.abort_revert: 中止还原
+conflict.continue_revert: 继续还原
+conflict.aborting_revert: 正在中止还原…
+conflict.revert_aborted: 已中止还原
+conflict.continuing_revert: 正在继续还原…
+conflict.revert_completed: 还原已完成
+conflict.submodule_banner: "子模块冲突 — 请选择要暂存的提交"
+conflict.submodule_use_worktree: 使用当前工作区
+conflict.submodule_resolved: "已解决子模块 %{path} 的冲突"
+hub.clone: 克隆仓库
+hub.init: 初始化仓库
+repo_dialog.browse: 浏览…
+repo_dialog.clone_title: 克隆仓库
+repo_dialog.clone_url_label: 仓库地址（URL）
+repo_dialog.clone_url_placeholder: "https://github.com/org/repo.git"
+repo_dialog.clone_dir_label: 目标目录
+repo_dialog.clone_dir_placeholder: 选择克隆保存的父目录
+repo_dialog.clone_target_preview: "将克隆到 %{path}"
+repo_dialog.clone_branch_label: 分支（选填）
+repo_dialog.clone_branch_placeholder: 默认分支
+repo_dialog.clone_recursive: 同时初始化子模块（--recurse-submodules）
+repo_dialog.clone_submit: 克隆
+repo_dialog.clone_url_required: 请输入仓库地址。
+repo_dialog.clone_url_invalid: 仓库地址格式无效或包含不受支持的协议。
+repo_dialog.clone_dir_not_empty: "目标路径 %{path} 已存在且非空。"
+repo_dialog.cloning_status: "正在克隆到 %{target}…"
+repo_dialog.init_title: 初始化仓库
+repo_dialog.init_dir_label: 目录路径
+repo_dialog.init_dir_placeholder: 选择或输入要初始化的目录
+repo_dialog.init_branch_label: 初始分支名（选填）
+repo_dialog.init_branch_placeholder: main
+repo_dialog.init_submit: 初始化
+repo_dialog.init_path_is_file: "%{path} 是已存在的文件，不是目录。"
+repo_dialog.initializing_status: "正在初始化仓库 %{target}…"
+repo_dialog.dir_required: 请选择或输入目录路径。
+repo_dialog.branch_invalid: "分支名不能以 '-' 开头或包含空白字符。"
+log_panel.minimize: 最小化控制台到头部
+log_panel.restore: 展开控制台
+terminal.close_running_title: 终端仍有运行中的任务，确认关闭控制台？
+terminal.close_running_description: "当前有 %{count} 个终端任务正在运行（%{commands}）。直接关闭控制台会同时终止终端任务；如需保留任务运行，可将控制台最小化到底部头部。"
+terminal.close_running_confirm: 关闭并终止任务
+diff.hunk_counter: "变更块 %{current} / %{total}"
+diff.stage_hunk: 暂存此块
+diff.unstage_hunk: 取消暂存此块
+diff.discard_hunk: 丢弃此块
+diff.discard_hunk_confirm_title: 确认丢弃选中改动？
+diff.discard_hunk_confirm_description: "这将永久丢弃工作区中对应的变更块或选中行，且无法撤销。"
+diff.stage_lines: "暂存选中行 (L%{start}–L%{end})"
+diff.unstage_lines: "取消暂存选中行 (L%{start}–L%{end})"
+diff.discard_lines: "丢弃选中行 (L%{start}–L%{end})"
+diff.stage_hunk_busy: 正在暂存变更块…
+diff.unstage_hunk_busy: 正在取消暂存变更块…
+diff.discard_hunk_busy: 正在丢弃变更块…
+history.toggle: 历史
+history.tooltip: 显示/隐藏文件历史（git log --follow）
+history.title: 文件历史
+history.selection_title: "选区历史 (L%{start}–L%{end})"
+history.selection_button: "行历史 (L%{start}–L%{end})"
+history.full_file: 完整文件
+history.loading: 正在加载文件历史…
+history.empty: 未找到该文件的提交历史。
+history.failed: "加载文件历史失败：%{error}"
+history.show_patch: 补丁
+history.compare_worktree: 与工作区对比
+history.restore_version: 恢复此版本
+history.restoring: 正在恢复文件版本…
+history.restored_notice: "已将 %{path} 恢复至 %{rev}"
+history.hide_patch: 收起补丁
+history.renamed_from: "当时路径：%{path}"
+rebase.menu_action: "从此提交开始交互式变基…"
+rebase.continue_action: 继续 Rebase
+rebase.skip_action: 跳过当前 Rebase 提交
+rebase.title: "交互式变基工作台（基点 %{base}）"
+rebase.description: "调整提交顺序，或设置 pick / reword / squash / fixup / drop（共 %{count} 个提交，按时间从旧到新）。"
+rebase.new_message_placeholder: 输入新的提交信息…
+rebase.start: 开始变基
+rebase.loading_plan: 正在加载变基计划…
+rebase.running: 正在执行交互式变基…
+rebase.completed: 交互式变基已完成
+rebase.continuing: 正在继续变基…
+rebase.continued: 已继续变基
+rebase.skipping: 正在跳过当前变基提交…
+rebase.skipped: 已跳过当前变基提交
+reflog.button: Reflog
+reflog.tooltip: 打开 Git Reflog 浏览器以恢复丢失提交
+reflog.title: Git Reflog（HEAD 恢复日志）
+reflog.description: "最近的 HEAD 变更记录（共 %{count} 条）。可通过检出、创建恢复分支或重置找回丢失的提交。"
+reflog.empty: 当前仓库暂无 Reflog 记录。
+reflog.loading: 正在加载 Reflog…
+reflog.checkout: 检出
+reflog.create_branch: 建分支
+reflog.reset_mixed: 重置
+reflog.recovering: 正在从 Reflog 恢复…
+reflog.recovered: 已从 Reflog 恢复提交
+bisect.menu_start_good: "开始二分排错（标记为 Good）"
+bisect.banner_title: "正在二分排错 @ %{oid}"
+bisect.good: 正常 (Good)
+bisect.bad: 异常 (Bad)
+bisect.skip: 跳过 (Skip)
+bisect.reset: 结束排错
+bisect.starting: 正在启动 Bisect…
+bisect.marking: 正在标记 Bisect 状态…
+bisect.resetting: 正在结束 Bisect…
+bisect.reset_done: 已结束 Bisect 会话
+review.export_markdown: "导出为 Markdown 文件…"
+review.comments_tab: 批注
+review.finish_tab: 完成评审
+review.filter.all: 全部
+review.filter.unresolved: 未解决
+review.filter.blockers: 阻断
+review.filter.majors: 一般
+review.comment_update: 更新批注
+review.comment_edit: 编辑批注
+review.comment_copy: 复制批注
+review.comment_resolve: 标记已解决
+review.comment_unresolve: 重新打开
+review.comments_empty: "暂无批注。在代码中右键单行或选区即可添加。"
+review.hide_annotations: 隐藏批注图标
+review.show_annotations: 显示批注图标
+review.preview_markdown: 预览 Markdown
+review.preview_title: "审阅预览 · %{name}"
+review.multi_export.button_tooltip: 合并导出多仓库草稿批注 (Markdown)…
+review.multi_export.dialog_title: 合并导出多仓库草稿批注
+review.multi_export.description: 勾选需要合并成同一份 Markdown 的草稿批注，适合多仓库联动需求的统一反馈。
+review.multi_export.title_label: 需求 / 报告标题（可选）
+review.multi_export.title_placeholder: 例如：订单重构联动需求 Review
+review.multi_export.preview_name: 多仓库合并批注
+review.multi_export.item_counts: "阻断 %{blockers} · 一般 %{majors} · 建议 %{suggestions} · 备注 %{notes}"
+review.multi_export.empty: 暂无可合并的草稿批注记录。
+review.multi_export.select_all: 全选
+review.multi_export.clear_selection: 取消全选
+review.multi_export.selected_summary: "已选择 %{selected} / %{total} 项"
+zoom.in: 放大界面
+zoom.out: 缩小界面
+zoom.reset: "重置缩放 (100%)"
+zoom.label: "界面缩放：%{percent}%"
+code_menu.add_comment_range: "添加批注 (%{range})"
+code_menu.copy: 复制
+code_menu.copy_line: 复制当前行
+code_menu.copy_line_ref: "复制行引用 (%{line_ref})"
+code_menu.view_line_history: "查看选中行历史 (%{range})"
+code_menu.view_file_history: 查看文件历史
+code_menu.exit_blame: 关闭 Blame
+code_menu.accept_both_current_first: 保留双方（当前在前）
+code_menu.accept_both_incoming_first: 保留双方（传入在前）
+code_menu.next_unresolved_conflict: 下一处未解决冲突
+settings.startup.title: 启动设置
+settings.startup.description: 配置 GitHunk 是否随系统登录自动启动，以及是否静默启动到系统托盘。
+settings.startup.launch_at_login.label: 开机自动启动
+settings.startup.launch_at_login.description: 登录系统时自动启动 GitHunk。
+settings.startup.silent_start.label: 静默启动到托盘
+settings.startup.silent_start.description: 启动时仅常驻系统托盘，不自动弹出主窗口。
+settings.startup.global_hotkey.label: 全局唤起快捷键
+settings.startup.global_hotkey.description: 在窗口关闭但托盘仍在运行时，通过系统级快捷键快速打开或前置 GitHunk 主窗口。
+settings.startup.global_hotkey.unset: 点击录制快捷键
+settings.startup.global_hotkey.clear: 清除全局快捷键
+settings.startup.global_hotkey.invalid: 无效的全局快捷键。
+settings.startup.global_hotkey.modifier_required: 全局快捷键必须包含 Ctrl、Alt/Option 或 Cmd/Super 修饰键。
+settings.startup.global_hotkey.unsupported_key: "不支持用于全局快捷键的按键：%{key}"
+settings.startup.global_hotkey.register_failed: "注册全局快捷键失败（可能已被其他应用占用）：%{error}"
+git_lfs_missing.title: 未安装 Git LFS
+git_lfs_missing.description_open: "当前仓库使用了 Git LFS，但系统中未检测到 `git-lfs`（或不在 PATH 中）。在安装 Git LFS 之前，签出、重置、拉取、暂存等 Git 操作可能会失败。"
+git_lfs_missing.description_error: "该 Git 操作失败，因为当前仓库使用了 Git LFS，但系统中未检测到 `git-lfs`（或不在 PATH 中）。"
+git_lfs_missing.install_hint: "请在终端运行以下命令安装 Git LFS，安装完成后再重试："
+git_lfs_missing.copy_command: 复制安装命令
+git_lfs_missing.copied_notice: 已复制 Git LFS 安装命令。
+worktree_force_remove.title: 确定强制删除 Worktree？
+worktree_force_remove.description_changes: "Worktree「%{path}」包含未提交的修改或未跟踪文件。强制删除将永久丢弃这些未提交的改动，且无法恢复。"
+worktree_force_remove.description_submodules: "Worktree「%{path}」包含子模块，无法常规删除。强制删除将永久移除该 worktree 目录及其中的未提交改动。"
+worktree_force_remove.confirm: 强制删除
+worktree_force_remove.forcing: 正在强制删除 worktree...
+hub.web.connected_hint: 从已连接的 GitHunk Server 选择仓库在新标签页打开，或启动内置交互式 Demo 仓库。
+hub.web.disconnected_hint: 连接 GitHunk Server（`cargo web --root <path>`），或直接打开内置 Demo 仓库体验。
+hub.web.open_demo: 打开 Demo 仓库
+hub.web.open_badge: 已打开
+hub.web.empty_title: 未发现服务端仓库
+hub.web.empty_hint: 运行 `cargo web --root /path/to/repo` 通过 WebSocket RPC 暴露本地仓库，或点击上方「打开 Demo 仓库」。
+remote.demo: 演示模式
+remote.connected: 远程：已连接
+remote.connecting: 远程：连接中…
+remote.offline: 远程：离线
+toolbar.reset_demo: 重置 Demo
+toolbar.clear_compare: 清除对比
+toolbar.reveal_host: 在服务端主机文件管理器中显示仓库
+toolbar.open_editor_host: 在服务端主机编辑器中打开仓库
+dialog.create_branch.title: 新建分支
+dialog.create_branch.subtitle: 在 HEAD 处创建新分支并立即检出。
+dialog.create_branch.confirm: 创建并检出
+dialog.create_tag.title: 新建标签
+dialog.create_tag.subtitle: 在 HEAD 处创建新的轻量标签。
+dialog.create_tag.confirm: 创建标签
+dialog.name_required: 名称不能为空
+command_palette.web.placeholder: 输入命令或仓库名…
+command_palette.web.open_hub: 打开工作台 (Hub)
+command_palette.web.open_activity: 打开活跃度统计
+command_palette.web.open_settings: 打开设置
+command_palette.web.new_branch: 新建分支…
+command_palette.web.new_tag: 新建标签…
+command_palette.web.toggle_pet: 切换桌面宠物模式（停靠 / 自由漫游）
+command_palette.web.cycle_theme: 切换内置主题
+command_palette.web.switch_repo: "切换仓库：%{name}"
+remote_ssh.connect: "连接远端 SSH 仓库..."
+remote_ssh.dialog_title: "连接远端 SSH 仓库"
+remote_ssh.destination_label: "SSH 目标主机"
+remote_ssh.destination_placeholder: "user@hostname"
+remote_ssh.path_label: "远端仓库路径"
+remote_ssh.path_placeholder: "/path/to/repository"
+remote_ssh.port_label: "端口（可选）"
+remote_ssh.socket_label: "守护进程 Socket（可选）"
+remote_ssh.socket_placeholder: "/tmp/githunk.sock"
+remote_ssh.connect_action: "连接"
+remote_ssh.validation_error: "请填写 SSH 目标主机和远端仓库路径。"
+remote_ssh.invalid_port: "端口必须是 1 到 65535 之间的数字。"

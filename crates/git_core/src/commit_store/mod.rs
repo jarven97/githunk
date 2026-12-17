@@ -1,12 +1,16 @@
-mod compact;
 mod gix_walk;
 mod parser;
-mod visibility;
 
 pub use crate::error::HistoryError;
-pub use compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
+pub use githunk_git_types::commit::{
+    CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,
+    next_history_window,
+};
+pub use githunk_git_types::compact::{
+    CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp,
+};
+pub use githunk_git_types::visibility::{HistoryVisibility, VisibilityTarget};
 pub use parser::oid_hex;
-pub use visibility::{HistoryVisibility, VisibilityTarget};
 
 #[cfg(test)]
 use crate::status::ChangeKind;
@@ -19,90 +23,9 @@ use std::collections::HashMap;
 
 use std::collections::HashSet;
 
-use smallvec::SmallVec;
-
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 use crate::status::FileChange;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommitInfo {
-    pub oid: [u8; 20],
-    pub parents: SmallVec<[[u8; 20]; 1]>,
-    pub author: CompactAuthor,
-    pub authored_at: CompactTimestamp,
-    pub subject: CompactSubject,
-    pub body: CompactBody,
-    pub refs: CommitRefs,
-}
-
-impl CommitInfo {
-    pub fn short_oid(&self) -> String {
-        oid_hex(&self.oid)[..7].to_owned()
-    }
-
-    #[inline]
-    pub fn author_name(&self) -> &str {
-        self.author.name()
-    }
-
-    #[inline]
-    pub fn author_email(&self) -> &str {
-        self.author.email()
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct CommitHistory {
-    pub head: Option<[u8; 20]>,
-    pub commits: Vec<CommitInfo>,
-    /// True when the query was capped at a page limit and reached that limit
-    /// before post-processing (such as filtering stash helper commits).
-    pub truncated: bool,
-}
-
-impl CommitHistory {
-    pub fn is_complete(&self) -> bool {
-        !self.truncated
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct CommitPair {
-    pub base: [u8; 20],
-    pub target: [u8; 20],
-}
-
-impl CommitPair {
-    pub fn new(base: [u8; 20], target: [u8; 20]) -> Self {
-        Self { base, target }
-    }
-
-    pub fn reversed(self) -> Self {
-        Self::new(self.target, self.base)
-    }
-}
-
-/// Default number of commits loaded for the first paint. Keeping this small
-/// avoids walking the entire object graph before the history view is usable.
-pub const HISTORY_FIRST_PAGE_SIZE: usize = 200;
-
-/// Default maximum commit window loaded automatically after the first paint.
-/// Repositories with fewer commits complete in one pass; larger repositories
-/// expand progressively on demand (scroll, search, filter, or ref jump).
-pub const HISTORY_INITIAL_WINDOW: usize = 2_500;
-
-/// Returns the next expanded commit window size after `current`, or `None` to
-/// load the complete unbounded repository history.
-pub const fn next_history_window(current: usize) -> Option<usize> {
-    if current < 10_000 {
-        Some(10_000)
-    } else if current < 30_000 {
-        Some(30_000)
-    } else {
-        None
-    }
-}
 
 pub fn load_history(context: &RepoContext, cli: &GitCli) -> Result<CommitHistory, HistoryError> {
     let empty = HistoryVisibility::default();

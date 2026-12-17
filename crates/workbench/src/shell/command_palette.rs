@@ -1,0 +1,610 @@
+use super::*;
+
+impl AppShell {
+    pub fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with_mode(true, window, cx);
+    }
+
+    pub fn open_file_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette_with_mode(false, window, cx);
+    }
+
+    fn open_palette_with_mode(
+        &mut self,
+        is_commands: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial_query = if is_commands { ">" } else { "" };
+        if self.command_palette_open && window.has_active_dialog(cx) {
+            if self.command_palette_is_commands == is_commands {
+                let dialog_id = self.command_palette_dialog_id.take();
+                self.command_palette_open = false;
+                self.command_palette_view = None;
+                if let Some(dialog_id) = dialog_id {
+                    window.close_dialog_by_id(dialog_id, cx);
+                } else {
+                    window.close_dialog(cx);
+                }
+            } else {
+                self.command_palette_is_commands = is_commands;
+                if let Some(view) = self.command_palette_view.clone() {
+                    view.update(cx, |view, cx| view.set_query(initial_query, window, cx));
+                }
+            }
+            return;
+        }
+        let active_tab = self.active_tab();
+        if let Some(tab) = active_tab.as_ref() {
+            let state = tab.read(cx);
+            if state.snapshot.is_some() && !state.repo_files_loaded() && !state.repo_files_loading()
+            {
+                self.load_repo_files(tab.clone(), cx);
+            }
+        }
+        let snapshot = self.command_palette_snapshot(cx);
+        let app_weak = cx.weak_entity();
+        let on_execute = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |action: ui::CommandPaletteAction, window: &mut Window, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    app.execute_command_palette_action(action, window, cx);
+                })
+                .ok();
+            }
+        });
+        let on_switch_mode = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |next_is_commands: bool, window: &mut Window, cx: &mut App| {
+                app.update(cx, |app, cx| {
+                    app.open_palette_with_mode(next_is_commands, window, cx);
+                })
+                .ok();
+            }
+        });
+        let closed_dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+        let on_close = std::rc::Rc::new({
+            let closed_dialog_id = closed_dialog_id.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let app_weak = app_weak.clone();
+                let target_id = closed_dialog_id.get();
+                // Defer clearing state so closing the dialog synchronously from
+                // inside a `AppShell` method (e.g. toggling Cmd+K) cannot
+                // re-entrantly borrow `AppShell`.
+                window.defer(cx, move |_, cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            if target_id.is_none() || app.command_palette_dialog_id == target_id {
+                                app.command_palette_open = false;
+                                app.command_palette_dialog_id = None;
+                                app.command_palette_view = None;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                });
+            }
+        });
+        self.command_palette_open = true;
+        self.command_palette_is_commands = is_commands;
+        let (dialog_id, view) = ui::open_command_palette(
+            snapshot,
+            active_tab,
+            initial_query,
+            on_execute,
+            on_switch_mode,
+            on_close,
+            window,
+            cx,
+        );
+        closed_dialog_id.set(Some(dialog_id));
+        self.command_palette_dialog_id = Some(dialog_id);
+        self.command_palette_view = Some(view);
+    }
+
+    pub fn record_command_palette_mru(&mut self, key: String) {
+        if crate::mru::record_mru_key(
+            &mut self.settings_form.settings.command_palette_mru,
+            key,
+            ui::COMMAND_PALETTE_MRU_LIMIT,
+        ) {
+            self.save_settings();
+        }
+    }
+
+    pub fn command_palette_snapshot(&self, cx: &App) -> ui::CommandPaletteSnapshot {
+        let diff_search_open = self.search_inputs.diff_search.is_any_open();
+        let repo = self.active_tab().map(|tab| {
+            let tab = tab.read(cx);
+            let changes = tab.changes();
+            let staged_count = changes.iter().filter(|change| change.is_staged()).count();
+            let unstaged_count = changes.len().saturating_sub(staged_count);
+            let (current_branch, branches, worktrees, submodules, stash_count) =
+                tab.snapshot.as_ref().map_or_else(
+                    || (String::new(), Vec::new(), Vec::new(), Vec::new(), 0),
+                    |snapshot| {
+                        let worktrees = snapshot
+                            .worktrees
+                            .iter()
+                            .map(|wt| ui::CommandPaletteWorktree {
+                                label: wt
+                                    .path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| wt.path.display().to_string()),
+                                branch: wt.branch.clone(),
+                                path: wt.path.clone(),
+                                is_current: wt.is_current,
+                                is_main: wt.is_main,
+                            })
+                            .collect();
+                        let submodules = snapshot
+                            .submodules
+                            .iter()
+                            .filter_map(|sub_rel| {
+                                let abs_path = tab.active_worktree.join(sub_rel);
+                                abs_path.join(".git").exists().then(|| {
+                                    ui::CommandPaletteSubmodule {
+                                        name: sub_rel.clone(),
+                                        path: abs_path,
+                                    }
+                                })
+                            })
+                            .collect();
+                        (
+                            snapshot.branch.clone(),
+                            snapshot.branches.iter().map(|b| b.to_string()).collect(),
+                            worktrees,
+                            submodules,
+                            snapshot.stashes.len(),
+                        )
+                    },
+                );
+            let parent_repo_path = tab.parent_stack.last().cloned();
+            let parent_repo_name = parent_repo_path.as_ref().map(|p| {
+                p.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| p.display().to_string())
+            });
+            ui::CommandPaletteRepoSnapshot {
+                tab_id: tab.id,
+                busy: tab.busy.is_some(),
+                current_branch,
+                branches,
+                worktrees,
+                submodules,
+                parent_repo_name,
+                parent_repo_path,
+                unstaged_count,
+                staged_count,
+                stash_count,
+                can_commit: tab.can_commit(),
+                can_undo: tab.can_undo(),
+                can_redo: tab.can_redo(),
+                has_head: tab.snapshot.as_ref().and_then(|s| s.head).is_some(),
+                has_visibility_filter: !tab.history_visibility().is_empty(),
+                sidebar_collapsed: tab.is_sidebar_collapsed(),
+                center_view: tab.center_view(),
+                diff_search_open,
+                active_worktree: tab.active_worktree.clone(),
+                workspace_files: tab.repo_files_arc(),
+            }
+        });
+
+        let active_tab_index = self.tab_state.active_tab;
+        let tab_count = self.tab_state.tabs.len();
+
+        let external_apps = if self.host.capabilities().can_open_in_external_app {
+            let ext_snapshot = self
+                .host
+                .external_apps_snapshot(self.settings_form.settings.open_in_app.as_deref(), true);
+            let selected_id = ext_snapshot.selected.as_ref().map(|app| app.id);
+            let mut apps: Vec<ui::CommandPaletteExternalApp> = ext_snapshot
+                .installed
+                .iter()
+                .map(|app| ui::CommandPaletteExternalApp {
+                    id: app.id.to_owned(),
+                    label: githunk_ui::ui::external_apps::display_label(app),
+                    is_default: Some(app.id) == selected_id,
+                })
+                .collect();
+            if let Some(selected_app) = ext_snapshot.selected.as_ref()
+                && !apps.iter().any(|app| app.id == selected_app.id)
+            {
+                apps.insert(
+                    0,
+                    ui::CommandPaletteExternalApp {
+                        id: selected_app.id.to_owned(),
+                        label: githunk_ui::ui::external_apps::display_label(selected_app),
+                        is_default: true,
+                    },
+                );
+            }
+            apps.sort_by_key(|app| !app.is_default);
+            apps
+        } else {
+            Vec::new()
+        };
+
+        let terminal_session_count = if let Some(tab) = self.active_tab() {
+            let tab = tab.read(cx);
+            let key = (tab.id, tab.active_worktree.clone());
+            self.bottom_panel
+                .terminal_sessions
+                .get(&key)
+                .map_or(0, |group| group.instances.len())
+        } else {
+            self.bottom_panel.fallback_terminal_sessions.instances.len()
+        };
+
+        let pet_ctrl = self.pet_controller.read(cx);
+        let pet_snapshot = ui::CommandPalettePetSnapshot {
+            species: self.settings_form.settings.pet.species,
+            habitat: self.settings_form.settings.pet.habitat,
+            quiet_mode: self.settings_form.settings.pet.quiet_mode,
+            cursor_chase: pet_ctrl.runtime.cursor_chase,
+            focus_running: pet_ctrl.runtime.focus.is_active(),
+        };
+
+        ui::CommandPaletteSnapshot {
+            repo,
+            tab_count,
+            active_tab_index,
+            can_connect_ssh: self.host.capabilities().can_connect_ssh,
+            default_pull: self.settings_form.settings.pull_action,
+            external_apps,
+            inspector_collapsed: self.inspector_collapsed,
+            log_panel_open: self.bottom_panel.log_panel_open,
+            bottom_panel_tab: self.bottom_panel.bottom_panel_tab,
+            terminal_session_count,
+            diff_mode: self.file_tree_diff.diff_mode,
+            recent_repositories: self.tab_state.workspaces.repository_paths(),
+            recent_workspace_groups: if self.tab_state.workspaces.should_group() {
+                let all_repos = self.tab_state.workspaces.repository_paths();
+                let grouped = self.tab_state.workspaces.group_repositories(&all_repos);
+                let mut out: Vec<(String, Vec<PathBuf>)> = grouped
+                    .groups
+                    .into_iter()
+                    .filter(|g| !g.repositories.is_empty())
+                    .map(|g| (g.workspace.name, g.repositories))
+                    .collect();
+                if !grouped.ungrouped.is_empty() {
+                    out.push((
+                        crate::t!("workspace.ungrouped").to_string(),
+                        grouped.ungrouped,
+                    ));
+                }
+                out
+            } else {
+                Vec::new()
+            },
+            current_theme: self.settings_form.settings.theme,
+            pet: pet_snapshot,
+            mru_keys: self.settings_form.settings.command_palette_mru.clone(),
+            shortcuts: githunk_ui::keymap::ACTION_REGISTRY
+                .iter()
+                .filter_map(|spec| {
+                    githunk_ui::keymap::display_shortcut(spec.id, cx)
+                        .map(|label| (spec.id.to_owned(), label))
+                })
+                .collect(),
+        }
+    }
+
+    pub fn close_active_terminal_or_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active_terminal = if let Some(tab) = self.active_tab() {
+            let tab = tab.read(cx);
+            let key = (tab.id, tab.active_worktree.clone());
+            self.bottom_panel
+                .terminal_sessions
+                .get(&key)
+                .map(|group| (group.instances.len(), group.active_index))
+        } else {
+            let group = &self.bottom_panel.fallback_terminal_sessions;
+            Some((group.instances.len(), group.active_index))
+        };
+
+        if let Some((count, active_index)) = active_terminal
+            && count > 1
+        {
+            self.close_terminal_session(active_index, window, cx);
+        } else if self.bottom_panel.log_panel_open
+            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+        {
+            self.set_log_panel_open(false, window, cx);
+        }
+    }
+
+    pub fn execute_command_palette_action(
+        &mut self,
+        action: ui::CommandPaletteAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use ui::CommandPaletteAction;
+        self.record_command_palette_mru(action.mru_key());
+        match action {
+            CommandPaletteAction::FetchAll => {
+                self.run_pull_action(settings::PullAction::FetchAll, cx);
+            }
+            CommandPaletteAction::PullDefault => {
+                let pull = self.settings_form.settings.pull_action;
+                self.run_pull_action(pull, cx);
+            }
+            CommandPaletteAction::PullRebase => {
+                self.run_pull_action(settings::PullAction::Rebase, cx);
+            }
+            CommandPaletteAction::Push => self.run_push_action(cx),
+            CommandPaletteAction::Refresh => {
+                if let Some(tab) = self.active_tab() {
+                    self.refresh_tab_with_fetch(tab, cx);
+                }
+            }
+            CommandPaletteAction::StageAll => self.stage_all(cx),
+            CommandPaletteAction::UnstageAll => self.unstage_all(cx),
+            CommandPaletteAction::Commit => self.commit_active(cx),
+            CommandPaletteAction::Stash => self.stash_changes(false, cx),
+            CommandPaletteAction::PopStash => self.stash_changes(true, cx),
+            CommandPaletteAction::Undo => self.undo_active(cx),
+            CommandPaletteAction::Redo => self.redo_active(cx),
+            CommandPaletteAction::SoloCurrentBranch => {
+                if let Some(tab) = self.active_tab() {
+                    let branch = tab
+                        .read(cx)
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.branch.clone())
+                        .unwrap_or_default();
+                    if !branch.is_empty() && branch != "HEAD" {
+                        let target = githunk_git_types::VisibilityTarget::LocalBranch(branch);
+                        if self.update_visibility(&tab, cx, |tab| {
+                            let mut changed = tab.clear_history_visibility();
+                            changed |= tab.toggle_solo(target);
+                            changed
+                        }) {
+                            self.scroll_commit_graph_to_top(&tab);
+                        }
+                    }
+                }
+            }
+            CommandPaletteAction::SoloCurrentBranchWithRemote => {
+                if let Some(tab) = self.active_tab() {
+                    let targets = tab.read(cx).snapshot.as_ref().and_then(|snapshot| {
+                        if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
+                            return None;
+                        }
+                        let mut targets = vec![githunk_git_types::VisibilityTarget::LocalBranch(
+                            snapshot.branch.clone(),
+                        )];
+                        if let Some((_, upstream)) = snapshot
+                            .branch_upstreams
+                            .iter()
+                            .find(|(local, _)| local.as_ref() == snapshot.branch.as_str())
+                        {
+                            targets.push(githunk_git_types::VisibilityTarget::RemoteBranch(
+                                upstream.to_string(),
+                            ));
+                        } else {
+                            let suffix = format!("/{}", snapshot.branch);
+                            let origin_match = format!("origin/{}", snapshot.branch);
+                            if let Some(remote) = snapshot
+                                .remote_branches
+                                .iter()
+                                .find(|rb| rb.as_ref() == origin_match.as_str())
+                                .or_else(|| {
+                                    snapshot
+                                        .remote_branches
+                                        .iter()
+                                        .find(|rb| rb.as_ref().ends_with(&suffix))
+                                })
+                            {
+                                targets.push(githunk_git_types::VisibilityTarget::RemoteBranch(
+                                    remote.to_string(),
+                                ));
+                            }
+                        }
+                        Some(targets)
+                    });
+                    if let Some(targets) = targets
+                        && self.update_visibility(&tab, cx, |tab| {
+                            let mut changed = tab.clear_history_visibility();
+                            changed |= tab.add_solo_targets(targets);
+                            changed
+                        })
+                    {
+                        self.scroll_commit_graph_to_top(&tab);
+                    }
+                }
+            }
+            CommandPaletteAction::SoloBranch(branch) => {
+                if let Some(tab) = self.active_tab() {
+                    self.toggle_solo(
+                        &tab,
+                        githunk_git_types::VisibilityTarget::LocalBranch(branch),
+                        cx,
+                    );
+                }
+            }
+            CommandPaletteAction::ClearHistoryVisibility => {
+                if let Some(tab) = self.active_tab() {
+                    self.clear_history_visibility(&tab, cx);
+                }
+            }
+            CommandPaletteAction::JumpToHead => {
+                if let Some(tab) = self.active_tab() {
+                    let (tab_id, head) = {
+                        let tab_ref = tab.read(cx);
+                        (tab_ref.id, tab_ref.snapshot.as_ref().and_then(|s| s.head))
+                    };
+                    if let Some(oid) = head {
+                        self.reveal_sidebar_commit(tab_id, oid, cx);
+                    }
+                }
+            }
+            CommandPaletteAction::SwitchBranch(branch) => self.switch_branch(branch, cx),
+            CommandPaletteAction::SwitchWorktree { path, .. }
+            | CommandPaletteAction::EnterSubmodule { path, .. }
+            | CommandPaletteAction::ReturnToParentRepo { path, .. } => {
+                self.open_repository(path, cx);
+            }
+            CommandPaletteAction::CloseCurrentTab => {
+                if let Some(index) = self.tab_state.active_tab {
+                    self.close_tab(index, cx);
+                }
+            }
+            CommandPaletteAction::CloseOtherTabs => {
+                if let Some(id) = self.active_app_tab().map(|tab| tab.id) {
+                    self.close_other_tabs(id, cx);
+                }
+            }
+            CommandPaletteAction::CloseTabsToRight => {
+                if let Some(id) = self.active_app_tab().map(|tab| tab.id) {
+                    self.close_tabs_to_right(id, cx);
+                }
+            }
+            CommandPaletteAction::CloseAllTabs => self.close_all_tabs(cx),
+            CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
+            CommandPaletteAction::ConnectRemoteSsh => self.open_remote_ssh_dialog(window, cx),
+            CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
+            CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
+            CommandPaletteAction::OpenWorkspace => self.open_workspace_picker(window, cx),
+            CommandPaletteAction::CreateWorkspace => self.open_create_workspace_dialog(window, cx),
+            CommandPaletteAction::SearchCommits => self.focus_commit_search(window, cx),
+            CommandPaletteAction::SearchSidebar => self.focus_left_sidebar_search(window, cx),
+            CommandPaletteAction::FocusBranchSearch => self.focus_branch_search(window, cx),
+            CommandPaletteAction::OpenDiffSearch => self.open_diff_search(window, cx),
+            CommandPaletteAction::CloseDiffSearch => self.close_all_diff_searches(window, cx),
+            CommandPaletteAction::DiffNextHunk => {
+                self.diff_step_hunk(1, cx);
+            }
+            CommandPaletteAction::DiffPrevHunk => {
+                self.diff_step_hunk(-1, cx);
+            }
+            CommandPaletteAction::DiffStageHunk => {
+                self.diff_active_hunk_action(PartialPatchKind::Stage, window, cx);
+            }
+            CommandPaletteAction::DiffUnstageHunk => {
+                self.diff_active_hunk_action(PartialPatchKind::Unstage, window, cx);
+            }
+            CommandPaletteAction::DiffDiscardHunk => {
+                self.diff_active_hunk_action(PartialPatchKind::Discard, window, cx);
+            }
+            CommandPaletteAction::OpenActivity => self.open_activity(None, window, cx),
+            CommandPaletteAction::OpenSettings => self.open_settings(cx),
+            CommandPaletteAction::OpenSettingsSection(section) => {
+                self.open_settings_section(section, cx);
+            }
+            CommandPaletteAction::InstallCli => self.install_cli_command(cx),
+            CommandPaletteAction::UninstallCli => self.uninstall_cli_command(cx),
+            CommandPaletteAction::OpenHub => self.open_hub(cx),
+            CommandPaletteAction::OpenInExternalApp(app_id) => {
+                let ext_snapshot = self
+                    .host
+                    .external_apps_snapshot(Some(app_id.as_str()), true);
+                if let Some(target_id) = ext_snapshot
+                    .installed
+                    .iter()
+                    .find(|app| app.id == app_id)
+                    .or(ext_snapshot.selected.as_ref())
+                    .map(|app| app.id)
+                {
+                    self.open_active_repo_in_app(target_id, cx);
+                }
+            }
+            CommandPaletteAction::SetSidebarCollapsed(collapsed) => {
+                self.set_sidebar_collapsed(collapsed, window, cx);
+            }
+            CommandPaletteAction::SetInspectorCollapsed(collapsed) => {
+                self.set_inspector_collapsed(collapsed, window, cx);
+            }
+            CommandPaletteAction::SetLogPanelOpen(open) => {
+                self.set_log_panel_open(open, window, cx);
+            }
+            CommandPaletteAction::ToggleTabBarDisplayMode => {
+                self.toggle_tab_bar_display_mode(cx);
+            }
+            CommandPaletteAction::ResetCommitGraphColumns => {
+                self.reset_commit_graph_columns(cx);
+            }
+            CommandPaletteAction::OpenTerminal => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+            }
+            CommandPaletteAction::NewTerminal => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+                self.add_terminal_session(window, cx);
+            }
+            CommandPaletteAction::CloseTerminal => {
+                self.close_active_terminal_or_panel(window, cx);
+            }
+            CommandPaletteAction::ToggleDiffMode => {
+                let next_mode = match self.file_tree_diff.diff_mode {
+                    DiffMode::Split => DiffMode::Unified,
+                    _ => DiffMode::Split,
+                };
+                if let Some(tab) = self.active_tab() {
+                    let state = self.diff_state(&tab, cx);
+                    self.set_diff_mode(&state, next_mode, cx);
+                } else {
+                    self.file_tree_diff.diff_mode = next_mode;
+                    self.settings_form.settings.diff_mode = next_mode;
+                    self.save_settings();
+                    cx.notify();
+                }
+            }
+            CommandPaletteAction::ShowCommitGraph => self.show_graph(cx),
+            CommandPaletteAction::OpenWorkspaceFile(path) => self.open_repo_file(path, cx),
+            CommandPaletteAction::OpenRecentRepository(path) => self.open_repository(path, cx),
+            CommandPaletteAction::SetTheme(theme) => self.set_theme(theme, cx),
+            CommandPaletteAction::PetWake => {
+                self.set_pet_species(githunk_pet::PetSpecies::Cat, cx);
+            }
+            CommandPaletteAction::PetFeedTreat => {
+                self.pet_controller
+                    .update(cx, |ctrl, cx| ctrl.feed_treat(cx));
+            }
+            CommandPaletteAction::PetDoTrick => {
+                self.pet_controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
+            }
+            CommandPaletteAction::PetRandomOutfit => {
+                self.pet_controller.update(cx, |ctrl, cx| {
+                    ctrl.randomize_outfit(cx);
+                });
+            }
+            CommandPaletteAction::PetPerimeterLap => {
+                self.pet_controller
+                    .update(cx, |ctrl, cx| ctrl.trigger_perimeter_lap(cx));
+            }
+            CommandPaletteAction::PetThrowToy => {
+                self.pet_controller
+                    .update(cx, |ctrl, cx| ctrl.throw_toy(cx));
+            }
+            CommandPaletteAction::PetToggleCursorChase => {
+                self.pet_controller
+                    .update(cx, |ctrl, cx| ctrl.toggle_cursor_chase(cx));
+            }
+            CommandPaletteAction::PetToggleHabitat => {
+                let next = match self.settings_form.settings.pet.habitat {
+                    githunk_pet::PetHabitatMode::Docked => githunk_pet::PetHabitatMode::FreeRoam,
+                    githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::PetHabitatMode::Docked,
+                };
+                self.set_pet_habitat(next, cx);
+            }
+            CommandPaletteAction::PetToggleFocus25 => {
+                self.pet_controller.update(cx, |ctrl, cx| {
+                    if ctrl.runtime.focus.is_active() {
+                        ctrl.stop_focus_session(cx);
+                    } else {
+                        ctrl.start_focus_session(25, cx);
+                    }
+                });
+            }
+            CommandPaletteAction::PetToggleQuietMode => {
+                let next = !self.settings_form.settings.pet.quiet_mode;
+                self.set_pet_quiet_mode(next, cx);
+            }
+            CommandPaletteAction::PetOpenGrowthCard => self.open_activity(None, window, cx),
+        }
+    }
+}

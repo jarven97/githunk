@@ -1,4 +1,5 @@
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use thiserror::Error;
@@ -219,6 +220,255 @@ mod local_fs {
 #[cfg(not(target_family = "wasm"))]
 pub use local_fs::{LocalFileSettingsStore, LocalFileWorkspaceStore};
 
+/// Feature flags describing which native OS facilities are available on the
+/// current host runtime (`apps/desktop` vs `apps/web` vs headless tests).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostCapabilities {
+    pub is_desktop: bool,
+    pub can_pick_local_paths: bool,
+    pub can_open_in_external_app: bool,
+    pub can_reveal_in_file_manager: bool,
+    pub can_use_terminal: bool,
+    pub can_install_cli: bool,
+    pub can_use_global_hotkey: bool,
+    pub can_autostart: bool,
+    pub can_use_floating_pet: bool,
+    pub can_check_updates: bool,
+    pub can_connect_ssh: bool,
+}
+
+impl HostCapabilities {
+    pub const fn desktop() -> Self {
+        Self {
+            is_desktop: true,
+            can_pick_local_paths: true,
+            can_open_in_external_app: true,
+            can_reveal_in_file_manager: true,
+            can_use_terminal: true,
+            can_install_cli: true,
+            can_use_global_hotkey: true,
+            can_autostart: true,
+            can_use_floating_pet: true,
+            can_check_updates: true,
+            can_connect_ssh: true,
+        }
+    }
+
+    pub const fn web() -> Self {
+        Self {
+            is_desktop: false,
+            can_pick_local_paths: false,
+            can_open_in_external_app: false,
+            can_reveal_in_file_manager: false,
+            can_use_terminal: false,
+            can_install_cli: false,
+            can_use_global_hotkey: false,
+            can_autostart: false,
+            can_use_floating_pet: false,
+            can_check_updates: false,
+            can_connect_ssh: false,
+        }
+    }
+}
+
+/// Sentinel action ID used by Settings shortcut recorder when capturing
+/// the system-wide global hotkey.
+pub const GLOBAL_HOTKEY_RECORD_ACTION_ID: &str = "__global_hotkey__";
+
+/// Host-agnostic summary of the `githunk` CLI symlink installation state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CliInstallSummary {
+    #[default]
+    NotSupported,
+    NotInstalled {
+        target: PathBuf,
+    },
+    Installed {
+        target: PathBuf,
+    },
+    Conflict {
+        target: PathBuf,
+        existing: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalAppCategory {
+    Editor,
+    FileManager,
+    Terminal,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalAppDescriptor {
+    pub id: &'static str,
+    pub default_label: String,
+    pub category: ExternalAppCategory,
+    pub cached_icon_path: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExternalAppsSnapshot {
+    pub selected: Option<ExternalAppDescriptor>,
+    pub installed: Vec<ExternalAppDescriptor>,
+}
+
+/// Pure lexical path normalization (collapses `.` and `..` without touching
+/// the local filesystem), safe on WASM and remote paths.
+pub fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut stack: Vec<Component<'_>> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match stack.last() {
+                Some(Component::Normal(_)) => {
+                    stack.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => stack.push(component),
+            },
+            other => stack.push(other),
+        }
+    }
+    let mut out = PathBuf::new();
+    for component in stack {
+        out.push(component.as_os_str());
+    }
+    out
+}
+
+/// Unified host integration contract consumed by the shared `AppShell`.
+///
+/// Desktop injects native implementations (Finder/Explorer, external editors,
+/// tray, global hotkeys, autostart, CLI installer, floating pet, updates);
+/// Web and headless tests inject [`NoopAppHost`].
+pub trait AppHost: Send + Sync {
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::default()
+    }
+
+    fn normalize_path(&self, path: &Path) -> PathBuf {
+        normalize_lexical_path(path)
+    }
+
+    fn path_exists(&self, _path: &Path) -> bool {
+        true
+    }
+
+    fn is_dir(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn is_file(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn is_non_empty_dir(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported(format!(
+            "reveal_in_file_manager({})",
+            path.display()
+        )))
+    }
+
+    fn open_path_default(&self, path: &Path) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported(format!(
+            "open_path_default({})",
+            path.display()
+        )))
+    }
+
+    fn open_in_external_app(&self, app_id: Option<&str>, path: &Path) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported(format!(
+            "open_in_external_app({app_id:?}, {})",
+            path.display()
+        )))
+    }
+
+    fn default_export_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn write_exported_file(&self, path: &Path, contents: &[u8]) -> Result<(), PlatformError> {
+        let _ = contents;
+        Err(PlatformError::Unsupported(format!(
+            "write_exported_file({})",
+            path.display()
+        )))
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported(format!("open_url({url})")))
+    }
+
+    fn notify(&self, _title: &str, _body: &str) {}
+
+    fn default_config_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn default_cache_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn sync_tray_recent(&self, _recent_paths: &[PathBuf], _aliases: &HashMap<PathBuf, String>) {}
+
+    fn sync_floating_pet(&self, _enabled: bool) {}
+
+    fn apply_global_hotkey(&self, _accelerator: Option<&str>) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported("apply_global_hotkey".to_owned()))
+    }
+
+    fn set_autostart(&self, _enabled: bool, _silent: bool) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported("set_autostart".to_owned()))
+    }
+
+    fn set_global_hotkey_paused(&self, _paused: bool) {}
+
+    fn is_autostart_enabled(&self) -> bool {
+        false
+    }
+
+    fn external_apps_snapshot(
+        &self,
+        _preferred_id: Option<&str>,
+        _allow_blocking: bool,
+    ) -> ExternalAppsSnapshot {
+        ExternalAppsSnapshot::default()
+    }
+
+    fn warm_external_apps_cache(&self) -> bool {
+        false
+    }
+
+    fn cli_install_status(&self) -> CliInstallSummary {
+        CliInstallSummary::NotSupported
+    }
+
+    fn install_cli(&self) -> Result<String, PlatformError> {
+        Err(PlatformError::Unsupported("install_cli".to_owned()))
+    }
+
+    fn uninstall_cli(&self) -> Result<String, PlatformError> {
+        Err(PlatformError::Unsupported("uninstall_cli".to_owned()))
+    }
+
+    fn check_for_updates(&self) {}
+}
+
+/// Default no-op [`AppHost`] for Web/WASM and headless unit tests.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopAppHost;
+
+impl AppHost for NoopAppHost {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,6 +498,53 @@ mod tests {
         assert!(!host.is_desktop());
         assert!(host.open_url("https://example.com").is_err());
         assert!(host.notify("title", "body").is_ok());
+    }
+
+    #[test]
+    fn noop_app_host_and_lexical_normalization_behave_predictably() {
+        let host = NoopAppHost;
+        let caps = host.capabilities();
+        assert!(!caps.is_desktop);
+        assert!(!caps.can_use_terminal);
+        assert!(!caps.can_connect_ssh);
+        assert_eq!(host.cli_install_status(), CliInstallSummary::NotSupported);
+        assert!(!host.is_autostart_enabled());
+        assert!(host.path_exists(Path::new("/remote/repo")));
+        assert!(!host.is_dir(Path::new("/remote/repo")));
+        assert_eq!(
+            host.external_apps_snapshot(None, false),
+            ExternalAppsSnapshot::default()
+        );
+        assert!(!host.warm_external_apps_cache());
+        assert!(matches!(
+            host.set_autostart(true, false),
+            Err(PlatformError::Unsupported(_))
+        ));
+        assert!(matches!(
+            CliInstallSummary::Conflict {
+                target: PathBuf::from("/usr/local/bin/githunk"),
+                existing: PathBuf::from("/opt/bin/githunk"),
+            },
+            CliInstallSummary::Conflict { .. }
+        ));
+        assert!(matches!(
+            host.reveal_in_file_manager(Path::new("/repo")),
+            Err(PlatformError::Unsupported(_))
+        ));
+        assert!(matches!(
+            host.open_in_external_app(Some("vscode"), Path::new("/repo")),
+            Err(PlatformError::Unsupported(_))
+        ));
+        assert_eq!(
+            host.normalize_path(Path::new("/a/./b/../c")),
+            PathBuf::from("/a/c")
+        );
+        assert_eq!(
+            normalize_lexical_path(Path::new("/../../x/y")),
+            PathBuf::from("/x/y")
+        );
+        assert!(HostCapabilities::desktop().can_connect_ssh);
+        assert!(!HostCapabilities::web().can_connect_ssh);
     }
 
     #[cfg(not(target_family = "wasm"))]

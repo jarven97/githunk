@@ -358,13 +358,28 @@ fn accumulate_scroll_lines_preserves_subline_trackpad_deltas_and_resets_on_rever
 
 #[test]
 fn alternate_screen_scroll_bytes_maps_arrows_only_in_alt_screen() {
-    assert_eq!(alternate_screen_scroll_bytes(2, TermMode::ALTERNATE_SCROLL), None);
+    assert_eq!(
+        alternate_screen_scroll_bytes(2, TermMode::ALTERNATE_SCROLL),
+        None
+    );
     let alt = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
-    assert_eq!(alternate_screen_scroll_bytes(2, alt), Some(b"\x1b[A\x1b[A".to_vec()));
-    assert_eq!(alternate_screen_scroll_bytes(-1, alt), Some(b"\x1b[B".to_vec()));
+    assert_eq!(
+        alternate_screen_scroll_bytes(2, alt),
+        Some(b"\x1b[A\x1b[A".to_vec())
+    );
+    assert_eq!(
+        alternate_screen_scroll_bytes(-1, alt),
+        Some(b"\x1b[B".to_vec())
+    );
     let app_alt = alt | TermMode::APP_CURSOR;
-    assert_eq!(alternate_screen_scroll_bytes(1, app_alt), Some(b"\x1bOA".to_vec()));
-    assert_eq!(alternate_screen_scroll_bytes(-2, app_alt), Some(b"\x1bOB\x1bOB".to_vec()));
+    assert_eq!(
+        alternate_screen_scroll_bytes(1, app_alt),
+        Some(b"\x1bOA".to_vec())
+    );
+    assert_eq!(
+        alternate_screen_scroll_bytes(-2, app_alt),
+        Some(b"\x1bOB\x1bOB".to_vec())
+    );
 }
 
 #[gpui_kit::test]
@@ -384,7 +399,10 @@ fn drag_autoscroll_and_select_all_span_scrollback_history(cx: &mut gpui_kit::Tes
             }
             assert!(term.grid().history_size() > 0);
         }
-        view.last_bounds = Some(Bounds::new(point(px(0.0), px(0.0)), size(px(640.0), px(384.0))));
+        view.last_bounds = Some(Bounds::new(
+            point(px(0.0), px(0.0)),
+            size(px(640.0), px(384.0)),
+        ));
         view.last_cell_size = Some(size(px(8.0), px(16.0)));
 
         // Start a selection inside the viewport, then drag above the top edge.
@@ -399,7 +417,9 @@ fn drag_autoscroll_and_select_all_span_scrollback_history(cx: &mut gpui_kit::Tes
         assert!(view.has_selection());
 
         // Scrollbar geometry should exist and allow jumping back to bottom.
-        let geom = view.current_scrollbar_geometry().expect("scrollbar visible");
+        let geom = view
+            .current_scrollbar_geometry()
+            .expect("scrollbar visible");
         assert!(geom.display_offset > 0);
         assert!(view.scroll_to_display_offset(0));
         assert!(!view.is_scrolled_back());

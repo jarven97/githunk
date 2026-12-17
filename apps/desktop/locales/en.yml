@@ -1261,3 +1261,15 @@ worktree_force_remove.description_changes: "The worktree \"%{path}\" contains mo
 worktree_force_remove.description_submodules: "The worktree \"%{path}\" contains submodules and cannot be removed normally. Force removing it will permanently delete the worktree directory and any uncommitted changes inside it."
 worktree_force_remove.confirm: Force Remove
 worktree_force_remove.forcing: Force removing worktree...
+remote_ssh.connect: "Connect Remote SSH Repository..."
+remote_ssh.dialog_title: "Connect Remote SSH Repository"
+remote_ssh.destination_label: "SSH Destination"
+remote_ssh.destination_placeholder: "user@hostname"
+remote_ssh.path_label: "Remote Repository Path"
+remote_ssh.path_placeholder: "/path/to/repository"
+remote_ssh.port_label: "Port (optional)"
+remote_ssh.socket_label: "Daemon Socket (optional)"
+remote_ssh.socket_placeholder: "/tmp/githunk.sock"
+remote_ssh.connect_action: "Connect"
+remote_ssh.validation_error: "SSH destination and remote repository path are required."
+remote_ssh.invalid_port: "Port must be a number between 1 and 65535."

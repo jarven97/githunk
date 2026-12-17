@@ -1202,7 +1202,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -2588,6 +2590,7 @@ dependencies = [
  "githunk-external-apps",
  "githunk-file-tree",
  "githunk-git-core",
+ "githunk-git-types",
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
@@ -2595,6 +2598,7 @@ dependencies = [
  "githunk-review-ledger",
  "githunk-review-model",
  "githunk-terminal",
+ "githunk-ui",
  "githunk-updater",
  "githunk-workbench",
  "global-hotkey",
@@ -2615,6 +2619,7 @@ dependencies = [
  "sys-locale",
  "tray-icon",
  "tree-sitter",
+ "web-time",
 ]
 
 [[package]]
@@ -2632,12 +2637,15 @@ dependencies = [
  "log",
  "rust-i18n",
  "sha2",
+ "web-time",
 ]
 
 [[package]]
 name = "githunk-backend"
 version = "0.0.1-beta.1"
 dependencies = [
+ "futures",
+ "githunk-executor",
  "githunk-git-types",
  "githunk-review-ledger",
  "serde",
@@ -2671,6 +2679,7 @@ name = "githunk-git-core"
 version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
+ "futures",
  "githunk-backend",
  "githunk-executor",
  "githunk-git-types",
@@ -2688,8 +2697,11 @@ dependencies = [
 name = "githunk-git-types"
 version = "0.0.1-beta.1"
 dependencies = [
+ "githunk-review-model",
  "regex",
  "serde",
+ "serde_json",
+ "smallvec",
 ]
 
 [[package]]
@@ -2698,6 +2710,7 @@ version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "log",
+ "web-time",
 ]
 
 [[package]]
@@ -2709,6 +2722,7 @@ dependencies = [
  "rust-i18n",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -2722,10 +2736,13 @@ dependencies = [
 name = "githunk-remote-client"
 version = "0.0.1-beta.1"
 dependencies = [
+ "chrono",
  "futures",
  "githunk-backend",
+ "githunk-executor",
  "githunk-git-types",
  "githunk-remote-proto",
+ "githunk-review-model",
  "js-sys",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -2782,6 +2799,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-tungstenite",
  "tower",
@@ -2796,6 +2814,36 @@ dependencies = [
  "githunk-logger",
  "gpui-kit",
  "rust-i18n",
+]
+
+[[package]]
+name = "githunk-ui"
+version = "0.0.1-beta.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "githunk-activity",
+ "githunk-file-tree",
+ "githunk-git-core",
+ "githunk-git-types",
+ "githunk-logger",
+ "githunk-pet",
+ "githunk-platform",
+ "githunk-review-ledger",
+ "githunk-review-model",
+ "gpui-kit",
+ "image",
+ "log",
+ "lru",
+ "lsp-types",
+ "regex",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "sys-locale",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -2814,11 +2862,16 @@ dependencies = [
 name = "githunk-web"
 version = "0.0.1-beta.1"
 dependencies = [
+ "chrono",
+ "githunk-activity",
+ "githunk-backend",
  "githunk-git-types",
  "githunk-platform",
  "githunk-remote-client",
+ "githunk-ui",
  "githunk-workbench",
  "gpui-kit",
+ "log",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -2828,10 +2881,34 @@ dependencies = [
 name = "githunk-workbench"
 version = "0.0.1-beta.1"
 dependencies = [
+ "arborium-scss",
+ "arborium-vue",
+ "chrono",
+ "futures",
+ "githunk-activity",
  "githunk-backend",
+ "githunk-executor",
+ "githunk-file-tree",
  "githunk-git-types",
+ "githunk-logger",
+ "githunk-pet",
  "githunk-platform",
+ "githunk-review-ledger",
+ "githunk-review-model",
+ "githunk-terminal",
+ "githunk-ui",
  "gpui-kit",
+ "image",
+ "log",
+ "lru",
+ "lsp-types",
+ "regex",
+ "rust-i18n",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tree-sitter",
+ "web-time",
 ]
 
 [[package]]

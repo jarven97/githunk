@@ -1,10 +1,8 @@
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffSide, DiffState};
 
 use super::*;
-use crate::app::{next_diff_cursor_position, step_sorted_line_numbers};
-use crate::ui::{
-    ConflictHunkChoice, ConflictSide, ThreeWayConflictModel, conflict_side_line_numbers,
-};
+use crate::app::next_diff_cursor_position;
+use crate::ui::{ConflictHunkChoice, ConflictSide};
 
 #[gpui_kit::test]
 fn diff_cursor_steps_across_unified_hunks_and_maps_original_to_modified(
@@ -95,43 +93,6 @@ fn diff_cursor_steps_independently_on_split_sides(cx: &mut gpui_kit::TestAppCont
             DiffLinePosition::new("demo.txt", DiffSide::Modified, 2)
         );
     });
-}
-
-#[test]
-fn conflict_cursor_helpers_step_both_sides() {
-    let working = concat!(
-        "fn main() {\n",
-        "<<<<<<< HEAD\n",
-        "    let x = 1;\n",
-        "=======\n",
-        "    let x = 2;\n",
-        "    let y = 3;\n",
-        ">>>>>>> feature\n",
-        "    println!(\"{x}\");\n",
-        "}\n",
-    );
-    let model = ThreeWayConflictModel::parse(working, None);
-    let current_lines = conflict_side_line_numbers(&model, ConflictSide::Current, false);
-    assert_eq!(current_lines, vec![1, 2, 3, 4]);
-    let incoming_lines = conflict_side_line_numbers(&model, ConflictSide::Incoming, false);
-    assert_eq!(incoming_lines, vec![1, 2, 3, 4, 5]);
-
-    assert_eq!(
-        step_sorted_line_numbers(&current_lines, Some(1), 1),
-        Some(2)
-    );
-    assert_eq!(
-        step_sorted_line_numbers(&current_lines, Some(1), -1),
-        Some(1)
-    );
-    assert_eq!(
-        step_sorted_line_numbers(&incoming_lines, Some(3), 1),
-        Some(4)
-    );
-    assert_eq!(
-        step_sorted_line_numbers(&incoming_lines, Some(5), 1),
-        Some(5)
-    );
 }
 
 #[test]

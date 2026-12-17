@@ -7,18 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileHistoryEntry {
-    pub oid: [u8; 20],
-    pub short_oid: String,
-    pub author: String,
-    pub author_time: i64,
-    pub summary: String,
-    /// Path of the file at this commit (tracks renames under `--follow`).
-    pub path: PathBuf,
-    /// Optional unified diff patch (populated for `-L` line-range history).
-    pub patch: Option<String>,
-}
+pub use githunk_git_types::ops::FileHistoryEntry;
 
 const RECORD_SEP: char = '\x1e';
 const FIELD_SEP: char = '\x1f';

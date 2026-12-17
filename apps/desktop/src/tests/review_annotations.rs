@@ -1196,15 +1196,12 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             });
             cx.run_until_parked();
 
-            let (first_id, first_created_at, markdown) = with_app(cx, |cx| {
+            let (first_id, first_created_at, record, bundle) = with_app(cx, |cx| {
                 let app = app.read(cx);
-                let records = app
-                    .review
-                    .store
-                    .load_all_records()
-                    .expect("load all records");
+                let store = githunk_review_ledger::LocalReviewStore::new(app.reviews_dir.clone());
+                let records = store.load_all_records().expect("load all records");
                 assert_eq!(records.len(), 1, "first save should persist 1 record");
-                let record = &records[0];
+                let record = records[0].clone();
                 assert_eq!(
                     record.verdict,
                     githunk_review_ledger::ReviewVerdict::Approved
@@ -1212,7 +1209,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                 assert_eq!(record.comments.len(), 1);
 
                 // Verify compact JSON on disk has no code_excerpt / viewed_files and no drafts.json.
-                let reviews_root = app.review.store.root();
+                let reviews_root = store.root();
                 assert!(
                     !reviews_root.join("drafts.json").exists(),
                     "drafts must remain in-memory only"
@@ -1235,10 +1232,33 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                     "persisted shard JSON should be compact"
                 );
 
-                // Verify on-demand Git diff excerpt extraction during Markdown export.
-                let (_, _, md) = app.format_review_record_markdown(record, None, cx);
-                (record.id.clone(), record.created_at, md)
+                let bundle = app
+                    .bundle_for_origin(&githunk_git_types::RepoOrigin::Local)
+                    .expect("local bundle");
+                (record.id.clone(), record.created_at, record, bundle)
             });
+
+            // Verify on-demand Git diff excerpt extraction during Markdown export.
+            let md_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let md_slot_bg = md_slot.clone();
+            let repo_work_dir = repo.path.clone();
+            cx.spawn(move |_| async move {
+                let excerpts = crate::app::review::extract_excerpts_async(
+                    &bundle,
+                    Some(&repo_work_dir),
+                    &record.target,
+                    &record.comments,
+                )
+                .await;
+                let md = githunk_review_ledger::format_review_markdown(&record, "repo", &excerpts);
+                *md_slot_bg.borrow_mut() = Some(md);
+            })
+            .detach();
+            cx.run_until_parked();
+            let markdown = md_slot
+                .borrow()
+                .clone()
+                .expect("async markdown export finished");
 
             assert!(
                 markdown.contains("fn l2() {}")
@@ -1261,11 +1281,8 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             with_app(cx, |cx| {
                 let app = app.read(cx);
-                let records = app
-                    .review
-                    .store
-                    .load_all_records()
-                    .expect("load all records");
+                let store = githunk_review_ledger::LocalReviewStore::new(app.reviews_dir.clone());
+                let records = store.load_all_records().expect("load all records");
                 assert_eq!(
                     records.len(),
                     1,

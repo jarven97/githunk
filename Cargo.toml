@@ -16,6 +16,7 @@ members = [
     "crates/file_tree",
     "crates/pet",
     "crates/activity",
+    "crates/ui",
     "crates/workbench",
     "crates/xtask",
     "apps/desktop",

@@ -408,3 +408,256 @@ pub fn load_reviews_in_range(
         }
     }
 }
+
+pub async fn resolve_repos_and_self_emails_async(
+    backend: &dyn crate::types::AsyncActivityBackend,
+    open_paths: &[PathBuf],
+    recent_paths: &[PathBuf],
+) -> ResolvedRepositoriesBatch {
+    let mut ordered_roots = Vec::with_capacity(open_paths.len() + recent_paths.len());
+    let mut seen_input = HashSet::new();
+    let open_set: HashSet<&PathBuf> = open_paths.iter().collect();
+
+    for path in open_paths.iter().chain(recent_paths.iter()) {
+        if seen_input.insert(path.clone()) {
+            ordered_roots.push(path.clone());
+        }
+    }
+
+    let entries = backend.resolve_repositories(ordered_roots.clone()).await;
+    let mut open_common_dirs = HashSet::new();
+    let mut ready_work_dirs = Vec::new();
+    for entry in &entries {
+        if let ActivityRepoStatus::Ready { context, .. } = &entry.status {
+            if open_set.contains(&entry.input_path) {
+                open_common_dirs.insert(context.common_dir.clone());
+            }
+            ready_work_dirs.push(context.work_dir.clone());
+        }
+    }
+    let self_emails = backend.read_configured_user_emails(ready_work_dirs).await;
+    ResolvedRepositoriesBatch {
+        entries,
+        open_common_dirs,
+        self_emails,
+    }
+}
+
+pub async fn scan_repo_headers_async(
+    backend: &dyn crate::types::AsyncActivityBackend,
+    context: &RepoContext,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+    cached_fingerprint: Option<u64>,
+) -> RepoHeaderTaskOutcome {
+    let result = match backend
+        .scan_headers_incremental(
+            context.clone(),
+            scope.clone(),
+            use_mailmap,
+            cached_fingerprint,
+        )
+        .await
+    {
+        Ok(IncrementalHeaderScanOutcome::Unchanged) => Ok(None),
+        Ok(IncrementalHeaderScanOutcome::Updated(scan)) => Ok(Some(scan)),
+        Err(error) => Err(error.to_string()),
+    };
+    RepoHeaderTaskOutcome {
+        common_dir: context.common_dir.clone(),
+        result,
+    }
+}
+
+pub async fn scan_repo_headers_or_cached_async(
+    backend: &dyn crate::types::AsyncActivityBackend,
+    cache_dir: Option<&Path>,
+    context: &RepoContext,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+    cached_fingerprint: Option<u64>,
+) -> RepoHeaderTaskOutcome {
+    #[cfg(not(target_family = "wasm"))]
+    let disk_scan = if cached_fingerprint.is_none() {
+        cache_dir.and_then(|dir| load_headers_cache(dir, &context.common_dir, scope, use_mailmap))
+    } else {
+        None
+    };
+    #[cfg(target_family = "wasm")]
+    let disk_scan: Option<RepoActivityHeaderScan> = {
+        let _ = cache_dir;
+        None
+    };
+    let loaded_from_disk = disk_scan.is_some();
+    let effective_fp =
+        cached_fingerprint.or_else(|| disk_scan.as_ref().map(|s| s.refs_fingerprint));
+
+    let result = match backend
+        .scan_headers_incremental(context.clone(), scope.clone(), use_mailmap, effective_fp)
+        .await
+    {
+        Ok(IncrementalHeaderScanOutcome::Unchanged) => {
+            if loaded_from_disk {
+                Ok(disk_scan)
+            } else {
+                Ok(None)
+            }
+        }
+        Ok(IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(dir) = cache_dir
+                && let Err(error) = save_headers_cache(dir, scope, use_mailmap, &fresh_scan)
+            {
+                log::warn!(
+                    "Failed to save activity headers cache for {}: {error}",
+                    context.common_dir.display()
+                );
+            }
+            Ok(Some(fresh_scan))
+        }
+        Err(error) => Err(error.to_string()),
+    };
+
+    RepoHeaderTaskOutcome {
+        common_dir: context.common_dir.clone(),
+        result,
+    }
+}
+
+pub async fn load_reviews_in_range_async(
+    store: &dyn githunk_backend::AsyncReviewStore,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> Vec<ReviewRecord> {
+    let (start, end) = if start_date <= end_date {
+        (start_date, end_date)
+    } else {
+        (end_date, start_date)
+    };
+    let since_ts = Local
+        .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("valid midnight"))
+        .earliest()
+        .map(|dt| dt.timestamp());
+    let until_ts = Local
+        .from_local_datetime(&end.and_hms_opt(23, 59, 59).expect("valid end of day"))
+        .latest()
+        .map(|dt| dt.timestamp());
+
+    match store
+        .query_records(ReviewQuery {
+            since_ts,
+            until_ts,
+            repo_ids: None,
+        })
+        .await
+    {
+        Ok(records) => records,
+        Err(error) => {
+            log::warn!("Failed to load async review records: {error}");
+            Vec::new()
+        }
+    }
+}
+
+pub async fn load_or_scan_repo_line_stats_async(
+    backend: &dyn crate::types::AsyncActivityBackend,
+    context: &RepoContext,
+    commits: &[ActivityCommitRecord],
+    precomputed_missing: Option<Vec<[u8; 20]>>,
+    window_start_ts: Option<i64>,
+    scope: &ActivityBranchScope,
+) -> RepoLineStatsTaskOutcome {
+    let missing_oids: Vec<[u8; 20]> = match precomputed_missing {
+        Some(oids) => oids,
+        None => commits
+            .iter()
+            .filter(|c| window_start_ts.is_none_or(|since| c.authored_ts >= since))
+            .map(|c| c.oid)
+            .collect(),
+    };
+    if missing_oids.is_empty() {
+        return RepoLineStatsTaskOutcome {
+            common_dir: context.common_dir.clone(),
+            stats: HashMap::new(),
+            error: None,
+        };
+    }
+
+    let result = if missing_oids.len() >= 128 && window_start_ts.is_some() {
+        let safe_since = window_start_ts.map(|ts| ts.saturating_sub(86_400));
+        backend
+            .scan_line_stats_since(context.clone(), scope.clone(), safe_since)
+            .await
+    } else {
+        backend
+            .scan_line_stats_for_oids(context.clone(), missing_oids)
+            .await
+    };
+
+    match result {
+        Ok(stats) => RepoLineStatsTaskOutcome {
+            common_dir: context.common_dir.clone(),
+            stats,
+            error: None,
+        },
+        Err(error) => RepoLineStatsTaskOutcome {
+            common_dir: context.common_dir.clone(),
+            stats: HashMap::new(),
+            error: Some(error.to_string()),
+        },
+    }
+}
+
+pub async fn load_day_commit_details_async(
+    backend: &dyn crate::types::AsyncActivityBackend,
+    contexts: &HashMap<PathBuf, RepoContext>,
+    refs: &[DayCommitRef],
+    use_mailmap: bool,
+) -> Vec<LoadedDayCommitDetail> {
+    let mut by_repo: HashMap<PathBuf, Vec<&DayCommitRef>> = HashMap::new();
+    for item in refs {
+        by_repo
+            .entry(item.repo_common_dir.to_path_buf())
+            .or_default()
+            .push(item);
+    }
+
+    let mut details_map: HashMap<(PathBuf, [u8; 20]), ActivityCommitDetail> = HashMap::new();
+    for (common_dir, repo_refs) in by_repo {
+        let Some(context) = contexts.get(&common_dir) else {
+            continue;
+        };
+        let oids = repo_refs.iter().map(|item| item.oid).collect::<Vec<_>>();
+        match backend
+            .load_commits_summary(context.clone(), oids, use_mailmap)
+            .await
+        {
+            Ok(loaded) => {
+                for detail in loaded {
+                    details_map.insert((common_dir.clone(), detail.oid), detail);
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "Failed to load async commit details for {}: {error}",
+                    common_dir.display()
+                );
+            }
+        }
+    }
+
+    refs.iter()
+        .filter_map(|item| {
+            let common_dir = item.repo_common_dir.to_path_buf();
+            let detail = details_map.remove(&(common_dir.clone(), item.oid))?;
+            Some(LoadedDayCommitDetail {
+                repo_common_dir: common_dir,
+                repo_work_dir: item.repo_work_dir.to_path_buf(),
+                repo_name: item.repo_name.to_string(),
+                detail,
+                insertions: item.insertions,
+                deletions: item.deletions,
+            })
+        })
+        .collect()
+}

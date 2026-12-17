@@ -11,22 +11,35 @@
 //! running commands stay in memory until they finish. Readers stream entries
 //! directly from the log files on demand via [`entries_for_directories`].
 
-use std::collections::{HashMap, VecDeque};
+#[cfg(not(target_family = "wasm"))]
+use std::collections::HashMap;
+use std::collections::VecDeque;
+#[cfg(not(target_family = "wasm"))]
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
+use std::io;
+#[cfg(not(target_family = "wasm"))]
+use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+#[cfg(not(target_family = "wasm"))]
+use web_time::Instant;
 
+#[cfg(not(target_family = "wasm"))]
 use chrono::NaiveDate;
 
+#[cfg(not(target_family = "wasm"))]
 const LIVE_COMMAND_OUTPUT_LIMIT: usize = 64 * 1024;
 const FALLBACK_MEMORY_LIMIT: usize = 8192;
+#[cfg(not(target_family = "wasm"))]
 const DISK_CACHE_MAX_ENTRIES: usize = 3_000;
+#[cfg(not(target_family = "wasm"))]
 const DISK_CACHE_MAX_TAIL_BYTES: u64 = 6 * 1024 * 1024;
+#[cfg(not(target_family = "wasm"))]
 const ACTIVE_ID_FLAG: u64 = 1 << 63;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,6 +75,7 @@ pub struct OpLogEntry {
     pub kind: OpLogKind,
 }
 
+#[cfg(not(target_family = "wasm"))]
 enum WriterCommand {
     Line(String),
     SetRetention(Option<u32>),
@@ -74,18 +88,21 @@ enum WriterCommand {
     Flush(SyncSender<()>),
 }
 
+#[cfg(not(target_family = "wasm"))]
 struct Sink {
     directory: PathBuf,
     retention_days: Option<u32>,
     tx: Sender<WriterCommand>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug)]
 struct RunningProcess {
     pid: u32,
     own_process_group: bool,
 }
 
+#[cfg(not(target_family = "wasm"))]
 struct DiskLogCache {
     directory: PathBuf,
     files: Vec<PathBuf>,
@@ -95,6 +112,7 @@ struct DiskLogCache {
     canonical_dirs: HashMap<PathBuf, PathBuf>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl DiskLogCache {
     fn new(directory: PathBuf) -> Self {
         Self {
@@ -108,6 +126,7 @@ impl DiskLogCache {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn push_bounded<T>(queue: &mut VecDeque<T>, value: T, max_len: usize) {
     while queue.len() >= max_len {
         queue.pop_front();
@@ -115,23 +134,31 @@ fn push_bounded<T>(queue: &mut VecDeque<T>, value: T, max_len: usize) {
     queue.push_back(value);
 }
 
+#[cfg(not(target_family = "wasm"))]
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 static DISK_CACHE: OnceLock<Mutex<Option<DiskLogCache>>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 static ACTIVE_COMMANDS: OnceLock<Mutex<HashMap<u64, OpLogEntry>>> = OnceLock::new();
 static FALLBACK_MEMORY: OnceLock<Mutex<VecDeque<OpLogEntry>>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 static CLEARED_BEFORE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+#[cfg(not(target_family = "wasm"))]
 static RUNNING_PIDS: OnceLock<Mutex<HashMap<u64, RunningProcess>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(not(target_family = "wasm"))]
 fn disk_cache() -> &'static Mutex<Option<DiskLogCache>> {
     DISK_CACHE.get_or_init(|| Mutex::new(None))
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn invalidate_disk_cache() {
     *lock(disk_cache()) = None;
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn active_commands() -> &'static Mutex<HashMap<u64, OpLogEntry>> {
     ACTIVE_COMMANDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -140,16 +167,25 @@ fn fallback_buffer() -> &'static Mutex<VecDeque<OpLogEntry>> {
     FALLBACK_MEMORY.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn cleared_before() -> &'static Mutex<HashMap<PathBuf, String>> {
     CLEARED_BEFORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn running_pids() -> &'static Mutex<HashMap<u64, RunningProcess>> {
     RUNNING_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn normalize_dir(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    #[cfg(not(target_family = "wasm"))]
+    {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        path.to_path_buf()
+    }
 }
 
 fn push_fallback_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKind) -> u64 {
@@ -176,21 +212,36 @@ pub fn revision() -> u64 {
 
 /// Directory containing daily log files once [`enable`] has been called.
 pub fn log_directory() -> Option<PathBuf> {
-    SINK.get()
-        .and_then(|slot| slot.lock().ok())
-        .and_then(|sink| sink.as_ref().map(|sink| sink.directory.clone()))
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SINK.get()
+            .and_then(|slot| slot.lock().ok())
+            .and_then(|sink| sink.as_ref().map(|sink| sink.directory.clone()))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        None
+    }
 }
 
 /// Returns the file count and total size in bytes of persisted `githunk-*.log` files.
 pub fn storage_summary() -> LogStorageSummary {
-    let Some(directory) = log_directory() else {
-        return LogStorageSummary::default();
-    };
-    flush_sink();
-    storage_summary_in(&directory)
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let Some(directory) = log_directory() else {
+            return LogStorageSummary::default();
+        };
+        flush_sink();
+        storage_summary_in(&directory)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        LogStorageSummary::default()
+    }
 }
 
 /// Returns the file count and total size in bytes of `githunk-*.log` files in `directory`.
+#[cfg(not(target_family = "wasm"))]
 pub fn storage_summary_in(directory: &Path) -> LogStorageSummary {
     let files = sorted_log_files(directory);
     let mut total_bytes = 0_u64;
@@ -208,69 +259,86 @@ pub fn storage_summary_in(directory: &Path) -> LogStorageSummary {
 /// Updates the retention policy (in days; `None` keeps logs indefinitely) and
 /// immediately prunes expired daily log files.
 pub fn set_retention_days(retention_days: Option<u32>) {
-    let Some(slot) = SINK.get() else {
-        return;
-    };
-    let directory = {
-        let mut guard = lock(slot);
-        let Some(sink) = guard.as_mut() else {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = retention_days;
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let Some(slot) = SINK.get() else {
             return;
         };
-        sink.retention_days = retention_days;
-        let _ = sink.tx.send(WriterCommand::SetRetention(retention_days));
-        sink.directory.clone()
-    };
-    if prune_directory(&directory, retention_days) {
-        REVISION.fetch_add(1, Ordering::Release);
-        crate::app_log::bump_revision();
+        let directory = {
+            let mut guard = lock(slot);
+            let Some(sink) = guard.as_mut() else {
+                return;
+            };
+            sink.retention_days = retention_days;
+            let _ = sink.tx.send(WriterCommand::SetRetention(retention_days));
+            sink.directory.clone()
+        };
+        if prune_directory(&directory, retention_days) {
+            REVISION.fetch_add(1, Ordering::Release);
+            crate::app_log::bump_revision();
+        }
     }
 }
 
 /// Deletes all persisted `githunk-*.log` files in the active log directory,
 /// reopens today's empty log file, and resets view watermarks.
 pub fn clear_disk_logs() -> io::Result<()> {
-    let Some(slot) = SINK.get() else {
+    #[cfg(target_family = "wasm")]
+    {
         lock(fallback_buffer()).clear();
         crate::app_log::reset_after_disk_clear();
         REVISION.fetch_add(1, Ordering::Release);
-        return Ok(());
-    };
-    let (directory, retention_days, tx) = {
-        let guard = lock(slot);
-        let Some(sink) = guard.as_ref() else {
-            drop(guard);
+        Ok(())
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let Some(slot) = SINK.get() else {
             lock(fallback_buffer()).clear();
             crate::app_log::reset_after_disk_clear();
             REVISION.fetch_add(1, Ordering::Release);
             return Ok(());
         };
-        (sink.directory.clone(), sink.retention_days, sink.tx.clone())
-    };
-    // Drain any in-flight writes before removing files so the writer does not
-    // append stale lines to the unlinked file handle.
-    flush_tx(&tx);
-    let files = sorted_log_files(&directory);
-    for path in files {
-        let _ = std::fs::remove_file(path);
-    }
-    let date = today();
-    let (ack_tx, ack_rx) = mpsc::sync_channel(1);
-    let _ = tx.send(WriterCommand::Reopen {
-        directory,
-        date,
-        retention_days,
-        ack: ack_tx,
-    });
-    if let Ok(result) = ack_rx.recv() {
-        result?;
-    }
+        let (directory, retention_days, tx) = {
+            let guard = lock(slot);
+            let Some(sink) = guard.as_ref() else {
+                drop(guard);
+                lock(fallback_buffer()).clear();
+                crate::app_log::reset_after_disk_clear();
+                REVISION.fetch_add(1, Ordering::Release);
+                return Ok(());
+            };
+            (sink.directory.clone(), sink.retention_days, sink.tx.clone())
+        };
+        // Drain any in-flight writes before removing files so the writer does not
+        // append stale lines to the unlinked file handle.
+        flush_tx(&tx);
+        let files = sorted_log_files(&directory);
+        for path in files {
+            let _ = std::fs::remove_file(path);
+        }
+        let date = today();
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        let _ = tx.send(WriterCommand::Reopen {
+            directory,
+            date,
+            retention_days,
+            ack: ack_tx,
+        });
+        if let Ok(result) = ack_rx.recv() {
+            result?;
+        }
 
-    invalidate_disk_cache();
-    lock(fallback_buffer()).clear();
-    lock(cleared_before()).clear();
-    crate::app_log::reset_after_disk_clear();
-    REVISION.fetch_add(1, Ordering::Release);
-    Ok(())
+        invalidate_disk_cache();
+        lock(fallback_buffer()).clear();
+        lock(cleared_before()).clear();
+        crate::app_log::reset_after_disk_clear();
+        REVISION.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
 }
 
 fn normalized_targets(directories: &[PathBuf]) -> Vec<PathBuf> {
@@ -295,6 +363,7 @@ fn path_matches_targets(dir: &Path, targets: &[PathBuf]) -> bool {
     targets.iter().any(|target| target == &canonical)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn path_matches_targets_cached(
     dir: &Path,
     targets: &[PathBuf],
@@ -317,9 +386,40 @@ pub fn entries_for_directories(directories: &[PathBuf]) -> Vec<OpLogEntry> {
         return Vec::new();
     }
     let targets = normalized_targets(directories);
-    let mut results = if let Some(directory) = log_directory() {
-        stream_entries_from_disk(&directory, &targets)
-    } else {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let mut results = if let Some(directory) = log_directory() {
+            stream_entries_from_disk(&directory, &targets)
+        } else {
+            let guard = lock(fallback_buffer());
+            guard
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .directory
+                        .as_ref()
+                        .is_some_and(|dir| path_matches_targets(dir, &targets))
+                })
+                .cloned()
+                .collect()
+        };
+
+        let mut running: Vec<OpLogEntry> = lock(active_commands())
+            .values()
+            .filter(|entry| {
+                entry
+                    .directory
+                    .as_ref()
+                    .is_some_and(|dir| path_matches_targets(dir, &targets))
+            })
+            .cloned()
+            .collect();
+        running.sort_by_key(|entry| entry.id);
+        results.extend(running);
+        results
+    }
+    #[cfg(target_family = "wasm")]
+    {
         let guard = lock(fallback_buffer());
         guard
             .iter()
@@ -331,21 +431,7 @@ pub fn entries_for_directories(directories: &[PathBuf]) -> Vec<OpLogEntry> {
             })
             .cloned()
             .collect()
-    };
-
-    let mut running: Vec<OpLogEntry> = lock(active_commands())
-        .values()
-        .filter(|entry| {
-            entry
-                .directory
-                .as_ref()
-                .is_some_and(|dir| path_matches_targets(dir, &targets))
-        })
-        .cloned()
-        .collect();
-    running.sort_by_key(|entry| entry.id);
-    results.extend(running);
-    results
+    }
 }
 
 /// Clears the visible Repo Log entries associated with any directory in
@@ -357,6 +443,7 @@ pub fn clear_for_directories(directories: &[PathBuf]) {
         return;
     }
     let targets = normalized_targets(directories);
+    #[cfg(not(target_family = "wasm"))]
     if log_directory().is_some() {
         let watermark = now();
         let mut map = lock(cleared_before());
@@ -472,6 +559,7 @@ pub fn format_entry_detail(entry: &OpLogEntry) -> String {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Starts writing to `<directory>/githunk-YYYY-MM-DD.log` without deleting old
 /// log files.
 pub fn enable(directory: impl AsRef<Path>) -> io::Result<()> {
@@ -480,6 +568,7 @@ pub fn enable(directory: impl AsRef<Path>) -> io::Result<()> {
 
 /// Starts writing to `<directory>/githunk-YYYY-MM-DD.log` with an optional
 /// retention window in days (`None` keeps all daily log files indefinitely).
+#[cfg(not(target_family = "wasm"))]
 pub fn enable_with_retention(
     directory: impl AsRef<Path>,
     retention_days: Option<u32>,
@@ -517,6 +606,7 @@ pub fn enable_with_retention(
 /// Records a user-level action before its commands run.
 pub fn action(name: &str, detail: &str) {
     let timestamp = now();
+    #[cfg(not(target_family = "wasm"))]
     if is_enabled() {
         write_with_timestamp(
             &timestamp,
@@ -527,21 +617,22 @@ pub fn action(name: &str, detail: &str) {
             ),
         );
         REVISION.fetch_add(1, Ordering::Release);
-    } else {
-        push_fallback_entry(
-            timestamp,
-            None,
-            OpLogKind::Action {
-                name: name.to_owned(),
-                detail: detail.to_owned(),
-            },
-        );
+        return;
     }
+    push_fallback_entry(
+        timestamp,
+        None,
+        OpLogKind::Action {
+            name: name.to_owned(),
+            detail: detail.to_owned(),
+        },
+    );
 }
 
 /// Records a repository-scoped user action.
 pub fn repo_action(directory: &Path, name: &str, detail: &str) {
     let timestamp = now();
+    #[cfg(not(target_family = "wasm"))]
     if is_enabled() {
         write_with_timestamp(
             &timestamp,
@@ -553,31 +644,40 @@ pub fn repo_action(directory: &Path, name: &str, detail: &str) {
             ),
         );
         REVISION.fetch_add(1, Ordering::Release);
-    } else {
-        push_fallback_entry(
-            timestamp,
-            Some(directory),
-            OpLogKind::Action {
-                name: name.to_owned(),
-                detail: detail.to_owned(),
-            },
-        );
+        return;
     }
+    push_fallback_entry(
+        timestamp,
+        Some(directory),
+        OpLogKind::Action {
+            name: name.to_owned(),
+            detail: detail.to_owned(),
+        },
+    );
 }
 
 /// Appends one pre-formatted application log line to the daily log file.
 /// Returns `true` when written to disk, or `false` if disk logging is disabled.
 pub(crate) fn append_line(line: &str) -> bool {
-    if !is_enabled() {
-        return false;
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = line;
+        false
     }
-    let timestamp = now();
-    write_with_timestamp(&timestamp, format_args!("{}", escape_single_line(line)));
-    true
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if !is_enabled() {
+            return false;
+        }
+        let timestamp = now();
+        write_with_timestamp(&timestamp, format_args!("{}", escape_single_line(line)));
+        true
+    }
 }
 
 /// Records a command immediately when spawned so long-running operations
 /// (like `git pull`/`push`/`fetch`) show as running in the Console.
+#[cfg(not(target_family = "wasm"))]
 pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
     let id = ACTIVE_ID_FLAG | NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let entry = OpLogEntry {
@@ -602,11 +702,13 @@ pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
 }
 
 /// Registers the OS process ID of a running command so the UI can cancel it.
+#[cfg(not(target_family = "wasm"))]
 pub fn set_command_pid(id: u64, pid: u32) {
     set_command_process(id, pid, false);
 }
 
 /// Registers the OS process ID and whether the child runs in its own Unix process group.
+#[cfg(not(target_family = "wasm"))]
 pub fn set_command_process(id: u64, pid: u32, own_process_group: bool) {
     lock(running_pids()).insert(
         id,
@@ -618,11 +720,12 @@ pub fn set_command_process(id: u64, pid: u32, own_process_group: bool) {
 }
 
 /// Unregisters the OS process ID once the command has exited.
+#[cfg(not(target_family = "wasm"))]
 pub fn clear_command_pid(id: u64) {
     lock(running_pids()).remove(&id);
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_family = "wasm")))]
 fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
     let mut result = Vec::new();
     let mut queue = VecDeque::from([root_pid]);
@@ -650,66 +753,75 @@ fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
 
 /// Terminates a running command (and its descendants) by log entry ID.
 pub fn cancel_command(id: u64) -> bool {
-    let process = lock(running_pids()).get(&id).copied();
-    let Some(process) = process else {
-        return false;
-    };
-    let pid = process.pid;
-    #[cfg(unix)]
+    #[cfg(target_family = "wasm")]
     {
-        if process.own_process_group {
-            let pgid = format!("-{pid}");
-            let _ = std::process::Command::new("kill")
-                .args(["-TERM", "--", &pgid])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", "--", &pgid])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        } else {
-            let mut targets = collect_descendant_pids(pid);
-            targets.reverse();
-            targets.push(pid);
-            let pid_args: Vec<String> = targets.iter().map(u32::to_string).collect();
-            for signal in ["-TERM", "-KILL"] {
+        let _ = id;
+        false
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let process = lock(running_pids()).get(&id).copied();
+        let Some(process) = process else {
+            return false;
+        };
+        let pid = process.pid;
+        #[cfg(unix)]
+        {
+            if process.own_process_group {
+                let pgid = format!("-{pid}");
                 let _ = std::process::Command::new("kill")
-                    .arg(signal)
-                    .arg("--")
-                    .args(&pid_args)
+                    .args(["-TERM", "--", &pgid])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .status();
+                let _ = std::process::Command::new("kill")
+                    .args(["-KILL", "--", &pgid])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            } else {
+                let mut targets = collect_descendant_pids(pid);
+                targets.reverse();
+                targets.push(pid);
+                let pid_args: Vec<String> = targets.iter().map(u32::to_string).collect();
+                for signal in ["-TERM", "-KILL"] {
+                    let _ = std::process::Command::new("kill")
+                        .arg(signal)
+                        .arg("--")
+                        .args(&pid_args)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
             }
+            true
         }
-        true
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = process.own_process_group;
-        let mut cmd = std::process::Command::new("taskkill");
-        #[cfg(windows)]
+        #[cfg(not(unix))]
         {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
+            let _ = process.own_process_group;
+            let mut cmd = std::process::Command::new("taskkill");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let _ = cmd
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            true
         }
-        let _ = cmd
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        true
     }
 }
 
 /// Streams live stdout/stderr chunks into a running command's active entry,
 /// collapsing carriage-return progress updates on the current line.
+#[cfg(not(target_family = "wasm"))]
 pub fn append_command_output(id: u64, is_stderr: bool, chunk: &[u8]) {
     if chunk.is_empty() {
         return;
@@ -736,6 +848,7 @@ pub fn append_command_output(id: u64, is_stderr: bool, chunk: &[u8]) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn append_live_text(target: &mut String, chunk: &str) {
     for ch in chunk.chars() {
         if ch == '\r' {
@@ -752,6 +865,7 @@ fn append_live_text(target: &mut String, chunk: &str) {
 
 /// Finalizes a command entry created by [`begin_command`], removing it from
 /// active memory and appending the complete record to the daily disk log.
+#[cfg(not(target_family = "wasm"))]
 #[allow(clippy::too_many_arguments)]
 pub fn finish_command(
     id: u64,
@@ -780,6 +894,7 @@ pub fn finish_command(
 
 /// Like [`finish_command`], but allows callers that stream stdout to pass a
 /// slice while preserving the true total `stdout_len`.
+#[cfg(not(target_family = "wasm"))]
 #[allow(clippy::too_many_arguments)]
 pub fn finish_command_with_stdout_len(
     id: u64,
@@ -845,6 +960,7 @@ pub fn finish_command_with_stdout_len(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn command(
     directory: &Path,
     program: &str,
@@ -899,6 +1015,7 @@ pub fn command(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[allow(clippy::too_many_arguments)]
 fn format_command_disk_line(
     directory: &Path,
@@ -940,6 +1057,7 @@ fn format_command_disk_line(
     line.trim_end().to_owned()
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[allow(clippy::too_many_arguments)]
 fn write_command_to_disk(
     timestamp: &str,
@@ -968,12 +1086,21 @@ fn write_command_to_disk(
     write_with_timestamp(timestamp, format_args!("{line}"));
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn is_enabled() -> bool {
-    SINK.get()
-        .and_then(|slot| slot.lock().ok())
-        .is_some_and(|sink| sink.is_some())
+    #[cfg(not(target_family = "wasm"))]
+    {
+        SINK.get()
+            .and_then(|slot| slot.lock().ok())
+            .is_some_and(|sink| sink.is_some())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        false
+    }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn spawn_writer_thread(
     mut directory: PathBuf,
     mut date: String,
@@ -1051,6 +1178,7 @@ fn spawn_writer_thread(
     tx
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn flush_tx(tx: &Sender<WriterCommand>) {
     let (ack_tx, ack_rx) = mpsc::sync_channel(1);
     if tx.send(WriterCommand::Flush(ack_tx)).is_ok() {
@@ -1058,6 +1186,7 @@ fn flush_tx(tx: &Sender<WriterCommand>) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn flush_sink() {
     let tx = SINK
         .get()
@@ -1068,6 +1197,7 @@ fn flush_sink() {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn write_with_timestamp(timestamp: &str, arguments: std::fmt::Arguments<'_>) {
     let tx = SINK
         .get()
@@ -1080,6 +1210,7 @@ fn write_with_timestamp(timestamp: &str, arguments: std::fmt::Arguments<'_>) {
     let _ = tx.send(WriterCommand::Line(line));
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn open(directory: &Path, date: &str) -> io::Result<File> {
     OpenOptions::new()
         .create(true)
@@ -1087,6 +1218,7 @@ fn open(directory: &Path, date: &str) -> io::Result<File> {
         .open(directory.join(format!("githunk-{date}.log")))
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn sorted_log_files(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return Vec::new();
@@ -1106,9 +1238,13 @@ pub(crate) fn sorted_log_files(directory: &Path) -> Vec<PathBuf> {
 
 /// Releases any cached parsed disk log entries from memory.
 pub fn release_disk_cache() {
-    *lock(disk_cache()) = None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        *lock(disk_cache()) = None;
+    }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn select_tail_log_files(directory: &Path) -> Vec<PathBuf> {
     let all = sorted_log_files(directory);
     let mut selected = Vec::new();
@@ -1126,6 +1262,7 @@ fn select_tail_log_files(directory: &Path) -> Vec<PathBuf> {
     selected
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn sync_disk_cache<'a>(
     slot: &'a mut Option<DiskLogCache>,
     directory: &Path,
@@ -1232,20 +1369,29 @@ pub(crate) fn stream_app_entries_from_disk(
     directory: &Path,
     watermark: Option<&str>,
 ) -> Vec<crate::app_log::AppLogEntry> {
-    flush_sink();
-    let mut guard = lock(disk_cache());
-    let cache = sync_disk_cache(&mut guard, directory);
-    match watermark {
-        None => cache.app_entries.iter().cloned().collect(),
-        Some(wm) => cache
-            .app_entries
-            .iter()
-            .filter(|entry| entry.timestamp.as_str() > wm)
-            .cloned()
-            .collect(),
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = (directory, watermark);
+        Vec::new()
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        flush_sink();
+        let mut guard = lock(disk_cache());
+        let cache = sync_disk_cache(&mut guard, directory);
+        match watermark {
+            None => cache.app_entries.iter().cloned().collect(),
+            Some(wm) => cache
+                .app_entries
+                .iter()
+                .filter(|entry| entry.timestamp.as_str() > wm)
+                .cloned()
+                .collect(),
+        }
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogEntry> {
     flush_sink();
     let watermark = {
@@ -1277,6 +1423,7 @@ fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogE
     results
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
     // Timestamp format: "YYYY-MM-DD HH:MM:SS.mmm +ZZZZ " (29 chars + space)
     if line.len() < 31 {
@@ -1289,6 +1436,7 @@ pub(crate) fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
     None
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn parse_dir_field(after_dir: &str) -> Option<(PathBuf, &str)> {
     if let Some(rest) = after_dir.strip_prefix('"') {
         let mut dir = String::new();
@@ -1321,6 +1469,7 @@ fn parse_dir_field(after_dir: &str) -> Option<(PathBuf, &str)> {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn parse_repo_disk_line(id: u64, timestamp: String, rest: &str) -> Option<OpLogEntry> {
     if let Some(after_action) = rest.strip_prefix("[action] ") {
         let (directory, body) = if let Some(after_dir) = after_action.strip_prefix("dir=") {
@@ -1355,6 +1504,7 @@ fn parse_repo_disk_line(id: u64, timestamp: String, rest: &str) -> Option<OpLogE
     None
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
     // Format: `<outcome> <elapsed>ms dir=<dir> <program> <arguments>[ stdout=<N>B][ out=...][ stderr=...]`
     let (succeeded, exit_code, after_outcome) = if let Some(r) = rest.strip_prefix("ok ") {
@@ -1416,6 +1566,7 @@ fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
 
 /// Removes daily log files older than `retention_days` (measured by the date
 /// embedded in `githunk-YYYY-MM-DD.log`). Returns `true` if any file was removed.
+#[cfg(not(target_family = "wasm"))]
 pub fn prune_directory(directory: &Path, retention_days: Option<u32>) -> bool {
     let Some(days) = retention_days else {
         return false;
@@ -1452,10 +1603,12 @@ fn now() -> String {
         .to_string()
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn display(path: &Path) -> String {
     let escaped = escape_single_line(&path.to_string_lossy());
     if escaped.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\') {
@@ -1477,6 +1630,7 @@ fn escape_single_line(text: &str) -> String {
 
 /// Preserves full multi-line output (collapsing `\r` progress overwrites)
 /// without truncating characters.
+#[cfg(not(target_family = "wasm"))]
 fn normalize_multiline(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n");
     let mut out = String::with_capacity(normalized.len());
@@ -1500,10 +1654,12 @@ fn normalize_multiline(text: &str) -> String {
 /// `git cat-file`) so the log file and UI never store raw binary bytes,
 /// while rendering Git's machine-readable text delimiters (`\x1e`, `\x1f`,
 /// `\0`) as readable line/column separators instead of control-char boxes.
+#[cfg(not(target_family = "wasm"))]
 fn format_captured_output(bytes: &[u8]) -> String {
     format_captured_output_with_total(bytes, bytes.len())
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn format_captured_output_with_total(bytes: &[u8], total_len: usize) -> String {
     if bytes.is_empty() {
         return String::new();
@@ -1524,6 +1680,7 @@ fn format_captured_output_with_total(bytes: &[u8], total_len: usize) -> String {
     normalize_multiline(&readable)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn looks_like_binary(bytes: &[u8]) -> bool {
     let sample = &bytes[..bytes.len().min(8192)];
     if sample.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -1551,6 +1708,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn exit_status_reason(status: ExitStatus) -> Option<String> {
     if status.success() {
         return None;
@@ -1586,7 +1744,7 @@ fn exit_status_reason(status: ExitStatus) -> Option<String> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};

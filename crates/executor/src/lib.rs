@@ -6,12 +6,16 @@
 //! primitives with fast incremental compilation and centralized observability.
 
 pub mod cancellation;
+#[cfg(not(target_family = "wasm"))]
 pub mod mutation_gate;
+#[cfg(not(target_family = "wasm"))]
 pub mod pool;
 
-pub use cancellation::{CancelOnDrop, CancellationToken};
+pub use cancellation::{CancelOnDrop, CancellationToken, GitExecutorPool, LatestGenerationSlot};
+#[cfg(not(target_family = "wasm"))]
 pub use mutation_gate::{MutationGate, MutationGateMetrics};
+#[cfg(not(target_family = "wasm"))]
 pub use pool::{
-    GitExecutor, GitExecutorMetrics, GitExecutorPool, LatestTaskSlot, diff_worker_threads,
-    init_git_executor, interactive_worker_threads, repo_load_worker_threads,
+    GitExecutor, GitExecutorMetrics, LatestTaskSlot, diff_worker_threads, init_git_executor,
+    interactive_worker_threads, repo_load_worker_threads,
 };

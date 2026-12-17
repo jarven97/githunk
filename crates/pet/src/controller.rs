@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use chrono::{Local, Timelike};
 use gpui_kit::{Context, EventEmitter, Task};

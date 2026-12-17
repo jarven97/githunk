@@ -19,7 +19,7 @@ fn run_startup_repository_load(cx: &mut gpui_kit::TestAppContext) {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     let record_path = std::env::temp_dir().join(format!(
         "githunk-startup-recent-{}-{}.json",
         std::process::id(),
@@ -52,7 +52,7 @@ fn run_startup_repository_load(cx: &mut gpui_kit::TestAppContext) {
         // without a second full walk.
         assert!(!tab.history_loading());
     });
-    let saved = crate::workspaces::WorkspaceStore::load(&record_path);
+    let saved = crate::workspaces::load(&record_path);
     assert!(saved.repository_paths().contains(&repo_path));
     fs::remove_file(record_path).expect("remove startup recent repository record");
 }
@@ -83,10 +83,10 @@ fn run_recent_repository_restore(cx: &mut gpui_kit::TestAppContext) {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.tab_state.workspaces_path = Some(record_path.clone());
-        app.tab_state.workspaces = crate::workspaces::WorkspaceStore::load(&record_path);
+        app.tab_state.workspaces = crate::workspaces::load(&record_path);
         app.restore_repositories(cx);
     });
     cx.run_until_parked();
@@ -98,7 +98,7 @@ fn run_recent_repository_restore(cx: &mut gpui_kit::TestAppContext) {
         let active = app.active_tab().expect("restored active repository");
         assert_eq!(active.read(cx).active_worktree, first_path);
     });
-    let saved = crate::workspaces::WorkspaceStore::load(&record_path);
+    let saved = crate::workspaces::load(&record_path);
     assert!(!saved.repository_paths().contains(&missing));
     assert!(saved.repository_paths().contains(&first_path));
     assert!(saved.repository_paths().contains(&second_path));
@@ -343,7 +343,7 @@ fn run_restore_does_not_steal_user_focus(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
         app.tab_state.workspaces_path = Some(record_path.clone());
-        app.tab_state.workspaces = crate::workspaces::WorkspaceStore::load(&record_path);
+        app.tab_state.workspaces = crate::workspaces::load(&record_path);
         app.restore_repositories(cx);
         app.open_settings(cx);
     });
@@ -375,7 +375,7 @@ fn run_failed_restore_shows_hub(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
         app.tab_state.workspaces_path = Some(record_path.clone());
-        app.tab_state.workspaces = crate::workspaces::WorkspaceStore::load(&record_path);
+        app.tab_state.workspaces = crate::workspaces::load(&record_path);
         app.restore_repositories(cx);
     });
     cx.run_until_parked();
@@ -386,7 +386,7 @@ fn run_failed_restore_shows_hub(cx: &mut gpui_kit::TestAppContext) {
         assert!(app.repository_tabs().next().is_none());
         assert!(app.tab_state.last_active_repository.is_none());
     });
-    let saved = crate::workspaces::WorkspaceStore::load(&record_path);
+    let saved = crate::workspaces::load(&record_path);
     assert!(saved.repository_paths().is_empty());
     assert_eq!(saved.active_tab_id(), Some(crate::workspaces::HUB_TAB_ID));
     fs::remove_file(record_path).expect("remove failed restore record");
@@ -412,7 +412,7 @@ fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
         app.tab_state.workspaces_path = Some(record_path.clone());
-        app.tab_state.workspaces = crate::workspaces::WorkspaceStore::load(&record_path);
+        app.tab_state.workspaces = crate::workspaces::load(&record_path);
         app.restore_repositories(cx);
     });
     cx.run_until_parked();
@@ -427,7 +427,7 @@ fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppContext) {
         );
         assert_eq!(app.tab_state.last_active_repository, Some(existing.clone()));
     });
-    let saved = crate::workspaces::WorkspaceStore::load(&record_path);
+    let saved = crate::workspaces::load(&record_path);
     assert_eq!(saved.repository_paths(), vec![existing.clone()]);
     fs::remove_file(record_path).expect("remove existing restore record");
     fs::remove_dir_all(existing).expect("remove existing restore directory");
@@ -671,9 +671,22 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .map(|tab| tab.read(cx).id)
             .collect::<Vec<_>>();
         assert_eq!(loaded, vec![1, 2, 3]);
-        assert!(app.tab_state.pending_repositories.contains(&second_path));
-        assert!(!app.tab_state.pending_repositories.contains(&first_path));
-        assert!(!app.tab_state.pending_repositories.contains(&third_path));
+        let local_key = githunk_git_types::RepoOrigin::Local.connection_key();
+        assert!(
+            app.tab_state
+                .pending_repositories
+                .contains(&(local_key.clone(), second_path.clone()))
+        );
+        assert!(
+            !app.tab_state
+                .pending_repositories
+                .contains(&(local_key.clone(), first_path))
+        );
+        assert!(
+            !app.tab_state
+                .pending_repositories
+                .contains(&(local_key, third_path.clone()))
+        );
     });
 
     cx.run_until_parked();
@@ -689,10 +702,7 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .collect::<Vec<_>>();
         assert_eq!(untouched, vec![1, 3]);
         // The watcher follows the tab that is on screen, not every tab.
-        assert_eq!(
-            app.watcher.watched_worktree.as_deref(),
-            Some(second_path.as_path())
-        );
+        assert_eq!(app.watcher.watched_worktree(), Some(second_path.as_path()));
     });
 
     app.update(cx, |app, cx| {
@@ -710,10 +720,7 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .read(cx);
         assert!(!third.loading);
         assert!(third.snapshot.is_some());
-        assert_eq!(
-            app.watcher.watched_worktree.as_deref(),
-            Some(third_path.as_path())
-        );
+        assert_eq!(app.watcher.watched_worktree(), Some(third_path.as_path()));
     });
 }
 
@@ -763,7 +770,7 @@ fn run_placeholder_tab_paints_skeleton_panes(cx: &mut gpui_kit::TestAppContext) 
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| app.open_repository(repo.path.clone(), cx));
     // Nothing has been read yet. The tab is a placeholder, and both panes
     // paint a skeleton of the content they are about to receive instead of
@@ -1330,7 +1337,7 @@ fn run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_an
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
 
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
@@ -1699,7 +1706,7 @@ fn waking_parked_submodule_tab_preserves_parent_stack_and_root_identity(
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(parent.path.clone(), cx);
     });
@@ -1758,7 +1765,7 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
     });
@@ -1907,7 +1914,7 @@ fn settings_page_opens_cleanly_without_group_box_outlines(cx: &mut gpui_kit::Tes
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
         app.open_settings(cx);
@@ -1928,16 +1935,17 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
     cx.update(|cx| {
         gpui_kit::init(cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
         app.settings_form.settings.tab_bar_display_mode =
             crate::settings::TabBarDisplayMode::WorkspaceGroups;
-        app.tab_state.workspaces.create_workspace(
+        app.tab_state.workspaces.create_workspace_with(
             "Group A".to_owned(),
             crate::workspaces::WorkspaceColor::Blue,
             None,
             vec![repo.path.clone()],
+            crate::workspaces::canonicalize_cached,
         );
         app.tab_state.workspaces.create_workspace(
             "Group B".to_owned(),
@@ -2006,16 +2014,17 @@ fn collapsed_workspace_pill_stays_vertically_centered_in_titlebar(
     cx.update(|cx| {
         gpui_kit::init(cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     let ws_id = app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
         app.settings_form.settings.tab_bar_display_mode =
             crate::settings::TabBarDisplayMode::WorkspaceGroups;
-        let ws_id = app.tab_state.workspaces.create_workspace(
+        let ws_id = app.tab_state.workspaces.create_workspace_with(
             "Group A".to_owned(),
             crate::workspaces::WorkspaceColor::Blue,
             None,
             vec![repo.path.clone()],
+            crate::workspaces::canonicalize_cached,
         );
         app.tab_state.workspaces.create_workspace(
             "Group B".to_owned(),
@@ -2071,7 +2080,7 @@ fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
             app.tab_state.restored_tabs.insert(id);
         }
         app.tab_state.next_tab_id = paths.len() as u64 + 2;
-        let ws1_id = app.tab_state.workspaces.create_workspace(
+        let ws1_id = app.tab_state.workspaces.create_workspace_with(
             "Alpha".to_owned(),
             crate::workspaces::WorkspaceColor::Blue,
             None,
@@ -2081,6 +2090,7 @@ fn workspace_group_tags_stick_to_left_and_right_edges_while_scrolling(
                 paths[1].clone(),
                 paths[2].clone(),
             ],
+            crate::workspaces::canonicalize_cached,
         );
         let ws2_id = app.tab_state.workspaces.create_workspace(
             "Beta".to_owned(),
@@ -2242,7 +2252,7 @@ fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::
     cx.update(|cx| {
         gpui_kit::init(cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
     });
@@ -2289,7 +2299,7 @@ fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit
     cx.update(|cx| {
         gpui_kit::init(cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo1.path.clone(), cx);
         app.open_repository(repo2.path.clone(), cx);
@@ -2362,7 +2372,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
     });
     let mut app_slot = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let app = cx.new(|cx| GitHunk::new(window, cx));
+        let app = cx.new(|cx| crate::platform_host::new_test_desktop_app(window, cx));
         let (pet_controller, pet_overlay) = {
             let app_ref = app.read(cx);
             (
@@ -2448,7 +2458,7 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
 
     // 1. Opening a repository immediately activates pet busy motion while `tab.loading` is true.
     app.update(cx, |app, cx| {
@@ -2546,7 +2556,7 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
     });
@@ -2945,7 +2955,7 @@ fn command_palette_toggle_close_does_not_reentrantly_update_app(cx: &mut gpui_ki
     });
     let mut app_slot = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let app = cx.new(|cx| GitHunk::new(window, cx));
+        let app = cx.new(|cx| crate::platform_host::new_test_desktop_app(window, cx));
         app_slot = Some(app.clone());
         gpui_kit::base::Root::new(app, window, cx)
     });
@@ -3034,6 +3044,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     let repo_a = test_repo();
     let repo_b = test_repo();
     let cli = githunk_git_core::GitCli::default();
+    let backend = githunk_git_core::LocalAsyncActivityBackend::new(cli.clone());
     let prefs = crate::settings::ActivitySettings::default().to_activity_preferences();
 
     let cache_dir = std::env::temp_dir().join(format!(
@@ -3045,15 +3056,16 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     let empty_cache = crate::app::pet::PetActivityHeaderCache::default();
 
     // First scan populates both repositories and writes .hdr disk caches.
-    let (summary_1, cache_1, rescanned_1) = crate::app::pet::scan_pet_activity_with_cache(
-        &cli,
-        Some(cache_dir.as_path()),
-        &open_paths,
-        &[],
-        None,
-        &prefs,
-        &empty_cache,
-    );
+    let (summary_1, cache_1, rescanned_1) =
+        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+            &backend,
+            Some(cache_dir.as_path()),
+            &open_paths,
+            &[],
+            None,
+            &prefs,
+            &empty_cache,
+        ));
     assert_eq!(rescanned_1, 2, "initial scan must scan both repositories");
     assert_eq!(
         githunk_activity::cache::line_stats_cache_summary(&cache_dir).files,
@@ -3062,15 +3074,16 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     );
 
     // Second scan with no ref changes hits cache for both repositories (0 rescans).
-    let (summary_2, cache_2, rescanned_2) = crate::app::pet::scan_pet_activity_with_cache(
-        &cli,
-        Some(cache_dir.as_path()),
-        &open_paths,
-        &[],
-        None,
-        &prefs,
-        &cache_1,
-    );
+    let (summary_2, cache_2, rescanned_2) =
+        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+            &backend,
+            Some(cache_dir.as_path()),
+            &open_paths,
+            &[],
+            None,
+            &prefs,
+            &cache_1,
+        ));
     assert_eq!(
         rescanned_2, 0,
         "unchanged repositories must reuse cached header scans without running git log"
@@ -3083,15 +3096,16 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     cli.run(&repo_a.path, &["commit", "-m", "New commit in A"])
         .unwrap();
 
-    let (summary_3, _cache_3, rescanned_3) = crate::app::pet::scan_pet_activity_with_cache(
-        &cli,
-        Some(cache_dir.as_path()),
-        &open_paths,
-        &[],
-        None,
-        &prefs,
-        &cache_2,
-    );
+    let (summary_3, _cache_3, rescanned_3) =
+        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+            &backend,
+            Some(cache_dir.as_path()),
+            &open_paths,
+            &[],
+            None,
+            &prefs,
+            &cache_2,
+        ));
     assert_eq!(
         rescanned_3, 1,
         "only the repository whose refs changed should be rescanned"
@@ -3105,15 +3119,16 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     );
 
     // Simulated cold start with an empty in-memory cache reuses disk .hdr caches.
-    let (summary_cold, _cache_cold, _) = crate::app::pet::scan_pet_activity_with_cache(
-        &cli,
-        Some(cache_dir.as_path()),
-        &open_paths,
-        &[],
-        None,
-        &prefs,
-        &empty_cache,
-    );
+    let (summary_cold, _cache_cold, _) =
+        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+            &backend,
+            Some(cache_dir.as_path()),
+            &open_paths,
+            &[],
+            None,
+            &prefs,
+            &empty_cache,
+        ));
     assert_eq!(summary_cold, summary_3);
 
     let _ = fs::remove_dir_all(&cache_dir);
@@ -3142,7 +3157,7 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
     let (app, cx) =
-        cx.add_window_view(|window, cx| GitHunk::new_with_startup_config(startup, window, cx));
+        cx.add_window_view(|window, cx| crate::platform_host::new_desktop_app(startup, window, cx));
 
     // Startup always defaults to Local even if persisted settings had another panel.
     app.read_with(cx, |app, _| {
@@ -3426,7 +3441,7 @@ fn idle_ttl_parks_expired_inactive_tabs_without_touching_active_or_recent_tabs(
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         app.open_repository(repo_a.path.clone(), cx);
         app.open_repository(repo_b.path.clone(), cx);
@@ -3528,7 +3543,7 @@ fn run_entering_submodule_preserves_top_level_tab_id_and_restores_root_repo(
     // Immediately after switch_view (even before the submodule snapshot finishes loading),
     // the persisted session must still include the parent repo under its stable tab id
     // and keep active_tab_id pointing to it.
-    let saved = crate::workspaces::WorkspaceStore::load(&record_path);
+    let saved = crate::workspaces::load(&record_path);
     assert_eq!(saved.active_tab_id(), Some(parent_session_id.as_str()));
     assert!(saved.tabs().contains(&parent_session_id));
     assert_eq!(saved.repo_path(&parent_session_id), Some(&parent_path));
@@ -3538,7 +3553,7 @@ fn run_entering_submodule_preserves_top_level_tab_id_and_restores_root_repo(
     let (restarted, cx2) = mount_empty(cx);
     restarted.update(cx2, |app, cx| {
         app.tab_state.workspaces_path = Some(record_path.clone());
-        app.tab_state.workspaces = crate::workspaces::WorkspaceStore::load(&record_path);
+        app.tab_state.workspaces = crate::workspaces::load(&record_path);
         app.restore_repositories(cx);
     });
     cx2.run_until_parked();
@@ -3622,6 +3637,32 @@ fn run_activity_host_callbacks_do_not_reentrantly_update_githunk(
     });
     cx.run_until_parked();
 
+    // 5. Switching to `MonthlyReport` via `select_dimension` and `open_activity`
+    //    while `&mut GitHunk` is leased must never re-entrantly read `GitHunk`,
+    //    and `activity_host_state` must remain readable synchronously inside `&mut GitHunk`.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            let view = app.ensure_activity_view(window, cx);
+            let _ = app.activity_host_state.read(cx).repo_sources();
+            view.update(cx, |view, cx| {
+                view.select_dimension(
+                    githunk_activity::ActivityDimension::MonthlyReport,
+                    window,
+                    cx,
+                );
+            });
+            app.open_activity(
+                Some(githunk_activity::ActivityLaunchTarget::MonthlyReport {
+                    year: 2026,
+                    month: 12,
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
     app.read_with(cx, |app, cx| {
         let view = app.activity_view.as_ref().expect("activity view mounted");
         assert!(!view.read(cx).is_sidebar_collapsed());
@@ -3637,7 +3678,7 @@ fn rapid_tab_switching_and_parking_emit_no_error_logs(cx: &mut gpui_kit::TestApp
         gpui_kit::init(cx);
     });
     let (app, cx) = cx.add_window_view(|window, cx| {
-        let mut app = GitHunk::new(window, cx);
+        let mut app = crate::platform_host::new_test_desktop_app(window, cx);
         app.open_repository(repo_a.path.clone(), cx);
         app.open_repository(repo_b.path.clone(), cx);
         app.open_repository(repo_c.path.clone(), cx);
@@ -4174,7 +4215,7 @@ fn multi_worktree_load_on_local_panel_populates_other_worktree_graph_badges(
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| {
         assert_eq!(
             app.active_sidebar_panel,
@@ -4813,4 +4854,410 @@ fn remove_repository_from_hub_closes_active_and_parked_tabs(cx: &mut gpui_kit::T
             "repo_b should be removed from WorkspaceStore"
         );
     });
+}
+
+#[gpui_kit::test]
+fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use githunk_backend::{AsyncDeliveryRunner, BackendRouter, GitBackendCapabilities};
+    use githunk_git_core::{GitCli, LocalAsyncGitService};
+    use githunk_git_types::RepoOrigin;
+    use githunk_remote_client::proto::messages::{
+        WireCommitSummary, WireFileDiffData, WireRefInfo, WireRefKind, WireWorktreeInfo,
+    };
+    use githunk_remote_client::proto::{
+        MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
+        RpcRequest, RpcResponse, WireChangeKind, WireFileChange, WireRepoContext,
+    };
+    use githunk_remote_client::{
+        RemoteAsyncGitService, RemoteClient, RpcTransport, ServerCapabilities,
+    };
+    use githunk_ui::ui::status_bar::{RemoteConnectionBadge, RemoteStatusKind};
+
+    struct MockSshRpcTransport {
+        stage_calls: Arc<AtomicUsize>,
+        commit_calls: Arc<AtomicUsize>,
+        staged: Arc<AtomicBool>,
+    }
+
+    impl RpcTransport for MockSshRpcTransport {
+        fn call(
+            &self,
+            envelope: RequestEnvelope,
+        ) -> Result<ResponseEnvelope, githunk_backend::BackendError> {
+            let head_oid = "1111111111111111111111111111111111111111".to_owned();
+            let result = match envelope.request {
+                RpcRequest::OpenRepo { path } => RpcResponse::RepoOpened(WireRepoContext {
+                    git_dir: format!("{path}/.git"),
+                    common_dir: format!("{path}/.git"),
+                    work_dir: path,
+                    parent_stack: Vec::new(),
+                }),
+                RpcRequest::HeadHex { .. } => RpcResponse::HeadHex(Some(head_oid)),
+                RpcRequest::ListRefs { .. } => RpcResponse::Refs(vec![WireRefInfo {
+                    name: "ssh-main".to_owned(),
+                    full_name: "refs/heads/ssh-main".to_owned(),
+                    kind: WireRefKind::LocalBranch,
+                    target_oid: head_oid,
+                    is_head: true,
+                    upstream: None,
+                    ahead: 0,
+                    behind: 0,
+                }]),
+                RpcRequest::ListStashes { .. } => RpcResponse::Stashes(Vec::new()),
+                RpcRequest::ListWorktrees { repo_path } => {
+                    RpcResponse::Worktrees(vec![WireWorktreeInfo {
+                        path: repo_path,
+                        branch: Some("ssh-main".to_owned()),
+                        head_oid: Some(head_oid),
+                        is_main: true,
+                    }])
+                }
+                RpcRequest::ListSubmodules { .. } => RpcResponse::Submodules(Vec::new()),
+                RpcRequest::ListChanges { .. } => {
+                    let is_staged = self.staged.load(Ordering::SeqCst);
+                    RpcResponse::Changes(vec![WireFileChange {
+                        path: "remote.txt".to_owned(),
+                        old_path: None,
+                        staged: is_staged.then_some(WireChangeKind::Modified),
+                        unstaged: (!is_staged).then_some(WireChangeKind::Modified),
+                    }])
+                }
+                RpcRequest::ListCommits { .. } => RpcResponse::Commits(vec![WireCommitSummary {
+                    oid: head_oid,
+                    parents: Vec::new(),
+                    author_name: "Remote Dev".to_owned(),
+                    author_email: "remote@example.com".to_owned(),
+                    timestamp: 1_700_000_000,
+                    subject: "ssh initial commit".to_owned(),
+                    body: String::new(),
+                }]),
+                RpcRequest::FileDiff { relative_path, .. } => {
+                    RpcResponse::FileDiff(WireFileDiffData {
+                        path: relative_path,
+                        old_content: Some("old\n".to_owned()),
+                        new_content: Some("new\n".to_owned()),
+                        is_binary: false,
+                    })
+                }
+                RpcRequest::StageFile { .. } => {
+                    self.stage_calls.fetch_add(1, Ordering::SeqCst);
+                    self.staged.store(true, Ordering::SeqCst);
+                    RpcResponse::Unit
+                }
+                RpcRequest::Commit { .. } => {
+                    self.commit_calls.fetch_add(1, Ordering::SeqCst);
+                    RpcResponse::Unit
+                }
+                _ => RpcResponse::Unit,
+            };
+            Ok(ResponseEnvelope {
+                id: envelope.id,
+                result: Ok(result),
+            })
+        }
+    }
+
+    let local_repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let local_canonical =
+        fs::canonicalize(&local_repo.path).unwrap_or_else(|_| local_repo.path.clone());
+    let rev_count = |dir: &Path| {
+        let out = std::process::Command::new("git")
+            .args(["-C", &dir.to_string_lossy(), "rev-list", "--count", "HEAD"])
+            .output()
+            .expect("git rev-list");
+        assert!(out.status.success());
+        String::from_utf8(out.stdout)
+            .expect("rev-list utf8")
+            .trim()
+            .parse::<usize>()
+            .expect("rev-list count")
+    };
+    let local_initial_rev_count = rev_count(&local_repo.path);
+
+    let stage_calls = Arc::new(AtomicUsize::new(0));
+    let commit_calls = Arc::new(AtomicUsize::new(0));
+    let staged = Arc::new(AtomicBool::new(false));
+
+    let ssh_origin = RepoOrigin::RemoteSsh {
+        destination: "dev@buildbox".to_owned(),
+        port: None,
+        remote_binary: None,
+        remote_socket: None,
+        identity_file: None,
+    };
+
+    let build_services = |bg: gpui_kit::BackgroundExecutor,
+                          stage_calls: Arc<AtomicUsize>,
+                          commit_calls: Arc<AtomicUsize>,
+                          staged: Arc<AtomicBool>| {
+        let runner: AsyncDeliveryRunner = Arc::new(move |deliver| {
+            bg.spawn(async move {
+                deliver();
+            })
+            .detach();
+        });
+        let local_service = Rc::new(LocalAsyncGitService::with_runner(
+            GitCli::default(),
+            Arc::clone(&runner),
+        ));
+        let connector: crate::backend_router::SshConnectorFn = Rc::new({
+            let runner = Arc::clone(&runner);
+            let stage_calls = Arc::clone(&stage_calls);
+            let commit_calls = Arc::clone(&commit_calls);
+            let staged = Arc::clone(&staged);
+            move |origin| {
+                let origin = origin.clone();
+                let runner = Arc::clone(&runner);
+                let stage_calls = Arc::clone(&stage_calls);
+                let commit_calls = Arc::clone(&commit_calls);
+                let staged = Arc::clone(&staged);
+                Box::pin(async move {
+                    let transport = MockSshRpcTransport {
+                        stage_calls,
+                        commit_calls,
+                        staged,
+                    };
+                    let client = RemoteClient::new(Arc::new(transport));
+                    let bundle = Rc::new(RemoteAsyncGitService::with_runner(
+                        origin,
+                        client,
+                        GitBackendCapabilities::remote_basic(false),
+                        runner,
+                    ))
+                    .into_bundle();
+                    let caps = ServerCapabilities {
+                        protocol_version: PROTOCOL_VERSION,
+                        server_version: "0.0.1-ssh-test".to_owned(),
+                        read_only: false,
+                        compression_zstd: false,
+                        max_frame_size: MAX_FRAME_SIZE as u32,
+                        max_in_flight: MAX_IN_FLIGHT as u32,
+                    };
+                    Ok((bundle, caps))
+                })
+            }
+        });
+        let router: Rc<dyn BackendRouter> = Rc::new(
+            crate::backend_router::DesktopBackendRouter::with_ssh_connector(
+                local_service,
+                connector,
+            ),
+        );
+        let temp_base =
+            std::env::temp_dir().join(format!("githunk-mixed-origin-test-{}", std::process::id()));
+        let paths = crate::app::AppBootstrapPaths {
+            activity_cache_dir: temp_base.join("activity"),
+            reviews_dir: temp_base.join("reviews"),
+            settings_path: None,
+            keymap_path: None,
+            workspaces_path: None,
+        };
+        let review_store = Rc::new(
+            githunk_backend::local_stores::LocalAsyncReviewStore::with_runner(
+                githunk_review_ledger::LocalReviewStore::new(paths.reviews_dir.clone()),
+                Arc::clone(&runner),
+            ),
+        );
+        let persistence = Rc::new(
+            githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
+                temp_base.join("settings.json"),
+                temp_base.join("keymap.json"),
+                temp_base.join("workspaces.json"),
+                runner,
+            ),
+        );
+        let services = githunk_backend::AppServices {
+            router,
+            review_store,
+            persistence,
+            activity: None,
+            terminal: None,
+        };
+        (paths, services)
+    };
+
+    let (app, cx) = cx.add_window_view(|window, cx| {
+        let (paths, services) = build_services(
+            cx.background_executor().clone(),
+            Arc::clone(&stage_calls),
+            Arc::clone(&commit_calls),
+            Arc::clone(&staged),
+        );
+        let host: Arc<dyn githunk_platform::AppHost> =
+            Arc::new(crate::platform_host::DesktopAppHost);
+        crate::GitHunk::new_with_services(
+            crate::platform_host::load_startup_config(),
+            paths,
+            services,
+            host,
+            githunk_ui::ShellPlatformCallbacks::default(),
+            window,
+            cx,
+        )
+    });
+
+    // Open both Local and Remote SSH tabs pointing at the exact same filesystem PathBuf.
+    app.update(cx, |app, cx| {
+        app.tab_state.warm_inactive_repo_budget = 4;
+        app.open_repository_for_origin(RepoOrigin::Local, local_canonical.clone(), true, cx);
+        app.open_repository_for_origin(ssh_origin.clone(), local_canonical.clone(), true, cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    let (local_idx, ssh_idx, saved_workspaces) = with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let repo_tabs: Vec<_> = app_ref.repository_tabs().collect();
+        assert_eq!(
+            repo_tabs.len(),
+            2,
+            "local and SSH tabs sharing the same path must not deduplicate each other"
+        );
+        let local_tab = repo_tabs
+            .iter()
+            .find(|t| t.read(cx).origin == RepoOrigin::Local)
+            .expect("local tab");
+        let ssh_tab = repo_tabs
+            .iter()
+            .find(|t| t.read(cx).origin == ssh_origin)
+            .expect("ssh tab");
+        assert_eq!(local_tab.read(cx).root_repo_path, local_canonical);
+        assert_eq!(ssh_tab.read(cx).root_repo_path, local_canonical);
+        let ssh_snap = ssh_tab
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .expect("ssh snapshot loaded");
+        assert_eq!(ssh_snap.branch, "ssh-main");
+        assert_eq!(
+            app_ref.remote_connection_badge,
+            Some(RemoteConnectionBadge {
+                kind: RemoteStatusKind::Connected,
+                label: "SSH · dev@buildbox".into(),
+                detail: Some("0.0.1-ssh-test".into()),
+            })
+        );
+        assert_eq!(app_ref.tab_state.workspaces.repositories().len(), 2);
+
+        let local_idx = app_ref
+            .app_tab_index(AppTabId::Repository(local_tab.read(cx).id))
+            .expect("local tab index");
+        let ssh_idx = app_ref
+            .app_tab_index(AppTabId::Repository(ssh_tab.read(cx).id))
+            .expect("ssh tab index");
+        (local_idx, ssh_idx, app_ref.tab_state.workspaces.clone())
+    });
+
+    // Switching between Local and SSH tabs updates StatusBar connection badge.
+    app.update(cx, |app, cx| app.activate_app_tab(local_idx, cx));
+    with_app(cx, |cx| {
+        assert_eq!(app.read(cx).remote_connection_badge, None);
+    });
+    app.update(cx, |app, cx| app.activate_app_tab(ssh_idx, cx));
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).remote_connection_badge,
+            Some(RemoteConnectionBadge {
+                kind: RemoteStatusKind::Connected,
+                label: "SSH · dev@buildbox".into(),
+                detail: Some("0.0.1-ssh-test".into()),
+            })
+        );
+    });
+
+    // Stage and commit on the SSH tab routes strictly to SSH RPC transport.
+    app.update(cx, |app, cx| {
+        app.stage_path(PathBuf::from("remote.txt"), false, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.apply_commit_inputs(
+                "remote ssh commit".to_owned(),
+                String::new(),
+                false,
+                window,
+                cx,
+            );
+        });
+    });
+    app.update(cx, |app, cx| app.commit_active(cx));
+    cx.run_until_parked();
+
+    assert!(
+        stage_calls.load(Ordering::SeqCst) >= 1,
+        "staging on SSH tab should route through MockSshRpcTransport"
+    );
+    assert_eq!(
+        commit_calls.load(Ordering::SeqCst),
+        1,
+        "committing on SSH tab should route through MockSshRpcTransport"
+    );
+    let local_after_rev_count = rev_count(&local_repo.path);
+    assert_eq!(
+        local_after_rev_count, local_initial_rev_count,
+        "SSH commit must not touch the local repository at the same path"
+    );
+
+    // Session restore preserves remote SSH entries even when their path does not exist locally.
+    let mut restore_store = saved_workspaces;
+    let nonexistent_remote = PathBuf::from("/srv/nonexistent-remote-repo");
+    let remote_only_id = restore_store.record_repository_with_origin(
+        ssh_origin.clone(),
+        &nonexistent_remote,
+        None,
+        |p| p.to_path_buf(),
+    );
+    let mut restored_tab_ids = restore_store.tabs().to_vec();
+    restored_tab_ids.push(remote_only_id);
+    restore_store.set_session_tabs(restored_tab_ids.clone(), Some(restored_tab_ids[0].clone()));
+
+    let (restored_app, restore_cx) = cx.add_window_view(|window, cx| {
+        let (paths, services) = build_services(
+            cx.background_executor().clone(),
+            Arc::clone(&stage_calls),
+            Arc::clone(&commit_calls),
+            Arc::clone(&staged),
+        );
+        let mut startup = crate::platform_host::load_startup_config();
+        startup.workspaces = restore_store;
+        let host: Arc<dyn githunk_platform::AppHost> =
+            Arc::new(crate::platform_host::DesktopAppHost);
+        crate::GitHunk::new_with_services(
+            startup,
+            paths,
+            services,
+            host,
+            githunk_ui::ShellPlatformCallbacks::default(),
+            window,
+            cx,
+        )
+    });
+    restored_app.update(restore_cx, |app, cx| {
+        app.restore_repositories(cx);
+    });
+    restore_cx.run_until_parked();
+    restore_cx.run_until_parked();
+    with_app(restore_cx, |cx| {
+        let restored_remote_only = restored_app.read(cx).repository_tabs().any(|tab| {
+            let t = tab.read(cx);
+            t.origin == ssh_origin && t.root_repo_path == nonexistent_remote
+        });
+        assert!(
+            restored_remote_only,
+            "restore_repositories must preserve non-local remote SSH paths without local exists() pruning"
+        );
+    });
+    let _ = fs::remove_dir_all(
+        std::env::temp_dir().join(format!("githunk-mixed-origin-test-{}", std::process::id())),
+    );
 }

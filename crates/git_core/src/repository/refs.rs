@@ -9,20 +9,7 @@ use crate::context::RepoContext;
 use crate::error::SnapshotError;
 use crate::remote::RemoteInfo;
 
-#[derive(Clone, Debug, Default)]
-pub struct LocalRefsSnapshot {
-    pub branches: Vec<Arc<str>>,
-    pub branch_tips: Vec<(Arc<str>, [u8; 20])>,
-    pub branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct RemoteAndTagRefsSnapshot {
-    pub remote_branches: Vec<Arc<str>>,
-    pub remote_branch_tips: Vec<(Arc<str>, [u8; 20])>,
-    pub tags: Vec<Arc<str>>,
-    pub tag_tips: Vec<(Arc<str>, [u8; 20])>,
-}
+pub use githunk_git_types::repo::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot};
 
 #[derive(Default)]
 pub(super) struct SidebarRefs {

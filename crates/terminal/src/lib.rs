@@ -90,9 +90,10 @@ fn compute_scrollbar_geometry(
     let scroll_ratio = 1.0 - (clamped_offset as f32 / history_size as f32);
     let travel = (track_height - thumb_height).max(0.0);
     let thumb_top = track_top + scroll_ratio * travel;
-    let track_left = (f32::from(bounds.right()) - SCROLLBAR_TRACK_WIDTH).max(f32::from(bounds.left()));
-    let thumb_left =
-        (f32::from(bounds.right()) - SCROLLBAR_MARGIN_RIGHT - SCROLLBAR_THUMB_WIDTH).max(track_left);
+    let track_left =
+        (f32::from(bounds.right()) - SCROLLBAR_TRACK_WIDTH).max(f32::from(bounds.left()));
+    let thumb_left = (f32::from(bounds.right()) - SCROLLBAR_MARGIN_RIGHT - SCROLLBAR_THUMB_WIDTH)
+        .max(track_left);
     Some(ScrollbarGeometry {
         track_bounds: Bounds::new(
             point(px(track_left), px(track_top)),
@@ -110,9 +111,9 @@ fn compute_scrollbar_geometry(
 
 fn display_offset_for_thumb_top(geom: ScrollbarGeometry, thumb_top: f32) -> usize {
     let track_top = f32::from(geom.track_bounds.top());
-    let travel =
-        (f32::from(geom.track_bounds.size.height) - f32::from(geom.thumb_bounds.size.height))
-            .max(0.0);
+    let travel = (f32::from(geom.track_bounds.size.height)
+        - f32::from(geom.thumb_bounds.size.height))
+    .max(0.0);
     if travel <= f32::EPSILON {
         return 0;
     }
@@ -698,7 +699,9 @@ impl TerminalView {
         }
         self.drag_scroll_task = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(DRAG_AUTOSCROLL_INTERVAL).await;
+                cx.background_executor()
+                    .timer(DRAG_AUTOSCROLL_INTERVAL)
+                    .await;
                 let keep_going = this
                     .update(cx, |view, cx| {
                         if !view.selecting {
@@ -816,28 +819,29 @@ impl TerminalView {
         };
 
         if !mode.contains(TermMode::ALT_SCREEN) {
-            let scroll_cmd = if modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform {
-                match key {
-                    "pageup" => Some(Scroll::PageUp),
-                    "pagedown" => Some(Scroll::PageDown),
-                    "home" => Some(Scroll::Top),
-                    "end" => Some(Scroll::Bottom),
-                    _ => None,
-                }
-            } else if cfg!(target_os = "macos")
-                && modifiers.platform
-                && !modifiers.control
-                && !modifiers.alt
-                && !modifiers.shift
-            {
-                match key {
-                    "home" => Some(Scroll::Top),
-                    "end" => Some(Scroll::Bottom),
-                    _ => None,
-                }
-            } else {
-                None
-            };
+            let scroll_cmd =
+                if modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform {
+                    match key {
+                        "pageup" => Some(Scroll::PageUp),
+                        "pagedown" => Some(Scroll::PageDown),
+                        "home" => Some(Scroll::Top),
+                        "end" => Some(Scroll::Bottom),
+                        _ => None,
+                    }
+                } else if cfg!(target_os = "macos")
+                    && modifiers.platform
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.shift
+                {
+                    match key {
+                        "home" => Some(Scroll::Top),
+                        "end" => Some(Scroll::Bottom),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
             if let Some(scroll) = scroll_cmd {
                 if let Some(session) = &self.session {
                     session.term.lock().scroll_display(scroll);

@@ -1,20 +1,361 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
 
-use githunk_platform::{PlatformError, PlatformHost};
+use githunk_platform::{
+    AppHost, CliInstallSummary, ExternalAppCategory, ExternalAppDescriptor, ExternalAppsSnapshot,
+    HostCapabilities, PlatformError,
+};
 
-/// Desktop implementation of [`PlatformHost`] backed by native OS integrations.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DesktopPlatformHost;
+pub(crate) fn load_startup_config() -> crate::app::StartupConfig {
+    if cfg!(test) {
+        return crate::app::StartupConfig {
+            settings: crate::settings::AppSettings::default(),
+            workspaces: crate::workspaces::WorkspaceStore::default(),
+            keymap: crate::keymap::KeymapStore::default(),
+        };
+    }
+    crate::app::StartupConfig {
+        settings: crate::settings::AppSettings::load(&crate::settings::default_path()),
+        workspaces: crate::workspaces::load(&crate::workspaces::default_path()),
+        keymap: crate::keymap::KeymapStore::load(&crate::keymap::default_path()),
+    }
+}
 
-impl PlatformHost for DesktopPlatformHost {
-    fn is_desktop(&self) -> bool {
-        true
+pub(crate) fn desktop_platform_callbacks(
+    router: Rc<crate::backend_router::DesktopBackendRouter>,
+) -> githunk_ui::ShellPlatformCallbacks {
+    #[cfg(windows)]
+    let on_warmup_environment = {
+        let _ = &router;
+        None
+    };
+    #[cfg(not(windows))]
+    let on_warmup_environment = (!cfg!(test)).then(|| {
+        let router = Rc::clone(&router);
+        let warmup: githunk_ui::WarmupEnvironmentCallback = Rc::new(move |on_ready, cx| {
+            let shell = std::env::var_os("SHELL")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+            router.update_local_cli(githunk_git_core::GitCli::with_environment(
+                githunk_git_core::fallback_shell_environment(),
+            ));
+            on_ready(cx);
+
+            let router_for_update = Rc::clone(&router);
+            let started = std::time::Instant::now();
+            cx.spawn(async move |cx| {
+                let shell_for_capture = shell.clone();
+                let rx = githunk_executor::GitExecutor::global()
+                    .spawn_oneshot(githunk_executor::GitExecutorPool::RepoLoad, move || {
+                        githunk_git_core::capture_login_shell_environment(&shell_for_capture)
+                    });
+                let Ok(environment) = rx.await else {
+                    return;
+                };
+                match environment {
+                    Ok(environment) => {
+                        crate::app_log::timed(
+                            "env",
+                            "shell-env-capture",
+                            shell.display().to_string(),
+                            started,
+                        );
+                        cx.update(|cx| {
+                            router_for_update.update_local_cli(
+                                githunk_git_core::GitCli::with_environment(environment),
+                            );
+                            on_ready(cx);
+                        });
+                    }
+                    Err(error) => {
+                        crate::app_log::timed_level(
+                            crate::app_log::AppLogLevel::Warn,
+                            "env",
+                            "shell-env-capture",
+                            format!("{}: {error}", shell.display()),
+                            started,
+                        );
+                        log::warn!("Could not capture login shell environment: {error}");
+                    }
+                }
+            })
+            .detach();
+        });
+        warmup
+    });
+
+    githunk_ui::ShellPlatformCallbacks {
+        on_sync_recent_repos: Rc::new(|recent_paths, aliases, active_repo, cx| {
+            let recent_paths = recent_paths.to_vec();
+            let aliases: HashMap<PathBuf, String> = aliases.clone();
+            #[cfg(target_os = "macos")]
+            let active_repo = active_repo.map(Path::to_path_buf);
+            #[cfg(not(target_os = "macos"))]
+            let _ = active_repo;
+            cx.defer(move |cx| {
+                crate::tray::refresh_with_aliases(&recent_paths, &aliases, cx);
+                crate::dock::refresh_with_aliases(&recent_paths, &aliases, cx);
+                #[cfg(target_os = "macos")]
+                if let Some(path) = active_repo {
+                    cx.add_recent_document(&path);
+                }
+            });
+        }),
+        on_refresh_native_menus: Rc::new(|recent_paths, cx| {
+            let recent_paths = recent_paths.to_vec();
+            cx.defer(move |cx| {
+                crate::tray::refresh_with_recent(&recent_paths, cx);
+                crate::dock::refresh_with_aliases(&recent_paths, &HashMap::new(), cx);
+            });
+        }),
+        on_update_global_hotkey: Rc::new(crate::global_hotkey::update),
+        on_warmup_environment,
+        on_save_settings_json: None,
+        on_save_keymap_json: None,
+    }
+}
+
+pub(crate) fn new_desktop_app(
+    startup: crate::app::StartupConfig,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::Context<crate::GitHunk>,
+) -> crate::GitHunk {
+    githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
+    let paths = if cfg!(test) {
+        static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base =
+            std::env::temp_dir().join(format!("githunk-app-test-{}-{id}", std::process::id()));
+        crate::app::AppBootstrapPaths {
+            activity_cache_dir: base.join("activity-cache"),
+            reviews_dir: base.join("reviews"),
+            settings_path: None,
+            keymap_path: None,
+            workspaces_path: None,
+        }
+    } else {
+        crate::app::AppBootstrapPaths {
+            activity_cache_dir: githunk_activity::cache::default_activity_cache_dir(),
+            reviews_dir: githunk_review_ledger::default_reviews_dir(),
+            settings_path: Some(crate::settings::default_path()),
+            keymap_path: Some(crate::keymap::default_path()),
+            workspaces_path: Some(crate::workspaces::default_path()),
+        }
+    };
+
+    let settings_store_path = paths
+        .settings_path
+        .clone()
+        .unwrap_or_else(|| paths.activity_cache_dir.with_file_name("settings.json"));
+    let keymap_store_path = paths
+        .keymap_path
+        .clone()
+        .unwrap_or_else(|| paths.activity_cache_dir.with_file_name("keymap.json"));
+    let workspaces_store_path = paths
+        .workspaces_path
+        .clone()
+        .unwrap_or_else(|| settings_store_path.with_file_name("workspaces.json"));
+    let review_ledger_store =
+        githunk_review_ledger::LocalReviewStore::new(paths.reviews_dir.clone());
+
+    struct DesktopBackendParts {
+        delivery_runner: Option<githunk_backend::AsyncDeliveryRunner>,
+        local_git_service: Rc<githunk_git_core::LocalAsyncGitService>,
+        review_store: Rc<dyn githunk_backend::AsyncReviewStore>,
+        persistence_store: Rc<dyn githunk_backend::AsyncPersistenceStore>,
     }
 
-    fn open_in_external_app(&self, app_id: &str, path: &Path) -> Result<(), PlatformError> {
-        let target = crate::open_in::resolve_selected_app(Some(app_id));
+    #[cfg(test)]
+    let parts = {
+        let bg = cx.background_executor().clone();
+        let runner: githunk_backend::AsyncDeliveryRunner = Arc::new(move |deliver| {
+            bg.spawn(async move {
+                deliver();
+            })
+            .detach();
+        });
+        DesktopBackendParts {
+            delivery_runner: Some(Arc::clone(&runner)),
+            local_git_service: Rc::new(githunk_git_core::LocalAsyncGitService::with_runner(
+                githunk_git_core::GitCli::default(),
+                Arc::clone(&runner),
+            )),
+            review_store: Rc::new(
+                githunk_backend::local_stores::LocalAsyncReviewStore::with_runner(
+                    review_ledger_store,
+                    Arc::clone(&runner),
+                ),
+            ),
+            persistence_store: Rc::new(
+                githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
+                    settings_store_path,
+                    keymap_store_path,
+                    workspaces_store_path,
+                    runner,
+                ),
+            ),
+        }
+    };
+    #[cfg(not(test))]
+    let parts = DesktopBackendParts {
+        delivery_runner: None,
+        local_git_service: Rc::new(githunk_git_core::LocalAsyncGitService::new(
+            githunk_git_core::GitCli::default(),
+        )),
+        review_store: Rc::new(githunk_backend::local_stores::LocalAsyncReviewStore::new(
+            review_ledger_store,
+        )),
+        persistence_store: Rc::new(
+            githunk_backend::local_stores::LocalFileAsyncPersistenceStore::new(
+                settings_store_path,
+                keymap_store_path,
+                workspaces_store_path,
+            ),
+        ),
+    };
+
+    let activity: Option<Rc<dyn githunk_backend::AsyncActivityBackend>> =
+        Some(parts.local_git_service.activity_backend());
+    let router = Rc::new(crate::backend_router::DesktopBackendRouter::new(
+        parts.local_git_service,
+        parts.delivery_runner,
+    ));
+    let platform_callbacks = desktop_platform_callbacks(Rc::clone(&router));
+    let services = githunk_backend::AppServices {
+        router,
+        review_store: parts.review_store,
+        persistence: parts.persistence_store,
+        activity,
+        terminal: None,
+    };
+    let host: Arc<dyn AppHost> = Arc::new(DesktopAppHost);
+    crate::GitHunk::new_with_services(
+        startup,
+        paths,
+        services,
+        host,
+        platform_callbacks,
+        window,
+        cx,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn new_test_desktop_app(
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::Context<crate::GitHunk>,
+) -> crate::GitHunk {
+    new_desktop_app(load_startup_config(), window, cx)
+}
+
+/// Desktop implementation of [`AppHost`] backed by native OS integrations.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DesktopAppHost;
+
+impl AppHost for DesktopAppHost {
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::desktop()
+    }
+
+    fn normalize_path(&self, path: &Path) -> PathBuf {
+        crate::workspaces::canonicalize_cached(path)
+    }
+
+    fn path_exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn is_non_empty_dir(&self, path: &Path) -> bool {
+        std::fs::read_dir(path)
+            .ok()
+            .and_then(|mut entries| entries.next())
+            .is_some()
+    }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+    }
+
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), PlatformError> {
+        #[cfg(target_os = "macos")]
+        let spawn_result = std::process::Command::new("open")
+            .arg("-R")
+            .arg("--")
+            .arg(path)
+            .spawn();
+        #[cfg(target_os = "windows")]
+        let spawn_result = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let spawn_result = {
+            let target = path.parent().unwrap_or(path);
+            std::process::Command::new("xdg-open").arg(target).spawn()
+        };
+        spawn_result
+            .map(|_| ())
+            .map_err(|err| PlatformError::Failed(err.to_string()))
+    }
+
+    fn open_path_default(&self, path: &Path) -> Result<(), PlatformError> {
+        #[cfg(target_os = "macos")]
+        let spawn_result = std::process::Command::new("open")
+            .arg("--")
+            .arg(path)
+            .spawn();
+        #[cfg(target_os = "windows")]
+        let spawn_result = std::process::Command::new("cmd")
+            .args(["/c", "start", ""])
+            .arg(path)
+            .spawn();
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let spawn_result = std::process::Command::new("xdg-open").arg(path).spawn();
+        spawn_result
+            .map(|_| ())
+            .map_err(|err| PlatformError::Failed(err.to_string()))
+    }
+
+    fn open_in_external_app(&self, app_id: Option<&str>, path: &Path) -> Result<(), PlatformError> {
+        let target = crate::open_in::resolve_selected_app(app_id);
         crate::open_in::open_path_in_app(&target, path)
             .map_err(|err| PlatformError::Failed(err.to_string()))
+    }
+
+    fn default_export_dir(&self) -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir());
+        if let Some(ref home_dir) = home {
+            let downloads = home_dir.join("Downloads");
+            if downloads.is_dir() {
+                return Some(downloads);
+            }
+        }
+        Some(home.unwrap_or_else(std::env::temp_dir))
+    }
+
+    fn write_exported_file(&self, path: &Path, contents: &[u8]) -> Result<(), PlatformError> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| PlatformError::Failed(err.to_string()))?;
+        }
+        std::fs::write(path, contents).map_err(|err| PlatformError::Failed(err.to_string()))
     }
 
     fn default_config_dir(&self) -> Option<PathBuf> {
@@ -26,39 +367,74 @@ impl PlatformHost for DesktopPlatformHost {
     fn default_cache_dir(&self) -> Option<PathBuf> {
         Some(githunk_activity::cache::default_activity_cache_dir())
     }
-}
 
-#[allow(dead_code)]
-pub(crate) fn default_workbench_config(
-    repo_backend: Option<std::sync::Arc<dyn githunk_backend::RepoBackend>>,
-) -> githunk_workbench::WorkbenchConfig {
-    githunk_workbench::WorkbenchConfig {
-        title: "GitHunk".into(),
-        mode_label: "Desktop".into(),
-        endpoint_label: None,
-        platform: std::sync::Arc::new(DesktopPlatformHost),
-        repo_backend,
-        activity_backend: None,
-        ledger_store: None,
+    fn set_autostart(&self, enabled: bool, silent: bool) -> Result<(), PlatformError> {
+        crate::autostart::apply(enabled, silent).map_err(PlatformError::Failed)
     }
-}
 
-#[allow(dead_code)]
-pub(crate) fn ssh_workbench_config(
-    client: &githunk_remote_client::RemoteClient,
-    destination: &str,
-    repo_path: &Path,
-) -> Result<githunk_workbench::WorkbenchConfig, githunk_backend::BackendError> {
-    let context = client.open_repo(repo_path)?;
-    let repo_backend = std::sync::Arc::new(client.repo_backend(context));
-    let activity_backend = std::sync::Arc::new(client.activity_backend());
-    Ok(githunk_workbench::WorkbenchConfig {
-        title: "GitHunk".into(),
-        mode_label: "Remote SSH".into(),
-        endpoint_label: Some(destination.to_owned().into()),
-        platform: std::sync::Arc::new(DesktopPlatformHost),
-        repo_backend: Some(repo_backend),
-        activity_backend: Some(activity_backend),
-        ledger_store: None,
-    })
+    fn set_global_hotkey_paused(&self, paused: bool) {
+        crate::global_hotkey::set_paused(paused);
+    }
+
+    fn external_apps_snapshot(
+        &self,
+        preferred_id: Option<&str>,
+        allow_blocking: bool,
+    ) -> ExternalAppsSnapshot {
+        let to_descriptor = |app: &crate::open_in::DetectedExternalApp| ExternalAppDescriptor {
+            id: app.id,
+            default_label: app.default_label.to_owned(),
+            category: match app.kind {
+                crate::open_in::ExternalAppKind::Editor => ExternalAppCategory::Editor,
+                crate::open_in::ExternalAppKind::FileManager => ExternalAppCategory::FileManager,
+                crate::open_in::ExternalAppKind::Terminal => ExternalAppCategory::Terminal,
+            },
+            cached_icon_path: app.cached_icon_path_if_ready(),
+        };
+        let selected = if allow_blocking {
+            crate::open_in::resolve_selected_app(preferred_id)
+        } else {
+            crate::open_in::resolve_selected_app_nonblocking(preferred_id)
+        };
+        let installed = crate::open_in::installed_apps()
+            .iter()
+            .map(to_descriptor)
+            .collect();
+        ExternalAppsSnapshot {
+            selected: Some(to_descriptor(&selected)),
+            installed,
+        }
+    }
+
+    fn warm_external_apps_cache(&self) -> bool {
+        let was_ready = crate::open_in::try_installed_apps().is_some();
+        let extracted = crate::open_in::warm_icon_cache_sync();
+        !was_ready || extracted
+    }
+
+    fn cli_install_status(&self) -> CliInstallSummary {
+        match crate::cli::cli_install_status() {
+            crate::cli::CliInstallStatus::Installed { target } => {
+                CliInstallSummary::Installed { target }
+            }
+            crate::cli::CliInstallStatus::NotInstalled { target } => {
+                CliInstallSummary::NotInstalled { target }
+            }
+            crate::cli::CliInstallStatus::Conflict { target, existing } => {
+                CliInstallSummary::Conflict { target, existing }
+            }
+        }
+    }
+
+    fn install_cli(&self) -> Result<String, PlatformError> {
+        crate::cli::install_cli()
+            .map(|path| path.display().to_string())
+            .map_err(PlatformError::Failed)
+    }
+
+    fn uninstall_cli(&self) -> Result<String, PlatformError> {
+        crate::cli::uninstall_cli()
+            .map(|path| path.display().to_string())
+            .map_err(PlatformError::Failed)
+    }
 }

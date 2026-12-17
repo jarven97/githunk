@@ -1,6 +1,1 @@
-pub(crate) mod repo_tab;
-
-pub(crate) use repo_tab::{
-    ActiveToolbarOperation, CheckoutTarget, Comparison, RepoTab, RepoUndoAction, RepoUndoEntry,
-    UndoPrecheck, validate_undo_preconditions,
-};
+pub(crate) use githunk_ui::state::repo_tab;

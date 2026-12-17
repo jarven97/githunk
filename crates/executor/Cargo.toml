@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures.workspace = true
 githunk-logger = { path = "../logger" }
 parking_lot.workspace = true

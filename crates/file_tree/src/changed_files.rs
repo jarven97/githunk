@@ -43,7 +43,7 @@ pub struct FileTreeProps<'a> {
     pub unstaging_all: bool,
     pub discarding_all: bool,
     pub working_tree_loading: bool,
-    pub tree: Entity<TreeState>,
+    pub tree: Option<Entity<TreeState>>,
     pub view: FileTreeView,
     pub expanded_tree_items: &'a HashSet<SharedString>,
 }
@@ -87,7 +87,9 @@ pub fn render_changed_files(
     let section_counts = [index.unstaged_count, index.staged_count];
 
     let colors = cx.theme().colors;
-    let tree_state = props.tree;
+    let Some(tree_state) = props.tree else {
+        return div().size_full();
+    };
     let all_expanded = index.all_expanded;
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (

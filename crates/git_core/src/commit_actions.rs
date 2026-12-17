@@ -4,40 +4,12 @@ pub use crate::remote::{
     tag_url_from_remote,
 };
 
+pub use githunk_git_types::{CommitPatchKind, commit_branch_name};
+
 use crate::cli_runner::GitCli;
+#[cfg(test)]
 use crate::commit_store::CommitInfo;
 use crate::context::RepoContext;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CommitPatchKind {
-    FormatPatch,
-    ParentDiff,
-}
-
-pub fn commit_branch_name(commit: &CommitInfo) -> Option<&str> {
-    commit
-        .refs
-        .iter()
-        .find_map(|reference| {
-            branch_ref_name(reference)
-                .filter(|name| !name.starts_with("origin/") && !name.contains(" -> "))
-        })
-        .or_else(|| {
-            commit
-                .refs
-                .iter()
-                .find_map(|reference| branch_ref_name(reference))
-        })
-}
-
-fn branch_ref_name(reference: &str) -> Option<&str> {
-    let name = reference.strip_prefix("HEAD -> ").unwrap_or(reference);
-    if !name.starts_with("tag:") && name != "HEAD" {
-        Some(name)
-    } else {
-        None
-    }
-}
 
 pub fn load_commit_patch(
     context: &RepoContext,

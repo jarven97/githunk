@@ -7,7 +7,58 @@
 //! child process trees promptly instead of leaking background CPU/IO work.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Dedicated execution pools for isolating Git/gix work from GPUI's background
+/// executor and from each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GitExecutorPool {
+    /// User-initiated mutations and commands (Pull, Push, Commit, Stage, Checkout, Rebase).
+    Interactive,
+    /// Repository open, full snapshot refresh, and history loading.
+    RepoLoad,
+    /// File diffs, commit file lists, previews, and metadata scans.
+    DiffAndMetadata,
+    /// Background periodic and Hub batch `git fetch` network I/O, isolated from
+    /// interactive and diff/metadata pools so slow remotes never stall local UI.
+    BackgroundFetch,
+}
+
+impl GitExecutorPool {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Interactive => "githunk-git-interactive",
+            Self::RepoLoad => "githunk-git-repo-load",
+            Self::DiffAndMetadata => "githunk-git-diff",
+            Self::BackgroundFetch => "githunk-git-bg-fetch",
+        }
+    }
+}
+
+/// Lock-free monotonic generation slot used to coalesce rapid superseded async
+/// requests across both Native and WASM targets.
+#[derive(Clone, Debug, Default)]
+pub struct LatestGenerationSlot {
+    generation: Arc<AtomicU64>,
+}
+
+impl LatestGenerationSlot {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn next(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    pub fn current(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.current() == generation
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct CancellationToken {

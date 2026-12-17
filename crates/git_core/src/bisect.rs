@@ -3,30 +3,7 @@
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BisectMark {
-    Good,
-    Bad,
-    Skip,
-}
-
-impl BisectMark {
-    fn as_arg(self) -> &'static str {
-        match self {
-            Self::Good => "good",
-            Self::Bad => "bad",
-            Self::Skip => "skip",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BisectStatus {
-    pub active: bool,
-    pub current_short_oid: Option<String>,
-    pub start_branch: Option<String>,
-    pub last_message: Option<String>,
-}
+pub use githunk_git_types::{BisectMark, BisectStatus};
 
 /// Checks whether a `git bisect` session is currently active in `context`.
 pub fn bisect_status(context: &RepoContext, cli: &GitCli) -> BisectStatus {

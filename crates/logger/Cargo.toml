@@ -8,6 +8,10 @@ license.workspace = true
 [dependencies]
 chrono.workspace = true
 log.workspace = true
+web-time = "1.1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
 
 [lints]
 workspace = true

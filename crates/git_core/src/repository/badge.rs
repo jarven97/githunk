@@ -6,60 +6,7 @@ use crate::cli_runner::GitCli;
 use crate::context::{RepoContext, RepoContextExt};
 use crate::status::list_changes_smart;
 
-/// Active multi-step Git operation state detected from `.git/` sentinel files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RepoOperationBadge {
-    Merging,
-    Rebasing,
-    CherryPicking,
-    Reverting,
-    Bisecting,
-}
-
-/// Lightweight, read-only status summary for a repository card in the Workbench (Hub).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RepoBadgeStatus {
-    /// True when the path does not exist on disk or is no longer a valid Git repository.
-    pub missing: bool,
-    /// Current branch name when HEAD is symbolic (including unborn branches).
-    pub branch: Option<String>,
-    /// Short commit OID when HEAD is detached.
-    pub detached_short_oid: Option<String>,
-    /// True when the repository has no commits yet (`HEAD` points to an unborn branch).
-    pub is_unborn: bool,
-    /// True when this checkout is a linked worktree (`git_dir != common_dir`).
-    pub is_linked_worktree: bool,
-    /// Active merge / rebase / cherry-pick / revert / bisect operation, if any.
-    pub operation: Option<RepoOperationBadge>,
-    /// True when the current branch has a configured upstream tracking ref that resolves.
-    pub has_upstream: bool,
-    /// Commits reachable from `HEAD` but not from its upstream tracking branch.
-    pub ahead: usize,
-    /// Commits reachable from upstream tracking branch but not from `HEAD`.
-    pub behind: usize,
-    /// Number of files with staged changes (excluding conflicted files).
-    pub staged: usize,
-    /// Number of tracked files with unstaged working-tree changes (excluding conflicted files).
-    pub unstaged: usize,
-    /// Number of untracked files.
-    pub untracked: usize,
-    /// Number of unmerged/conflicted files.
-    pub conflicted: usize,
-}
-
-impl RepoBadgeStatus {
-    pub fn is_clean(&self) -> bool {
-        !self.missing
-            && self.staged == 0
-            && self.unstaged == 0
-            && self.untracked == 0
-            && self.conflicted == 0
-    }
-
-    pub fn total_changes(&self) -> usize {
-        self.staged + self.unstaged + self.untracked + self.conflicted
-    }
-}
+pub use githunk_git_types::repo::{RepoBadgeStatus, RepoOperationBadge};
 
 /// Inspects a repository's current branch, operation state, upstream ahead/behind
 /// counts, and working-tree change counts purely in-process via `gix`.

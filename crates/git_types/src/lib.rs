@@ -1,21 +1,71 @@
 pub mod activity;
+pub mod commit;
+pub mod compact;
 pub mod context;
+pub mod diff;
 pub mod fuzzy;
+pub mod hunk_patch;
 pub mod ignore;
 pub mod oid;
+pub mod ops;
+pub mod origin;
+pub mod repo;
 pub mod status;
+pub mod visibility;
+pub mod workbench;
+pub mod workspace;
 
 pub use activity::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
     RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
 };
+pub use commit::{
+    CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,
+    matching_commit_indexes, matching_commit_indexes_with_options, next_history_window,
+};
+pub use compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
 pub use context::{RepoContext, RepoTargetKind, ResolvedRepoTarget};
+pub use diff::{
+    ConflictStages, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, RepoFilePreview,
+    RepoFilePreviewContent, SubmoduleDiff,
+};
 pub use fuzzy::{
     CompiledSearchQuery, ParsedFuzzyQuery, ParsedSubstringQuery, SearchOptions, SubstringToken,
     fuzzy_match_ranges, fuzzy_match_score_and_ranges, fuzzy_matches, oid_prefix_match_range,
     search_match_ranges, substring_match_ranges,
 };
+pub use hunk_patch::{
+    ParsedPatch, PartialPatchMode, PatchHunk, PatchLine, PatchLineKind, PatchSelectionSide,
+    build_hunk_patch, build_line_selection_patch, has_line_selection_changes,
+    parse_single_file_patch,
+};
 pub use ignore::{SubmoduleConflictResolution, ignore_patterns_for_path};
 pub use oid::{oid_hex, parse_oid};
+pub use ops::{
+    BatchPullOutcome, BatchPullStrategy, BisectMark, BisectStatus, BlameLine, CommitPatchKind,
+    FileBlame, FileHistoryEntry, PullMode, RebaseAction, RebasePlanItem, ReflogEntry, ResetMode,
+    Rewrite, WatchEvent, WatchScope, WorktreeRemovalBlocker,
+    classify_worktree_removal_blocker_stderr, commit_branch_name, default_review_base_branch,
+    error_mentions_git_lfs_stderr, infer_repo_name_from_url,
+    is_pull_no_tracking_information_stderr, is_push_no_upstream_branch_stderr,
+    is_push_rejected_non_fast_forward_stderr, is_push_upstream_branch_mismatch_stderr,
+};
+pub use origin::RepoOrigin;
+pub use repo::{
+    LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RemoteInfo, RepoBadgeStatus, RepoOperationBadge,
+    RepoSnapshot, SnapshotRefreshTimings, StashInfo, WorktreeInfo as RepoWorktreeInfo,
+    apply_local_refs, apply_remote_and_tag_refs, branch_url_from_remote, commit_url_from_remote,
+    compute_snapshot_refs_fingerprint, merge_working_tree_into, remote_web_url,
+    sidebar_fingerprint, tag_url_from_remote,
+};
 pub use status::{ChangeKind, FileChange};
+pub use visibility::{HistoryVisibility, VisibilityTarget};
+pub use workbench::{
+    CommitSummary, FileDiffData, RefInfo, RefKind, RepoSummary, StashEntry, SubmoduleInfo,
+    WorktreeInfo,
+};
+pub use workspace::{
+    ACTIVITY_TAB_ID, GroupedRepositories, HUB_TAB_ID, RepositoryEntry, SETTINGS_TAB_ID, Workspace,
+    WorkspaceColor, WorkspaceRepoGroup, WorkspaceStore, is_tool_tab_id, new_repo_id,
+};

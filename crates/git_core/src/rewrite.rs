@@ -15,48 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rewrite {
-    /// Replaces the commit message, keeping the tree and the parents.
-    Message,
-    /// Removes the commit from the history.
-    Drop,
-    /// Swaps the commit with its parent, so it moves one step away from HEAD.
-    MoveDown,
-    /// Swaps the commit with its child, so it moves one step closer to HEAD.
-    MoveUp,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RebaseAction {
-    Pick,
-    Reword,
-    Squash,
-    Fixup,
-    Drop,
-}
-
-impl RebaseAction {
-    pub fn todo_verb(self) -> &'static str {
-        match self {
-            Self::Pick => "pick",
-            Self::Reword => "reword",
-            Self::Squash => "squash",
-            Self::Fixup => "fixup",
-            Self::Drop => "drop",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RebasePlanItem {
-    pub oid: String,
-    pub short_oid: String,
-    pub summary: String,
-    pub author: String,
-    pub action: RebaseAction,
-    pub new_message: Option<String>,
-}
+pub use githunk_git_types::ops::{RebaseAction, RebasePlanItem, Rewrite};
 
 /// Loads the chronological commit list for an interactive rebase starting after
 /// `base_oid` (`base_oid..HEAD`).

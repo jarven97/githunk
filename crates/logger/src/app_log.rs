@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use web_time::Instant;
 
 const FALLBACK_MEMORY_LIMIT: usize = 2000;
 
@@ -83,6 +83,7 @@ pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn bump_revision() {
     REVISION.fetch_add(1, Ordering::Release);
 }
@@ -180,6 +181,7 @@ pub fn record(
     REVISION.fetch_add(1, Ordering::Release);
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn intern_category(cat: &str) -> &'static str {
     match cat {
         "app" => "app",
@@ -204,6 +206,7 @@ fn stream_entries_from_disk(directory: &Path) -> Vec<AppLogEntry> {
     crate::oplog::stream_app_entries_from_disk(directory, watermark.as_deref())
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn parse_disk_line(id: u64, timestamp: String, rest: &str) -> Option<AppLogEntry> {
     let after_app = rest.strip_prefix("[app][")?;
     let (level_str, after_level) = after_app.split_once("][")?;

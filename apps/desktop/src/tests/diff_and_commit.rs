@@ -102,7 +102,7 @@ fn run_unborn_repository_load(cx: &mut gpui_kit::TestAppContext) {
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
     app.update(cx, |app, cx| app.open_repository(path.clone(), cx));
     // Refs first, working tree second: two rounds of the executor.
     cx.run_until_parked();

@@ -9,31 +9,7 @@ use parking_lot::Mutex;
 
 type Task = Box<dyn FnOnce() + Send + 'static>;
 
-/// Dedicated execution pools for isolating Git/gix work from GPUI's background
-/// executor and from each other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GitExecutorPool {
-    /// User-initiated mutations and commands (Pull, Push, Commit, Stage, Checkout, Rebase).
-    Interactive,
-    /// Repository open, full snapshot refresh, and history loading.
-    RepoLoad,
-    /// File diffs, commit file lists, previews, and metadata scans.
-    DiffAndMetadata,
-    /// Background periodic and Hub batch `git fetch` network I/O, isolated from
-    /// interactive and diff/metadata pools so slow remotes never stall local UI.
-    BackgroundFetch,
-}
-
-impl GitExecutorPool {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Interactive => "githunk-git-interactive",
-            Self::RepoLoad => "githunk-git-repo-load",
-            Self::DiffAndMetadata => "githunk-git-diff",
-            Self::BackgroundFetch => "githunk-git-bg-fetch",
-        }
-    }
-}
+pub use crate::cancellation::GitExecutorPool;
 
 /// One replaceable queue slot for coalescing rapid superseded requests (such as
 /// clicking through commits or files quickly).
@@ -514,7 +490,9 @@ mod tests {
             let _ = main_started_tx.send(());
             g_main.with_read_cancellable(&m_read, &main_cancel_worker, || "main-loaded")
         });
-        main_started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        main_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
 
         let sub_cancel = CancellationToken::new();
         let g_sub = Arc::clone(&gate);

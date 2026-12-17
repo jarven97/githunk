@@ -13,56 +13,7 @@ fn watcher_config() -> notify::Config {
         .with_follow_symlinks(false)
 }
 
-/// Bitmask describing which parts of a repository changed since the last
-/// watcher notification, so callers can run a targeted incremental refresh
-/// instead of rescanning refs, remotes, submodules, stashes, and linked
-/// worktrees on every ordinary file save.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WatchScope(u8);
-
-impl WatchScope {
-    pub const EMPTY: Self = Self(0);
-    pub const WORKTREE_FILES: Self = Self(1 << 0);
-    pub const REFS_OR_HEAD: Self = Self(1 << 1);
-    pub const CONFIG: Self = Self(1 << 2);
-    pub const SUBMODULES: Self = Self(1 << 3);
-    pub const WORKTREES_META: Self = Self(1 << 4);
-    pub const STASH: Self = Self(1 << 5);
-    pub const ALL: Self = Self(
-        Self::WORKTREE_FILES.0
-            | Self::REFS_OR_HEAD.0
-            | Self::CONFIG.0
-            | Self::SUBMODULES.0
-            | Self::WORKTREES_META.0
-            | Self::STASH.0,
-    );
-
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    pub const fn intersects(self, other: Self) -> bool {
-        (self.0 & other.0) != 0
-    }
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn is_worktree_files_only(self) -> bool {
-        self.0 == Self::WORKTREE_FILES.0
-    }
-}
-
-#[derive(Debug)]
-pub enum WatchEvent {
-    Changed(WatchScope),
-    Failed(String),
-}
+pub use githunk_git_types::{WatchEvent, WatchScope};
 
 /// High-churn build, dependency, and cache directories whose recursive file
 /// writes should not trigger repository refreshes.

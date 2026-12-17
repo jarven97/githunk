@@ -235,12 +235,7 @@ pub fn commit(
     cli.run(&context.work_dir, &commit_args(message, no_verify, amend))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResetMode {
-    Soft,
-    Mixed,
-    Hard,
-}
+pub use githunk_git_types::ops::ResetMode;
 
 fn repo_has_submodules(context: &RepoContext) -> bool {
     context.work_dir.join(".gitmodules").exists()
@@ -1126,14 +1121,7 @@ pub fn reset_branch_to_remote(
     )
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PullMode {
-    FetchAll,
-    #[default]
-    FastForwardIfPossible,
-    FastForwardOnly,
-    Rebase,
-}
+pub use githunk_git_types::ops::PullMode;
 
 fn collect_initialized_submodule_contexts(context: &RepoContext) -> Vec<RepoContext> {
     if !repo_has_submodules(context) {
@@ -1392,28 +1380,7 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
     Ok(())
 }
 
-/// Strategy used when batch-pulling repositories inside a Workbench workspace.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BatchPullStrategy {
-    /// Safe default: only fast-forward clean branches (`git pull --ff-only`).
-    #[default]
-    FastForwardOnly,
-    /// Rebase local commits on top of upstream with `--autostash`.
-    RebaseAutostash,
-}
-
-/// Per-repository outcome reported by [`batch_pull_repository`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BatchPullOutcome {
-    Updated,
-    UpToDate,
-    SkippedDirty,
-    SkippedOperationInProgress,
-    SkippedDetachedOrUnborn,
-    SkippedNoUpstream,
-    Diverged(String),
-    Failed(String),
-}
+pub use githunk_git_types::ops::{BatchPullOutcome, BatchPullStrategy};
 
 /// Safely pulls a single repository as part of a Workspace batch-pull sweep.
 ///
@@ -1607,11 +1574,7 @@ pub fn is_push_rejected_non_fast_forward(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    let lower = stderr.to_ascii_lowercase();
-    lower.contains("non-fast-forward")
-        || lower.contains("fetch first")
-        || lower.contains("tip of your current branch is behind")
-        || (lower.contains("[rejected]") && lower.contains("updates were rejected"))
+    githunk_git_types::is_push_rejected_non_fast_forward_stderr(stderr)
 }
 
 /// Returns `true` when `error` is a `git pull` failure caused by the current
@@ -1620,9 +1583,7 @@ pub fn is_pull_no_tracking_information(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    let lower = stderr.to_ascii_lowercase();
-    lower.contains("there is no tracking information for the current branch")
-        || lower.contains("no tracking information")
+    githunk_git_types::is_pull_no_tracking_information_stderr(stderr)
 }
 
 /// Returns `true` when a failed Git CLI command mentions `git-lfs` / `git lfs`
@@ -1631,10 +1592,7 @@ pub fn error_mentions_git_lfs(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    let lower = stderr.to_ascii_lowercase();
-    lower.contains("git-lfs")
-        || lower.contains("git lfs")
-        || lower.contains("'lfs' is not a git command")
+    githunk_git_types::error_mentions_git_lfs_stderr(stderr)
 }
 
 /// Checks whether `git lfs` is callable in the current `GitCli` environment by
@@ -1736,9 +1694,7 @@ pub fn is_push_no_upstream_branch(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    stderr
-        .to_ascii_lowercase()
-        .contains("has no upstream branch")
+    githunk_git_types::is_push_no_upstream_branch_stderr(stderr)
 }
 
 /// Returns `true` when `error` is a `git push` failure caused by `push.default = simple`
@@ -1748,9 +1704,7 @@ pub fn is_push_upstream_branch_mismatch(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    stderr
-        .to_ascii_lowercase()
-        .contains("the upstream branch of your current branch does not match")
+    githunk_git_types::is_push_upstream_branch_mismatch_stderr(stderr)
 }
 
 /// Pushes `local_branch` to `remote_branch` on `remote` and sets it as the
@@ -1785,7 +1739,11 @@ pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result
         return Err(invalid_remote_input("invalid branch reference"));
     }
     let prev_branches = snapshot_submodule_branches(context);
-    run_merge_ort_command(cli, context, &["merge", "--no-stat", "--", branch])?;
+    run_merge_ort_command(
+        cli,
+        context,
+        &["merge", "--no-ff", "--no-edit", "--no-stat", "--", branch],
+    )?;
     if repo_has_submodules(context) {
         let current_branch = current_local_branch(&context.work_dir);
         attach_submodules_to_branches_with_previous(
@@ -2012,24 +1970,13 @@ pub fn add_worktree(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WorktreeRemovalBlocker {
-    Changes,
-    Submodules,
-}
+pub use githunk_git_types::ops::WorktreeRemovalBlocker;
 
 pub fn classify_worktree_removal_blocker(error: &CliError) -> Option<WorktreeRemovalBlocker> {
     let CliError::Failed { stderr, .. } = error else {
         return None;
     };
-    let lower = stderr.to_ascii_lowercase();
-    if lower.contains("contains modified or untracked files, use --force to delete it") {
-        Some(WorktreeRemovalBlocker::Changes)
-    } else if lower.contains("working trees containing submodules cannot be moved or removed") {
-        Some(WorktreeRemovalBlocker::Submodules)
-    } else {
-        None
-    }
+    githunk_git_types::classify_worktree_removal_blocker_stderr(stderr)
 }
 
 pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
@@ -3010,32 +2957,7 @@ pub fn list_repository_files(
     Ok(files)
 }
 
-/// Extracts a safe default directory name from a Git clone URL or path
-/// (e.g. `https://github.com/org/repo.git` -> `repo`, `git@host:org/repo.git` -> `repo`).
-pub fn infer_repo_name_from_url(url: &str) -> Option<String> {
-    let trimmed = url.trim().trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        return None;
-    }
-    let last_segment = trimmed
-        .rsplit(['/', '\\', ':'])
-        .next()
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())?;
-    let stripped = last_segment
-        .strip_suffix(".git")
-        .or_else(|| last_segment.strip_suffix(".GIT"))
-        .unwrap_or(last_segment)
-        .trim();
-    if stripped.is_empty()
-        || stripped == "."
-        || stripped == ".."
-        || stripped.contains(['/', '\\', '\0'])
-    {
-        return None;
-    }
-    Some(stripped.to_owned())
-}
+pub use githunk_git_types::infer_repo_name_from_url;
 
 /// Initializes a new Git repository at `path`, creating the directory if needed.
 pub fn init_repository(

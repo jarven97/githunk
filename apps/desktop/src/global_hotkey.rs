@@ -9,10 +9,6 @@ use gpui_kit::{App, Global};
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
 
-/// Sentinel key used by the Settings shortcut recorder when capturing the
-/// system-wide global hotkey.
-pub(crate) const RECORD_ACTION_ID: &str = "__global_hotkey__";
-
 /// Temporarily pauses or resumes global hotkey activation (used while the user
 /// is recording a new global shortcut in Settings).
 pub(crate) fn set_paused(paused: bool) {

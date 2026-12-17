@@ -101,22 +101,23 @@ impl Element for TerminalElement {
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
-        let (session_term, marked_text, focused, scrollbar_active) = self.view.update(cx, |view, _| {
-            view.last_bounds = Some(bounds);
-            view.last_cell_size = Some(cell_size);
-            if view.last_grid_size != (cols, rows) {
-                view.last_grid_size = (cols, rows);
-                if let Some(session) = &view.session {
-                    session.resize(cols, rows, cell_size);
+        let (session_term, marked_text, focused, scrollbar_active) =
+            self.view.update(cx, |view, _| {
+                view.last_bounds = Some(bounds);
+                view.last_cell_size = Some(cell_size);
+                if view.last_grid_size != (cols, rows) {
+                    view.last_grid_size = (cols, rows);
+                    if let Some(session) = &view.session {
+                        session.resize(cols, rows, cell_size);
+                    }
                 }
-            }
-            (
-                view.session.as_ref().map(|session| session.term.clone()),
-                view.marked_text.clone(),
-                view.focus_handle.is_focused(window),
-                view.scrollbar_drag.is_some() || view.scrollbar_hovered,
-            )
-        });
+                (
+                    view.session.as_ref().map(|session| session.term.clone()),
+                    view.marked_text.clone(),
+                    view.focus_handle.is_focused(window),
+                    view.scrollbar_drag.is_some() || view.scrollbar_hovered,
+                )
+            });
 
         let Some(term_arc) = session_term else {
             return TerminalPrepaint {
@@ -371,17 +372,19 @@ impl Element for TerminalElement {
                 }
             });
 
-        let scrollbar = compute_scrollbar_geometry(bounds, history_size, screen_lines, display_offset)
-            .map(|geom| ScrollbarPaint {
-                track_bounds: geom.track_bounds,
-                thumb_bounds: geom.thumb_bounds,
-                track_color: scrollbar_active.then_some(colors.border.opacity(0.25)),
-                thumb_color: if scrollbar_active {
-                    colors.muted_foreground.opacity(0.72)
-                } else {
-                    colors.muted_foreground.opacity(0.35)
+        let scrollbar =
+            compute_scrollbar_geometry(bounds, history_size, screen_lines, display_offset).map(
+                |geom| ScrollbarPaint {
+                    track_bounds: geom.track_bounds,
+                    thumb_bounds: geom.thumb_bounds,
+                    track_color: scrollbar_active.then_some(colors.border.opacity(0.25)),
+                    thumb_color: if scrollbar_active {
+                        colors.muted_foreground.opacity(0.72)
+                    } else {
+                        colors.muted_foreground.opacity(0.35)
+                    },
                 },
-            });
+            );
 
         TerminalPrepaint {
             bg_color: colors.background,

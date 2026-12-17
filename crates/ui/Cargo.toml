@@ -1,0 +1,43 @@
+[package]
+name = "githunk-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared cross-platform GitHunk UI components, state, themes, and i18n for Desktop and Web"
+
+[dependencies]
+anyhow.workspace = true
+githunk-activity = { path = "../activity" }
+githunk-file-tree = { path = "../file_tree" }
+githunk-git-types = { path = "../git_types" }
+githunk-logger = { path = "../logger" }
+githunk-pet = { path = "../pet" }
+githunk-platform = { path = "../platform" }
+githunk-review-ledger = { path = "../review_ledger" }
+githunk-review-model = { path = "../review_model" }
+gpui-kit.workspace = true
+chrono.workspace = true
+image.workspace = true
+log.workspace = true
+lsp-types.workspace = true
+lru.workspace = true
+regex.workspace = true
+rust-i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+web-time = "1.1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+sys-locale = "0.3"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3", features = ["Navigator", "Window"] }
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+githunk-git-core = { path = "../git_core" }
+gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }

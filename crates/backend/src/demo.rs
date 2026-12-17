@@ -1,64 +1,40 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use githunk_git_types::{ChangeKind, FileChange, RepoContext};
+use githunk_git_types::{
+    ChangeKind, CommitSummary, FileChange, FileDiffData, RefInfo, RefKind, RepoContext, StashEntry,
+    SubmoduleInfo, WorktreeInfo,
+};
 
 use crate::{BackendError, RepoBackend};
 
-const INITIAL_HEAD_HEX: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+const OID_C8: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+const OID_C7: &str = "b2c3d4e5f60718293a4b5c6d7e8f901234567890";
+const OID_C6: &str = "c3d4e5f60718293a4b5c6d7e8f901234567890ab";
+const OID_C5: &str = "d4e5f60718293a4b5c6d7e8f901234567890abcd";
+const OID_C4: &str = "e5f60718293a4b5c6d7e8f901234567890abcdef";
+const OID_C3: &str = "f60718293a4b5c6d7e8f901234567890abcdef01";
+const OID_C2: &str = "0718293a4b5c6d7e8f901234567890abcdef0123";
+const OID_C1: &str = "18293a4b5c6d7e8f901234567890abcdef012345";
 
-#[derive(Debug, Clone)]
 struct DemoState {
-    commit_seq: u64,
-    head_hex: String,
+    commit_count: u64,
+    head_branch: String,
+    head_oid: String,
     changes: Vec<FileChange>,
+    refs: Vec<RefInfo>,
+    stashes: Vec<StashEntry>,
+    worktrees: Vec<WorktreeInfo>,
+    submodules: Vec<SubmoduleInfo>,
+    commits: Vec<CommitSummary>,
+    working_diffs: HashMap<String, (Option<String>, Option<String>)>,
+    commit_files: HashMap<String, Vec<FileChange>>,
+    commit_diffs: HashMap<(String, String), (Option<String>, Option<String>)>,
 }
 
-impl DemoState {
-    fn initial() -> Self {
-        Self {
-            commit_seq: 1,
-            head_hex: INITIAL_HEAD_HEX.to_owned(),
-            changes: vec![
-                FileChange {
-                    path: PathBuf::from("src/auth/token.rs"),
-                    old_path: None,
-                    staged: Some(ChangeKind::Added),
-                    unstaged: None,
-                },
-                FileChange {
-                    path: PathBuf::from("src/server/router.rs"),
-                    old_path: None,
-                    staged: Some(ChangeKind::Modified),
-                    unstaged: Some(ChangeKind::Modified),
-                },
-                FileChange {
-                    path: PathBuf::from("apps/web/index.html"),
-                    old_path: None,
-                    staged: None,
-                    unstaged: Some(ChangeKind::Modified),
-                },
-                FileChange {
-                    path: PathBuf::from("scripts/legacy-serve.sh"),
-                    old_path: None,
-                    staged: None,
-                    unstaged: Some(ChangeKind::Deleted),
-                },
-                FileChange {
-                    path: PathBuf::from("docs/demo-guide.md"),
-                    old_path: None,
-                    staged: None,
-                    unstaged: Some(ChangeKind::Untracked),
-                },
-            ],
-        }
-    }
-}
-
-/// Pure in-memory [`RepoBackend`] for interactive Web demos and static hosting.
-///
-/// Supports staging, unstaging, committing, and resetting without requiring a
-/// live `githunk-server` or filesystem access.
+/// Interactive, WASM-safe in-memory Git repository backend for demos and Web
+/// previews without requiring a live `githunk-server` or local filesystem.
 pub struct DemoRepoBackend {
     context: RepoContext,
     state: Mutex<DemoState>,
@@ -79,15 +55,392 @@ impl DemoRepoBackend {
                 common_dir: PathBuf::from("/demo/githunk-playground/.git"),
                 parent_stack: Vec::new(),
             },
-            state: Mutex::new(DemoState::initial()),
+            state: Mutex::new(initial_state()),
         }
     }
 
-    /// Resets the demo repository back to its initial sample changes and HEAD.
+    /// Resets the in-memory demo repository back to its initial sample state.
     pub fn reset(&self) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        *guard = DemoState::initial();
+        if let Ok(mut guard) = self.state.lock() {
+            *guard = initial_state();
+        }
     }
+
+    /// Returns the number of commits created since initialization or reset.
+    pub fn commit_count(&self) -> u64 {
+        self.state.lock().map(|g| g.commit_count).unwrap_or(0)
+    }
+}
+
+fn initial_changes() -> Vec<FileChange> {
+    vec![
+        FileChange {
+            path: PathBuf::from("src/main.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        },
+        FileChange {
+            path: PathBuf::from("src/diff/renderer.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: Some(ChangeKind::Modified),
+        },
+        FileChange {
+            path: PathBuf::from("crates/workbench/src/lib.rs"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        },
+        FileChange {
+            path: PathBuf::from("docs/architecture.md"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Untracked),
+        },
+        FileChange {
+            path: PathBuf::from("scripts/legacy.sh"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Deleted),
+        },
+    ]
+}
+
+fn initial_refs() -> Vec<RefInfo> {
+    vec![
+        RefInfo {
+            name: "main".to_owned(),
+            full_name: "refs/heads/main".to_owned(),
+            kind: RefKind::LocalBranch,
+            target_oid: OID_C8.to_owned(),
+            is_head: true,
+            upstream: Some("origin/main".to_owned()),
+            ahead: 2,
+            behind: 0,
+        },
+        RefInfo {
+            name: "feat/web-workbench".to_owned(),
+            full_name: "refs/heads/feat/web-workbench".to_owned(),
+            kind: RefKind::LocalBranch,
+            target_oid: OID_C7.to_owned(),
+            is_head: false,
+            upstream: Some("origin/feat/web-workbench".to_owned()),
+            ahead: 1,
+            behind: 1,
+        },
+        RefInfo {
+            name: "fix/ws-auth".to_owned(),
+            full_name: "refs/heads/fix/ws-auth".to_owned(),
+            kind: RefKind::LocalBranch,
+            target_oid: OID_C5.to_owned(),
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+        RefInfo {
+            name: "origin/main".to_owned(),
+            full_name: "refs/remotes/origin/main".to_owned(),
+            kind: RefKind::RemoteBranch,
+            target_oid: OID_C6.to_owned(),
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+        RefInfo {
+            name: "origin/feat/web-workbench".to_owned(),
+            full_name: "refs/remotes/origin/feat/web-workbench".to_owned(),
+            kind: RefKind::RemoteBranch,
+            target_oid: OID_C6.to_owned(),
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+        RefInfo {
+            name: "v0.1.0".to_owned(),
+            full_name: "refs/tags/v0.1.0".to_owned(),
+            kind: RefKind::Tag,
+            target_oid: OID_C4.to_owned(),
+            is_head: false,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+        },
+    ]
+}
+
+fn initial_commits() -> Vec<CommitSummary> {
+    vec![
+        CommitSummary {
+            oid: OID_C8.to_owned(),
+            parents: vec![OID_C6.to_owned(), OID_C7.to_owned()],
+            author_name: "Jarven".to_owned(),
+            author_email: "jarven@githunk.dev".to_owned(),
+            timestamp: 1_765_900_000,
+            subject: "Merge branch 'feat/web-workbench' into main".to_owned(),
+            body: "Unifies the 3-column workbench layout across desktop and WebAssembly.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C7.to_owned(),
+            parents: vec![OID_C5.to_owned()],
+            author_name: "Jarven".to_owned(),
+            author_email: "jarven@githunk.dev".to_owned(),
+            timestamp: 1_765_890_000,
+            subject: "feat(workbench): add multi-lane commit graph and diff viewer".to_owned(),
+            body: "Renders colored graph lanes via githunk-review-model and side-by-side line numbers.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C6.to_owned(),
+            parents: vec![OID_C4.to_owned()],
+            author_name: "Alice Chen".to_owned(),
+            author_email: "alice@githunk.dev".to_owned(),
+            timestamp: 1_765_860_000,
+            subject: "perf(diff): avoid extra allocations in hunk coalescing".to_owned(),
+            body: "Pre-allocates row buffers using the blob line count estimate.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C5.to_owned(),
+            parents: vec![OID_C4.to_owned()],
+            author_name: "Jarven".to_owned(),
+            author_email: "jarven@githunk.dev".to_owned(),
+            timestamp: 1_765_830_000,
+            subject: "fix(web): detach WebSocket event handlers before drop".to_owned(),
+            body: "Prevents wasm-bindgen recursive closure invocation when closing stale sockets.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C4.to_owned(),
+            parents: vec![OID_C3.to_owned()],
+            author_name: "Bob Lin".to_owned(),
+            author_email: "bob@githunk.dev".to_owned(),
+            timestamp: 1_765_780_000,
+            subject: "chore(release): tag v0.1.0 multi-app workspace".to_owned(),
+            body: "Cuts the initial workspace split for desktop, server, and web crates.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C3.to_owned(),
+            parents: vec![OID_C2.to_owned()],
+            author_name: "Alice Chen".to_owned(),
+            author_email: "alice@githunk.dev".to_owned(),
+            timestamp: 1_765_720_000,
+            subject: "feat(server): add DiscoverRepos and bearer token auth".to_owned(),
+            body: "Scans --root for Git repositories and verifies session cookies on /ws.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C2.to_owned(),
+            parents: vec![OID_C1.to_owned()],
+            author_name: "Jarven".to_owned(),
+            author_email: "jarven@githunk.dev".to_owned(),
+            timestamp: 1_765_650_000,
+            subject: "feat(themes): add TokyoNight, OneDark, and Dracula palettes".to_owned(),
+            body: "Defines shared ThemeConfig specs with syntax highlight tokens.".to_owned(),
+        },
+        CommitSummary {
+            oid: OID_C1.to_owned(),
+            parents: Vec::new(),
+            author_name: "Jarven".to_owned(),
+            author_email: "jarven@githunk.dev".to_owned(),
+            timestamp: 1_765_600_000,
+            subject: "chore: initial GitHunk repository layout".to_owned(),
+            body: "Sets up Cargo workspace, gpui-kit runtime, and core domain types.".to_owned(),
+        },
+    ]
+}
+
+fn initial_working_diffs() -> HashMap<String, (Option<String>, Option<String>)> {
+    let mut map = HashMap::new();
+    map.insert(
+        "src/main.rs".to_owned(),
+        (
+            Some(
+                "fn main() {\n    let title = \"GitHunk\";\n    println!(\"Starting {title}...\");\n}\n"
+                    .to_owned(),
+            ),
+            Some(
+                "use githunk_workbench::{WorkbenchConfig, WorkbenchView};\n\nfn main() {\n    let config = WorkbenchConfig::default();\n    let title = config.title.clone();\n    println!(\"Starting {title} 3-column workbench...\");\n    let _view = WorkbenchView::new(config);\n}\n"
+                    .to_owned(),
+            ),
+        ),
+    );
+    map.insert(
+        "src/diff/renderer.rs".to_owned(),
+        (
+            Some(
+                "pub struct DiffStyle {\n    pub tab_width: usize,\n    pub show_line_numbers: bool,\n}\n\nimpl Default for DiffStyle {\n    fn default() -> Self {\n        Self { tab_width: 4, show_line_numbers: true }\n    }\n}\n"
+                    .to_owned(),
+            ),
+            Some(
+                "pub struct DiffStyle {\n    pub tab_width: usize,\n    pub show_line_numbers: bool,\n    pub syntax_highlight: bool,\n    pub word_wrap: bool,\n}\n\nimpl Default for DiffStyle {\n    fn default() -> Self {\n        Self {\n            tab_width: 4,\n            show_line_numbers: true,\n            syntax_highlight: true,\n            word_wrap: false,\n        }\n    }\n}\n"
+                    .to_owned(),
+            ),
+        ),
+    );
+    map.insert(
+        "crates/workbench/src/lib.rs".to_owned(),
+        (
+            Some(
+                "pub enum CenterMode {\n    Changes,\n}\n\npub fn default_layout() -> &'static str {\n    \"two-column\"\n}\n"
+                    .to_owned(),
+            ),
+            Some(
+                "pub enum CenterMode {\n    Graph,\n    Diff { path: String, staged: bool },\n    CommitDiff { oid: String, path: String },\n}\n\npub fn default_layout() -> &'static str {\n    \"three-column-gitkraken\"\n}\n"
+                    .to_owned(),
+            ),
+        ),
+    );
+    map.insert(
+        "docs/architecture.md".to_owned(),
+        (
+            None,
+            Some(
+                "# GitHunk Workbench Architecture\n\n- Left Sidebar: Local/Remote branches, Tags, Stashes, Worktrees, Submodules\n- Center Canvas: Multi-lane Commit Graph + Syntax-Highlighted Diff Viewer\n- Right Inspector: Staged/Unstaged file tree, Commit box, and Commit details\n"
+                    .to_owned(),
+            ),
+        ),
+    );
+    map.insert(
+        "scripts/legacy.sh".to_owned(),
+        (
+            Some(
+                "#!/usr/bin/env bash\nset -euo pipefail\necho \"legacy build script\"\n".to_owned(),
+            ),
+            None,
+        ),
+    );
+    map
+}
+
+fn initial_commit_files() -> HashMap<String, Vec<FileChange>> {
+    let mut map = HashMap::new();
+    map.insert(
+        OID_C8.to_owned(),
+        vec![
+            FileChange {
+                path: PathBuf::from("crates/workbench/src/graph.rs"),
+                old_path: None,
+                staged: Some(ChangeKind::Added),
+                unstaged: None,
+            },
+            FileChange {
+                path: PathBuf::from("crates/workbench/src/diff_view.rs"),
+                old_path: None,
+                staged: Some(ChangeKind::Added),
+                unstaged: None,
+            },
+        ],
+    );
+    map.insert(
+        OID_C7.to_owned(),
+        vec![FileChange {
+            path: PathBuf::from("crates/workbench/src/graph.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Added),
+            unstaged: None,
+        }],
+    );
+    map.insert(
+        OID_C6.to_owned(),
+        vec![FileChange {
+            path: PathBuf::from("crates/review_model/src/diff.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+    map.insert(
+        OID_C5.to_owned(),
+        vec![FileChange {
+            path: PathBuf::from("crates/remote_client/src/wasm.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+    map
+}
+
+fn initial_commit_diffs() -> HashMap<(String, String), (Option<String>, Option<String>)> {
+    let mut map = HashMap::new();
+    map.insert(
+        (
+            OID_C8.to_owned(),
+            "crates/workbench/src/graph.rs".to_owned(),
+        ),
+        (
+            None,
+            Some("pub fn lane_color_index(lane: usize) -> usize {\n    lane % 8\n}\n".to_owned()),
+        ),
+    );
+    map.insert(
+        (OID_C8.to_owned(), "crates/workbench/src/diff_view.rs".to_owned()),
+        (
+            None,
+            Some(
+                "pub fn format_line_number(num: Option<usize>) -> String {\n    num.map_or_else(String::new, |n| n.to_string())\n}\n"
+                    .to_owned(),
+            ),
+        ),
+    );
+    map.insert(
+        (OID_C5.to_owned(), "crates/remote_client/src/wasm.rs".to_owned()),
+        (
+            Some("impl Drop for WebSocketRpcClient {\n    fn drop(&mut self) {\n        let _ = self.ws.close();\n    }\n}\n".to_owned()),
+            Some("impl Drop for WebSocketRpcClient {\n    fn drop(&mut self) {\n        detach_ws_handlers(&self.ws);\n        let _ = self.ws.close();\n    }\n}\n".to_owned()),
+        ),
+    );
+    map
+}
+
+fn initial_state() -> DemoState {
+    DemoState {
+        commit_count: 0,
+        head_branch: "main".to_owned(),
+        head_oid: OID_C8.to_owned(),
+        changes: initial_changes(),
+        refs: initial_refs(),
+        stashes: vec![
+            StashEntry {
+                index: 0,
+                oid: "99aabbccddeeff0011223344556677889900aabb".to_owned(),
+                message: "WIP on main: prototype inline hunk staging".to_owned(),
+            },
+            StashEntry {
+                index: 1,
+                oid: "8899aabbccddeeff0011223344556677889900aa".to_owned(),
+                message: "On feat/web-workbench: dark theme contrast tweaks".to_owned(),
+            },
+        ],
+        worktrees: vec![
+            WorktreeInfo {
+                path: "/demo/githunk-playground".to_owned(),
+                branch: Some("main".to_owned()),
+                head_oid: Some(OID_C8.to_owned()),
+                is_main: true,
+            },
+            WorktreeInfo {
+                path: "/demo/githunk-playground/.worktrees/web-ui".to_owned(),
+                branch: Some("feat/web-workbench".to_owned()),
+                head_oid: Some(OID_C7.to_owned()),
+                is_main: false,
+            },
+        ],
+        submodules: vec![SubmoduleInfo {
+            name: "third_party/gpui-kit".to_owned(),
+            path: "third_party/gpui-kit".to_owned(),
+            head_oid: Some("11223344556677889900aabbccddeeff00112233".to_owned()),
+            status: "clean".to_owned(),
+        }],
+        commits: initial_commits(),
+        working_diffs: initial_working_diffs(),
+        commit_files: initial_commit_files(),
+        commit_diffs: initial_commit_diffs(),
+    }
+}
+
+fn demo_head_hex(commit_count: u64) -> String {
+    format!("{commit_count:040x}")
 }
 
 impl RepoBackend for DemoRepoBackend {
@@ -96,70 +449,278 @@ impl RepoBackend for DemoRepoBackend {
     }
 
     fn list_changes(&self) -> Result<Vec<FileChange>, BackendError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
         Ok(guard.changes.clone())
     }
 
     fn head_hex(&self) -> Result<Option<String>, BackendError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(Some(guard.head_hex.clone()))
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        Ok(Some(guard.head_oid.clone()))
     }
 
     fn stage_file(&self, path: &Path) -> Result<(), BackendError> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
         let Some(entry) = guard.changes.iter_mut().find(|c| c.path == path) else {
             return Err(BackendError::InvalidInput(format!(
-                "demo path not found: {}",
+                "file not found in demo working tree: {}",
                 path.display()
             )));
         };
-        if let Some(unstaged) = entry.unstaged.take() {
-            let promoted = match unstaged {
-                ChangeKind::Untracked => ChangeKind::Added,
-                other => other,
-            };
-            entry.staged = Some(entry.staged.unwrap_or(promoted));
-        }
+        let next_staged = match entry.unstaged {
+            Some(ChangeKind::Untracked) => Some(ChangeKind::Added),
+            Some(kind) => Some(kind),
+            None => entry.staged,
+        };
+        entry.staged = next_staged;
+        entry.unstaged = None;
         Ok(())
     }
 
     fn unstage_file(&self, path: &Path) -> Result<(), BackendError> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
         let Some(entry) = guard.changes.iter_mut().find(|c| c.path == path) else {
             return Err(BackendError::InvalidInput(format!(
-                "demo path not found: {}",
+                "file not found in demo index: {}",
                 path.display()
             )));
         };
-        if let Some(staged) = entry.staged.take() {
-            let demoted = match staged {
+        if let Some(staged_kind) = entry.staged.take() {
+            entry.unstaged = Some(match staged_kind {
                 ChangeKind::Added => ChangeKind::Untracked,
                 other => other,
-            };
-            entry.unstaged = Some(entry.unstaged.unwrap_or(demoted));
+            });
         }
         Ok(())
     }
 
     fn commit(&self, message: &str) -> Result<(), BackendError> {
-        if message.trim().is_empty() {
+        let trimmed = message.trim();
+        if trimmed.is_empty() {
             return Err(BackendError::InvalidInput(
-                "commit message cannot be empty".to_owned(),
+                "commit message must not be empty".to_owned(),
             ));
         }
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.changes.iter().any(|c| c.staged.is_some()) {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        let staged_files: Vec<FileChange> = guard
+            .changes
+            .iter()
+            .filter(|c| c.is_staged())
+            .cloned()
+            .collect();
+        if staged_files.is_empty() {
             return Err(BackendError::InvalidInput(
-                "nothing staged to commit".to_owned(),
+                "no staged changes to commit".to_owned(),
             ));
         }
-        guard.changes.retain_mut(|entry| {
-            entry.staged = None;
-            entry.unstaged.is_some()
-        });
-        guard.commit_seq = guard.commit_seq.wrapping_add(1);
-        let seq = guard.commit_seq;
-        guard.head_hex = format!("d3m0{seq:08x}a1b2c3d4e5f60718293a4b5c");
+
+        let parent_oid = guard.head_oid.clone();
+        guard.commit_count += 1;
+        let new_oid = demo_head_hex(guard.commit_count + 0x1000);
+        let (subject, body) = match trimmed.split_once('\n') {
+            Some((s, b)) => (s.trim().to_owned(), b.trim().to_owned()),
+            None => (trimmed.to_owned(), String::new()),
+        };
+
+        let mut committed_diffs = Vec::new();
+        for file in &staged_files {
+            let key = file.path.to_string_lossy().into_owned();
+            if let Some(diff_pair) = guard.working_diffs.get(&key).cloned() {
+                committed_diffs.push((key, diff_pair));
+            }
+        }
+        for (path, diff_pair) in committed_diffs {
+            guard
+                .commit_diffs
+                .insert((new_oid.clone(), path), diff_pair);
+        }
+        guard.commit_files.insert(new_oid.clone(), staged_files);
+
+        let commit_count = guard.commit_count;
+        guard.commits.insert(
+            0,
+            CommitSummary {
+                oid: new_oid.clone(),
+                parents: vec![parent_oid],
+                author_name: "Demo User".to_owned(),
+                author_email: "demo@githunk.dev".to_owned(),
+                timestamp: 1_765_900_000 + (commit_count as i64) * 60,
+                subject,
+                body,
+            },
+        );
+        guard.head_oid = new_oid.clone();
+        let active_branch = guard.head_branch.clone();
+        for r in &mut guard.refs {
+            if r.kind == RefKind::LocalBranch && r.name == active_branch {
+                r.target_oid = new_oid.clone();
+                r.ahead += 1;
+            }
+        }
+
+        for change in &mut guard.changes {
+            change.staged = None;
+        }
+        guard
+            .changes
+            .retain(|c| c.staged.is_some() || c.unstaged.is_some());
+        Ok(())
+    }
+
+    fn list_refs(&self) -> Result<Vec<RefInfo>, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        Ok(guard.refs.clone())
+    }
+
+    fn list_stashes(&self) -> Result<Vec<StashEntry>, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        Ok(guard.stashes.clone())
+    }
+
+    fn list_worktrees(&self) -> Result<Vec<WorktreeInfo>, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        Ok(guard.worktrees.clone())
+    }
+
+    fn list_submodules(&self) -> Result<Vec<SubmoduleInfo>, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        Ok(guard.submodules.clone())
+    }
+
+    fn list_commits(&self, limit: usize) -> Result<Vec<CommitSummary>, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        Ok(guard.commits.iter().take(limit).cloned().collect())
+    }
+
+    fn file_diff(&self, path: &Path, _staged: bool) -> Result<FileDiffData, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        let key = path.to_string_lossy().into_owned();
+        let (old_content, new_content) = guard
+            .working_diffs
+            .get(&key)
+            .cloned()
+            .unwrap_or((None, Some(format!("// Preview for {key}\n"))));
+        Ok(FileDiffData {
+            path: key,
+            old_content,
+            new_content,
+            is_binary: false,
+        })
+    }
+
+    fn commit_changes(&self, oid: &str) -> Result<Vec<FileChange>, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        if let Some(files) = guard.commit_files.get(oid) {
+            return Ok(files.clone());
+        }
+        Ok(vec![FileChange {
+            path: PathBuf::from("README.md"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }])
+    }
+
+    fn commit_file_diff(&self, oid: &str, path: &Path) -> Result<FileDiffData, BackendError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        let key = path.to_string_lossy().into_owned();
+        let (old_content, new_content) = guard
+            .commit_diffs
+            .get(&(oid.to_owned(), key.clone()))
+            .cloned()
+            .unwrap_or_else(|| {
+                (
+                    Some(format!("// Previous version of {key}\n")),
+                    Some(format!(
+                        "// Updated in commit {}\n",
+                        &oid[..oid.len().min(7)]
+                    )),
+                )
+            });
+        Ok(FileDiffData {
+            path: key,
+            old_content,
+            new_content,
+            is_binary: false,
+        })
+    }
+
+    fn checkout_ref(&self, ref_name: &str) -> Result<(), BackendError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        let Some(target) = guard
+            .refs
+            .iter()
+            .find(|r| r.name == ref_name || r.full_name == ref_name)
+            .cloned()
+        else {
+            return Err(BackendError::InvalidInput(format!(
+                "ref not found in demo repo: {ref_name}"
+            )));
+        };
+        guard.head_oid = target.target_oid.clone();
+        guard.head_branch = target.name.clone();
+        for r in &mut guard.refs {
+            r.is_head = r.kind == RefKind::LocalBranch && r.name == target.name;
+        }
+        Ok(())
+    }
+
+    fn discard_file(&self, path: &Path) -> Result<(), BackendError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+        let Some(pos) = guard.changes.iter().position(|c| c.path == path) else {
+            return Err(BackendError::InvalidInput(format!(
+                "file not found in demo working tree: {}",
+                path.display()
+            )));
+        };
+        guard.changes[pos].unstaged = None;
+        if guard.changes[pos].staged.is_none() {
+            guard.changes.remove(pos);
+        }
         Ok(())
     }
 }
@@ -169,45 +730,73 @@ mod tests {
     use super::*;
 
     #[test]
-    fn demo_repo_backend_supports_stage_unstage_commit_and_reset() {
+    fn demo_repo_supports_stage_unstage_commit_checkout_discard_and_reset() {
         let demo = DemoRepoBackend::new();
         let initial_head = demo.head_hex().unwrap().unwrap();
         assert_eq!(demo.list_changes().unwrap().len(), 5);
+        assert_eq!(demo.list_commits(20).unwrap().len(), 8);
+        assert!(!demo.list_refs().unwrap().is_empty());
+        assert!(!demo.list_stashes().unwrap().is_empty());
+        assert!(!demo.list_worktrees().unwrap().is_empty());
+        assert!(!demo.list_submodules().unwrap().is_empty());
 
-        // Stage an untracked file -> becomes staged Added.
-        demo.stage_file(Path::new("docs/demo-guide.md")).unwrap();
-        let after_stage = demo.list_changes().unwrap();
-        let doc = after_stage
-            .iter()
-            .find(|c| c.path == Path::new("docs/demo-guide.md"))
+        let diff = demo
+            .file_diff(Path::new("src/main.rs"), true)
+            .expect("file diff");
+        assert!(diff.old_content.is_some());
+        assert!(diff.new_content.is_some());
+
+        // Stage an untracked file and verify it becomes Added in staged.
+        demo.stage_file(Path::new("docs/architecture.md")).unwrap();
+        let doc = demo
+            .list_changes()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.path == Path::new("docs/architecture.md"))
             .unwrap();
         assert_eq!(doc.staged, Some(ChangeKind::Added));
         assert_eq!(doc.unstaged, None);
 
-        // Unstage it -> returns to Untracked.
-        demo.unstage_file(Path::new("docs/demo-guide.md")).unwrap();
-        let after_unstage = demo.list_changes().unwrap();
-        let doc = after_unstage
-            .iter()
-            .find(|c| c.path == Path::new("docs/demo-guide.md"))
+        // Unstage src/main.rs and verify it moves to unstaged.
+        demo.unstage_file(Path::new("src/main.rs")).unwrap();
+        let main = demo
+            .list_changes()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.path == Path::new("src/main.rs"))
             .unwrap();
-        assert_eq!(doc.staged, None);
-        assert_eq!(doc.unstaged, Some(ChangeKind::Untracked));
+        assert_eq!(main.staged, None);
+        assert_eq!(main.unstaged, Some(ChangeKind::Modified));
 
-        // Commit clears staged entries and advances HEAD.
-        demo.commit("feat: apply staged demo changes").unwrap();
-        let new_head = demo.head_hex().unwrap().unwrap();
-        assert_ne!(new_head, initial_head);
-        let remaining = demo.list_changes().unwrap();
-        assert_eq!(remaining.len(), 4);
-        assert!(remaining.iter().all(|c| c.staged.is_none()));
+        // Discard unstaged file.
+        demo.discard_file(Path::new("scripts/legacy.sh")).unwrap();
+        assert!(
+            !demo
+                .list_changes()
+                .unwrap()
+                .iter()
+                .any(|c| c.path == Path::new("scripts/legacy.sh"))
+        );
 
-        // Committing with nothing staged fails.
-        assert!(demo.commit("empty").is_err());
+        // Commit staged changes advances HEAD and prepends commit to history.
+        demo.commit("feat: demo commit").unwrap();
+        assert_eq!(demo.commit_count(), 1);
+        assert_ne!(demo.head_hex().unwrap().unwrap(), initial_head);
+        assert_eq!(demo.list_commits(20).unwrap().len(), 9);
+        assert_eq!(
+            demo.list_commits(1).unwrap()[0].subject,
+            "feat: demo commit"
+        );
+
+        // Checkout another local branch.
+        demo.checkout_ref("feat/web-workbench").unwrap();
+        assert_eq!(demo.head_hex().unwrap().as_deref(), Some(OID_C7));
 
         // Reset restores initial state.
         demo.reset();
+        assert_eq!(demo.commit_count(), 0);
         assert_eq!(demo.head_hex().unwrap().unwrap(), initial_head);
         assert_eq!(demo.list_changes().unwrap().len(), 5);
+        assert_eq!(demo.list_commits(20).unwrap().len(), 8);
     }
 }

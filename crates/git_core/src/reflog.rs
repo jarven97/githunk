@@ -3,15 +3,7 @@
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReflogEntry {
-    pub oid: [u8; 20],
-    pub short_oid: String,
-    pub selector: String,
-    pub action: String,
-    pub subject: String,
-    pub timestamp: i64,
-}
+pub use githunk_git_types::ReflogEntry;
 
 fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
     let trimmed = hex.trim();

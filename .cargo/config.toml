@@ -2,3 +2,6 @@
 web = "run --package githunk-xtask -- web"
 web-build = "run --package githunk-xtask -- web-build"
 web-bundle = "run --package githunk-xtask -- web-bundle"
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608"]

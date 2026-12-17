@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{App, Menu, MenuItem};
 
 use crate::actions::{CheckUpdates, OpenRecentRepository, OpenRepository, OpenSettings, QuitApp};
-use crate::workspaces::{self, WorkspaceStore};
+use crate::workspaces::WorkspaceStore;
 
 pub(crate) const MAX_RECENT_MENU_ITEMS: usize = 10;
 
@@ -130,13 +130,6 @@ fn base_folder_name(path: &Path) -> String {
         .filter(|name| !name.is_empty())
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| path.display().to_string())
-}
-
-/// Refreshes the native application menu bar and macOS Dock right-click menu
-/// using the persisted recent repositories list.
-pub(crate) fn refresh(cx: &mut App) {
-    let store = WorkspaceStore::load(&workspaces::default_path());
-    refresh_with_store(&store, cx);
 }
 
 pub(crate) fn refresh_with_store(store: &WorkspaceStore, cx: &mut App) {

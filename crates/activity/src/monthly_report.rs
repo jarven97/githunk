@@ -18,9 +18,10 @@ use crate::export::{
 };
 use crate::model::{MonthlyReport, MonthlyReportRow, cmp_ignore_case};
 use crate::types::{
-    ActivityLabels, DeleteReviewRecordFn, ExportFileFn, FormatReviewMarkdownFn, NotifyToastFn,
-    OpenReviewTargetFn, PreviewMarkdownFn, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
-    REPORT_COLUMN_MIN_WIDTHS, ResolveReviewRepoNameFn, RevealCommitFn,
+    ActivityLabels, AsyncFormatReviewMarkdownFn, DeleteReviewRecordFn, ExportFileFn,
+    FormatReviewMarkdownFn, NotifyToastFn, OpenReviewTargetFn, PreviewMarkdownFn,
+    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
+    ResolveReviewRepoNameFn, RevealCommitFn,
 };
 
 pub type SelectMonthlyMemberFn = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -382,6 +383,7 @@ pub struct MonthlyReportCallbacks {
     pub on_notify_toast: NotifyToastFn,
     pub resolve_review_repo_name: ResolveReviewRepoNameFn,
     pub format_review_markdown: FormatReviewMarkdownFn,
+    pub format_review_markdown_async: Option<AsyncFormatReviewMarkdownFn>,
 }
 
 pub struct MonthlyReportProps<'a> {
@@ -927,6 +929,9 @@ fn render_review_list(
             let format_md_preview = callbacks.format_review_markdown.clone();
             let format_md_copy = callbacks.format_review_markdown.clone();
             let format_md_export = callbacks.format_review_markdown.clone();
+            let format_md_preview_async = callbacks.format_review_markdown_async.clone();
+            let format_md_copy_async = callbacks.format_review_markdown_async.clone();
+            let format_md_export_async = callbacks.format_review_markdown_async.clone();
             let repo_display_name = (callbacks.resolve_review_repo_name)(record, cx);
             let preview_tip = labels.monthly_preview_markdown.clone();
             let copy_tip = labels.monthly_copy_markdown.clone();
@@ -1001,9 +1006,27 @@ fn render_review_list(
                                         .tooltip(preview_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
-                                            let (repo_name, filename, md) =
-                                                format_md_preview(&rec_for_preview, cx);
-                                            on_preview(repo_name, filename, md, window, cx);
+                                            if let Some(format_async) = &format_md_preview_async {
+                                                let fut = format_async(rec_for_preview.clone(), cx);
+                                                let on_preview = on_preview.clone();
+                                                let window_handle = window.window_handle();
+                                                cx.spawn(async move |cx| {
+                                                    let (repo_name, filename, md) = fut.await;
+                                                    let _ = window_handle.update(
+                                                        cx,
+                                                        |_, window, cx| {
+                                                            on_preview(
+                                                                repo_name, filename, md, window, cx,
+                                                            );
+                                                        },
+                                                    );
+                                                })
+                                                .detach();
+                                            } else {
+                                                let (repo_name, filename, md) =
+                                                    format_md_preview(&rec_for_preview, cx);
+                                                on_preview(repo_name, filename, md, window, cx);
+                                            }
                                         }),
                                 )
                                 .child(
@@ -1014,11 +1037,33 @@ fn render_review_list(
                                         .tooltip(copy_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
-                                            let (_, _, md) = format_md_copy(&rec_for_copy, cx);
-                                            cx.write_to_clipboard(
-                                                gpui_kit::ClipboardItem::new_string(md),
-                                            );
-                                            on_toast(copied_msg.clone(), window, cx);
+                                            if let Some(format_async) = &format_md_copy_async {
+                                                let fut = format_async(rec_for_copy.clone(), cx);
+                                                let on_toast = on_toast.clone();
+                                                let copied_msg = copied_msg.clone();
+                                                let window_handle = window.window_handle();
+                                                cx.spawn(async move |cx| {
+                                                    let (_, _, md) = fut.await;
+                                                    let _ = window_handle.update(
+                                                        cx,
+                                                        |_, window, cx| {
+                                                            cx.write_to_clipboard(
+                                                                gpui_kit::ClipboardItem::new_string(
+                                                                    md,
+                                                                ),
+                                                            );
+                                                            on_toast(copied_msg, window, cx);
+                                                        },
+                                                    );
+                                                })
+                                                .detach();
+                                            } else {
+                                                let (_, _, md) = format_md_copy(&rec_for_copy, cx);
+                                                cx.write_to_clipboard(
+                                                    gpui_kit::ClipboardItem::new_string(md),
+                                                );
+                                                on_toast(copied_msg.clone(), window, cx);
+                                            }
                                         }),
                                 )
                                 .child(
@@ -1029,9 +1074,30 @@ fn render_review_list(
                                         .tooltip(export_tip)
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
-                                            let (_, filename, md) =
-                                                format_md_export(&rec_for_export, cx);
-                                            on_export(filename, md.into_bytes(), window, cx);
+                                            if let Some(format_async) = &format_md_export_async {
+                                                let fut = format_async(rec_for_export.clone(), cx);
+                                                let on_export = on_export.clone();
+                                                let window_handle = window.window_handle();
+                                                cx.spawn(async move |cx| {
+                                                    let (_, filename, md) = fut.await;
+                                                    let _ = window_handle.update(
+                                                        cx,
+                                                        |_, window, cx| {
+                                                            on_export(
+                                                                filename,
+                                                                md.into_bytes(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    );
+                                                })
+                                                .detach();
+                                            } else {
+                                                let (_, filename, md) =
+                                                    format_md_export(&rec_for_export, cx);
+                                                on_export(filename, md.into_bytes(), window, cx);
+                                            }
                                         }),
                                 )
                                 .child(

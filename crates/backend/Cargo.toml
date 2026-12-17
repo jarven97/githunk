@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+futures.workspace = true
+githunk-executor = { path = "../executor" }
 githunk-git-types = { path = "../git_types" }
 githunk-review-ledger = { path = "../review_ledger" }
 serde.workspace = true

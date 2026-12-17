@@ -59,6 +59,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         }),
         tab_count: 2,
         active_tab_index: Some(0),
+        can_connect_ssh: true,
         default_pull: PullAction::FastForwardIfPossible,
         external_apps: vec![
             CommandPaletteExternalApp {
@@ -593,7 +594,7 @@ fn command_palette_execute_open_workspace_file_opens_file_preview(
         gpui_kit::init(cx);
     });
     let (app, cx) = cx.add_window_view(|window, cx| {
-        let mut app = GitHunk::new(window, cx);
+        let mut app = crate::platform_host::new_test_desktop_app(window, cx);
         app.open_repository(repo.path.clone(), cx);
         app
     });

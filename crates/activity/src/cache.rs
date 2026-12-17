@@ -713,3 +713,13 @@ mod disk {
 
 #[cfg(not(target_family = "wasm"))]
 pub use disk::*;
+
+#[cfg(target_family = "wasm")]
+pub fn clear_line_stats_cache(_cache_dir: &Path) -> std::io::Result<usize> {
+    Ok(0)
+}
+
+#[cfg(target_family = "wasm")]
+pub fn line_stats_cache_summary(_cache_dir: &Path) -> DiskCacheSummary {
+    DiskCacheSummary::default()
+}

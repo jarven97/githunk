@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-
 use std::sync::Arc;
 
 use githunk_backend::{ActivityBackend, ReviewLedgerStore};
@@ -67,9 +66,13 @@ pub struct ActivityRepoSnapshotInput {
     pub recent_paths: Vec<PathBuf>,
 }
 
+pub use githunk_backend::{AsyncActivityBackend, BoxFuture};
+
 pub type RepoSourcesFn = Rc<dyn Fn(&App) -> ActivityRepoSnapshotInput>;
 pub type ActivityBackendFn = Rc<dyn Fn(&App) -> Arc<dyn ActivityBackend>>;
+pub type AsyncActivityBackendFn = Rc<dyn Fn(&App) -> Option<Rc<dyn AsyncActivityBackend>>>;
 pub type LedgerStoreFn = Rc<dyn Fn(&App) -> Option<Arc<dyn ReviewLedgerStore>>>;
+pub type AsyncReviewStoreFn = Rc<dyn Fn(&App) -> Option<Rc<dyn githunk_backend::AsyncReviewStore>>>;
 pub type OpenRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type RevealCommitFn = Rc<dyn Fn(PathBuf, [u8; 20], &mut Window, &mut App)>;
 pub type OpenReviewTargetFn = Rc<dyn Fn(ReviewRecord, Option<PathBuf>, &mut Window, &mut App)>;
@@ -85,15 +88,20 @@ pub type PetActivitySummaryFn = Rc<dyn Fn(githunk_pet::PetActivitySummary, &mut 
 pub type ResolveReviewRepoNameFn = Rc<dyn Fn(&ReviewRecord, &App) -> String>;
 pub type ResolveRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
 pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, String, String)>;
+pub type AsyncFormatReviewMarkdownFn =
+    Rc<dyn Fn(ReviewRecord, &App) -> BoxFuture<'static, (String, String, String)>>;
 
 #[derive(Clone)]
 pub struct ActivityHost {
     pub repo_sources: RepoSourcesFn,
     pub activity_backend: ActivityBackendFn,
+    pub async_activity_backend: Option<AsyncActivityBackendFn>,
     pub ledger_store: LedgerStoreFn,
+    pub async_review_store: Option<AsyncReviewStoreFn>,
     pub resolve_review_repo_name: ResolveReviewRepoNameFn,
     pub resolve_repo_id_for_path: ResolveRepoIdForPathFn,
     pub format_review_markdown: FormatReviewMarkdownFn,
+    pub format_review_markdown_async: Option<AsyncFormatReviewMarkdownFn>,
     pub on_open_hub: WindowActionFn,
     pub on_open_repo: OpenRepoFn,
     pub on_reveal_commit: RevealCommitFn,

@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};

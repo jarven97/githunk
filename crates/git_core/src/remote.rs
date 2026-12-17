@@ -2,12 +2,7 @@ use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
 use crate::error::CliError;
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct RemoteInfo {
-    pub name: String,
-    pub fetch_url: String,
-    pub push_url: Option<String>,
-}
+pub use githunk_git_types::repo::RemoteInfo;
 
 fn format_oid_hex(oid: &[u8; 20]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";

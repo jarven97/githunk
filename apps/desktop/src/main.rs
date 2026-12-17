@@ -7,28 +7,28 @@ pub(crate) use t;
 
 pub(crate) use githunk_logger::app_log;
 mod autostart;
+mod backend_router;
 mod cli;
 mod dock;
 mod drag_drop;
 mod events;
 mod global_hotkey;
-mod i18n;
-mod keymap;
 mod open_in;
 mod pet_window;
 mod pet_window_platform;
 mod platform_host;
 mod resource_limits;
-mod settings;
+pub(crate) use githunk_ui::{actions, i18n, keymap, settings};
+#[cfg(test)]
 mod state;
-mod themes;
 mod tray;
+#[cfg(test)]
 mod ui;
 mod update_view;
 mod workspaces;
 
-mod actions;
-mod app;
+pub(crate) use githunk_workbench::shell as app;
+pub(crate) type GitHunk = githunk_workbench::AppShell;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -38,8 +38,16 @@ use gpui_kit::*;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+#[cfg(test)]
 pub(crate) use actions::*;
+#[cfg(not(test))]
+use actions::{
+    CheckUpdates, OpenCommandPalette, OpenRecentRepository, OpenRepository, OpenSettings, QuitApp,
+    Refresh,
+};
+#[cfg(test)]
 pub(crate) use app::*;
+pub(crate) use app::{CurrentUiZoom, StartupConfig, apply_theme, register_extra_languages};
 #[cfg(test)]
 use state::repo_tab::{ActiveDiff, RepoTab};
 
@@ -257,8 +265,10 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
     let pet_parts_for_build = pet_parts.clone();
     let window_task = cx.open_window(options, move |window, cx| {
         let app_new_started = Instant::now();
-        let startup = startup.take().unwrap_or_else(StartupConfig::load);
-        let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
+        let startup = startup
+            .take()
+            .unwrap_or_else(platform_host::load_startup_config);
+        let app = cx.new(|cx| platform_host::new_desktop_app(startup, window, cx));
         app.update(cx, |_, cx| {
             cx.observe_window_bounds(window, |app, window, _| {
                 let Some(next) = saved_bounds_from_window(window) else {
@@ -418,6 +428,8 @@ fn refresh_in_main_window(cx: &mut App) {
 }
 
 fn main() {
+    githunk_ui::set_extra_languages_hook(register_extra_languages);
+    githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cli_env_set = std::env::var_os(cli::CLI_ENV_FLAG).is_some();
     let (cli_paths, cli_silent) =
@@ -459,7 +471,7 @@ fn main() {
     let app_started = Instant::now();
     // Preload small JSON config files in parallel while Cocoa/GPUI bootstraps
     // so startup reads each file only once off the main thread.
-    let preload_config = std::thread::spawn(StartupConfig::load);
+    let preload_config = std::thread::spawn(platform_host::load_startup_config);
     let (events, receiver) = events::install();
     global_hotkey::install(events.clone());
     let events_for_urls = events.clone();
@@ -498,7 +510,7 @@ fn main() {
         let config_started = Instant::now();
         let startup_config = preload_config
             .join()
-            .unwrap_or_else(|_| StartupConfig::load());
+            .unwrap_or_else(|_| platform_host::load_startup_config());
         let startup_theme = startup_config.settings.theme;
         let startup_zoom = settings::sanitize_ui_zoom(startup_config.settings.ui_zoom);
         cx.set_global(CurrentUiZoom(startup_zoom));

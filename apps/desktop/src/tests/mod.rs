@@ -14,14 +14,14 @@ use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
 
 use super::{
     ActiveDiff, AppTabId, CommitGraphColumn, GitHunk, RepoTab, combine_change_diffs,
-    layout_history_graph, rems, repository_tab_label, stage_all_changes, unstage_all_changes,
+    layout_history_graph, rems, repository_tab_label,
 };
 use crate::state::repo_tab::CenterView;
 use crate::state::repo_tab::Comparison;
 use crate::state::repo_tab::SidebarGroup;
 use githunk_git_core::{
     CommitHistory, FileChange, FileDiff, GitCli, RepoSnapshot, ShellEnvironment, load_commit_files,
-    load_history, load_history_page, load_snapshot,
+    load_history, load_history_page, load_snapshot, stage_all_changes, unstage_all_changes,
 };
 
 mod bottom_panel;
@@ -620,7 +620,7 @@ fn mount_repo<'a>(
     let commit_files = repo.commit_files.clone();
     let oid = history.head;
     let (app, cx) = cx.add_window_view(move |window, cx| {
-        let mut app = GitHunk::new(window, cx);
+        let mut app = crate::platform_host::new_test_desktop_app(window, cx);
         let tab = cx.new(|_| RepoTab::new(1, path));
         tab.update(cx, |tab, cx| {
             tab.apply_snapshot(snapshot);
@@ -660,7 +660,7 @@ fn mount_repo_with_root<'a>(
     let oid = history.head;
     let mut built = None;
     let (_, cx) = cx.add_window_view(|window, cx| {
-        let app = cx.new(|cx| GitHunk::new(window, cx));
+        let app = cx.new(|cx| crate::platform_host::new_test_desktop_app(window, cx));
         let tab = cx.new(|_| RepoTab::new(1, path));
         tab.update(cx, |tab, cx| {
             tab.apply_snapshot(snapshot);
@@ -866,7 +866,7 @@ fn mount_empty(
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    cx.add_window_view(GitHunk::new)
+    cx.add_window_view(crate::platform_host::new_test_desktop_app)
 }
 
 fn with_test_context(name: &'static str, test: fn(&mut gpui_kit::TestAppContext)) {

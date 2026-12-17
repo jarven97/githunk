@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use futures::stream::{self, StreamExt};
@@ -54,8 +54,10 @@ use crate::monthly_report::{
 };
 use crate::scanner::{
     LoadedDayCommitDetail, ScanPhase, ScanProgress, collect_missing_line_stat_oids,
-    load_day_commit_details, load_or_scan_repo_line_stats, load_reviews_in_range,
-    resolve_repos_and_self_emails, scan_concurrency, scan_repo_headers_or_cached,
+    load_day_commit_details, load_day_commit_details_async, load_or_scan_repo_line_stats,
+    load_or_scan_repo_line_stats_async, load_reviews_in_range, load_reviews_in_range_async,
+    resolve_repos_and_self_emails, resolve_repos_and_self_emails_async, scan_concurrency,
+    scan_repo_headers_or_cached, scan_repo_headers_or_cached_async,
 };
 use crate::sidebar::{
     ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD, ACTIVITY_SIDEBAR_DEFAULT_WIDTH,
@@ -689,33 +691,46 @@ impl ActivityView {
         // callers like `GitHunk::open_activity` or `invalidate_activity_repo` never
         // trigger a re-entrant `entity.read(cx)` while `GitHunk` is being updated.
         cx.spawn(async move |_, cx| {
-            let Ok(Some((backend, sources))) = view_weak.update(cx, |view, cx| {
+            let Ok(Some((backend, async_backend, sources))) = view_weak.update(cx, |view, cx| {
                 if view.scan_generation != scan_gen {
                     return None;
                 }
                 let backend = (view.host.activity_backend)(cx);
+                let async_backend = view
+                    .host
+                    .async_activity_backend
+                    .as_ref()
+                    .and_then(|f| f(cx));
                 let sources = (view.host.repo_sources)(cx);
                 view.last_repo_sources = Some(sources.clone());
                 view.scan_progress.total_repos =
                     sources.open_paths.len() + sources.recent_paths.len();
-                Some((backend, sources))
+                Some((backend, async_backend, sources))
             }) else {
                 return;
             };
 
-            let batch = cx
-                .background_executor()
-                .spawn({
-                    let backend = backend.clone();
-                    async move {
-                        resolve_repos_and_self_emails(
-                            backend.as_ref(),
-                            &sources.open_paths,
-                            &sources.recent_paths,
-                        )
-                    }
-                })
-                .await;
+            let batch = if let Some(async_backend) = async_backend.as_ref() {
+                resolve_repos_and_self_emails_async(
+                    async_backend.as_ref(),
+                    &sources.open_paths,
+                    &sources.recent_paths,
+                )
+                .await
+            } else {
+                cx.background_executor()
+                    .spawn({
+                        let backend = backend.clone();
+                        async move {
+                            resolve_repos_and_self_emails(
+                                backend.as_ref(),
+                                &sources.open_paths,
+                                &sources.recent_paths,
+                            )
+                        }
+                    })
+                    .await
+            };
 
             let ready = match view_weak.update(cx, |view, cx| {
                 if view.scan_generation != scan_gen {
@@ -770,23 +785,36 @@ impl ActivityView {
                 .iter()
                 .map(|(context, _)| {
                     let backend = backend.clone();
+                    let async_backend = async_backend.clone();
                     let cache_dir = cache_dir.clone();
                     let context = context.clone();
                     let scope = scope.clone();
                     let cached_scan = cached_scans.get(&context.common_dir).cloned();
                     let bg = bg.clone();
                     async move {
-                        bg.spawn(async move {
-                            scan_repo_headers_or_cached(
-                                backend.as_ref(),
+                        if let Some(async_backend) = async_backend {
+                            scan_repo_headers_or_cached_async(
+                                async_backend.as_ref(),
                                 Some(cache_dir.as_path()),
                                 &context,
                                 &scope,
                                 use_mailmap,
-                                cached_scan.as_deref(),
+                                cached_scan.as_ref().map(|scan| scan.refs_fingerprint),
                             )
-                        })
-                        .await
+                            .await
+                        } else {
+                            bg.spawn(async move {
+                                scan_repo_headers_or_cached(
+                                    backend.as_ref(),
+                                    Some(cache_dir.as_path()),
+                                    &context,
+                                    &scope,
+                                    use_mailmap,
+                                    cached_scan.as_deref(),
+                                )
+                            })
+                            .await
+                        }
                     }
                 })
                 .collect::<Vec<_>>();
@@ -874,22 +902,35 @@ impl ActivityView {
                 .into_iter()
                 .map(|(context, scan, precomputed_missing)| {
                     let backend = backend.clone();
+                    let async_backend = async_backend.clone();
                     let cache_dir = cache_dir.clone();
                     let scope = scope.clone();
                     let bg = bg.clone();
                     async move {
-                        bg.spawn(async move {
-                            load_or_scan_repo_line_stats(
-                                backend.as_ref(),
-                                &cache_dir,
+                        if let Some(async_backend) = async_backend {
+                            load_or_scan_repo_line_stats_async(
+                                async_backend.as_ref(),
                                 &context,
                                 &scan.commits,
                                 precomputed_missing,
                                 window_start_ts,
                                 &scope,
                             )
-                        })
-                        .await
+                            .await
+                        } else {
+                            bg.spawn(async move {
+                                load_or_scan_repo_line_stats(
+                                    backend.as_ref(),
+                                    &cache_dir,
+                                    &context,
+                                    &scan.commits,
+                                    precomputed_missing,
+                                    window_start_ts,
+                                    &scope,
+                                )
+                            })
+                            .await
+                        }
                     }
                 })
                 .collect::<Vec<_>>();
@@ -980,8 +1021,16 @@ impl ActivityView {
         let view_weak = cx.weak_entity();
         let concurrency = scan_concurrency();
         cx.spawn(async move |_, cx| {
-            let Ok(Some(backend)) = view_weak.update(cx, |view, cx| {
-                (view.backfill_generation == backfill_gen).then(|| (view.host.activity_backend)(cx))
+            let Ok(Some((backend, async_backend))) = view_weak.update(cx, |view, cx| {
+                (view.backfill_generation == backfill_gen).then(|| {
+                    (
+                        (view.host.activity_backend)(cx),
+                        view.host
+                            .async_activity_backend
+                            .as_ref()
+                            .and_then(|f| f(cx)),
+                    )
+                })
             }) else {
                 return;
             };
@@ -990,22 +1039,35 @@ impl ActivityView {
                 .into_iter()
                 .map(|(context, scan, precomputed_missing)| {
                     let backend = backend.clone();
+                    let async_backend = async_backend.clone();
                     let cache_dir = cache_dir.clone();
                     let scope = scope.clone();
                     let bg = bg.clone();
                     async move {
-                        bg.spawn(async move {
-                            load_or_scan_repo_line_stats(
-                                backend.as_ref(),
-                                &cache_dir,
+                        if let Some(async_backend) = async_backend {
+                            load_or_scan_repo_line_stats_async(
+                                async_backend.as_ref(),
                                 &context,
                                 &scan.commits,
                                 precomputed_missing,
                                 window_start_ts,
                                 &scope,
                             )
-                        })
-                        .await
+                            .await
+                        } else {
+                            bg.spawn(async move {
+                                load_or_scan_repo_line_stats(
+                                    backend.as_ref(),
+                                    &cache_dir,
+                                    &context,
+                                    &scan.commits,
+                                    precomputed_missing,
+                                    window_start_ts,
+                                    &scope,
+                                )
+                            })
+                            .await
+                        }
                     }
                 })
                 .collect::<Vec<_>>();
@@ -1053,19 +1115,38 @@ impl ActivityView {
         self.monthly_generation += 1;
         let monthly_gen = self.monthly_generation;
         let (start_date, end_date) = self.time_range.resolve_bounds(Local::now().date_naive());
-        let Some(store) = (self.host.ledger_store)(cx) else {
-            self.monthly_reviews.clear();
-            self.monthly_reviews_loaded_for = Some((start_date, end_date));
-            self.recompute_aggregation_async(false, false, cx);
-            cx.notify();
-            return;
-        };
         let view_weak = cx.weak_entity();
+        // Defer reading host callbacks (`GitHunk`) to the spawned foreground task so
+        // callers like `GitHunk::open_activity` or Hub nav clicks never trigger a
+        // re-entrant `entity.read(cx)` while `GitHunk` is being updated.
         cx.spawn(async move |_, cx| {
-            let records = cx
-                .background_executor()
-                .spawn(async move { load_reviews_in_range(store.as_ref(), start_date, end_date) })
-                .await;
+            let Ok(Some((store_opt, async_store_opt))) = view_weak.update(cx, |view, cx| {
+                let current_bounds = view.time_range.resolve_bounds(Local::now().date_naive());
+                if view.monthly_generation != monthly_gen
+                    || current_bounds != (start_date, end_date)
+                {
+                    return None;
+                }
+                let async_store = view.host.async_review_store.as_ref().and_then(|f| f(cx));
+                let sync_store = async_store
+                    .is_none()
+                    .then(|| (view.host.ledger_store)(cx))
+                    .flatten();
+                Some((sync_store, async_store))
+            }) else {
+                return;
+            };
+            let records = if let Some(async_store) = async_store_opt {
+                load_reviews_in_range_async(async_store.as_ref(), start_date, end_date).await
+            } else if let Some(store) = store_opt {
+                cx.background_executor()
+                    .spawn(
+                        async move { load_reviews_in_range(store.as_ref(), start_date, end_date) },
+                    )
+                    .await
+            } else {
+                Vec::new()
+            };
             let _ = view_weak.update(cx, |view, cx| {
                 let current_bounds = view.time_range.resolve_bounds(Local::now().date_naive());
                 if view.monthly_generation != monthly_gen
@@ -1129,15 +1210,6 @@ impl ActivityView {
         let date_basis = self.prefs.date_basis;
         let large_commit_threshold = self.prefs.large_commit_threshold;
         let selected_repos = self.selected_repos.clone();
-        let selected_repo_ids = selected_repos.as_ref().map(|selected_dirs| {
-            owned_inputs
-                .iter()
-                .filter(|(common_dir, _, _, _, _)| selected_dirs.contains(common_dir))
-                .filter_map(|(_, work_dir, _, _, _)| {
-                    (self.host.resolve_repo_id_for_path)(work_dir, cx)
-                })
-                .collect::<HashSet<_>>()
-        });
         let selected_authors = match dimension {
             ActivityDimension::Author if !self.selected_authors.is_empty() => {
                 Some(self.selected_authors.clone())
@@ -1156,6 +1228,30 @@ impl ActivityView {
 
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
+            // Defer resolving repo IDs via host callbacks (`GitHunk`) to the spawned
+            // foreground task so callers inside `&mut GitHunk` never trigger a
+            // re-entrant `entity.read(cx)`.
+            let selected_repo_ids = if let Some(selected_dirs) = selected_repos.as_ref() {
+                let Ok(Some(ids)) = view_weak.update(cx, |view, cx| {
+                    if view.aggregation_generation != agg_gen {
+                        return None;
+                    }
+                    Some(
+                        owned_inputs
+                            .iter()
+                            .filter(|(common_dir, _, _, _, _)| selected_dirs.contains(common_dir))
+                            .filter_map(|(_, work_dir, _, _, _)| {
+                                (view.host.resolve_repo_id_for_path)(work_dir, cx)
+                            })
+                            .collect::<HashSet<_>>(),
+                    )
+                }) else {
+                    return;
+                };
+                Some(ids)
+            } else {
+                None
+            };
             let output = cx
                 .background_executor()
                 .spawn(async move {
@@ -1381,18 +1477,31 @@ impl ActivityView {
         self.day_detail_loading = true;
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            let Ok(Some(backend)) = view_weak.update(cx, |view, cx| {
-                (view.day_detail_generation == detail_gen && view.selected_date == Some(date))
-                    .then(|| (view.host.activity_backend)(cx))
+            let Ok(Some((backend, async_backend))) = view_weak.update(cx, |view, cx| {
+                (view.day_detail_generation == detail_gen && view.selected_date == Some(date)).then(
+                    || {
+                        (
+                            (view.host.activity_backend)(cx),
+                            view.host
+                                .async_activity_backend
+                                .as_ref()
+                                .and_then(|f| f(cx)),
+                        )
+                    },
+                )
             }) else {
                 return;
             };
-            let details = cx
-                .background_executor()
-                .spawn(async move {
-                    load_day_commit_details(backend.as_ref(), &contexts, &refs, use_mailmap)
-                })
-                .await;
+            let details = if let Some(async_backend) = async_backend {
+                load_day_commit_details_async(async_backend.as_ref(), &contexts, &refs, use_mailmap)
+                    .await
+            } else {
+                cx.background_executor()
+                    .spawn(async move {
+                        load_day_commit_details(backend.as_ref(), &contexts, &refs, use_mailmap)
+                    })
+                    .await
+            };
             let _ = view_weak.update(cx, |view, cx| {
                 if view.day_detail_generation != detail_gen || view.selected_date != Some(date) {
                     return;
@@ -2127,7 +2236,33 @@ impl ActivityView {
                         on_delete_review_record: Rc::new(move |id, created_at, window, cx| {
                             let deleted_msg = deleted_msg.clone();
                             let on_toast = Rc::clone(&on_toast_for_delete);
-                            if cfg!(test) {
+                            let async_store = view_delete
+                                .read_with(cx, |v, cx| {
+                                    v.host.async_review_store.as_ref().and_then(|f| f(cx))
+                                })
+                                .ok()
+                                .flatten();
+                            if let Some(async_store) = async_store {
+                                let view = view_delete.clone();
+                                let window_handle = window.window_handle();
+                                cx.spawn(async move |cx| {
+                                    let ok = async_store
+                                        .delete_record(id.clone(), created_at)
+                                        .await
+                                        .unwrap_or(false);
+                                    if ok {
+                                        let _ = window_handle.update(cx, |_, window, cx| {
+                                            let _ = view.update(cx, |v, cx| {
+                                                v.monthly_reviews.retain(|r| r.id != id);
+                                                v.recompute_aggregation_async(false, false, cx);
+                                                cx.notify();
+                                            });
+                                            on_toast(deleted_msg, window, cx);
+                                        });
+                                    }
+                                })
+                                .detach();
+                            } else if cfg!(test) {
                                 let deleted = view_delete
                                     .update(cx, |v, cx| {
                                         let Some(store) = (v.host.ledger_store)(cx) else {
@@ -2183,6 +2318,10 @@ impl ActivityView {
                         on_notify_toast: on_toast,
                         resolve_review_repo_name: Rc::clone(&self.host.resolve_review_repo_name),
                         format_review_markdown: Rc::clone(&self.host.format_review_markdown),
+                        format_review_markdown_async: self
+                            .host
+                            .format_review_markdown_async
+                            .clone(),
                     },
                     cx,
                 ))
@@ -3373,7 +3512,9 @@ mod tests {
         ActivityHost {
             repo_sources: Rc::new(move |_| sources.lock().unwrap().clone()),
             activity_backend: Rc::new(|_| Arc::new(TestActivityBackend)),
+            async_activity_backend: None,
             ledger_store: Rc::new(|_| None),
+            async_review_store: None,
             resolve_review_repo_name: Rc::new(|rec, _| rec.repo_id.clone()),
             resolve_repo_id_for_path: Rc::new(|path, _| Some(path.display().to_string())),
             format_review_markdown: Rc::new(|rec, _| {
@@ -3386,6 +3527,7 @@ mod tests {
                     githunk_review_ledger::suggested_review_markdown_filename(rec, &rec.repo_id);
                 (rec.repo_id.clone(), filename, md)
             }),
+            format_review_markdown_async: None,
             on_open_hub: Rc::new(|_, _| {}),
             on_open_repo: Rc::new(|_, _, _| {}),
             on_reveal_commit: Rc::new(|_, _, _, _| {}),
@@ -3605,5 +3747,163 @@ mod tests {
                 assert!(view.aggregation().is_some());
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::TestAppContext) {
+        struct ParentHost {
+            view: Entity<ActivityView>,
+            repo_id_prefix: String,
+        }
+
+        impl Render for ParentHost {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.view.clone()
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let ledger_reads = Rc::new(Cell::new(0_usize));
+        let repo_id_reads = Rc::new(Cell::new(0_usize));
+        let source_reads = Rc::new(Cell::new(0_usize));
+        let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-reentrancy");
+
+        let window = cx.add_window({
+            let ledger_reads = ledger_reads.clone();
+            let repo_id_reads = repo_id_reads.clone();
+            let source_reads = source_reads.clone();
+            move |window, cx: &mut Context<ParentHost>| {
+                let parent_weak = cx.weak_entity();
+                let mut host = test_host(
+                    Arc::new(Mutex::new(ActivityRepoSnapshotInput::default())),
+                    Rc::new(Cell::new(0)),
+                );
+                host.repo_sources = Rc::new({
+                    let parent = parent_weak.clone();
+                    let source_reads = source_reads.clone();
+                    move |cx| {
+                        let _ = parent.upgrade().expect("parent alive").read(cx);
+                        source_reads.set(source_reads.get() + 1);
+                        ActivityRepoSnapshotInput::default()
+                    }
+                });
+                host.activity_backend = Rc::new({
+                    let parent = parent_weak.clone();
+                    move |cx| {
+                        let _ = parent.upgrade().expect("parent alive").read(cx);
+                        Arc::new(TestActivityBackend)
+                    }
+                });
+                host.ledger_store = Rc::new({
+                    let parent = parent_weak.clone();
+                    let ledger_reads = ledger_reads.clone();
+                    move |cx| {
+                        let _ = parent.upgrade().expect("parent alive").read(cx);
+                        ledger_reads.set(ledger_reads.get() + 1);
+                        None
+                    }
+                });
+                host.resolve_repo_id_for_path = Rc::new({
+                    let parent = parent_weak.clone();
+                    let repo_id_reads = repo_id_reads.clone();
+                    move |path, cx| {
+                        let prefix = &parent
+                            .upgrade()
+                            .expect("parent alive")
+                            .read(cx)
+                            .repo_id_prefix;
+                        repo_id_reads.set(repo_id_reads.get() + 1);
+                        Some(format!("{prefix}:{}", path.display()))
+                    }
+                });
+
+                let view = cx.new(|cx| {
+                    ActivityView::new(
+                        ActivityPreferences::default(),
+                        temp_dir.join("cache"),
+                        temp_dir.join("reviews"),
+                        host,
+                        window,
+                        cx,
+                    )
+                });
+                ParentHost {
+                    view,
+                    repo_id_prefix: "repo".to_owned(),
+                }
+            }
+        });
+
+        let common_dir = PathBuf::from("/tmp/reentrancy-repo/.git");
+        let work_dir = PathBuf::from("/tmp/reentrancy-repo");
+
+        // Hold an active update lease on `ParentHost` while calling ActivityView methods,
+        // mirroring `GitHunk::open_activity` and Hub nav rail clicks.
+        window
+            .update(cx, |parent, window, cx| {
+                parent.view.update(cx, |view, cx| {
+                    view.repos.push(ActivityRepoEntry {
+                        input_path: work_dir.clone(),
+                        status: ActivityRepoStatus::Ready {
+                            context: RepoContext {
+                                work_dir: work_dir.clone(),
+                                git_dir: common_dir.clone(),
+                                common_dir: common_dir.clone(),
+                                parent_stack: Vec::new(),
+                            },
+                            display_name: "reentrancy-repo".to_owned(),
+                            local_branches: Vec::new(),
+                        },
+                    });
+                    view.memory_cache.put_headers(
+                        view.prefs.branch_scope.clone(),
+                        view.prefs.use_mailmap,
+                        RepoActivityHeaderScan {
+                            common_dir: common_dir.clone(),
+                            refs_fingerprint: 1,
+                            tip_oids: Vec::new(),
+                            authors: Vec::new(),
+                            commits: Vec::new(),
+                        },
+                    );
+                    view.selected_repos = Some(std::iter::once(common_dir.clone()).collect());
+                    view.scan_generation = 1;
+                    view.scan_dirty = false;
+                    view.scan_progress.phase = ScanPhase::Ready;
+                    view.last_repo_sources = Some(ActivityRepoSnapshotInput::default());
+
+                    view.select_dimension(ActivityDimension::MonthlyReport, window, cx);
+                    view.open_target(
+                        ActivityLaunchTarget::MonthlyReport {
+                            year: 2026,
+                            month: 12,
+                        },
+                        cx,
+                    );
+                    view.update_preferences(ActivityPreferences::default(), cx);
+                    view.notify_review_saved(cx);
+                    view.refresh_if_needed(cx);
+                });
+            })
+            .unwrap();
+
+        cx.run_until_parked();
+
+        assert!(
+            ledger_reads.get() >= 1,
+            "expected deferred ledger_store host read to execute"
+        );
+        assert!(
+            repo_id_reads.get() >= 1,
+            "expected deferred resolve_repo_id_for_path host read to execute"
+        );
+        assert!(
+            source_reads.get() >= 1,
+            "expected deferred repo_sources host read to execute"
+        );
     }
 }

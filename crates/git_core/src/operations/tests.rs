@@ -3677,3 +3677,47 @@ fn remove_worktree_requires_force_when_dirty_and_force_removes_it() {
 
     let _ = std::fs::remove_dir_all(&worktree_path);
 }
+
+#[test]
+fn merge_branch_always_creates_merge_commit_without_fast_forward() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+    let base_branch = String::from_utf8_lossy(
+        &cli.output(&repo.0, &["rev-parse", "--abbrev-ref", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_string();
+    let base_oid = head(&repo, &cli);
+
+    cli.run(&repo.0, &["checkout", "-b", "feature/no-ff"])
+        .unwrap();
+    std::fs::write(repo.0.join("feature.txt"), "hello\n").unwrap();
+    cli.run(&repo.0, &["add", "feature.txt"]).unwrap();
+    cli.run(&repo.0, &["commit", "-m", "feat: add feature"])
+        .unwrap();
+    let feature_oid = head(&repo, &cli);
+
+    cli.run(&repo.0, &["checkout", &base_branch]).unwrap();
+    assert_eq!(head(&repo, &cli), base_oid);
+
+    merge_branch(&cli, &ctx, "feature/no-ff").unwrap();
+
+    let merged_oid = head(&repo, &cli);
+    assert_ne!(merged_oid, base_oid);
+    assert_ne!(
+        merged_oid, feature_oid,
+        "merge_branch must create a merge commit instead of fast-forwarding"
+    );
+    let parents_out = cli
+        .output(&repo.0, &["rev-list", "--parents", "-n", "1", "HEAD"], None)
+        .unwrap();
+    let parents: Vec<String> = String::from_utf8_lossy(&parents_out.stdout)
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(parents, vec![base_oid, feature_oid]);
+}
