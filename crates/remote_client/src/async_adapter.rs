@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -11,10 +12,11 @@ use githunk_backend::{
 use githunk_git_types::{
     CommitHistory, CommitInfo, CommitPair, CommitRefs, CompactAuthor, CompactBody, CompactSubject,
     CompactTimestamp, ConflictStages, FileChange, FileDiff, FileDiffData, HistoryVisibility,
-    LocalRefsSnapshot, PullMode, RefInfo, RefKind, RemoteAndTagRefsSnapshot, RepoBadgeStatus,
-    RepoContext, RepoOrigin, RepoSnapshot, RepoSummary, RepoTargetKind, RepoWorktreeInfo,
-    ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, StashEntry, StashInfo, SubmoduleInfo,
-    WorktreeInfo, compute_snapshot_refs_fingerprint, oid_hex, parse_oid, sidebar_fingerprint,
+    LocalRefsSnapshot, PullMode, RefInfo, RefKind, RemoteAndTagRefsSnapshot, RemoteInfo,
+    RepoBadgeStatus, RepoContext, RepoOrigin, RepoSnapshot, RepoSummary, RepoTargetKind,
+    RepoWorktreeInfo, ResetMode, ResolvedRepoTarget, SnapshotRefreshTimings, StashEntry, StashInfo,
+    SubmoduleInfo, WorktreeInfo, compute_snapshot_refs_fingerprint, oid_hex, parse_oid,
+    sidebar_fingerprint,
 };
 use githunk_remote_proto::convert::{
     commit_summary_from_wire, conflict_stages_from_wire, file_change_from_wire,
@@ -35,7 +37,6 @@ use {
         ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
         IncrementalHeaderScanOutcome,
     },
-    std::collections::{HashMap, HashSet},
 };
 
 const BATCH_FILE_DIFF_CHUNK_SIZE: usize = 128;
@@ -157,6 +158,21 @@ pub fn build_remote_snapshot(
 
     let submodules = submodules.into_iter().map(|sub| sub.path).collect();
 
+    let mut seen_remotes = HashSet::new();
+    let mut remotes = Vec::new();
+    for remote_branch in &remote_branches {
+        if let Some((remote_name, _)) = remote_branch.split_once('/')
+            && !remote_name.is_empty()
+            && seen_remotes.insert(remote_name.to_owned())
+        {
+            remotes.push(RemoteInfo {
+                name: remote_name.to_owned(),
+                fetch_url: String::new(),
+                push_url: None,
+            });
+        }
+    }
+
     let mut snapshot = RepoSnapshot {
         context,
         branch,
@@ -172,7 +188,7 @@ pub fn build_remote_snapshot(
         branch_tips,
         tag_tips,
         branch_upstreams,
-        remotes: Vec::new(),
+        remotes,
         remote_url: None,
         refs_fingerprint: 0,
         sidebar_fingerprint: 0,
@@ -190,8 +206,36 @@ pub fn build_remote_snapshot(
 pub fn build_commit_history(
     head: Option<[u8; 20]>,
     summaries: Vec<githunk_git_types::CommitSummary>,
+    refs: &[RefInfo],
     limit: usize,
 ) -> CommitHistory {
+    let mut refs_by_oid: HashMap<[u8; 20], Vec<String>> = HashMap::new();
+    let mut has_symbolic_head = false;
+    for r in refs {
+        let Some(oid) = parse_oid_hex_str(&r.target_oid) else {
+            continue;
+        };
+        let label = match r.kind {
+            RefKind::LocalBranch => {
+                if r.is_head {
+                    has_symbolic_head = true;
+                    format!("HEAD -> {}", r.name)
+                } else {
+                    format!("refs/heads/{}", r.name)
+                }
+            }
+            RefKind::RemoteBranch => format!("refs/remotes/{}", r.name),
+            RefKind::Tag => format!("tag: {}", r.name),
+        };
+        refs_by_oid.entry(oid).or_default().push(label);
+    }
+    if !has_symbolic_head && let Some(head_oid) = head {
+        refs_by_oid
+            .entry(head_oid)
+            .or_default()
+            .insert(0, "HEAD".to_owned());
+    }
+
     let commits: Vec<CommitInfo> = summaries
         .into_iter()
         .map(|s| {
@@ -204,6 +248,10 @@ pub fn build_commit_history(
             let authored_at = chrono::DateTime::from_timestamp(s.timestamp, 0)
                 .map(|dt| dt.to_rfc3339())
                 .unwrap_or_default();
+            let commit_refs = refs_by_oid
+                .remove(&oid)
+                .map(CommitRefs::from)
+                .unwrap_or_default();
             CommitInfo {
                 oid,
                 parents,
@@ -211,7 +259,7 @@ pub fn build_commit_history(
                 authored_at: CompactTimestamp::from(authored_at),
                 subject: CompactSubject::from(s.subject),
                 body: CompactBody::from(s.body),
-                refs: CommitRefs::default(),
+                refs: commit_refs,
             }
         })
         .collect();
@@ -763,8 +811,11 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
         Box::pin(async move {
-            let summaries = rpc_list_commits(&caller, repo_path, limit).await?;
-            Ok(build_commit_history(Some(head), summaries, limit))
+            let (summaries, refs) = futures::try_join!(
+                rpc_list_commits(&caller, repo_path.clone(), limit),
+                rpc_list_refs(&caller, repo_path),
+            )?;
+            Ok(build_commit_history(Some(head), summaries, &refs, limit))
         })
     }
 
@@ -777,12 +828,13 @@ impl<C: AsyncRpcCaller> AsyncRepoReadService for RpcAsyncGitService<C> {
         let caller = self.caller.clone();
         let repo_path = context.work_dir.to_string_lossy().into_owned();
         Box::pin(async move {
-            let (head_hex, summaries) = futures::try_join!(
+            let (head_hex, summaries, refs) = futures::try_join!(
                 rpc_head_hex(&caller, repo_path.clone()),
-                rpc_list_commits(&caller, repo_path, limit),
+                rpc_list_commits(&caller, repo_path.clone(), limit),
+                rpc_list_refs(&caller, repo_path),
             )?;
             let head = head_hex.as_deref().and_then(parse_oid_hex_str);
-            Ok(build_commit_history(head, summaries, limit))
+            Ok(build_commit_history(head, summaries, &refs, limit))
         })
     }
 
@@ -1794,10 +1846,11 @@ impl AsyncRepoReadService for DemoAsyncGitService {
         limit: usize,
         _visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        let res = self
-            .backend
-            .list_commits(limit)
-            .map(|summaries| build_commit_history(Some(head), summaries, limit));
+        let res = (|| -> Result<CommitHistory, BackendError> {
+            let summaries = self.backend.list_commits(limit)?;
+            let refs = self.backend.list_refs()?;
+            Ok(build_commit_history(Some(head), summaries, &refs, limit))
+        })();
         Box::pin(async move { res })
     }
 
@@ -1814,7 +1867,8 @@ impl AsyncRepoReadService for DemoAsyncGitService {
                 .as_deref()
                 .and_then(parse_oid_hex_str);
             let summaries = self.backend.list_commits(limit)?;
-            Ok(build_commit_history(head, summaries, limit))
+            let refs = self.backend.list_refs()?;
+            Ok(build_commit_history(head, summaries, &refs, limit))
         })();
         Box::pin(async move { res })
     }

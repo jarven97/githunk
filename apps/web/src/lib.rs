@@ -409,10 +409,26 @@ pub fn build_demo_services() -> (AppServices, PathBuf) {
     (services, demo_path)
 }
 
+fn web_application() -> gpui_kit::Application {
+    #[cfg(target_family = "wasm")]
+    {
+        let platform = gpui_kit::web::WebPlatform::new_with_backend_and_font_fallback(
+            true,
+            gpui_kit::web::WebBackendPreference::Auto,
+            gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
+        );
+        gpui_kit::Application::with_platform(std::rc::Rc::new(platform))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        gpui_kit::application()
+    }
+}
+
 /// Launches the GitHunk Web shell directly with an interactive in-memory
 /// demo repository (no backend server or URL parameters required).
 pub fn launch_demo_workbench() {
-    gpui_kit::application()
+    web_application()
         .with_assets(assets::WebAssets::new())
         .run(move |cx: &mut App| {
             init_web_runtime(cx);
@@ -442,7 +458,7 @@ pub fn launch_demo_workbench() {
 
 /// Launches the GitHunk Web shell connected to a `githunk-server` WebSocket RPC endpoint.
 pub fn launch_web_workbench(endpoint_label: Option<String>) {
-    gpui_kit::application()
+    web_application()
         .with_assets(assets::WebAssets::new())
         .run(move |cx: &mut App| {
             init_web_runtime(cx);
@@ -742,12 +758,14 @@ fn take_token_query_param_and_scrub_url() -> Option<String> {
 #[cfg(target_family = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_web() {
+    gpui_kit::platform::web_init();
     launch_web_workbench(Some(current_ws_url()));
 }
 
 #[cfg(target_family = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn start_demo() {
+    gpui_kit::platform::web_init();
     launch_demo_workbench();
 }
 

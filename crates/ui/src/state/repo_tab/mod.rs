@@ -1159,7 +1159,7 @@ impl RepoTab {
         } else {
             working_tree
         };
-        self.apply_snapshot(merged);
+        self.apply_snapshot_inner(merged, false);
     }
 
     /// Ends the placeholder state of a working-tree scan that failed.
@@ -1203,7 +1203,11 @@ impl RepoTab {
         (count, merge_head)
     }
 
-    pub fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
+    pub fn apply_snapshot(&mut self, snapshot: RepoSnapshot) {
+        self.apply_snapshot_inner(snapshot, true);
+    }
+
+    fn apply_snapshot_inner(&mut self, mut snapshot: RepoSnapshot, clear_refs_loading: bool) {
         let prev_display = self.graph_wip_display();
         let had_parked_hint = self.parked_wip_hint.take().is_some();
         let prev_change_count = self.changes().len();
@@ -1235,6 +1239,10 @@ impl RepoTab {
         self.parent_stack = snapshot.context.parent_stack.clone();
         if self.common_dir.is_none() {
             self.common_dir = Some(snapshot.context.common_dir.clone());
+        }
+        if clear_refs_loading {
+            self.local_refs_loading = false;
+            self.remote_refs_loading = false;
         }
         if !self.local_refs_loading && !self.remote_refs_loading {
             self.review_mut().history_visibility.prune(
@@ -1430,5 +1438,65 @@ impl RepoTab {
         self.reviews
             .entry(self.active_worktree.clone())
             .or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use githunk_git_types::RepoContext;
+
+    fn sample_snapshot(path: &Path) -> RepoSnapshot {
+        RepoSnapshot {
+            context: RepoContext {
+                work_dir: path.to_path_buf(),
+                git_dir: path.join(".git"),
+                common_dir: path.join(".git"),
+                parent_stack: Vec::new(),
+            },
+            branch: "main".to_owned(),
+            head: Some([1; 20]),
+            merge_head: None,
+            cherry_pick_head: None,
+            revert_head: None,
+            rebase_in_progress: false,
+            bisect_in_progress: false,
+            branches: vec![Arc::from("main")],
+            remote_branches: vec![Arc::from("origin/main")],
+            tags: Vec::new(),
+            branch_tips: vec![(Arc::from("main"), [1; 20])],
+            tag_tips: Vec::new(),
+            branch_upstreams: vec![(Arc::from("main"), Arc::from("origin/main"))],
+            remotes: Vec::new(),
+            remote_url: None,
+            refs_fingerprint: 1,
+            sidebar_fingerprint: 1,
+            remote_and_tag_refs_stamp: None,
+            stashes: Vec::new(),
+            worktrees: Vec::new(),
+            submodules: Vec::new(),
+            changes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn apply_snapshot_clears_refs_loading_while_merge_working_tree_preserves_it() {
+        let path = PathBuf::from("/tmp/githunk-repo-tab-test");
+        let mut tab = RepoTab::new(1, path.clone());
+        tab.apply_head_only_snapshot(sample_snapshot(&path));
+        assert!(tab.is_local_refs_loading());
+        assert!(tab.is_remote_refs_loading());
+
+        // Merging only the working-tree half during staged startup must keep
+        // ref loading flags active until the concurrent ref scans complete.
+        tab.merge_working_tree_snapshot(sample_snapshot(&path));
+        assert!(tab.is_local_refs_loading());
+        assert!(tab.is_remote_refs_loading());
+
+        // Applying a full snapshot (e.g. after push/refresh) must clear both
+        // ref loading flags so the sidebar never gets stuck on skeletons.
+        tab.apply_snapshot(sample_snapshot(&path));
+        assert!(!tab.is_local_refs_loading());
+        assert!(!tab.is_remote_refs_loading());
     }
 }

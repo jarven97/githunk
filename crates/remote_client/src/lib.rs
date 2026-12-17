@@ -174,16 +174,38 @@ mod tests {
                     RpcRequest::HeadHex { .. } => Ok(RpcResponse::HeadHex(Some(
                         "0123456789abcdef0123456789abcdef01234567".to_owned(),
                     ))),
-                    RpcRequest::ListRefs { .. } => Ok(RpcResponse::Refs(vec![WireRefInfo {
-                        name: "main".to_owned(),
-                        full_name: "refs/heads/main".to_owned(),
-                        kind: WireRefKind::LocalBranch,
-                        target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                        is_head: true,
-                        upstream: Some("origin/main".to_owned()),
-                        ahead: 1,
-                        behind: 0,
-                    }])),
+                    RpcRequest::ListRefs { .. } => Ok(RpcResponse::Refs(vec![
+                        WireRefInfo {
+                            name: "main".to_owned(),
+                            full_name: "refs/heads/main".to_owned(),
+                            kind: WireRefKind::LocalBranch,
+                            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                            is_head: true,
+                            upstream: Some("origin/main".to_owned()),
+                            ahead: 1,
+                            behind: 0,
+                        },
+                        WireRefInfo {
+                            name: "origin/main".to_owned(),
+                            full_name: "refs/remotes/origin/main".to_owned(),
+                            kind: WireRefKind::RemoteBranch,
+                            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                            is_head: false,
+                            upstream: None,
+                            ahead: 0,
+                            behind: 0,
+                        },
+                        WireRefInfo {
+                            name: "v1.0.0".to_owned(),
+                            full_name: "refs/tags/v1.0.0".to_owned(),
+                            kind: WireRefKind::Tag,
+                            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                            is_head: false,
+                            upstream: None,
+                            ahead: 0,
+                            behind: 0,
+                        },
+                    ])),
                     RpcRequest::ListStashes { .. } => Ok(RpcResponse::Stashes(Vec::new())),
                     RpcRequest::ListWorktrees { .. } => Ok(RpcResponse::Worktrees(Vec::new())),
                     RpcRequest::ListSubmodules { .. } => Ok(RpcResponse::Submodules(Vec::new())),
@@ -299,6 +321,8 @@ mod tests {
                 .unwrap();
             assert_eq!(snapshot.branch, "main");
             assert_eq!(snapshot.changes.len(), 1);
+            assert_eq!(snapshot.remotes.len(), 1);
+            assert_eq!(snapshot.remotes[0].name, "origin");
             let head = snapshot.head.expect("parsed head oid");
 
             let history = bundle
@@ -308,6 +332,14 @@ mod tests {
                 .unwrap();
             assert_eq!(history.commits.len(), 1);
             assert_eq!(history.commits[0].subject.as_str(), "feat: async adapter");
+            assert_eq!(
+                history.commits[0].refs.as_slice(),
+                &[
+                    "HEAD -> main".to_owned(),
+                    "refs/remotes/origin/main".to_owned(),
+                    "tag: v1.0.0".to_owned(),
+                ]
+            );
 
             let diffs = bundle
                 .read
