@@ -46,8 +46,11 @@ pub use model::{
 pub use overlay::{
     FLOATING_PET_LOCAL_TOP_BASE_PX, FLOATING_PET_WINDOW_BASE_H_PX, FLOATING_PET_WINDOW_BASE_W_PX,
     PetFloatingContextMenuFn, PetFloatingGeometry, PetFloatingToMainPosFn, PetFloatingWindowView,
-    PetRoamOverlayView, build_pet_context_menu, compute_pet_floating_geometry,
+    PetRoamFrameSnapshot, PetRoamOverlayView, build_pet_context_menu, capture_roam_frame,
+    compute_pet_floating_geometry, format_pet_tooltip,
 };
+pub use painter::fx::paint_standalone_toy_to;
+pub use painter::{PetDrawTarget, PetFill, PetPathSegment, PetRenderParams, paint_pet_scene_to};
 pub use physics::{CURSOR_LOOK_RADIUS_PX, PetPhysicsState, Spring1D};
 pub use rig::{EvaluatedRig, EyeStyle, MouthStyle, evaluate_rig};
 pub use runtime::{

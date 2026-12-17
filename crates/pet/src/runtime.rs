@@ -209,7 +209,7 @@ pub enum PetClickOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PetPerimeterLapState {
     pub waypoints: Vec<(f32, f32)>,
-    pub current_idx: usize,
+    pub current_ix: usize,
     pub return_to_docked: bool,
 }
 
@@ -267,7 +267,7 @@ pub struct PetRuntimeState {
     pub session_interactions: u32,
     pub pending_click_zone: Option<PetTouchZone>,
     pub last_click_outcome: Option<PetClickOutcome>,
-    last_click_quip_idx: Option<usize>,
+    last_click_quip_ix: Option<usize>,
     last_scroll_at: Option<Instant>,
     pub workspace: PetWorkspaceContext,
     pub typing_until: Option<Instant>,
@@ -352,7 +352,7 @@ impl PetRuntimeState {
             session_interactions: 0,
             pending_click_zone: None,
             last_click_outcome: None,
-            last_click_quip_idx: None,
+            last_click_quip_ix: None,
             last_scroll_at: None,
             workspace: PetWorkspaceContext::default(),
             typing_until: None,
@@ -976,10 +976,10 @@ impl PetRuntimeState {
         ];
         let len = KEYS.len();
         let mut idx = (self.next_u64() as usize) % len;
-        if len > 1 && self.last_click_quip_idx == Some(idx) {
+        if len > 1 && self.last_click_quip_ix == Some(idx) {
             idx = (idx + 1) % len;
         }
-        self.last_click_quip_idx = Some(idx);
+        self.last_click_quip_ix = Some(idx);
         let msg = rust_i18n::t!(KEYS[idx]).into_owned();
         if msg.is_empty() {
             fallback.to_owned()
@@ -1321,7 +1321,7 @@ impl PetRuntimeState {
         };
         self.perimeter_lap = Some(PetPerimeterLapState {
             waypoints,
-            current_idx: 0,
+            current_ix: 0,
             return_to_docked,
         });
         self.physics.trigger_jump(0.85);
@@ -2580,7 +2580,7 @@ impl PetRuntimeState {
             let span_y = (max_y - min_y).max(1.0);
             let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
             let step_px = 150.0 * rem_scale * dt;
-            if let Some(&target) = lap.waypoints.get(lap.current_idx) {
+            if let Some(&target) = lap.waypoints.get(lap.current_ix) {
                 let tgt_px = (min_x + target.0 * span_x, min_y + target.1 * span_y);
                 let dx = tgt_px.0 - cur_px.0;
                 let dy = tgt_px.1 - cur_px.1;
@@ -2594,7 +2594,7 @@ impl PetRuntimeState {
                 }
                 if dist <= step_px.max(4.0) {
                     self.pos_norm = target;
-                    lap.current_idx += 1;
+                    lap.current_ix += 1;
                     pos_changed = true;
                 } else {
                     let ratio = step_px / dist;
@@ -2607,7 +2607,7 @@ impl PetRuntimeState {
                     pos_changed = true;
                 }
             }
-            if lap.current_idx >= lap.waypoints.len() {
+            if lap.current_ix >= lap.waypoints.len() {
                 self.physics.trigger_drop_bounce();
                 self.set_speech_bubble(
                     rust_i18n::t!("pet.click.lap_done").into_owned(),

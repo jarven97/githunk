@@ -101,7 +101,73 @@ pub fn compute_pet_floating_geometry(
     }
 }
 
-pub(crate) fn format_pet_tooltip(
+/// Captures a complete, timestamp-evaluated frame snapshot for external
+/// Canvas 2D / floating renderers without requiring callers to depend on `web_time`.
+pub struct PetRoamFrameSnapshot {
+    pub params: PetSpriteParams,
+    pub active_toy: Option<crate::runtime::PetToy>,
+    pub bubble_text: Option<String>,
+    pub bubble_actionable: bool,
+    pub tooltip_text: Option<String>,
+}
+
+pub fn capture_roam_frame(
+    ctrl: &PetController,
+    is_dark: bool,
+    include_tooltip: bool,
+) -> PetRoamFrameSnapshot {
+    let now = Instant::now();
+    let settings = &ctrl.settings;
+    let growth = &ctrl.growth;
+    let runtime = &ctrl.runtime;
+    let bubble_text = runtime.active_speech_bubble(now).map(str::to_owned);
+    let bubble_actionable = runtime.active_bubble_action(now).is_some();
+    let tooltip_text = (include_tooltip && !runtime.dragging && bubble_text.is_none()).then(|| {
+        let species_name = settings.species.label();
+        let nickname = settings.display_nickname(species_name.as_ref());
+        let mood_text = growth.mood.label();
+        format_pet_tooltip(nickname, &mood_text, growth, runtime)
+    });
+    let active_toy = runtime.active_toy.filter(|t| now < t.expires_at);
+    let params = PetSpriteParams {
+        species: settings.species,
+        stage: growth.stage,
+        mood: growth.mood,
+        motion: runtime.motion,
+        micro_action: runtime.micro_action,
+        facing: runtime.facing,
+        accessory: settings.accessory,
+        weather: runtime.weather,
+        scene: runtime.active_scene,
+        lightning_flash: runtime.is_lightning_flashing(now),
+        thunder_cowering: runtime.is_thunder_cowering(now),
+        show_weather_fx: !settings.quiet_mode && !settings.reduced_motion,
+        is_dark_theme: is_dark,
+        physics: runtime.physics.clone(),
+        elapsed_secs: runtime.elapsed_secs,
+        frame_tick: runtime.anim_tick,
+        opacity: 1.0,
+        toy: None,
+        toy_rel_offset: None,
+        treat_progress: runtime.active_treat.map(|t| t.progress),
+        trick_progress: runtime.trick_progress,
+        alert_state: runtime.workspace.alert_state,
+        show_lgtm_stamp: runtime.show_lgtm_stamp(now),
+        show_rainbow: runtime.is_rainbow_active(now)
+            && !settings.quiet_mode
+            && !settings.reduced_motion,
+        reduced_motion: settings.reduced_motion,
+    };
+    PetRoamFrameSnapshot {
+        params,
+        active_toy,
+        bubble_text,
+        bubble_actionable,
+        tooltip_text,
+    }
+}
+
+pub fn format_pet_tooltip(
     nickname: &str,
     mood_text: &str,
     growth: &PetGrowthSnapshot,
@@ -457,6 +523,7 @@ pub fn build_pet_context_menu(
 pub struct PetRoamOverlayView {
     controller: Entity<PetController>,
     floating_window_active: bool,
+    external_handles_toy: bool,
     was_visible: bool,
     _subscription: Subscription,
 }
@@ -465,15 +532,19 @@ impl PetRoamOverlayView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
         let initial_visible = {
             let c = controller.read(cx);
-            c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam
+            c.is_window_visible()
+                && c.settings.species.is_visible()
+                && c.runtime.habitat == PetHabitatMode::FreeRoam
         };
         let subscription = cx.observe(&controller, |this, ctrl, cx| {
             let visible = {
                 let c = ctrl.read(cx);
-                if c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam
+                if c.is_window_visible()
+                    && c.settings.species.is_visible()
+                    && c.runtime.habitat == PetHabitatMode::FreeRoam
                 {
                     if this.floating_window_active {
-                        Self::has_main_window_fx(&c.runtime)
+                        !this.external_handles_toy && Self::has_main_window_fx(&c.runtime)
                     } else {
                         true
                     }
@@ -489,6 +560,7 @@ impl PetRoamOverlayView {
         Self {
             controller,
             floating_window_active: false,
+            external_handles_toy: false,
             was_visible: initial_visible,
             _subscription: subscription,
         }
@@ -499,11 +571,23 @@ impl PetRoamOverlayView {
             return;
         }
         self.floating_window_active = active;
+        self.sync_visibility(cx);
+    }
+
+    pub fn set_external_handles_toy(&mut self, handles_toy: bool, cx: &mut Context<Self>) {
+        if self.external_handles_toy == handles_toy {
+            return;
+        }
+        self.external_handles_toy = handles_toy;
+        self.sync_visibility(cx);
+    }
+
+    fn sync_visibility(&mut self, cx: &mut Context<Self>) {
         let visible = {
             let c = self.controller.read(cx);
             if c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam {
-                if active {
-                    Self::has_main_window_fx(&c.runtime)
+                if self.floating_window_active {
+                    !self.external_handles_toy && Self::has_main_window_fx(&c.runtime)
                 } else {
                     true
                 }
@@ -535,6 +619,9 @@ impl Render for PetRoamOverlayView {
         }
         let ctrl = self.controller.read(cx);
         if self.floating_window_active {
+            if self.external_handles_toy {
+                return div().hidden().into_any_element();
+            }
             let on_toy_click: PetOverlayActionFn = Rc::new({
                 let c = self.controller.downgrade();
                 move |_, cx| {
@@ -605,7 +692,8 @@ impl PetFloatingWindowView {
     }
 
     fn should_render_pet(ctrl: &PetController) -> bool {
-        ctrl.settings.species != PetSpecies::None
+        ctrl.is_window_visible()
+            && ctrl.settings.species != PetSpecies::None
             && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
     }
 

@@ -1,7 +1,5 @@
-use gpui_kit::Window;
-
 use crate::model::PetAccessory;
-use crate::painter::{DrawCtx, PetRenderParams, body_bone_ctx, head_bone_ctx};
+use crate::painter::{DrawCtx, PetDrawTarget, PetRenderParams, body_bone_ctx, head_bone_ctx};
 use crate::rig::EvaluatedRig;
 
 const INK_HEX: u32 = 0x533423;
@@ -11,7 +9,7 @@ pub fn paint_back_accessory(
     accessory: PetAccessory,
     _params: &PetRenderParams,
     rig: &EvaluatedRig,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     if accessory != PetAccessory::Cape || rig.lod_mini || rig.curled_sleep {
         return;
@@ -26,7 +24,7 @@ pub fn paint_back_accessory(
     let tail_x = 0.22 - billow * 0.08;
     let tail_y = 0.74 - billow * 0.05;
     body_ctx.fill_and_stroke_cubic(
-        window,
+        target,
         (0.42, 0.56),
         &[
             ((0.30, 0.58), (tail_x + 0.02, 0.65), (tail_x, tail_y)),
@@ -43,7 +41,7 @@ pub fn paint_front_accessory(
     accessory: PetAccessory,
     params: &PetRenderParams,
     rig: &EvaluatedRig,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let body_ctx = body_bone_ctx(ctx, rig);
     let head_ctx = head_bone_ctx(&body_ctx, rig);
@@ -56,7 +54,7 @@ pub fn paint_front_accessory(
             let s = if rig.lod_mini { 1.15 } else { 1.0 };
             let gold = head_ctx.grad(180.0, 0xFDE047, 0xEAB308, 1.0);
             head_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (cx - 0.10 * s, cy + 0.02 * s),
                 &[
                     (
@@ -89,7 +87,7 @@ pub fn paint_front_accessory(
                 Some((stroke_w, ink)),
             );
             head_ctx.circle(
-                window,
+                target,
                 cx,
                 cy - 0.02 * s,
                 0.018 * s,
@@ -101,7 +99,7 @@ pub fn paint_front_accessory(
             let tip_lag = -rig.head_tilt * 0.08 + params.physics.scarf_wave_phase.sin() * 0.015;
             let hat_grad = head_ctx.grad(180.0, 0x818CF8, 0x4F46E5, 1.0);
             head_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (cx - 0.13, cy + 0.02),
                 &[
                     (
@@ -124,7 +122,7 @@ pub fn paint_front_accessory(
                 Some((stroke_w, ink)),
             );
             head_ctx.ellipse_path(
-                window,
+                target,
                 cx,
                 cy + 0.025,
                 0.155,
@@ -137,7 +135,7 @@ pub fn paint_front_accessory(
             let sy = cy - 0.17;
             let r = 0.034;
             head_ctx.poly(
-                window,
+                target,
                 &[
                     (sx, sy - r),
                     (sx + r * 0.34, sy - r * 0.34),
@@ -155,9 +153,9 @@ pub fn paint_front_accessory(
             let (cx, cy) = rig.anchor_head_top;
             let float_y = (params.elapsed_secs * 2.8).sin() * 0.015;
             let hy = cy - 0.07 + float_y;
-            head_ctx.oval(window, cx, hy, 0.15, 0.046, head_ctx.col(0xFEF08A, 0.38));
+            head_ctx.oval(target, cx, hy, 0.15, 0.046, head_ctx.col(0xFEF08A, 0.38));
             head_ctx.ellipse_path(
-                window,
+                target,
                 cx,
                 hy,
                 0.125,
@@ -174,7 +172,7 @@ pub fn paint_front_accessory(
             let lens_bg = head_ctx.grad(135.0, 0xBAE6FD, 0x38BDF8, 0.85);
             // Strap
             head_ctx.stroke_line(
-                window,
+                target,
                 (cx - 0.21, base_y),
                 (cx + 0.21, base_y),
                 0.022,
@@ -183,7 +181,7 @@ pub fn paint_front_accessory(
             // Twin rounded aviator lenses
             for lx in [cx - 0.095, cx + 0.095] {
                 head_ctx.ellipse_path(
-                    window,
+                    target,
                     lx,
                     base_y,
                     0.068,
@@ -192,7 +190,7 @@ pub fn paint_front_accessory(
                     Some((stroke_w, frame_col)),
                 );
                 head_ctx.stroke_line(
-                    window,
+                    target,
                     (lx - 0.032, base_y - 0.018),
                     (lx - 0.010, base_y + 0.010),
                     0.010,
@@ -209,14 +207,14 @@ pub fn paint_front_accessory(
             let scarf_grad = body_ctx.grad(180.0, 0xFB7185, 0xE11D48, 1.0);
             // Cozy knit neck wrap
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (0.35, ny),
                 &[((0.44, ny + 0.05), (0.56, ny + 0.05), (0.65, ny))],
                 0.064,
                 ink,
             );
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (0.35, ny),
                 &[((0.44, ny + 0.05), (0.56, ny + 0.05), (0.65, ny))],
                 0.044,
@@ -224,7 +222,7 @@ pub fn paint_front_accessory(
             );
             // Dual trailing knitted scarf tails fluttering with physics
             body_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.37, ny + 0.02),
                 &[
                     (
@@ -250,7 +248,7 @@ pub fn paint_front_accessory(
             let (hx, hy) = rig.anchor_paw_hold;
             // Warm ceramic mug held beside paw
             body_ctx.ellipse_path(
-                window,
+                target,
                 hx,
                 hy,
                 0.052,
@@ -260,7 +258,7 @@ pub fn paint_front_accessory(
             );
             // Handle
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (hx + 0.045, hy - 0.018),
                 &[(
                     (hx + 0.085, hy - 0.018),
@@ -272,7 +270,7 @@ pub fn paint_front_accessory(
             );
             // Coffee rim & sleeve
             body_ctx.oval(
-                window,
+                target,
                 hx,
                 hy - 0.042,
                 0.044,
@@ -284,7 +282,7 @@ pub fn paint_front_accessory(
             let sy = hy - 0.08 - steam_phase * 0.06;
             let sx_wiggle = (params.elapsed_secs * 4.0).sin() * 0.012;
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (hx - 0.012, sy + 0.03),
                 &[(
                     (hx + sx_wiggle, sy + 0.015),
@@ -303,7 +301,7 @@ pub fn paint_front_accessory(
             let lens_r = if rig.lod_mini { 0.062 } else { 0.056 };
             // Thin bridge and side temples
             head_ctx.stroke_line(
-                window,
+                target,
                 (cx - 0.036, cy),
                 (cx + 0.036, cy),
                 stroke_w * 0.75,
@@ -311,14 +309,14 @@ pub fn paint_front_accessory(
             );
             if !rig.lod_mini {
                 head_ctx.stroke_line(
-                    window,
+                    target,
                     (cx - 0.148, cy - 0.008),
                     (cx - 0.195, cy - 0.018),
                     stroke_w * 0.65,
                     frame_col,
                 );
                 head_ctx.stroke_line(
-                    window,
+                    target,
                     (cx + 0.148, cy - 0.008),
                     (cx + 0.195, cy - 0.018),
                     stroke_w * 0.65,
@@ -327,7 +325,7 @@ pub fn paint_front_accessory(
             }
             for lx in [cx - 0.092, cx + 0.092] {
                 head_ctx.ellipse_path(
-                    window,
+                    target,
                     lx,
                     cy,
                     lens_r,
@@ -337,7 +335,7 @@ pub fn paint_front_accessory(
                 );
                 if !rig.lod_mini {
                     head_ctx.stroke_line(
-                        window,
+                        target,
                         (lx - 0.025, cy - 0.018),
                         (lx - 0.008, cy + 0.006),
                         0.009,
@@ -356,7 +354,7 @@ pub fn paint_front_accessory(
             let bow_grad = body_ctx.grad(180.0, 0xFB7185, 0xE11D48, 1.0);
             let s = if rig.lod_mini { 1.15 } else { 1.0 };
             body_ctx.poly(
-                window,
+                target,
                 &[
                     (cx, by),
                     (cx - 0.075 * s, by - 0.042 * s),
@@ -365,7 +363,7 @@ pub fn paint_front_accessory(
                 body_ctx.col(0xE11D48, 0.98),
             );
             body_ctx.poly(
-                window,
+                target,
                 &[
                     (cx, by),
                     (cx + 0.075 * s, by - 0.042 * s),
@@ -374,7 +372,7 @@ pub fn paint_front_accessory(
                 body_ctx.col(0xE11D48, 0.98),
             );
             body_ctx.ellipse_path(
-                window,
+                target,
                 cx,
                 by,
                 0.024 * s,
@@ -389,7 +387,7 @@ pub fn paint_front_accessory(
             let hat_grad = head_ctx.grad(180.0, 0xFDE047, 0xF59E0B, 1.0);
             // Yellow safety dome
             head_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (cx - 0.140 * s, cy + 0.020 * s),
                 &[
                     (
@@ -413,14 +411,14 @@ pub fn paint_front_accessory(
             );
             // Top protective rib + visor brim
             head_ctx.stroke_line(
-                window,
+                target,
                 (cx, cy - 0.130 * s),
                 (cx, cy - 0.012 * s),
                 0.022 * s,
                 head_ctx.col(0xFEF08A, 0.92),
             );
             head_ctx.ellipse_path(
-                window,
+                target,
                 cx + 0.012 * s,
                 cy + 0.022 * s,
                 0.165 * s,

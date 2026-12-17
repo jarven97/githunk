@@ -18,12 +18,12 @@ pub fn render_minimal_busy_indicator(frame_tick: u32, color: Hsla) -> AnyElement
             let radius =
                 (f32::from(bounds.size.width).min(f32::from(bounds.size.height)) * 0.36).max(2.5);
             let dot_r = (radius * 0.32).max(1.2);
-            let active_idx = (frame_tick / 3) % 6;
+            let active_ix = (frame_tick / 3) % 6;
             for i in 0..6u32 {
                 let angle = (i as f32) * std::f32::consts::TAU / 6.0;
                 let dx = cx + angle.cos() * radius;
                 let dy = cy + angle.sin() * radius;
-                let dist = (i + 6 - active_idx) % 6;
+                let dist = (i + 6 - active_ix) % 6;
                 let alpha = match dist {
                     0 => 0.95,
                     5 => 0.65,

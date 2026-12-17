@@ -1,7 +1,7 @@
-use gpui_kit::{Hsla, Window};
+use gpui_kit::Hsla;
 
 use crate::model::PetSpecies;
-use crate::painter::{DrawCtx, PetRenderParams, body_bone_ctx, head_bone_ctx};
+use crate::painter::{DrawCtx, PetDrawTarget, PetRenderParams, body_bone_ctx, head_bone_ctx};
 use crate::rig::{EvaluatedRig, EyeStyle, MouthStyle};
 
 #[derive(Clone, Copy)]
@@ -92,7 +92,7 @@ pub fn paint_species_puppet(
     ctx: &DrawCtx,
     params: &PetRenderParams,
     rig: &EvaluatedRig,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let pal = palette(params.species);
     let body_ctx = body_bone_ctx(ctx, rig);
@@ -105,7 +105,7 @@ pub fn paint_species_puppet(
     if ctx.is_dark && !rig.lod_mini {
         let rim = ctx.col(0xFFFBEB, 0.08);
         let rim_cy = if rig.curled_sleep { 0.62 } else { 0.52 };
-        body_ctx.oval(window, 0.50, rim_cy, 0.34, 0.31, rim);
+        body_ctx.oval(target, 0.50, rim_cy, 0.34, 0.31, rim);
     }
 
     if rig.curled_sleep {
@@ -117,7 +117,7 @@ pub fn paint_species_puppet(
             &pal,
             stroke_w,
             ink,
-            window,
+            target,
         );
         return;
     }
@@ -131,22 +131,22 @@ pub fn paint_species_puppet(
             &pal,
             stroke_w,
             ink,
-            window,
+            target,
         );
         return;
     }
 
     // 1. Tail (behind torso)
-    paint_tail(params.species, &body_ctx, rig, &pal, stroke_w, ink, window);
+    paint_tail(params.species, &body_ctx, rig, &pal, stroke_w, ink, target);
 
     // 2. Torso & Stubby Paws/Feet
-    paint_torso_and_limbs(params.species, &body_ctx, rig, &pal, stroke_w, ink, window);
+    paint_torso_and_limbs(params.species, &body_ctx, rig, &pal, stroke_w, ink, target);
 
     // 3. Head, Ears, Species Markings
-    paint_head_and_ears(params.species, &head_ctx, rig, &pal, stroke_w, ink, window);
+    paint_head_and_ears(params.species, &head_ctx, rig, &pal, stroke_w, ink, target);
 
     // 4. Expressive Eyes, Blush, Whiskers, Nose & Mouth
-    paint_face_details(params.species, &head_ctx, rig, &pal, stroke_w, ink, window);
+    paint_face_details(params.species, &head_ctx, rig, &pal, stroke_w, ink, target);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -158,14 +158,14 @@ fn paint_mini_badge(
     pal: &SpeciesPalette,
     stroke_w: f32,
     ink: Hsla,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     // Mini StatusBar LOD: big expressive head + small peeking tail & ears
-    paint_tail(species, body_ctx, rig, pal, stroke_w * 0.9, ink, window);
+    paint_tail(species, body_ctx, rig, pal, stroke_w * 0.9, ink, target);
     // Tiny grounded paws peeking below chin
     let paw_bg = body_ctx.col(pal.paw_pad, 1.0);
     body_ctx.ellipse_path(
-        window,
+        target,
         0.37,
         0.80,
         0.09,
@@ -174,7 +174,7 @@ fn paint_mini_badge(
         Some((stroke_w * 0.85, ink)),
     );
     body_ctx.ellipse_path(
-        window,
+        target,
         0.63,
         0.80,
         0.09,
@@ -184,8 +184,8 @@ fn paint_mini_badge(
     );
 
     let mini_head = head_ctx;
-    paint_head_and_ears(species, mini_head, rig, pal, stroke_w, ink, window);
-    paint_face_details(species, mini_head, rig, pal, stroke_w, ink, window);
+    paint_head_and_ears(species, mini_head, rig, pal, stroke_w, ink, target);
+    paint_face_details(species, mini_head, rig, pal, stroke_w, ink, target);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,14 +197,14 @@ fn paint_curled_sleep(
     pal: &SpeciesPalette,
     stroke_w: f32,
     ink: Hsla,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let fur_grad = body_ctx.grad(180.0, pal.fur_top, pal.fur_bot, 1.0);
     let belly_col = body_ctx.col(pal.belly, 1.0);
 
     // Cozy curled loaf / cinnamon-roll ball
     body_ctx.ellipse_path(
-        window,
+        target,
         0.51,
         0.68,
         0.28,
@@ -218,14 +218,14 @@ fn paint_curled_sleep(
         PetSpecies::Cat => {
             let stripe = body_ctx.col(pal.accent, 0.72);
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (0.46, 0.53),
                 &[((0.50, 0.56), (0.52, 0.60), (0.50, 0.63))],
                 0.024,
                 stripe,
             );
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (0.56, 0.54),
                 &[((0.60, 0.57), (0.61, 0.61), (0.58, 0.64))],
                 0.022,
@@ -239,7 +239,7 @@ fn paint_curled_sleep(
                 (0.73, 0.64, 0.034),
             ] {
                 body_ctx.ellipse_path(
-                    window,
+                    target,
                     sx,
                     sy,
                     r,
@@ -254,12 +254,12 @@ fn paint_curled_sleep(
 
     // Resting head tucked on front paws
     let sleep_head = head_ctx;
-    paint_head_and_ears(species, sleep_head, rig, pal, stroke_w, ink, window);
-    paint_face_details(species, sleep_head, rig, pal, stroke_w, ink, window);
+    paint_head_and_ears(species, sleep_head, rig, pal, stroke_w, ink, target);
+    paint_face_details(species, sleep_head, rig, pal, stroke_w, ink, target);
 
     // Front tucked paws under chin (Dog rests chin on paws)
     body_ctx.ellipse_path(
-        window,
+        target,
         0.34,
         0.76,
         0.072,
@@ -268,7 +268,7 @@ fn paint_curled_sleep(
         Some((stroke_w * 0.85, ink)),
     );
     body_ctx.ellipse_path(
-        window,
+        target,
         0.49,
         0.77,
         0.072,
@@ -281,7 +281,7 @@ fn paint_curled_sleep(
     match species {
         PetSpecies::Fox => {
             body_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.56, 0.78),
                 &[
                     ((0.82, 0.76), (0.86, 0.55), (0.68, 0.54)),
@@ -293,7 +293,7 @@ fn paint_curled_sleep(
         }
         PetSpecies::Shiba => {
             body_ctx.ellipse_path(
-                window,
+                target,
                 0.73,
                 0.67,
                 0.088,
@@ -302,7 +302,7 @@ fn paint_curled_sleep(
                 Some((stroke_w * 0.9, ink)),
             );
             body_ctx.ellipse_path(
-                window,
+                target,
                 0.73,
                 0.67,
                 0.032,
@@ -318,14 +318,14 @@ fn paint_curled_sleep(
                 pal.fur_top
             };
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (0.72, 0.70),
                 &[((0.84, 0.74), (0.76, 0.85), (0.56, 0.82))],
                 0.068,
                 ink,
             );
             body_ctx.stroke_cubic(
-                window,
+                target,
                 (0.72, 0.70),
                 &[((0.84, 0.74), (0.76, 0.85), (0.56, 0.82))],
                 0.044,
@@ -342,7 +342,7 @@ fn paint_tail(
     pal: &SpeciesPalette,
     stroke_w: f32,
     ink: Hsla,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let tail_ctx = ctx.with_transform((0.36, 0.71), (1.0, 1.0), rig.tail_angle, (0.0, 0.0));
     match species {
@@ -351,28 +351,28 @@ fn paint_tail(
             let c1 = (0.19, 0.76 + rig.tail_curl * 0.25);
             let c2 = (0.14, 0.48);
             let end = (0.24, 0.44 + rig.tail_curl * 0.18);
-            tail_ctx.stroke_cubic(window, (0.35, 0.71), &[(c1, c2, end)], 0.078, ink);
+            tail_ctx.stroke_cubic(target, (0.35, 0.71), &[(c1, c2, end)], 0.078, ink);
             tail_ctx.stroke_cubic(
-                window,
+                target,
                 (0.35, 0.71),
                 &[(c1, c2, end)],
                 0.052,
                 tail_ctx.col(pal.fur_top, 1.0),
             );
-            tail_ctx.circle(window, end.0, end.1, 0.032, tail_ctx.col(pal.belly, 1.0));
+            tail_ctx.circle(target, end.0, end.1, 0.032, tail_ctx.col(pal.belly, 1.0));
         }
         PetSpecies::Dog => {
             // Plump cheerful wagging puppy tail
             let tip = (0.18, 0.56 + rig.tail_curl * 0.14);
             tail_ctx.stroke_cubic(
-                window,
+                target,
                 (0.35, 0.70),
                 &[((0.24, 0.68), (0.19, 0.62), tip)],
                 0.088,
                 ink,
             );
             tail_ctx.stroke_cubic(
-                window,
+                target,
                 (0.35, 0.70),
                 &[((0.24, 0.68), (0.19, 0.62), tip)],
                 0.060,
@@ -382,7 +382,7 @@ fn paint_tail(
         PetSpecies::Fox => {
             // Big lush fluffy fox tail with cream tip
             tail_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.36, 0.71),
                 &[
                     ((0.18, 0.74), (0.08, 0.52), (0.18, 0.42)),
@@ -397,7 +397,7 @@ fn paint_tail(
             let donut_ctx =
                 ctx.with_transform((0.29, 0.62), (1.0, 1.0), rig.tail_angle * 0.5, (0.0, 0.0));
             donut_ctx.ellipse_path(
-                window,
+                target,
                 0.27,
                 0.61,
                 0.095,
@@ -406,7 +406,7 @@ fn paint_tail(
                 Some((stroke_w, ink)),
             );
             donut_ctx.ellipse_path(
-                window,
+                target,
                 0.27,
                 0.61,
                 0.036,
@@ -418,7 +418,7 @@ fn paint_tail(
         PetSpecies::Dino => {
             // Plump tapered dino tail with dorsal spike
             tail_ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.37, 0.66),
                 &[
                     ((0.24, 0.66), (0.12, 0.60), (0.10, 0.56)),
@@ -428,7 +428,7 @@ fn paint_tail(
                 Some((stroke_w, ink)),
             );
             tail_ctx.ellipse_path(
-                window,
+                target,
                 0.21,
                 0.60,
                 0.036,
@@ -448,7 +448,7 @@ fn paint_torso_and_limbs(
     pal: &SpeciesPalette,
     stroke_w: f32,
     ink: Hsla,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let foot_col = ctx.col(pal.paw_pad, 1.0);
     let fur_grad = ctx.grad(180.0, pal.fur_top, pal.fur_bot, 1.0);
@@ -457,7 +457,7 @@ fn paint_torso_and_limbs(
     let fl = (0.41 + rig.foot_l_offset.0, 0.80 + rig.foot_l_offset.1);
     let fr = (0.59 + rig.foot_r_offset.0, 0.80 + rig.foot_r_offset.1);
     ctx.ellipse_path(
-        window,
+        target,
         fl.0,
         fl.1,
         0.068,
@@ -473,7 +473,7 @@ fn paint_torso_and_limbs(
         0.50
     };
     ctx.fill_and_stroke_cubic(
-        window,
+        target,
         (body_cx - 0.16, 0.56),
         &[
             (
@@ -498,7 +498,7 @@ fn paint_torso_and_limbs(
 
     // Cream belly oval
     ctx.ellipse_path(
-        window,
+        target,
         body_cx + 0.02,
         0.69,
         0.108,
@@ -510,12 +510,12 @@ fn paint_torso_and_limbs(
     // Dino cute horizontal butter belly stripes + lower back spikes
     if species == PetSpecies::Dino {
         let stripe_col = ctx.col(0xF59E0B, 0.40);
-        ctx.stroke_line(window, (0.44, 0.64), (0.57, 0.64), 0.015, stripe_col);
-        ctx.stroke_line(window, (0.43, 0.70), (0.58, 0.70), 0.015, stripe_col);
-        ctx.stroke_line(window, (0.45, 0.75), (0.56, 0.75), 0.014, stripe_col);
+        ctx.stroke_line(target, (0.44, 0.64), (0.57, 0.64), 0.015, stripe_col);
+        ctx.stroke_line(target, (0.43, 0.70), (0.58, 0.70), 0.015, stripe_col);
+        ctx.stroke_line(target, (0.45, 0.75), (0.56, 0.75), 0.014, stripe_col);
         for (sx, sy) in [(0.33, 0.55), (0.31, 0.64)] {
             ctx.ellipse_path(
-                window,
+                target,
                 sx,
                 sy,
                 0.036,
@@ -528,7 +528,7 @@ fn paint_torso_and_limbs(
 
     // Front / Right foot
     ctx.ellipse_path(
-        window,
+        target,
         fr.0,
         fr.1,
         0.068,
@@ -560,7 +560,7 @@ fn paint_torso_and_limbs(
         (0.054, 0.062)
     };
     ctx.ellipse_path(
-        window,
+        target,
         pl.0,
         pl.1,
         arm_rx,
@@ -569,7 +569,7 @@ fn paint_torso_and_limbs(
         Some((stroke_w * 0.9, ink)),
     );
     ctx.ellipse_path(
-        window,
+        target,
         pr.0,
         pr.1,
         arm_rx,
@@ -579,14 +579,14 @@ fn paint_torso_and_limbs(
     );
     if species == PetSpecies::Cat && rig.paw_l_offset.1 < -0.06 {
         ctx.circle(
-            window,
+            target,
             pl.0,
             pl.1 + 0.01,
             0.018,
             ctx.col(pal.inner_ear, 0.95),
         );
         ctx.circle(
-            window,
+            target,
             pr.0,
             pr.1 + 0.01,
             0.018,
@@ -597,21 +597,21 @@ fn paint_torso_and_limbs(
     // Species neck signature: Dog collar + gold bell, Shiba red bandana
     if species == PetSpecies::Dog {
         ctx.stroke_cubic(
-            window,
+            target,
             (0.36, 0.56),
             &[((0.45, 0.61), (0.55, 0.61), (0.64, 0.56))],
             0.052,
             ink,
         );
         ctx.stroke_cubic(
-            window,
+            target,
             (0.36, 0.56),
             &[((0.45, 0.61), (0.55, 0.61), (0.64, 0.56))],
             0.032,
             ctx.col(0xEF4444, 1.0),
         );
         ctx.ellipse_path(
-            window,
+            target,
             0.50,
             0.615,
             0.036,
@@ -621,7 +621,7 @@ fn paint_torso_and_limbs(
         );
     } else if species == PetSpecies::Shiba {
         ctx.fill_and_stroke_cubic(
-            window,
+            target,
             (0.35, 0.55),
             &[
                 ((0.46, 0.59), (0.54, 0.59), (0.65, 0.55)),
@@ -633,7 +633,7 @@ fn paint_torso_and_limbs(
         );
         // Classic white karakusa dots on Shiba bandana
         for (dx, dy) in [(0.45, 0.60), (0.55, 0.60), (0.50, 0.635)] {
-            ctx.circle(window, dx, dy, 0.011, ctx.col(0xFFFBEB, 0.92));
+            ctx.circle(target, dx, dy, 0.011, ctx.col(0xFFFBEB, 0.92));
         }
     }
 }
@@ -645,7 +645,7 @@ fn paint_head_and_ears(
     pal: &SpeciesPalette,
     stroke_w: f32,
     ink: Hsla,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let fur_grad = ctx.grad(180.0, pal.fur_top, pal.fur_bot, 1.0);
     let inner_col = ctx.col(pal.inner_ear, 1.0);
@@ -669,7 +669,7 @@ fn paint_head_and_ears(
                 let outer_x = base_x + sign * ear_w;
                 let inner_x = base_x - sign * (ear_w * 0.72);
                 e_ctx.fill_and_stroke_cubic(
-                    window,
+                    target,
                     (inner_x, 0.28),
                     &[
                         (
@@ -697,7 +697,7 @@ fn paint_head_and_ears(
                 );
                 // Soft inner ear tuft
                 e_ctx.fill_and_stroke_cubic(
-                    window,
+                    target,
                     (inner_x + sign * 0.022, 0.275),
                     &[
                         (
@@ -730,7 +730,7 @@ fn paint_head_and_ears(
                 let sign = if is_left { -1.0 } else { 1.0 };
                 let e_ctx = ctx.with_transform((base_x, 0.30), (1.0, 1.0), angle_off, (0.0, 0.0));
                 e_ctx.fill_and_stroke_cubic(
-                    window,
+                    target,
                     (base_x, 0.27),
                     &[
                         (
@@ -762,7 +762,7 @@ fn paint_head_and_ears(
                 (0.29, 0.32, 0.034),
             ] {
                 ctx.ellipse_path(
-                    window,
+                    target,
                     sx,
                     sy,
                     r,
@@ -780,7 +780,7 @@ fn paint_head_and_ears(
         PetSpecies::Dino => {
             // Chubby rounded baby-dino head with gentle forward snout curve
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.50, 0.19),
                 &[
                     ((0.68, 0.19), (0.77, 0.31), (0.76, 0.42)),
@@ -795,7 +795,7 @@ fn paint_head_and_ears(
         PetSpecies::Shiba => {
             // Extra-squishy wide mochi cheeks
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.50, 0.20),
                 &[
                     ((0.67, 0.20), (0.76, 0.31), (0.77, 0.42)),
@@ -810,7 +810,7 @@ fn paint_head_and_ears(
         _ => {
             // Soft storybook rounded head with plump lower cheeks
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.50, 0.20),
                 &[
                     ((0.66, 0.20), (0.74, 0.30), (0.74, 0.41)),
@@ -829,7 +829,7 @@ fn paint_head_and_ears(
         PetSpecies::Cat => {
             // Cream muzzle & chin patch
             ctx.ellipse_path(
-                window,
+                target,
                 0.50,
                 0.48,
                 0.125,
@@ -839,14 +839,14 @@ fn paint_head_and_ears(
             );
             // Tabby forehead stripes (3 soft strokes)
             let stripe = ctx.col(pal.accent, 0.85);
-            ctx.stroke_line(window, (0.50, 0.215), (0.50, 0.275), 0.022, stripe);
-            ctx.stroke_line(window, (0.445, 0.225), (0.455, 0.272), 0.019, stripe);
-            ctx.stroke_line(window, (0.555, 0.225), (0.545, 0.272), 0.019, stripe);
+            ctx.stroke_line(target, (0.50, 0.215), (0.50, 0.275), 0.022, stripe);
+            ctx.stroke_line(target, (0.445, 0.225), (0.455, 0.272), 0.019, stripe);
+            ctx.stroke_line(target, (0.555, 0.225), (0.545, 0.272), 0.019, stripe);
         }
         PetSpecies::Dog => {
             // Fluffy top puppy head tuft + cream muzzle
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.45, 0.20),
                 &[
                     ((0.46, 0.14), (0.52, 0.13), (0.53, 0.18)),
@@ -857,7 +857,7 @@ fn paint_head_and_ears(
                 Some((stroke_w * 0.8, ink)),
             );
             ctx.ellipse_path(
-                window,
+                target,
                 0.50,
                 0.47,
                 0.125,
@@ -869,7 +869,7 @@ fn paint_head_and_ears(
         PetSpecies::Fox => {
             // Iconic wide fluffy white fox cheeks with soft side-tuft silhouette
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.24, 0.42),
                 &[
                     ((0.35, 0.40), (0.43, 0.42), (0.50, 0.40)),
@@ -886,7 +886,7 @@ fn paint_head_and_ears(
         PetSpecies::Shiba => {
             // Cream Shiba urajiro face mask + expressive maro eyebrow dots!
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.26, 0.44),
                 &[
                     ((0.37, 0.41), (0.45, 0.41), (0.50, 0.39)),
@@ -898,8 +898,8 @@ fn paint_head_and_ears(
                 None,
             );
             let brow_y = 0.32 - rig.eyebrow_lift * 0.025;
-            ctx.oval(window, 0.40, brow_y, 0.034, 0.024, ctx.col(pal.belly, 0.98));
-            ctx.oval(window, 0.60, brow_y, 0.034, 0.024, ctx.col(pal.belly, 0.98));
+            ctx.oval(target, 0.40, brow_y, 0.034, 0.024, ctx.col(pal.belly, 0.98));
+            ctx.oval(target, 0.60, brow_y, 0.034, 0.024, ctx.col(pal.belly, 0.98));
         }
         PetSpecies::Dino | PetSpecies::None => {}
     }
@@ -907,7 +907,7 @@ fn paint_head_and_ears(
     // Soft top-of-head sheen highlight for squishy vinyl/storybook depth
     if !rig.lod_mini {
         ctx.stroke_cubic(
-            window,
+            target,
             (0.39, 0.235),
             &[((0.45, 0.215), (0.55, 0.215), (0.61, 0.235))],
             0.018,
@@ -916,14 +916,14 @@ fn paint_head_and_ears(
     }
     if species == PetSpecies::Cat && !rig.lod_mini {
         ctx.stroke_cubic(
-            window,
+            target,
             (0.255, 0.405),
             &[((0.240, 0.425), (0.242, 0.450), (0.258, 0.468))],
             0.014,
             ctx.col(pal.ink, 0.35),
         );
         ctx.stroke_cubic(
-            window,
+            target,
             (0.745, 0.405),
             &[((0.760, 0.425), (0.758, 0.450), (0.742, 0.468))],
             0.014,
@@ -939,7 +939,7 @@ fn paint_face_details(
     pal: &SpeciesPalette,
     stroke_w: f32,
     ink: Hsla,
-    window: &mut Window,
+    target: &mut dyn PetDrawTarget,
 ) {
     let eye_y = 0.395;
     let eye_lx = 0.39;
@@ -950,7 +950,7 @@ fn paint_face_details(
     // 1. Airbrushed rosy cheek blush (soft layered glow)
     let blush_alpha = (rig.blush_intensity * 0.55).clamp(0.18, 0.65);
     ctx.oval(
-        window,
+        target,
         0.315,
         0.455,
         0.050,
@@ -958,7 +958,7 @@ fn paint_face_details(
         ctx.col(pal.blush, blush_alpha),
     );
     ctx.oval(
-        window,
+        target,
         0.685,
         0.455,
         0.050,
@@ -967,10 +967,10 @@ fn paint_face_details(
     );
     if rig.blush_intensity > 0.85 && !rig.lod_mini {
         let line_c = ctx.col(0xFB7185, 0.55);
-        ctx.stroke_line(window, (0.295, 0.45), (0.315, 0.465), 0.009, line_c);
-        ctx.stroke_line(window, (0.315, 0.45), (0.335, 0.465), 0.009, line_c);
-        ctx.stroke_line(window, (0.665, 0.45), (0.685, 0.465), 0.009, line_c);
-        ctx.stroke_line(window, (0.685, 0.45), (0.705, 0.465), 0.009, line_c);
+        ctx.stroke_line(target, (0.295, 0.45), (0.315, 0.465), 0.009, line_c);
+        ctx.stroke_line(target, (0.315, 0.45), (0.335, 0.465), 0.009, line_c);
+        ctx.stroke_line(target, (0.665, 0.45), (0.685, 0.465), 0.009, line_c);
+        ctx.stroke_line(target, (0.685, 0.45), (0.705, 0.465), 0.009, line_c);
     }
 
     // 2. Soulful Eyes (with look-at pupils, physiological blink, and 7 expressive styles)
@@ -994,11 +994,11 @@ fn paint_face_details(
                 let lx = cx + rig.look_offset.0;
                 let ly = eye_y + rig.look_offset.1;
                 // Deep warm-chocolate iris
-                ctx.ellipse_path(window, lx, ly, rx, ry, eye_col, None);
+                ctx.ellipse_path(target, lx, ly, rx, ry, eye_col, None);
                 if open_scale > 0.45 {
                     // Warm bottom iris crescent reflection
                     ctx.oval(
-                        window,
+                        target,
                         lx,
                         ly + ry * 0.42,
                         rx * 0.55,
@@ -1006,10 +1006,10 @@ fn paint_face_details(
                         ctx.col(0xC27D54, 0.55),
                     );
                     // Main bright catchlight + secondary tiny sparkle
-                    ctx.circle(window, lx - rx * 0.30, ly - ry * 0.32, rx * 0.34, white);
+                    ctx.circle(target, lx - rx * 0.30, ly - ry * 0.32, rx * 0.34, white);
                     if !rig.lod_mini {
                         ctx.circle(
-                            window,
+                            target,
                             lx + rx * 0.28,
                             ly + ry * 0.22,
                             rx * 0.16,
@@ -1022,7 +1022,7 @@ fn paint_face_details(
         EyeStyle::HappyArc => {
             for cx in [eye_lx, eye_rx] {
                 ctx.stroke_cubic(
-                    window,
+                    target,
                     (cx - 0.048, eye_y + 0.012),
                     &[(
                         (cx - 0.022, eye_y - 0.036),
@@ -1037,7 +1037,7 @@ fn paint_face_details(
         EyeStyle::Sleepy => {
             for cx in [eye_lx, eye_rx] {
                 ctx.stroke_cubic(
-                    window,
+                    target,
                     (cx - 0.046, eye_y - 0.002),
                     &[(
                         (cx - 0.018, eye_y + 0.026),
@@ -1053,10 +1053,10 @@ fn paint_face_details(
             for cx in [eye_lx, eye_rx] {
                 let lx = cx + rig.look_offset.0 * 0.5;
                 let ly = eye_y + rig.look_offset.1 * 0.5;
-                ctx.ellipse_path(window, lx, ly, 0.050, 0.056, eye_col, None);
+                ctx.ellipse_path(target, lx, ly, 0.050, 0.056, eye_col, None);
                 let r = 0.034;
                 ctx.poly(
-                    window,
+                    target,
                     &[
                         (lx, ly - r),
                         (lx + r * 0.32, ly - r * 0.32),
@@ -1074,14 +1074,14 @@ fn paint_face_details(
         EyeStyle::Dizzy => {
             for cx in [eye_lx, eye_rx] {
                 ctx.stroke_line(
-                    window,
+                    target,
                     (cx - 0.035, eye_y - 0.032),
                     (cx + 0.035, eye_y + 0.032),
                     stroke_w * 0.85,
                     eye_col,
                 );
                 ctx.stroke_line(
-                    window,
+                    target,
                     (cx + 0.035, eye_y - 0.032),
                     (cx - 0.035, eye_y + 0.032),
                     stroke_w * 0.85,
@@ -1094,7 +1094,7 @@ fn paint_face_details(
             let frame_col = ctx.col(0xF59E0B, 1.0);
             let lens_bg = ctx.grad(135.0, 0x334155, 0x0F172A, 0.96);
             ctx.stroke_line(
-                window,
+                target,
                 (0.45, eye_y - 0.01),
                 (0.55, eye_y - 0.01),
                 0.020,
@@ -1102,7 +1102,7 @@ fn paint_face_details(
             );
             for cx in [eye_lx, eye_rx] {
                 ctx.ellipse_path(
-                    window,
+                    target,
                     cx,
                     eye_y,
                     0.072,
@@ -1111,7 +1111,7 @@ fn paint_face_details(
                     Some((0.018, frame_col)),
                 );
                 ctx.stroke_line(
-                    window,
+                    target,
                     (cx - 0.036, eye_y - 0.022),
                     (cx - 0.010, eye_y + 0.012),
                     0.012,
@@ -1125,7 +1125,7 @@ fn paint_face_details(
     let nose_y = 0.445;
     if species == PetSpecies::Cat {
         ctx.poly(
-            window,
+            target,
             &[
                 (0.476, nose_y - 0.010),
                 (0.524, nose_y - 0.010),
@@ -1135,12 +1135,12 @@ fn paint_face_details(
         );
     } else if species == PetSpecies::Dino {
         // Two tiny dino nostril dots
-        ctx.circle(window, 0.475, nose_y - 0.01, 0.010, ctx.col(pal.nose, 0.75));
-        ctx.circle(window, 0.525, nose_y - 0.01, 0.010, ctx.col(pal.nose, 0.75));
+        ctx.circle(target, 0.475, nose_y - 0.01, 0.010, ctx.col(pal.nose, 0.75));
+        ctx.circle(target, 0.525, nose_y - 0.01, 0.010, ctx.col(pal.nose, 0.75));
     } else {
-        ctx.oval(window, 0.50, nose_y, 0.026, 0.018, ctx.col(pal.nose, 1.0));
+        ctx.oval(target, 0.50, nose_y, 0.026, 0.018, ctx.col(pal.nose, 1.0));
         ctx.circle(
-            window,
+            target,
             0.492,
             nose_y - 0.005,
             0.006,
@@ -1154,7 +1154,7 @@ fn paint_face_details(
     match rig.mouth_style {
         MouthStyle::CatW => {
             ctx.stroke_cubic(
-                window,
+                target,
                 (0.455, mouth_y - 0.002),
                 &[(
                     (0.470, mouth_y + 0.020),
@@ -1165,7 +1165,7 @@ fn paint_face_details(
                 ink,
             );
             ctx.stroke_cubic(
-                window,
+                target,
                 (0.50, mouth_y - 0.002),
                 &[(
                     (0.508, mouth_y + 0.016),
@@ -1178,7 +1178,7 @@ fn paint_face_details(
         }
         MouthStyle::HappySmile => {
             ctx.stroke_cubic(
-                window,
+                target,
                 (0.462, mouth_y - 0.004),
                 &[(
                     (0.482, mouth_y + 0.022),
@@ -1191,7 +1191,7 @@ fn paint_face_details(
         }
         MouthStyle::OpenHappy => {
             ctx.fill_and_stroke_cubic(
-                window,
+                target,
                 (0.456, mouth_y - 0.006),
                 &[
                     (
@@ -1211,7 +1211,7 @@ fn paint_face_details(
             // Dino cute tiny tooth!
             if species == PetSpecies::Dino {
                 ctx.poly(
-                    window,
+                    target,
                     &[
                         (0.486, mouth_y - 0.003),
                         (0.502, mouth_y - 0.003),
@@ -1223,7 +1223,7 @@ fn paint_face_details(
         }
         MouthStyle::TongueOut => {
             ctx.ellipse_path(
-                window,
+                target,
                 0.50,
                 mouth_y + 0.018,
                 0.024,
@@ -1232,7 +1232,7 @@ fn paint_face_details(
                 Some((m_stroke * 0.75, ink)),
             );
             ctx.stroke_cubic(
-                window,
+                target,
                 (0.460, mouth_y - 0.004),
                 &[(
                     (0.482, mouth_y + 0.018),
@@ -1250,7 +1250,7 @@ fn paint_face_details(
                 0.020
             };
             ctx.ellipse_path(
-                window,
+                target,
                 0.50,
                 mouth_y + 0.012,
                 0.022,
@@ -1261,7 +1261,7 @@ fn paint_face_details(
         }
         MouthStyle::Sleeping => {
             ctx.stroke_cubic(
-                window,
+                target,
                 (0.482, mouth_y + 0.004),
                 &[(
                     (0.494, mouth_y + 0.014),
@@ -1278,8 +1278,8 @@ fn paint_face_details(
     if species == PetSpecies::Cat && !rig.lod_mini {
         let w_col = ctx.col(pal.ink, 0.45);
         for (y0, y1) in [(0.435, 0.425), (0.462, 0.470)] {
-            ctx.stroke_line(window, (0.29, y0), (0.21, y1), 0.010, w_col);
-            ctx.stroke_line(window, (0.71, y0), (0.79, y1), 0.010, w_col);
+            ctx.stroke_line(target, (0.29, y0), (0.21, y1), 0.010, w_col);
+            ctx.stroke_line(target, (0.71, y0), (0.79, y1), 0.010, w_col);
         }
     }
 }

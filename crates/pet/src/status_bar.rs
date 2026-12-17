@@ -182,11 +182,12 @@ pub struct PetStatusBarView {
 impl PetStatusBarView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
         let slot_visible = |c: &PetController| {
-            if c.settings.species == PetSpecies::None {
-                c.runtime.is_busy
-            } else {
-                c.runtime.habitat == PetHabitatMode::Docked || c.runtime.dragging
-            }
+            c.is_window_visible()
+                && if c.settings.species == PetSpecies::None {
+                    c.runtime.is_busy
+                } else {
+                    c.runtime.habitat == PetHabitatMode::Docked || c.runtime.dragging
+                }
         };
         let initial_visible = slot_visible(controller.read(cx));
         let subscription = cx.observe(&controller, move |this, ctrl, cx| {
