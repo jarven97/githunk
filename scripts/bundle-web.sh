@@ -22,11 +22,11 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out)
-      OUT="$2"
+      OUT="${2:?missing value for $1}"
       shift 2
       ;;
     --profile)
-      PROFILE="$2"
+      PROFILE="${2:?missing value for $1}"
       shift 2
       ;;
     --version)
@@ -69,13 +69,20 @@ PY
 
 read_wasm_bindgen_version() {
   python3 - "$ROOT/Cargo.lock" <<'PY'
-import sys, tomllib
-with open(sys.argv[1], "rb") as stream:
-    lock = tomllib.load(stream)
-for pkg in lock.get("package", []):
-    if pkg.get("name") == "wasm-bindgen":
-        print(pkg["version"])
-        raise SystemExit(0)
+import sys
+in_pkg = False
+with open(sys.argv[1], "r", encoding="utf-8") as stream:
+    for raw in stream:
+        line = raw.strip()
+        if line == "[[package]]":
+            in_pkg = False
+        elif line == 'name = "wasm-bindgen"':
+            in_pkg = True
+        elif in_pkg and line.startswith("version = "):
+            ver = line.split("=", 1)[1].strip().strip('"')
+            if ver:
+                print(ver)
+                raise SystemExit(0)
 raise SystemExit("error: wasm-bindgen not found in Cargo.lock")
 PY
 }
@@ -111,7 +118,7 @@ fi
 
 ensure_wasm_bindgen
 
-BUILD_ARGS=(build --target wasm32-unknown-unknown -p githunk-web)
+BUILD_ARGS=(build --locked --target wasm32-unknown-unknown -p githunk-web)
 if [[ "$PROFILE" == "release" ]]; then
   BUILD_ARGS+=(--release)
   WASM_PATH="$ROOT/target/wasm32-unknown-unknown/release/githunk_web.wasm"
@@ -122,20 +129,21 @@ fi
 echo "== Building githunk-web ($PROFILE) =="
 (cd "$ROOT" && cargo "${BUILD_ARGS[@]}")
 
-STAGE="$OUT/web-stage"
-rm -rf "$STAGE"
-mkdir -p "$STAGE/pkg" "$OUT"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/githunk-web-stage.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/bundle/pkg" "$OUT"
 
 echo "== Running wasm-bindgen =="
-wasm-bindgen --target web --out-dir "$STAGE/pkg" "$WASM_PATH"
+wasm-bindgen --target web --out-dir "$STAGE/bundle/pkg" "$WASM_PATH"
 
-cp "$ROOT/apps/web/index.html" "$STAGE/index.html"
-cp "$ROOT/apps/web/README.md" "$STAGE/README.md"
-cp "$ROOT/LICENSE" "$STAGE/LICENSE"
+cp "$ROOT/apps/web/index.html" "$STAGE/bundle/index.html"
+cp "$ROOT/apps/web/boot.js" "$STAGE/bundle/boot.js"
+cp "$ROOT/apps/web/README.md" "$STAGE/bundle/README.md"
+cp "$ROOT/LICENSE" "$STAGE/bundle/LICENSE"
 
 ARCHIVE="$OUT/GitHunk-${VERSION}-web.tar.gz"
-rm -f "$ARCHIVE"
-tar -czf "$ARCHIVE" -C "$STAGE" .
-rm -rf "$STAGE"
+TMP_ARCHIVE="$STAGE/GitHunk-${VERSION}-web.tar.gz"
+tar -czf "$TMP_ARCHIVE" -C "$STAGE/bundle" .
+mv -f "$TMP_ARCHIVE" "$ARCHIVE"
 
 echo "Packaged: $ARCHIVE"

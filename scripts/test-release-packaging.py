@@ -10,11 +10,31 @@ import re
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
+
+try:
+    import tomllib  # type: ignore[import-not-found]
+except ModuleNotFoundError:
+    tomllib = None
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
+
+
+def read_workspace_version() -> str:
+    cargo_toml = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    if tomllib is not None:
+        return tomllib.loads(cargo_toml)["workspace"]["package"]["version"]
+    section_match = re.search(
+        r"(?ms)^\[workspace\.package\]\s*(.*?)(?:^\[|\Z)",
+        cargo_toml,
+    )
+    if not section_match:
+        raise AssertionError("[workspace.package] not found in Cargo.toml")
+    version_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', section_match.group(1))
+    if not version_match:
+        raise AssertionError("workspace package version not found in Cargo.toml")
+    return version_match.group(1)
 
 
 def load_manifest():
@@ -107,7 +127,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.directory / "stage/GitHunk/GitHunk.exe").read_bytes(), bytes(pe))
         self.assertTrue((self.directory / "stage/GitHunk/LICENSE.txt").is_file())
-        workspace_version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+        workspace_version = read_workspace_version()
         self.assertTrue((self.directory / f"out/GitHunk-{workspace_version}-windows-aarch64-setup.exe").is_file())
         makensis.unlink()
         result = subprocess.run(
@@ -180,6 +200,17 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("build-server:", workflow)
         self.assertIn("githunk-server", workflow)
         self.assertIn("needs: [prepare, build-macos, build-windows, build-web, build-server]", workflow)
+
+    def test_nsis_checks_running_process_before_prompt_and_respects_silent(self):
+        nsi = (SCRIPTS / "windows" / "githunk.nsi").read_text(encoding="utf-8")
+        macro_match = re.search(r"(?ms)!macro EnsureGitHunkClosed\b(.*?)!macroend", nsi)
+        self.assertIsNotNone(macro_match)
+        macro = macro_match.group(1)
+        self.assertIn("tasklist.exe", macro)
+        self.assertIn("${IfNot} ${Silent}", macro)
+        self.assertNotIn("IfSilent +2", macro)
+        self.assertLess(macro.index("tasklist.exe"), macro.index("MessageBox"))
+        self.assertIn("IDOK +2", macro)
 
 
 if __name__ == "__main__":

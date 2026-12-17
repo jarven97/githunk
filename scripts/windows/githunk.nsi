@@ -56,15 +56,16 @@ LangString MSG_RUNNING ${LANG_ENGLISH} "GitHunk is running. Setup must close it 
 LangString MSG_RUNNING ${LANG_SIMPCHINESE} "GitHunk 正在运行，需要先关闭才能继续。"
 
 !macro EnsureGitHunkClosed
-  ; Silent runs are in-app updates and must not prompt.
-  IfSilent +2
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(MSG_RUNNING)" /SD IDOK IDOK +3
-    Abort
   nsExec::ExecToStack '"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq GitHunk.exe" /NH /FO CSV'
   Pop $0
   Pop $1
   StrCpy $2 $1 1
   ${If} $2 == '"'
+    ; Silent runs are in-app updates and must not prompt.
+    ${IfNot} ${Silent}
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(MSG_RUNNING)" /SD IDOK IDOK +2
+      Abort
+    ${EndIf}
     nsExec::Exec '"$SYSDIR\taskkill.exe" /IM GitHunk.exe /F'
     Pop $0
     Sleep 800

@@ -13,7 +13,7 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 - 终端内核：`alacritty_terminal 0.26.0`
 - 当前版本：`0.0.1-beta.1`
 - 许可证：`Apache-2.0`
-- unsafe code：workspace 禁止（`unsafe_code = "forbid"`）
+- unsafe code：workspace 默认禁止（`unsafe_code = "forbid"`），仅 `apps/desktop` 因局部平台 FFI 设为 `unsafe_code = "deny"`
 
 ## 开始工作前
 
@@ -29,7 +29,7 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
-| `apps/desktop` | `githunk` | GPUI Kit 桌面应用（macOS / Windows）、状态编排、工作区/标签组、命令面板、设置、国际化与本地/远程接入 |
+| `apps/desktop` | `githunk` | macOS / Windows 原生桌面壳层：主窗口生命周期、托盘/Dock、自启/热键、CLI/单实例 IPC、桌宠浮窗、`DesktopAppHost` 与本地/SSH 路由 |
 | `apps/web` | `githunk-web` | `wasm32-unknown-unknown` 前端入口（`start_web` / `start_demo`）、`index.html` Cookie 令牌登录弹窗与演示仓库入口 |
 | `apps/server` | `githunk-server` | 远程无头服务端：`daemon`（UDS 守护进程）、`proxy`（SSH stdio-to-UDS 桥接）、`web`（`axum` HTTP/WebSocket 服务） |
 
@@ -38,12 +38,13 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
 | `crates/git_types` | `githunk-git-types` | 与 `git_core` 解耦的纯 Git 领域数据类型（WASM 兼容） |
-| `crates/backend` | `githunk-backend` | `RepoBackend`、`ActivityBackend`、`ReviewLedgerStore`、`BackendError` 抽象及纯内存 `DemoRepoBackend` |
-| `crates/platform` | `githunk-platform` | `PlatformHost` 与存储抽象（含 Web 端 `NoopPlatformHost`） |
-| `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享工作台视图 `WorkbenchView`、`WorkbenchConfig`、实时刷新与演示仓库交互 |
+| `crates/backend` | `githunk-backend` | `BackendRouter`、`AppServices`、异步/同步仓库与活动抽象、`ReviewLedgerStore` 及纯内存 `DemoRepoBackend` |
+| `crates/platform` | `githunk-platform` | 宿主与存储抽象（`AppHost`、`HostCapabilities`、`NoopAppHost` 及本地/内存 store） |
+| `crates/ui` | `githunk-ui` | 跨平台（含 WASM）共享 UI 组件、主题、状态、设置、快捷键与国际化（`locales`） |
+| `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享完整工作台 `AppShell`、工作区/标签编排、命令面板、实时刷新与共享集成测试 |
 | `crates/remote_proto` | `githunk-remote-proto` | 二进制帧协议、`FrameDecoder` 增量解码、`zstd`/`deflate` 压缩、RPC v1 消息、共享类型转换与 `path_safety` 边界校验 |
-| `crates/remote_client` | `githunk-remote-client` | `RemoteClient` / `RemoteRepoBackend` / `RemoteActivityBackend`，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC |
-| `crates/git_core` | `githunk-git-core` | 仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、受限/常规 `GitCli` 和事件驱动文件监听 |
+| `crates/remote_client` | `githunk-remote-client` | `RemoteClient` / `RemoteAsyncGitService` / `RemoteRepoBackend`，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 `oplog`） |
+| `crates/git_core` | `githunk-git-core` | 仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、受限/常规 `GitCli`、事件驱动文件监听与进程级 `resource_limits` |
 | `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 diff 行模型（基于 `gix-imara-diff`）、提交图布局和审阅会话 |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件状态、评论存储与 Markdown 导出 |
 | `crates/file_tree` | `githunk-file-tree` | 变更文件树与仓库文件树构建、排序与语言图标映射 |
@@ -58,9 +59,9 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 
 保持清晰的依赖边界：
 
-- **GPUI 解耦边界**：`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-remote-proto`、`githunk-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-git-core`、`githunk-updater`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
-- **GPUI 封装边界**：应用及 UI crate（`githunk`、`githunk-web`、`githunk-workbench`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
-- **WASM32 兼容边界**：`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-review-model`、`githunk-review-ledger`、`githunk-file-tree`、`githunk-workbench`、`githunk-remote-proto`（含 `deflate` feature）、`githunk-remote-client` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
+- **GPUI 解耦边界**：`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-remote-proto`、`githunk-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
+- **GPUI 封装边界**：应用及 UI/更新 crate（`githunk`、`githunk-web`、`githunk-ui`、`githunk-workbench`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`、`githunk-updater`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
+- **WASM32 兼容边界**：`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-remote-proto`（含 `deflate` feature）、`githunk-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
 - **Workspace 依赖管理**：共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
 
 ## 常用命令
@@ -81,7 +82,7 @@ cargo web-build
 cargo web-bundle
 
 # 单独运行服务端（daemon / proxy / web）
-cargo run --locked -p githunk-server -- web --root /path/to/repo --static-dir apps/web
+cargo run --locked -p githunk-server --features embedded-web -- web
 
 # 检查 WASM32 编译兼容性
 cargo check --locked --target wasm32-unknown-unknown -p githunk-web
@@ -188,7 +189,7 @@ GitHunk 的信息架构遵循 GitKraken 的功能模型，而不是仅模仿外�
 - 使用语义主题 token 和 rem 尺寸体系，不写死十六进制颜色或 `rgb(...)`。
 - 重复列表元素使用领域数据生成的稳定 `ElementId`，不要使用列表下标。
 - 覆盖 hover、focus、selected、disabled、loading 和危险操作状态。
-- 新增用户可见文本使用 `t!`，并同步维护 `apps/desktop/locales/en.yml` 与 `apps/desktop/locales/zh-CN.yml`，确保 key 完全一致。
+- 新增用户可见文本使用 `t!`，并同步维护 `crates/ui/locales/en.yml` 与 `crates/ui/locales/zh-CN.yml`（或对应子 crate 的 `locales/`），确保 key 完全一致。
 - 文案只提供决策所需信息，不复述明显状态，也不在多个面板重复同一读值。
 - 不要为了修复局部对齐问题移动控件或重构整个面板；平台特定问题优先做平台特定修正。
 

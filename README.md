@@ -6,8 +6,8 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 
 - **多仓库标签与 Workspaces**：支持固定 Hub 页、Chrome 风格工作区标签组、多仓库切换，以及非活跃仓库即时回收（`WARM_INACTIVE_REPO_BUDGET = 0`）与透明按需唤醒，兼顾多项目切换与极低常驻内存。
 - **Git 图谱与分支管理**：左侧 Sidebar 独立管理 Local、Remote、Tags、Stashes、Worktrees 与 Submodules；中央区域默认展示由进程内 `gix` 驱动的高性能提交图谱，支持实时搜索导航、Branch Solo/Filter、双提交 A→B 对比与单文件历史/Blame。
-- **代码审阅与内联冲突解决**：支持基于 Tree-sitter 的语法高亮 Diff、Hunk/行级暂存与丢弃、只读文件预览、内联冲突编辑器（含撤销/保存快捷键），以及持久化审阅账本（`review_ledger`，支持代码摘录、评论编辑/解决与 Markdown 导出）。
-- **WebAssembly 浏览器端与演示仓库**：基于 GPUI Kit 编译为 `wasm32`，在浏览器内直接提供工作台、变更树、Diff 审阅与暂存/提交能力；内置纯内存演示仓库（Demo Repository），进入页面无需配置本地仓库或附加参数，即可一键创建、重置并体验完整 Git 审阅流程。
+- **代码审阅与内联冲突解决**：支持桌面端 Tree-sitter / Web 端纯 Rust `syntect` 语法高亮 Diff、Hunk/行级暂存与丢弃、只读文件预览、内联冲突编辑器（含撤销/保存快捷键），以及持久化审阅账本（`review_ledger`，支持代码摘录、评论编辑/解决与 Markdown 导出）。
+- **WebAssembly 浏览器端与演示仓库**：基于 GPUI Kit 编译为 `wasm32`，直接复用共享 `AppShell`（`crates/workbench` + `crates/ui`），在浏览器内提供完整工作台、提交图谱、Diff 审阅、Reflog、操作日志（RepoLog）与远程终端能力；内置纯内存演示仓库（Demo Repository），进入页面无需配置本地仓库或附加参数，即可一键创建、重置并体验完整 Git 审阅流程。
 - **远程服务与 VS Code 级安全模型**：
   - **SSH 零端口模式**：通过 `githunk-server proxy` 经 SSH stdin/stdout 桥接本机受限 UDS（`0700` 目录、`0600` socket、`peer_cred().uid()` 校验），客户端强制 `StrictHostKeyChecking=yes` 与 `BatchMode=yes`，不在远端开放 TCP 监听端口。
   - **Web 服务安全加固**：`githunk-server web` 默认仅绑定 `127.0.0.1:4173` 并自动生成 256-bit 随机连接令牌；支持 `--auth-token-file`、`HttpOnly; SameSite=Strict` Cookie 弹窗鉴权、登录限流（60s / 10 次失败返回 `429`）、CSWSH `Origin` 校验、路径边界检查与 `GitCli` 受限模式（默认禁用仓库 `fsmonitor`、hooks 与 `sshCommand`）。
@@ -30,36 +30,37 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 ```mermaid
 flowchart TB
     subgraph Apps["应用入口层 (apps/)"]
-        desktop["apps/desktop (githunk)<br/>macOS / Windows 原生桌面端"]
-        web["apps/web (githunk-web)<br/>wasm32 浏览器端 + Cookie 登录弹窗"]
+        desktop["apps/desktop (githunk)<br/>原生桌面壳层 (窗口 · 托盘/Dock · 热键 · CLI/IPC · 桌宠浮窗 · SSH 路由)"]
+        web["apps/web (githunk-web)<br/>wasm32 浏览器端 + Cookie 登录弹窗 + 演示仓库"]
         server["apps/server (githunk-server)<br/>daemon (UDS) · proxy (SSH) · web (axum)"]
     end
 
     subgraph UI["UI 与工作台层 (gpui-kit 1.0.0)"]
-        workbench["crates/workbench<br/>跨平台共享工作台 (含 WASM)"]
-        desktop_ui["桌面扩展视图<br/>file_tree · activity · pet · terminal"]
+        workbench["crates/workbench (AppShell)<br/>跨平台共享完整工作台 (含 WASM)"]
+        ui["crates/ui<br/>共享 UI 组件 · 主题 · 设置 · 快捷键 · locales"]
+        shared_views["跨平台功能视图<br/>file_tree · activity · pet"]
+        terminal["crates/terminal<br/>原生 PTY 内嵌终端 (桌面专属)"]
     end
 
     subgraph Core["WASM 兼容核心抽象层"]
-        backend["crates/backend<br/>RepoBackend · ActivityBackend<br/>ReviewLedgerStore"]
-        demo["DemoRepoBackend<br/>纯内存演示仓库 (零服务端依赖)"]
-        platform["crates/platform<br/>PlatformHost · NoopPlatformHost"]
-        domain["领域模型<br/>git_types · review_model · review_ledger"]
+        backend["crates/backend<br/>BackendRouter · AppServices · AsyncGitService<br/>DemoRepoBackend (纯内存演示仓库)"]
+        platform["crates/platform<br/>AppHost · HostCapabilities · NoopAppHost"]
+        domain["领域模型与账本<br/>git_types · review_model · review_ledger"]
     end
 
     subgraph Remote["远程协议与传输层"]
-        rclient["crates/remote_client<br/>Native (UDS/SSH) · WASM (WebSocket)"]
+        rclient["crates/remote_client<br/>Native (UDS/SSH) · WASM (WebSocket + oplog)"]
         rproto["crates/remote_proto<br/>FrameDecoder · zstd/deflate<br/>RPC v1 · path_safety"]
     end
 
     subgraph Native["原生引擎与基础设施层"]
-        gitcore["crates/git_core<br/>gix 0.91 · GitCli::restricted() · notify"]
+        gitcore["crates/git_core<br/>gix 0.91 · GitCli::restricted() · notify · resource_limits"]
         infra["基础支撑<br/>executor · external_apps · updater · logger"]
         xtask["crates/xtask<br/>cargo web / web-build / web-bundle"]
     end
 
     desktop --> workbench
-    desktop --> desktop_ui
+    desktop --> ui
     desktop --> backend
     desktop --> platform
     desktop --> gitcore
@@ -67,14 +68,19 @@ flowchart TB
     desktop --> infra
 
     web --> workbench
+    web --> ui
     web --> backend
-    web --> demo
     web --> platform
     web --> rclient
 
+    workbench --> ui
+    workbench --> shared_views
+    workbench -. "仅原生目标" .-> terminal
     workbench --> backend
+    workbench --> platform
     workbench --> domain
-    desktop_ui --> domain
+    ui --> domain
+    shared_views --> domain
     backend --> domain
 
     rclient --> rproto
@@ -89,9 +95,9 @@ flowchart TB
 
 三条核心运行链路：
 
-1. **桌面本地模式**：`apps/desktop` 通过 `crates/git_core`（进程内 `gix` + `GitCli` + 事件驱动 `notify`）直接读写本地仓库，并驱动 `workbench`、`activity`、`pet`、`terminal` 等完整桌面视图。
+1. **桌面本地模式**：`apps/desktop` 组装 `DesktopAppHost`、`DesktopBackendRouter` 与 `crates/git_core`（进程内 `gix` + `GitCli` + 事件驱动 `notify` + `resource_limits`），驱动共享的 `crates/workbench`（`AppShell`）及原生 `terminal`、托盘/Dock 与独立桌宠浮窗。
 2. **桌面远程模式（SSH / UDS）**：`apps/desktop` 经 `remote_client`（强制 `StrictHostKeyChecking=yes`、`BatchMode=yes`）通过 SSH 启动远端 `githunk-server proxy`，以 stdin/stdout 桥接本机受限 UDS（`0700`/`0600` + `peer_cred().uid()`）与常驻 `daemon` 通信，远端不开放 TCP 端口，帧传输使用 `FrameDecoder` + `zstd`。
-3. **浏览器 Web 模式与演示仓库**：`githunk-server web`（`axum 0.8` + `tokio-tungstenite`）提供静态 WASM 资源、`/api/auth`（256-bit 令牌 + 限流 + `HttpOnly; SameSite=Strict` Cookie）及 `/ws`（CSWSH `Origin` 校验 + `SessionAuth` + `deflate` + `path_safety` + `GitCli::restricted()`）；浏览器内的 `apps/web` 可登录连接真实仓库，或直接切换至纯内存 `DemoRepoBackend` 本地运行演示仓库。
+3. **浏览器 Web 模式与演示仓库**：`githunk-server web`（`axum 0.8` + `tokio-tungstenite`）提供静态 WASM 资源、`/api/auth`（256-bit 令牌 + 限流 + `HttpOnly; SameSite=Strict` Cookie）及 `/ws`（CSWSH `Origin` 校验 + `SessionAuth` + `deflate` + `path_safety` + `GitCli::restricted()`）；浏览器内的 `apps/web` 直接运行共享 `AppShell`（`syntect` 语法高亮），可登录连接真实仓库，或切换至纯内存 `DemoRepoBackend` 本地运行演示仓库。
 
 ## Workspace 结构
 
@@ -99,8 +105,8 @@ flowchart TB
 
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
-| `apps/desktop` | `githunk` | GPUI Kit 桌面应用入口（macOS / Windows）、工作区、设置、主题、国际化与本地/远程接入 |
-| `apps/web` | `githunk-web` | WebAssembly 前端入口、Cookie 令牌登录弹窗与交互式内存演示仓库 |
+| `apps/desktop` | `githunk` | macOS / Windows 原生桌面壳层：主窗口生命周期、托盘/Dock、自启/热键、CLI 单实例 IPC、桌宠浮窗、`DesktopAppHost` 与本地/SSH 路由 |
+| `apps/web` | `githunk-web` | WebAssembly 前端壳层、Cookie 令牌登录弹窗、WebSocket RPC 接入与交互式内存演示仓库 |
 | `apps/server` | `githunk-server` | 远程无头服务端，提供 `daemon`（UDS）、`proxy`（SSH 桥接）与 `web`（HTTP/WS）子命令 |
 
 ### 核心库（`crates/`）
@@ -108,12 +114,13 @@ flowchart TB
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
 | `crates/git_types` | `githunk-git-types` | 与 `git_core` 解耦的纯 Git 领域类型（WASM 兼容） |
-| `crates/backend` | `githunk-backend` | 仓库/活动/审阅账本统一后端 trait 抽象与纯内存 `DemoRepoBackend` |
-| `crates/platform` | `githunk-platform` | 平台宿主与存储抽象（含 Web 端 `NoopPlatformHost`） |
-| `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享工作台视图、实时刷新与演示仓库交互 |
+| `crates/backend` | `githunk-backend` | `BackendRouter`、`AppServices`、异步仓库/活动/审阅账本抽象与纯内存 `DemoRepoBackend` |
+| `crates/platform` | `githunk-platform` | 跨平台宿主抽象（`AppHost`、`HostCapabilities`、`NoopAppHost`）与本地/内存存储 |
+| `crates/ui` | `githunk-ui` | 跨平台（含 WASM）共享 UI 组件、主题、状态、设置、快捷键与国际化（`locales`） |
+| `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享完整工作台 `AppShell`、工作区/标签编排、命令面板与实时刷新 |
 | `crates/remote_proto` | `githunk-remote-proto` | 二进制帧协议、`FrameDecoder`、压缩、RPC v1 消息、类型转换与路径安全校验 |
-| `crates/remote_client` | `githunk-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC |
-| `crates/git_core` | `githunk-git-core` | 仓库发现、快照/状态、进程内 `gix` 历史与 Diff、暂存/提交、受限 `GitCli` 与文件监听 |
+| `crates/remote_client` | `githunk-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 RepoLog 记录） |
+| `crates/git_core` | `githunk-git-core` | 仓库发现、快照/状态、进程内 `gix` 历史与 Diff、暂存/提交、受限 `GitCli`、文件监听与进程级 `RLIMIT_NOFILE` 提升 |
 | `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 Diff 行模型、提交图谱布局与审阅会话模型 |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件追踪、评论存储与 Markdown 导出 |
 | `crates/file_tree` | `githunk-file-tree` | 变更文件树与仓库文件树构建、排序与语言图标映射 |

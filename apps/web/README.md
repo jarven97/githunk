@@ -22,4 +22,4 @@ cargo web-bundle
 ```
 
 Open the configured `--listen` address in a browser supporting WebAssembly.
-Pass `?repo=/absolute/path/to/repo` (and `&token=<tok>` when `--auth-token` is enabled) to load a repository immediately.
+Sign in with the connection token printed by `githunk-server web` (stored as an `HttpOnly; SameSite=Strict` session cookie), or click **Create Demo Repository** to explore the full `AppShell` in memory without a server-side repository.

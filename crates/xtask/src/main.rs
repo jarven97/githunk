@@ -19,7 +19,7 @@ fn print_usage() {
   cargo web-bundle [options]  Package GitHunk-<version>-web.tar.gz into dist/
 
 Options (cargo web):
-  --root <path>              Allowed repository root (default: current directory)
+  --root <path>              Allowed repository root (optional on loopback; required on non-loopback)
   --listen <addr>            Listen address (default: 127.0.0.1:4173)
   --read-only                Run githunk-server in read-only mode
   --auth-token <tok>         Use an explicit connection token
@@ -126,6 +126,7 @@ fn run_web_build(root: &Path, release: bool) -> Result<(), String> {
     let mut build = Command::new("cargo");
     build.current_dir(root).args([
         "build",
+        "--locked",
         "--target",
         "wasm32-unknown-unknown",
         "-p",
@@ -160,7 +161,7 @@ fn run_web_build(root: &Path, release: bool) -> Result<(), String> {
 }
 
 fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
-    let mut repo_root = env::current_dir().map_err(|e| e.to_string())?;
+    let mut repo_root: Option<PathBuf> = None;
     let mut listen = "127.0.0.1:4173".to_owned();
     let mut read_only = false;
     let mut auth_token: Option<String> = None;
@@ -175,10 +176,10 @@ fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--root" => {
                 i += 1;
-                repo_root = PathBuf::from(
+                repo_root = Some(PathBuf::from(
                     args.get(i)
                         .ok_or_else(|| "missing value for --root".to_owned())?,
-                );
+                ));
             }
             "--listen" => {
                 i += 1;
@@ -221,17 +222,21 @@ fn run_web(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     let mut server = Command::new("cargo");
-    server
-        .current_dir(root)
-        .args(["run", "-p", "githunk-server"]);
+    server.current_dir(root).args([
+        "run",
+        "--locked",
+        "-p",
+        "githunk-server",
+        "--features",
+        "embedded-web",
+    ]);
     if release {
         server.arg("--release");
     }
-    server
-        .args(["--", "web", "--listen", &listen, "--root"])
-        .arg(&repo_root)
-        .arg("--static-dir")
-        .arg(root.join("apps").join("web"));
+    server.args(["--", "web", "--listen", &listen]);
+    if let Some(repo_root) = &repo_root {
+        server.arg("--root").arg(repo_root);
+    }
     if read_only {
         server.arg("--read-only");
     }
@@ -281,10 +286,20 @@ fn main() -> ExitCode {
 
     let result = match cmd {
         "web" => run_web(&root, rest),
-        "web-build" => {
-            let release = rest.iter().any(|a| a == "--release");
+        "web-build" => (|| -> Result<(), String> {
+            let mut release = false;
+            for arg in rest {
+                match arg.as_str() {
+                    "--release" => release = true,
+                    "-h" | "--help" => {
+                        print_usage();
+                        return Ok(());
+                    }
+                    other => return Err(format!("unknown option for `cargo web-build`: {other}")),
+                }
+            }
             run_web_build(&root, release)
-        }
+        })(),
         "web-bundle" => run_web_bundle(&root, rest),
         "-h" | "--help" => {
             print_usage();

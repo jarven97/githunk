@@ -7,6 +7,8 @@ Asset contract (all six keys are required):
   windows-x86_64 / windows-aarch64   -> NSIS setup.exe
 """
 
+from __future__ import annotations
+
 import argparse
 import datetime
 import hashlib
