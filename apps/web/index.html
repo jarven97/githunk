@@ -209,6 +209,46 @@
         });
       }
 
+      // Prevent browser default shortcuts (reload, find, print, open, save,
+      // zoom, settings, DevTools toggle, etc.) so GPUI receives the keystroke
+      // and dispatches GitHunk actions identically to Desktop.
+      // Note: browser-locked keys like Cmd/Ctrl+W/T/N/Q cannot be intercepted
+      // in a standard tab.
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          const authOverlay = document.getElementById("githunk-auth-overlay");
+          if (authOverlay && window.getComputedStyle(authOverlay).display !== "none") {
+            return;
+          }
+          if (!(event.metaKey || event.ctrlKey)) return;
+          const key = (event.key || "").toLowerCase();
+          const intercepted =
+            key === "r" ||
+            key === "f" ||
+            key === "k" ||
+            key === "p" ||
+            key === "o" ||
+            key === "s" ||
+            key === "g" ||
+            key === "d" ||
+            key === "=" ||
+            key === "+" ||
+            key === "-" ||
+            key === "0" ||
+            key === "," ||
+            key === "[" ||
+            key === "]" ||
+            key === "enter" ||
+            (event.shiftKey && key === "a") ||
+            (event.altKey && key === "i");
+          if (intercepted) {
+            event.preventDefault();
+          }
+        },
+        true
+      );
+
       checkAuthAndBoot();
     </script>
   </body>

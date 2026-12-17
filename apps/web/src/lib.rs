@@ -1,28 +1,125 @@
+mod assets;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_platform::NoopPlatformHost;
-use githunk_remote_client::RemoteClient;
-use githunk_workbench::{WorkbenchConfig, WorkbenchView};
+#[cfg(target_family = "wasm")]
+use githunk_backend::GitBackendCapabilities;
+use githunk_backend::{
+    AppServices, BackendError, BackendRouter, BoxFuture, DemoRepoBackend,
+    MemoryAsyncPersistenceStore, MemoryAsyncReviewStore, OriginConnectionState, RepoBackend,
+    RepoServiceBundle, StaticBackendRouter,
+};
+use githunk_git_types::RepoOrigin;
+use githunk_git_types::workspace::WorkspaceStore;
+use githunk_platform::{AppHost, HostCapabilities};
+use githunk_remote_client::DemoAsyncGitService;
+use githunk_ui::ShellPlatformCallbacks;
+use githunk_ui::keymap::KeymapStore;
+use githunk_ui::settings::{AppSettings, LanguagePreference, ThemePreference};
+use githunk_workbench::AppShell;
+use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
 use gpui_kit::{App, AppContext, TaskExt, WindowOptions};
 
-/// Builds the default [`WorkbenchConfig`] used by the WebAssembly client.
-pub fn web_workbench_config(endpoint_label: Option<String>) -> WorkbenchConfig {
-    WorkbenchConfig {
-        title: "GitHunk".into(),
-        mode_label: "Web".into(),
-        endpoint_label: endpoint_label.map(Into::into),
-        platform: Arc::new(NoopPlatformHost),
-        repo_backend: None,
-        activity_backend: None,
-        ledger_store: None,
+/// Browser/WASM [`AppHost`] exposing Web-safe capabilities without local OS calls.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WebAppHost;
+
+impl AppHost for WebAppHost {
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities::web()
     }
 }
 
-/// Attaches a connected [`RemoteClient`] to a Web [`WorkbenchConfig`] when a
-/// repository is opened over WebSocket.
-pub fn attach_remote_client(mut config: WorkbenchConfig, client: &RemoteClient) -> WorkbenchConfig {
-    config.activity_backend = Some(Arc::new(client.activity_backend()));
-    config
+/// Dynamic single-origin router used by `apps/web` so the `AppShell` can mount
+/// immediately in `Connecting` state and swap in the live WebSocket service
+/// bundle once the RPC handshake succeeds.
+#[derive(Clone)]
+pub struct WebBackendRouter {
+    origin: RepoOrigin,
+    bundle: Rc<RefCell<Option<Rc<RepoServiceBundle>>>>,
+    state: Rc<RefCell<OriginConnectionState>>,
+}
+
+impl WebBackendRouter {
+    pub fn new(origin: RepoOrigin, initial_state: OriginConnectionState) -> Self {
+        Self {
+            origin,
+            bundle: Rc::new(RefCell::new(None)),
+            state: Rc::new(RefCell::new(initial_state)),
+        }
+    }
+
+    pub fn set_connected(
+        &self,
+        bundle: Rc<RepoServiceBundle>,
+        server_version: String,
+        read_only: bool,
+    ) {
+        *self.bundle.borrow_mut() = Some(bundle);
+        *self.state.borrow_mut() = OriginConnectionState::Connected {
+            server_version,
+            read_only,
+        };
+    }
+
+    pub fn set_error(&self, message: String) {
+        *self.state.borrow_mut() = OriginConnectionState::Error(message);
+    }
+}
+
+impl BackendRouter for WebBackendRouter {
+    fn default_origin(&self) -> RepoOrigin {
+        self.origin.clone()
+    }
+
+    fn resolve(&self, origin: &RepoOrigin) -> Option<Rc<RepoServiceBundle>> {
+        if self.origin.connection_key() == origin.connection_key() {
+            self.bundle.borrow().clone()
+        } else {
+            None
+        }
+    }
+
+    fn connect(
+        &self,
+        origin: RepoOrigin,
+    ) -> BoxFuture<'_, Result<Rc<RepoServiceBundle>, BackendError>> {
+        let resolved = self.resolve(&origin);
+        Box::pin(async move {
+            resolved.ok_or_else(|| {
+                BackendError::Io(format!(
+                    "web backend for {} is not connected",
+                    origin.connection_key()
+                ))
+            })
+        })
+    }
+
+    fn disconnect(&self, origin: &RepoOrigin) {
+        if self.origin.connection_key() == origin.connection_key() {
+            *self.bundle.borrow_mut() = None;
+            *self.state.borrow_mut() = OriginConnectionState::Disconnected;
+        }
+    }
+
+    fn connection_state(&self, origin: &RepoOrigin) -> OriginConnectionState {
+        if self.origin.connection_key() == origin.connection_key() {
+            self.state.borrow().clone()
+        } else {
+            OriginConnectionState::Disconnected
+        }
+    }
+
+    fn connected_origins(&self) -> Vec<RepoOrigin> {
+        if self.bundle.borrow().is_some() {
+            vec![self.origin.clone()]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 /// Derives a WebSocket RPC URL from page location components.
@@ -102,175 +199,489 @@ const WEB_UI_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf"
 #[cfg(target_family = "wasm")]
 const WEB_MONO_FONT: &[u8] = include_bytes!("../assets/fonts/FiraMono-Medium.ttf");
 
+#[cfg(target_family = "wasm")]
+fn browser_is_macos() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let nav = window.navigator();
+    if let Ok(platform) = nav.platform()
+        && platform.to_ascii_lowercase().contains("mac")
+    {
+        return true;
+    }
+    if let Ok(ua) = nav.user_agent()
+        && ua.to_ascii_lowercase().contains("macintosh")
+    {
+        return true;
+    }
+    false
+}
+
+fn web_bootstrap_paths() -> AppBootstrapPaths {
+    AppBootstrapPaths {
+        activity_cache_dir: PathBuf::from("/virtual/activity-cache"),
+        reviews_dir: PathBuf::from("/virtual/reviews"),
+        settings_path: None,
+        keymap_path: None,
+        workspaces_path: None,
+    }
+}
+
+fn web_startup_config() -> StartupConfig {
+    let settings = AppSettings {
+        theme: ThemePreference::TokyoNight,
+        ..Default::default()
+    };
+    StartupConfig {
+        settings,
+        workspaces: WorkspaceStore::default(),
+        keymap: KeymapStore::default(),
+    }
+}
+
 fn init_web_runtime(cx: &mut App) {
     #[cfg(target_family = "wasm")]
     {
         use std::borrow::Cow;
+        githunk_ui::keymap::set_macos_platform(browser_is_macos());
         let _ = cx.text_system().add_fonts(vec![
             Cow::Borrowed(WEB_UI_FONT),
             Cow::Borrowed(WEB_MONO_FONT),
         ]);
     }
     gpui_kit::init(cx);
-    #[cfg(target_family = "wasm")]
-    {
-        let theme = cx.global_mut::<gpui_kit::component::Theme>();
-        theme.font_family = "Noto Sans".into();
-        theme.mono_font_family = "Fira Mono".into();
+    githunk_workbench::shell::register_extra_languages();
+    githunk_ui::i18n::apply(LanguagePreference::Auto);
+    githunk_ui::keymap::bind_default_context_keys(cx);
+    githunk_ui::keymap::apply_keybindings(&KeymapStore::default(), cx);
+    apply_theme(ThemePreference::TokyoNight, None, cx);
+}
+
+/// In-memory terminal command executor for Demo mode so the Web terminal
+/// responds interactively to common Git and shell commands without a server.
+#[derive(Clone)]
+pub struct DemoTerminalExecutor {
+    backend: Arc<DemoRepoBackend>,
+}
+
+impl DemoTerminalExecutor {
+    pub fn new(backend: Arc<DemoRepoBackend>) -> Self {
+        Self { backend }
     }
 }
 
-/// Launches the GitHunk Web workbench directly with an interactive in-memory
+impl githunk_backend::AsyncTerminalExecutor for DemoTerminalExecutor {
+    fn run_command(
+        &self,
+        cwd: PathBuf,
+        command: String,
+    ) -> BoxFuture<'_, Result<githunk_backend::TerminalCommandOutput, BackendError>> {
+        let backend = Arc::clone(&self.backend);
+        Box::pin(async move {
+            let trimmed = command.trim();
+            let cwd_str = cwd.to_string_lossy().into_owned();
+            let (stdout, stderr, exit_code) = match trimmed {
+                "help" => (
+                    "Demo terminal commands:\n  git status\n  git log\n  git branch\n  git tag\n  git stash list\n  pwd\n  ls\n  whoami\n  echo <text>\n  clear / reset\n".to_owned(),
+                    String::new(),
+                    0,
+                ),
+                "pwd" => (format!("{cwd_str}\n"), String::new(), 0),
+                "whoami" => ("demo\n".to_owned(), String::new(), 0),
+                "ls" | "ls -la" | "ls -l" => {
+                    let changes = backend.list_changes().unwrap_or_default();
+                    let mut names: Vec<String> = changes
+                        .into_iter()
+                        .map(|c| c.path.to_string_lossy().into_owned())
+                        .collect();
+                    if names.is_empty() {
+                        names.push("README.md".to_owned());
+                    }
+                    names.sort();
+                    names.dedup();
+                    (format!("{}\n", names.join("\n")), String::new(), 0)
+                }
+                "git status" | "git status -s" => {
+                    let changes = backend.list_changes().unwrap_or_default();
+                    if changes.is_empty() {
+                        ("On branch main\nnothing to commit, working tree clean\n".to_owned(), String::new(), 0)
+                    } else {
+                        let mut out = String::from("On branch main\n");
+                        for c in changes {
+                            let s = c.staged.map_or(' ', |_| 'M');
+                            let u = c.unstaged.map_or(' ', |_| 'M');
+                            out.push_str(&format!("{s}{u} {}\n", c.path.display()));
+                        }
+                        (out, String::new(), 0)
+                    }
+                }
+                "git log" | "git log --oneline" => {
+                    let commits = backend.list_commits(15).unwrap_or_default();
+                    let out = commits
+                        .into_iter()
+                        .map(|c| format!("{} {}", &c.oid[..c.oid.len().min(7)], c.subject))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (format!("{out}\n"), String::new(), 0)
+                }
+                "git branch" | "git branch -a" => {
+                    let refs = backend.list_refs().unwrap_or_default();
+                    let out = refs
+                        .into_iter()
+                        .filter(|r| {
+                            matches!(
+                                r.kind,
+                                githunk_git_types::RefKind::LocalBranch
+                                    | githunk_git_types::RefKind::RemoteBranch
+                            )
+                        })
+                        .map(|r| {
+                            if r.is_head {
+                                format!("* {}", r.name)
+                            } else {
+                                format!("  {}", r.name)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (format!("{out}\n"), String::new(), 0)
+                }
+                "git tag" => {
+                    let refs = backend.list_refs().unwrap_or_default();
+                    let out = refs
+                        .into_iter()
+                        .filter(|r| matches!(r.kind, githunk_git_types::RefKind::Tag))
+                        .map(|r| r.name)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (if out.is_empty() { out } else { format!("{out}\n") }, String::new(), 0)
+                }
+                "git stash list" => {
+                    let stashes = backend.list_stashes().unwrap_or_default();
+                    let out = stashes
+                        .into_iter()
+                        .map(|s| format!("stash@{{{}}}: {}", s.index, s.message))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (if out.is_empty() { out } else { format!("{out}\n") }, String::new(), 0)
+                }
+                other if other.starts_with("echo ") => {
+                    (format!("{}\n", &other[5..]), String::new(), 0)
+                }
+                other => (
+                    String::new(),
+                    format!("demo-sh: command not available in browser demo: {other}\nType `help` for supported demo commands.\n"),
+                    127,
+                ),
+            };
+            Ok(githunk_backend::TerminalCommandOutput {
+                stdout,
+                stderr,
+                exit_code,
+                cwd: cwd_str,
+                truncated: false,
+            })
+        })
+    }
+}
+
+/// Builds the in-memory Demo [`AppServices`] bundle used by `launch_demo_workbench`.
+pub fn build_demo_services() -> (AppServices, PathBuf) {
+    let demo_backend = Arc::new(DemoRepoBackend::new());
+    let demo_path = demo_backend.context().work_dir.clone();
+    let bundle =
+        Rc::new(DemoAsyncGitService::from_backend(Arc::clone(&demo_backend))).into_bundle();
+    let router = Rc::new(StaticBackendRouter::new(
+        bundle,
+        OriginConnectionState::Connected {
+            server_version: "demo".to_owned(),
+            read_only: false,
+        },
+    ));
+    let services = AppServices {
+        router,
+        review_store: Rc::new(MemoryAsyncReviewStore::default()),
+        persistence: Rc::new(MemoryAsyncPersistenceStore::default()),
+        activity: None,
+        terminal: Some(Rc::new(DemoTerminalExecutor::new(demo_backend))),
+    };
+    (services, demo_path)
+}
+
+/// Launches the GitHunk Web shell directly with an interactive in-memory
 /// demo repository (no backend server or URL parameters required).
 pub fn launch_demo_workbench() {
-    let config = web_workbench_config(None);
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets::new(""))
+        .with_assets(assets::WebAssets::new())
         .run(move |cx: &mut App| {
             init_web_runtime(cx);
-            let config = config.clone();
-            gpui_kit::open_window(WindowOptions::default(), cx, move |_window, cx| {
-                cx.new(|_cx| {
-                    let mut view = WorkbenchView::new(config.clone());
-                    view.load_demo_repository();
-                    view
-                })
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                let (services, demo_path) = build_demo_services();
+                let startup = web_startup_config();
+                let paths = web_bootstrap_paths();
+                let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
+                let shell = cx.new(|cx| {
+                    let mut app = AppShell::new_with_services(
+                        startup,
+                        paths,
+                        services,
+                        host,
+                        ShellPlatformCallbacks::default(),
+                        window,
+                        cx,
+                    );
+                    app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
+                    app
+                });
+                cx.new(|cx| gpui_kit::component::Root::new(shell, window, cx))
             })
             .detach_and_log_err(cx);
         });
 }
 
-/// Launches the GitHunk Web workbench inside the active `gpui-kit` runtime.
+/// Launches the GitHunk Web shell connected to a `githunk-server` WebSocket RPC endpoint.
 pub fn launch_web_workbench(endpoint_label: Option<String>) {
-    let config = web_workbench_config(endpoint_label.clone());
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets::new(""))
+        .with_assets(assets::WebAssets::new())
         .run(move |cx: &mut App| {
             init_web_runtime(cx);
-            let config = config.clone();
             let endpoint = endpoint_label.clone();
-            gpui_kit::open_window(WindowOptions::default(), cx, move |_window, cx| {
-                let view = cx.new(|_cx| WorkbenchView::new(config.clone()));
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                let origin = RepoOrigin::RemoteWeb {
+                    endpoint: endpoint.clone().unwrap_or_else(|| "/ws".to_owned()),
+                };
+                let initial_state = if endpoint.is_some() {
+                    OriginConnectionState::Connecting
+                } else {
+                    OriginConnectionState::Disconnected
+                };
+                let router = Rc::new(WebBackendRouter::new(origin.clone(), initial_state));
+                let services = AppServices {
+                    router: router.clone(),
+                    review_store: Rc::new(MemoryAsyncReviewStore::default()),
+                    persistence: Rc::new(MemoryAsyncPersistenceStore::default()),
+                    activity: None,
+                    terminal: None,
+                };
+                let startup = web_startup_config();
+                let paths = web_bootstrap_paths();
+                let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
+                let shell = cx.new(|cx| {
+                    let mut app = AppShell::new_with_services(
+                        startup,
+                        paths,
+                        services,
+                        host,
+                        ShellPlatformCallbacks::default(),
+                        window,
+                        cx,
+                    );
+                    app.show_initial_hub(cx);
+                    app
+                });
+
                 #[cfg(target_family = "wasm")]
                 if let Some(ws_url) = endpoint.clone() {
                     let repo_param = current_repo_query_param();
                     let auth_token = take_token_query_param_and_scrub_url();
-                    let weak = view.downgrade();
-                    view.update(cx, |v, _cx| {
-                        v.set_connection_state(githunk_workbench::ConnectionState::Connecting);
-                        v.set_status_message(format!("Connecting to {ws_url}..."));
-                    });
+                    let shell_weak = shell.downgrade();
+                    let window_handle = window.window_handle();
+                    let router_for_connect = Rc::clone(&router);
+                    let origin_for_connect = origin.clone();
+
                     cx.spawn(async move |cx| {
-                        let result =
-                            connect_and_load(&ws_url, repo_param.as_deref(), auth_token).await;
-                        let _ = weak.update(cx, |v, cx| {
-                            // Do not overwrite if the user already created a demo repo.
-                            if v.is_demo_mode() {
-                                return;
-                            }
-                            match result {
-                                Ok(ConnectOutcome::RepoLoaded {
-                                    client,
-                                    repo_path,
-                                    head_hex,
-                                    changes,
-                                    read_only,
-                                    protocol_version,
-                                }) => {
-                                    let mode = if read_only { "read-only" } else { "read-write" };
-                                    v.set_endpoint_label(Some(repo_path.clone().into()));
-                                    v.apply_repo_snapshot(head_hex, changes);
-                                    v.set_status_message(format!(
-                                        "Connected (RPC v{protocol_version}, {mode})"
-                                    ));
-                                    let weak_refresh = cx.weak_entity();
-                                    v.set_on_refresh(move |cx| {
-                                        let client = std::rc::Rc::clone(&client);
-                                        let repo_path = repo_path.clone();
-                                        let weak_refresh = weak_refresh.clone();
-                                        cx.spawn(async move |_this, cx| {
-                                            let refreshed =
-                                                refresh_repo(&client, &repo_path).await;
-                                            let _ = weak_refresh.update(cx, |v, cx| {
-                                                match refreshed {
-                                                    Ok((head, changes)) => {
-                                                        v.apply_repo_snapshot(head, changes);
-                                                    }
-                                                    Err(err) => v.set_error(err),
+                        let mut initialized = false;
+                        let mut backoff_ms: u64 = 1_000;
+                        loop {
+                            let result = connect_web_session(&ws_url, auth_token.clone()).await;
+                            let connected_client = match result {
+                                Ok(session) => {
+                                    backoff_ms = 1_000;
+                                    let client_for_watch = Rc::clone(&session.client);
+                                    let first_connect = !initialized;
+                                    initialized = true;
+                                    let updated = window_handle.update(cx, |_, window, cx| {
+                                        shell_weak.update(cx, |app, cx| {
+                                            let bundle = Rc::new(
+                                                githunk_remote_client::WebSocketAsyncGitService::new(
+                                                    origin_for_connect.clone(),
+                                                    Rc::clone(&session.client),
+                                                    GitBackendCapabilities::remote_basic(
+                                                        session.read_only,
+                                                    ),
+                                                ),
+                                            )
+                                            .into_bundle();
+                                            router_for_connect.set_connected(
+                                                bundle,
+                                                format!("RPC v{}", session.protocol_version),
+                                                session.read_only,
+                                            );
+                                            app.services.activity = Some(Rc::new(
+                                                githunk_remote_client::WebSocketAsyncActivityBackend::new(
+                                                    Rc::clone(&session.client),
+                                                ),
+                                            ));
+                                            app.services.persistence = Rc::new(
+                                                githunk_remote_client::WebSocketAsyncPersistenceStore::new(
+                                                    Rc::clone(&session.client),
+                                                    session.read_only,
+                                                ),
+                                            );
+                                            app.set_terminal_executor(
+                                                Some(Rc::new(
+                                                    githunk_remote_client::WebSocketAsyncTerminalExecutor::new(
+                                                        Rc::clone(&session.client),
+                                                        session.read_only,
+                                                    ),
+                                                )),
+                                                cx,
+                                            );
+                                            if !session.read_only {
+                                                let client_settings = Rc::clone(&session.client);
+                                                app.platform_callbacks.on_save_settings_json =
+                                                    Some(Rc::new(move |json: String| {
+                                                        let client = Rc::clone(&client_settings);
+                                                        wasm_bindgen_futures::spawn_local(
+                                                            async move {
+                                                                if let Err(err) = client
+                                                                    .save_settings_json(json)
+                                                                    .await
+                                                                {
+                                                                    log::warn!(
+                                                                        "Could not save remote settings: {err}"
+                                                                    );
+                                                                }
+                                                            },
+                                                        );
+                                                    }));
+                                                let client_keymap = Rc::clone(&session.client);
+                                                app.platform_callbacks.on_save_keymap_json =
+                                                    Some(Rc::new(move |json: String| {
+                                                        let client = Rc::clone(&client_keymap);
+                                                        wasm_bindgen_futures::spawn_local(
+                                                            async move {
+                                                                if let Err(err) = client
+                                                                    .save_keymap_json(json)
+                                                                    .await
+                                                                {
+                                                                    log::warn!(
+                                                                        "Could not save remote keymap: {err}"
+                                                                    );
+                                                                }
+                                                            },
+                                                        );
+                                                    }));
+                                            }
+
+                                            if first_connect {
+                                                app.apply_remote_bootstrap_state(
+                                                    origin_for_connect.clone(),
+                                                    session.settings_json.as_deref(),
+                                                    session.keymap_json.as_deref(),
+                                                    session.workspaces_json.as_deref(),
+                                                    &session.discovered_repos,
+                                                    window,
+                                                    cx,
+                                                );
+
+                                                let target_repo =
+                                                    repo_param.clone().or_else(|| {
+                                                        session
+                                                            .discovered_repos
+                                                            .first()
+                                                            .map(|r| r.path.clone())
+                                                    });
+                                                if let Some(repo) = target_repo {
+                                                    app.open_repository_for_origin(
+                                                        origin_for_connect.clone(),
+                                                        PathBuf::from(repo),
+                                                        true,
+                                                        cx,
+                                                    );
                                                 }
+                                            } else {
+                                                app.tab_state.open_error = None;
+                                                app.sync_remote_connection_badge(cx);
                                                 cx.notify();
-                                            });
+                                            }
                                         })
-                                        .detach();
                                     });
-                                }
-                                Ok(ConnectOutcome::ConnectedNoRepo {
-                                    read_only,
-                                    protocol_version,
-                                }) => {
-                                    let mode = if read_only { "read-only" } else { "read-write" };
-                                    v.set_connection_state(
-                                        githunk_workbench::ConnectionState::Connected,
-                                    );
-                                    v.set_status_message(format!(
-                                        "Connected (RPC v{protocol_version}, {mode}). Click \"Create Demo Repo\" or pass ?repo=<path>."
-                                    ));
+                                    if updated.is_err() {
+                                        break;
+                                    }
+                                    Some(client_for_watch)
                                 }
                                 Err(err) => {
-                                    v.set_error(err);
+                                    let updated = window_handle.update(cx, |_, _, cx| {
+                                        shell_weak.update(cx, |app, cx| {
+                                            router_for_connect.set_error(err.clone());
+                                            app.tab_state.open_error = Some(err.clone());
+                                            app.sync_remote_connection_badge(cx);
+                                            cx.notify();
+                                        })
+                                    });
+                                    if updated.is_err() {
+                                        break;
+                                    }
+                                    None
+                                }
+                            };
+
+                            if let Some(client) = connected_client {
+                                let reason = client
+                                    .wait_closed()
+                                    .await
+                                    .unwrap_or_else(|_| "connection closed".to_owned());
+                                let updated = window_handle.update(cx, |_, _, cx| {
+                                    shell_weak.update(cx, |app, cx| {
+                                        router_for_connect.disconnect(&origin_for_connect);
+                                        router_for_connect.set_error(format!(
+                                            "{reason}; reconnecting..."
+                                        ));
+                                        app.sync_remote_connection_badge(cx);
+                                        cx.notify();
+                                    })
+                                });
+                                if updated.is_err() {
+                                    break;
                                 }
                             }
-                            cx.notify();
-                        });
+
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(backoff_ms))
+                                .await;
+                            backoff_ms = (backoff_ms * 2).min(15_000);
+                        }
                     })
                     .detach();
                 }
+
                 let _ = &endpoint;
-                view
+                cx.new(|cx| gpui_kit::component::Root::new(shell, window, cx))
             })
             .detach_and_log_err(cx);
         });
 }
 
 #[cfg(target_family = "wasm")]
-enum ConnectOutcome {
-    RepoLoaded {
-        client: std::rc::Rc<githunk_remote_client::WebSocketRpcClient>,
-        repo_path: String,
-        head_hex: Option<String>,
-        changes: Vec<githunk_git_types::FileChange>,
-        read_only: bool,
-        protocol_version: u32,
-    },
-    ConnectedNoRepo {
-        read_only: bool,
-        protocol_version: u32,
-    },
+struct WebConnectedSession {
+    client: Rc<githunk_remote_client::WebSocketRpcClient>,
+    discovered_repos: Vec<githunk_git_types::RepoSummary>,
+    settings_json: Option<String>,
+    keymap_json: Option<String>,
+    workspaces_json: Option<String>,
+    read_only: bool,
+    protocol_version: u32,
 }
 
 #[cfg(target_family = "wasm")]
-async fn refresh_repo(
-    client: &githunk_remote_client::WebSocketRpcClient,
-    repo_path: &str,
-) -> Result<(Option<String>, Vec<githunk_git_types::FileChange>), String> {
-    let head_hex = client
-        .head_hex(repo_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    let changes = client
-        .list_changes(repo_path)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok((head_hex, changes))
-}
-
-#[cfg(target_family = "wasm")]
-async fn connect_and_load(
+async fn connect_web_session(
     ws_url: &str,
-    repo_path: Option<&str>,
     auth_token: Option<String>,
-) -> Result<ConnectOutcome, String> {
-    let client = std::rc::Rc::new(
+) -> Result<WebConnectedSession, String> {
+    let client = Rc::new(
         githunk_remote_client::WebSocketRpcClient::connect(ws_url)
             .await
             .map_err(|e| e.to_string())?,
@@ -279,25 +690,20 @@ async fn connect_and_load(
         .handshake("githunk-web", auth_token)
         .await
         .map_err(|e| e.to_string())?;
+    let discovered_repos = client.discover_repos().await.unwrap_or_default();
+    let settings_json = client.load_settings_json().await.ok().flatten();
+    let keymap_json = client.load_keymap_json().await.ok().flatten();
+    let workspaces_json = client.load_workspaces_json().await.ok().flatten();
 
-    if let Some(repo) = repo_path {
-        let ctx = client.open_repo(repo).await.map_err(|e| e.to_string())?;
-        let canonical = ctx.work_dir.to_string_lossy().into_owned();
-        let (head_hex, changes) = refresh_repo(&client, &canonical).await?;
-        Ok(ConnectOutcome::RepoLoaded {
-            client,
-            repo_path: canonical,
-            head_hex,
-            changes,
-            read_only: caps.read_only,
-            protocol_version: caps.protocol_version,
-        })
-    } else {
-        Ok(ConnectOutcome::ConnectedNoRepo {
-            read_only: caps.read_only,
-            protocol_version: caps.protocol_version,
-        })
-    }
+    Ok(WebConnectedSession {
+        client,
+        discovered_repos,
+        settings_json,
+        keymap_json,
+        workspaces_json,
+        read_only: caps.read_only,
+        protocol_version: caps.protocol_version,
+    })
 }
 
 #[cfg(target_family = "wasm")]
@@ -350,12 +756,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn web_workbench_config_uses_web_mode_label() {
-        let cfg = web_workbench_config(Some("/ws".to_owned()));
-        assert_eq!(cfg.title.as_ref(), "GitHunk");
-        assert_eq!(cfg.mode_label.as_ref(), "Web");
-        assert_eq!(cfg.endpoint_label.as_deref(), Some("/ws"));
-        assert!(!cfg.platform.is_desktop());
+    fn web_app_host_and_demo_services_wire_app_shell() {
+        let host = WebAppHost;
+        assert!(!host.capabilities().is_desktop);
+        assert!(!host.capabilities().can_connect_ssh);
+
+        let (services, demo_path) = build_demo_services();
+        assert_eq!(services.router.default_origin(), RepoOrigin::Demo);
+        assert!(services.router.resolve(&RepoOrigin::Demo).is_some());
+        assert!(services.router.resolve(&RepoOrigin::Local).is_none());
+        assert!(!demo_path.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn web_backend_router_tracks_connection_lifecycle() {
+        let origin = RepoOrigin::RemoteWeb {
+            endpoint: "wss://example.com/ws".to_owned(),
+        };
+        let router = WebBackendRouter::new(origin.clone(), OriginConnectionState::Connecting);
+        assert_eq!(router.default_origin(), origin);
+        assert!(router.resolve(&origin).is_none());
+        assert_eq!(
+            router.connection_state(&origin),
+            OriginConnectionState::Connecting
+        );
+
+        let demo_bundle = Rc::new(DemoAsyncGitService::new()).into_bundle();
+        router.set_connected(demo_bundle, "RPC v1".to_owned(), false);
+        assert!(router.resolve(&origin).is_some());
+        assert_eq!(
+            router.connection_state(&origin),
+            OriginConnectionState::Connected {
+                server_version: "RPC v1".to_owned(),
+                read_only: false,
+            }
+        );
+
+        router.disconnect(&origin);
+        assert!(router.resolve(&origin).is_none());
+        assert_eq!(
+            router.connection_state(&origin),
+            OriginConnectionState::Disconnected
+        );
     }
 
     #[test]
@@ -380,5 +822,43 @@ mod tests {
         assert_eq!(strip_query_param("?repo=/a&token=abc", "token"), "?repo=/a");
         assert_eq!(strip_query_param("?token=abc", "token"), "");
         assert_eq!(parse_query_param("?repo=", "repo"), None);
+    }
+
+    #[test]
+    fn demo_terminal_executor_runs_git_and_shell_commands() {
+        let (services, demo_path) = build_demo_services();
+        let exec = services
+            .terminal
+            .expect("demo terminal executor configured");
+
+        fn poll_ready<T>(mut fut: BoxFuture<'_, T>) -> T {
+            let waker = std::task::Waker::noop();
+            let mut cx = std::task::Context::from_waker(waker);
+            match fut.as_mut().poll(&mut cx) {
+                std::task::Poll::Ready(val) => val,
+                std::task::Poll::Pending => panic!("demo future should be immediately ready"),
+            }
+        }
+
+        let status =
+            poll_ready(exec.run_command(demo_path.clone(), "git status".to_owned())).unwrap();
+        assert_eq!(status.exit_code, 0);
+        assert!(status.stdout.contains("On branch"));
+
+        let log = poll_ready(exec.run_command(demo_path.clone(), "git log".to_owned())).unwrap();
+        assert_eq!(log.exit_code, 0);
+        assert!(!log.stdout.trim().is_empty());
+
+        let pwd = poll_ready(exec.run_command(demo_path.clone(), "pwd".to_owned())).unwrap();
+        assert_eq!(pwd.exit_code, 0);
+        assert!(
+            pwd.stdout
+                .contains(&demo_path.to_string_lossy().into_owned())
+        );
+
+        let unknown =
+            poll_ready(exec.run_command(demo_path, "nonexistent_cmd".to_owned())).unwrap();
+        assert_eq!(unknown.exit_code, 127);
+        assert!(unknown.stderr.contains("not available"));
     }
 }
