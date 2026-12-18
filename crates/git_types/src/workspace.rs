@@ -135,6 +135,8 @@ pub struct RepositoryEntry {
 pub struct Workspace {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "RepoOrigin::is_local")]
+    pub origin: RepoOrigin,
     #[serde(default)]
     pub color: WorkspaceColor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,7 +240,11 @@ impl WorkspaceStore {
         self.repositories = unique_repos;
 
         for workspace in &mut self.workspaces {
-            workspace.root_path = workspace.root_path.take().map(|p| canonicalize(&p));
+            let is_local = workspace.origin.is_local();
+            workspace.root_path = workspace
+                .root_path
+                .take()
+                .map(|p| if is_local { canonicalize(&p) } else { p });
             workspace.repositories = deduplicated_strings(
                 workspace
                     .repositories
@@ -690,8 +696,9 @@ impl WorkspaceStore {
         self.workspaces.iter().find(|ws| ws.id == id)
     }
 
-    pub fn open_or_create_for_folder_with<F>(
+    pub fn open_or_create_for_folder_with_origin<F>(
         &mut self,
+        origin: RepoOrigin,
         root: &Path,
         discovered_repos: &[PathBuf],
         canonicalize: F,
@@ -699,19 +706,23 @@ impl WorkspaceStore {
     where
         F: Fn(&Path) -> PathBuf,
     {
-        let canonical_root = canonicalize(root);
+        let canonical_root = if origin.is_local() {
+            canonicalize(root)
+        } else {
+            root.to_path_buf()
+        };
         let repo_ids = deduplicated_strings(
             discovered_repos
                 .iter()
-                .map(|p| self.ensure_repository_with(p, &canonicalize))
+                .map(|p| self.ensure_repository_with_origin(origin.clone(), p, &canonicalize))
                 .collect(),
         );
+        let conn_key = origin.connection_key();
 
-        if let Some(idx) = self
-            .workspaces
-            .iter()
-            .position(|ws| ws.root_path.as_deref() == Some(canonical_root.as_path()))
-        {
+        if let Some(idx) = self.workspaces.iter().position(|ws| {
+            ws.origin.connection_key() == conn_key
+                && ws.root_path.as_deref() == Some(canonical_root.as_path())
+        }) {
             for repo_id in repo_ids {
                 let assigned_elsewhere = self
                     .workspaces
@@ -744,7 +755,8 @@ impl WorkspaceStore {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| canonical_root.display().to_string());
         let color = self.next_unused_color();
-        let id = self.create_workspace_with(
+        let id = self.create_workspace_with_origin(
+            origin,
             name,
             color,
             Some(canonical_root),
@@ -752,6 +764,23 @@ impl WorkspaceStore {
             canonicalize,
         );
         (id, true)
+    }
+
+    pub fn open_or_create_for_folder_with<F>(
+        &mut self,
+        root: &Path,
+        discovered_repos: &[PathBuf],
+        canonicalize: F,
+    ) -> (String, bool)
+    where
+        F: Fn(&Path) -> PathBuf,
+    {
+        self.open_or_create_for_folder_with_origin(
+            RepoOrigin::Local,
+            root,
+            discovered_repos,
+            canonicalize,
+        )
     }
 
     pub fn open_or_create_for_folder(
@@ -762,8 +791,9 @@ impl WorkspaceStore {
         self.open_or_create_for_folder_with(root, discovered_repos, Path::to_path_buf)
     }
 
-    pub fn create_workspace_with<F>(
+    pub fn create_workspace_with_origin<F>(
         &mut self,
+        origin: RepoOrigin,
         name: String,
         color: WorkspaceColor,
         root_path: Option<PathBuf>,
@@ -777,23 +807,46 @@ impl WorkspaceStore {
         let repo_ids = deduplicated_strings(
             repositories
                 .iter()
-                .map(|p| self.ensure_repository_with(p, &canonicalize))
+                .map(|p| self.ensure_repository_with_origin(origin.clone(), p, &canonicalize))
                 .collect(),
         );
         for ws in &mut self.workspaces {
             ws.repositories
                 .retain(|existing| !repo_ids.contains(existing));
         }
+        let is_local = origin.is_local();
         self.workspaces.push(Workspace {
             id: id.clone(),
             name: name.trim().to_owned(),
+            origin,
             color,
-            root_path: root_path.map(|p| canonicalize(&p)),
+            root_path: root_path.map(|p| if is_local { canonicalize(&p) } else { p }),
             repositories: repo_ids,
             collapsed_in_home: false,
             collapsed_in_tabbar: false,
         });
         id
+    }
+
+    pub fn create_workspace_with<F>(
+        &mut self,
+        name: String,
+        color: WorkspaceColor,
+        root_path: Option<PathBuf>,
+        repositories: Vec<PathBuf>,
+        canonicalize: F,
+    ) -> String
+    where
+        F: Fn(&Path) -> PathBuf,
+    {
+        self.create_workspace_with_origin(
+            RepoOrigin::Local,
+            name,
+            color,
+            root_path,
+            repositories,
+            canonicalize,
+        )
     }
 
     pub fn create_workspace(
@@ -934,11 +987,14 @@ impl WorkspaceStore {
         {
             return Some(ws);
         }
-        let repo_path = self.repo_path(repo_id)?;
+        let entry = self.repo_entry(repo_id)?;
+        let conn_key = entry.origin.connection_key();
         self.workspaces.iter().find(|ws| {
-            ws.root_path
-                .as_deref()
-                .is_some_and(|root| repo_path.starts_with(root))
+            ws.origin.connection_key() == conn_key
+                && ws
+                    .root_path
+                    .as_deref()
+                    .is_some_and(|root| entry.path.starts_with(root))
         })
     }
 
@@ -1377,5 +1433,76 @@ mod tests {
             WorkspaceColor::from_hex("#112233"),
             Some(WorkspaceColor::Custom(0x11, 0x22, 0x33))
         );
+    }
+
+    #[test]
+    fn open_or_create_for_folder_with_origin_isolates_local_and_remote_same_path() {
+        let mut store = WorkspaceStore::default();
+        let root = PathBuf::from("/srv/projects");
+        let repo_a = PathBuf::from("/srv/projects/repo-a");
+        let repo_b = PathBuf::from("/srv/projects/repo-b");
+        let ssh_origin = RepoOrigin::RemoteSsh {
+            destination: "dev@buildbox".to_owned(),
+            port: Some(2222),
+            remote_binary: None,
+            remote_socket: None,
+            identity_file: None,
+        };
+
+        let (local_ws_id, local_created) = store.open_or_create_for_folder_with_origin(
+            RepoOrigin::Local,
+            &root,
+            std::slice::from_ref(&repo_a),
+            Path::to_path_buf,
+        );
+        assert!(local_created);
+
+        let (remote_ws_id, remote_created) = store.open_or_create_for_folder_with_origin(
+            ssh_origin.clone(),
+            &root,
+            &[repo_a.clone(), repo_b.clone()],
+            |p| PathBuf::from(format!("/should-not-canonicalize{}", p.display())),
+        );
+        assert!(remote_created);
+        assert_ne!(local_ws_id, remote_ws_id);
+        assert_eq!(store.workspaces().len(), 2);
+
+        let remote_ws = store.get(&remote_ws_id).expect("remote workspace");
+        assert_eq!(remote_ws.origin, ssh_origin);
+        assert_eq!(remote_ws.root_path.as_deref(), Some(root.as_path()));
+        assert_eq!(remote_ws.repositories.len(), 2);
+        for repo_id in &remote_ws.repositories {
+            let entry = store.repo_entry(repo_id).expect("remote repo entry");
+            assert_eq!(entry.origin, ssh_origin);
+            assert_eq!(
+                store.workspace_for_repo_id(repo_id).map(|ws| ws.id.as_str()),
+                Some(remote_ws_id.as_str())
+            );
+        }
+
+        // Re-opening same remote folder merges into existing remote workspace.
+        let repo_c = PathBuf::from("/srv/projects/repo-c");
+        let (remote_ws_id_2, remote_created_2) = store.open_or_create_for_folder_with_origin(
+            ssh_origin.clone(),
+            &root,
+            &[repo_a.clone(), repo_c.clone()],
+            Path::to_path_buf,
+        );
+        assert!(!remote_created_2);
+        assert_eq!(remote_ws_id_2, remote_ws_id);
+        assert_eq!(store.get(&remote_ws_id).unwrap().repositories.len(), 3);
+
+        // Round-trip serialization preserves remote origin and does not canonicalize remote root_path.
+        let json = serde_json::to_string(&store).expect("serialize store");
+        let mut decoded: WorkspaceStore = serde_json::from_str(&json).expect("deserialize store");
+        decoded.normalize_with(|p| PathBuf::from(format!("/canonical{}", p.display())));
+        let decoded_local = decoded.get(&local_ws_id).unwrap();
+        let decoded_remote = decoded.get(&remote_ws_id).unwrap();
+        assert_eq!(
+            decoded_local.root_path.as_deref(),
+            Some(Path::new("/canonical/srv/projects"))
+        );
+        assert_eq!(decoded_remote.root_path.as_deref(), Some(root.as_path()));
+        assert_eq!(decoded_remote.origin, ssh_origin);
     }
 }
