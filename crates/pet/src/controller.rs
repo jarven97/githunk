@@ -1,18 +1,18 @@
 use web_time::{Duration, Instant};
 
-use chrono::{Local, Timelike};
+use chrono::{Datelike, Local, Timelike};
 use gpui_kit::{Context, EventEmitter, Task};
 
 use crate::growth::compute_pet_growth;
 use crate::model::{
     PetAccessory, PetActivitySummary, PetFocusStatus, PetGitEvent, PetGrowthSnapshot,
-    PetHabitatMode, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone,
-    PetWeatherMode, PetWorkspaceContext,
+    PetHabitatMode, PetReviewVerdict, PetRoutineActivity, PetScene, PetSettings, PetSpecies,
+    PetTouchZone, PetWeatherMode, PetWorkspaceContext,
 };
 use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{
     PetBubbleAction, PetClickOutcome, PetMotion, PetPointerReleaseOutcome, PetRuntimeState,
-    SPEECH_BUBBLE_DURATION,
+    SPEECH_BUBBLE_DURATION, is_weekend_weekday,
 };
 
 #[derive(Clone, Debug)]
@@ -56,7 +56,13 @@ impl EventEmitter<PetControllerEvent> for PetController {}
 
 impl PetController {
     pub fn new(settings: PetSettings, growth: PetGrowthSnapshot) -> Self {
-        let runtime = PetRuntimeState::from_settings(&settings);
+        let mut runtime = PetRuntimeState::from_settings(&settings);
+        let local_now = Local::now();
+        runtime.sync_clock(
+            local_now.hour(),
+            local_now.minute(),
+            is_weekend_weekday(local_now.weekday()),
+        );
         Self {
             settings,
             activity_summary: PetActivitySummary::default(),
@@ -109,10 +115,12 @@ impl PetController {
         self.last_greeting_check_at = Some(now);
         let local_now = Local::now();
         let date_str = local_now.date_naive().format("%Y-%m-%d").to_string();
-        self.runtime.maybe_trigger_time_greeting(
+        self.runtime.maybe_trigger_routine_greeting(
             &date_str,
             local_now.hour(),
             local_now.minute(),
+            is_weekend_weekday(local_now.weekday()),
+            self.settings.daily_routine_enabled,
             self.growth.mood,
             now,
         )
@@ -296,6 +304,14 @@ impl PetController {
         self.settings = next.clone();
         self.runtime.reduced_motion = next.reduced_motion;
         self.runtime.quiet_mode = next.quiet_mode;
+        self.runtime.daily_routine_enabled = next.daily_routine_enabled;
+        if !next.daily_routine_enabled
+            && !self.runtime.routine_manual
+            && self.runtime.active_routine.is_some()
+        {
+            self.runtime.clear_routine();
+            self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        }
         self.runtime.bond_tier = next.bond.tier();
 
         if habitat_changed {
@@ -519,6 +535,7 @@ impl PetController {
                         let prev_micro = this.runtime.micro_action;
                         let prev_weather = this.runtime.weather;
                         let prev_scene = this.runtime.active_scene;
+                        let prev_routine = this.runtime.active_routine;
                         let prev_had_bubble = this.runtime.speech_bubble.is_some();
                         let prev_had_toy = this.runtime.active_toy.is_some();
                         let prev_had_treat = this.runtime.active_treat.is_some();
@@ -583,6 +600,7 @@ impl PetController {
                             || prev_micro != this.runtime.micro_action
                             || prev_weather != this.runtime.weather
                             || prev_scene != this.runtime.active_scene
+                            || prev_routine != this.runtime.active_routine
                             || prev_had_bubble != this.runtime.speech_bubble.is_some()
                             || prev_had_toy != this.runtime.active_toy.is_some()
                             || prev_had_treat != this.runtime.active_treat.is_some()
@@ -1139,6 +1157,17 @@ impl PetController {
         };
         self.runtime
             .trigger_scene(scene, duration, bubble, self.growth.mood, now);
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn trigger_routine_preview(&mut self, activity: PetRoutineActivity, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime
+            .trigger_routine_preview(activity, self.growth.mood, now);
         self.ensure_ticker(cx);
         cx.notify();
     }

@@ -557,6 +557,67 @@ pub enum PetScene {
     Mischief,
 }
 
+/// Seven time-of-day windows driving the pet's daily routine and contextual copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetDaypart {
+    EarlyMorning,
+    #[default]
+    MorningWork,
+    MiddayBreak,
+    AfternoonTea,
+    EveningWindDown,
+    NightCompanion,
+    LateNight,
+}
+
+/// Time-of-day routine activities (including the weekend easter egg) that the pet
+/// performs automatically or when manually previewed from the context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetRoutineActivity {
+    MorningStretch,
+    MorningCoffee,
+    FocusedPatrol,
+    LunchSnack,
+    MiddayNap,
+    AfternoonTea,
+    SunsetStroll,
+    NightLamp,
+    LateNightDoze,
+    WeekendLounge,
+}
+
+impl PetRoutineActivity {
+    pub const ALL: [PetRoutineActivity; 10] = [
+        PetRoutineActivity::MorningStretch,
+        PetRoutineActivity::MorningCoffee,
+        PetRoutineActivity::FocusedPatrol,
+        PetRoutineActivity::LunchSnack,
+        PetRoutineActivity::MiddayNap,
+        PetRoutineActivity::AfternoonTea,
+        PetRoutineActivity::SunsetStroll,
+        PetRoutineActivity::NightLamp,
+        PetRoutineActivity::LateNightDoze,
+        PetRoutineActivity::WeekendLounge,
+    ];
+
+    pub fn preview_duration(self) -> std::time::Duration {
+        match self {
+            Self::MorningStretch => std::time::Duration::from_secs(16),
+            Self::MorningCoffee | Self::AfternoonTea => std::time::Duration::from_secs(18),
+            Self::FocusedPatrol | Self::SunsetStroll => std::time::Duration::from_secs(18),
+            Self::LunchSnack => std::time::Duration::from_secs(16),
+            Self::MiddayNap | Self::LateNightDoze => std::time::Duration::from_secs(20),
+            Self::NightLamp | Self::WeekendLounge => std::time::Duration::from_secs(20),
+        }
+    }
+
+    pub fn is_weekend_easter_egg(self) -> bool {
+        matches!(self, Self::WeekendLounge)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PetGitEvent {
     CommitSuccess,
@@ -639,6 +700,8 @@ pub struct PetSettings {
     pub typing_accompaniment: bool,
     #[serde(default = "default_true")]
     pub workspace_awareness: bool,
+    #[serde(default = "default_true")]
+    pub daily_routine_enabled: bool,
     #[serde(default)]
     pub reduced_motion: bool,
     #[serde(default)]
@@ -667,6 +730,7 @@ impl Default for PetSettings {
             quiet_mode: false,
             typing_accompaniment: true,
             workspace_awareness: true,
+            daily_routine_enabled: true,
             reduced_motion: false,
             bond: PetBondState::default(),
             journal: PetDailyJournal::default(),
@@ -914,6 +978,67 @@ impl PetAchievement {
             PetAchievement::ReviewMentor => rust_i18n::t!("pet.achievement.review_mentor")
                 .to_string()
                 .into(),
+        }
+    }
+}
+
+impl PetDaypart {
+    pub fn label(self) -> SharedString {
+        match self {
+            PetDaypart::EarlyMorning => rust_i18n::t!("pet.daypart.early_morning").to_string().into(),
+            PetDaypart::MorningWork => rust_i18n::t!("pet.daypart.morning_work").to_string().into(),
+            PetDaypart::MiddayBreak => rust_i18n::t!("pet.daypart.midday_break").to_string().into(),
+            PetDaypart::AfternoonTea => rust_i18n::t!("pet.daypart.afternoon_tea").to_string().into(),
+            PetDaypart::EveningWindDown => rust_i18n::t!("pet.daypart.evening_wind_down").to_string().into(),
+            PetDaypart::NightCompanion => rust_i18n::t!("pet.daypart.night_companion").to_string().into(),
+            PetDaypart::LateNight => rust_i18n::t!("pet.daypart.late_night").to_string().into(),
+        }
+    }
+}
+
+impl PetRoutineActivity {
+    pub fn label(self) -> SharedString {
+        match self {
+            Self::MorningStretch => rust_i18n::t!("pet.routine.morning_stretch").to_string().into(),
+            Self::MorningCoffee => rust_i18n::t!("pet.routine.morning_coffee").to_string().into(),
+            Self::FocusedPatrol => rust_i18n::t!("pet.routine.focused_patrol").to_string().into(),
+            Self::LunchSnack => rust_i18n::t!("pet.routine.lunch_snack").to_string().into(),
+            Self::MiddayNap => rust_i18n::t!("pet.routine.midday_nap").to_string().into(),
+            Self::AfternoonTea => rust_i18n::t!("pet.routine.afternoon_tea").to_string().into(),
+            Self::SunsetStroll => rust_i18n::t!("pet.routine.sunset_stroll").to_string().into(),
+            Self::NightLamp => rust_i18n::t!("pet.routine.night_lamp").to_string().into(),
+            Self::LateNightDoze => rust_i18n::t!("pet.routine.late_night_doze").to_string().into(),
+            Self::WeekendLounge => rust_i18n::t!("pet.routine.weekend_lounge").to_string().into(),
+        }
+    }
+
+    pub fn status_label(self) -> SharedString {
+        match self {
+            Self::MorningStretch => rust_i18n::t!("pet.routine.status.morning_stretch").to_string().into(),
+            Self::MorningCoffee => rust_i18n::t!("pet.routine.status.morning_coffee").to_string().into(),
+            Self::FocusedPatrol => rust_i18n::t!("pet.routine.status.focused_patrol").to_string().into(),
+            Self::LunchSnack => rust_i18n::t!("pet.routine.status.lunch_snack").to_string().into(),
+            Self::MiddayNap => rust_i18n::t!("pet.routine.status.midday_nap").to_string().into(),
+            Self::AfternoonTea => rust_i18n::t!("pet.routine.status.afternoon_tea").to_string().into(),
+            Self::SunsetStroll => rust_i18n::t!("pet.routine.status.sunset_stroll").to_string().into(),
+            Self::NightLamp => rust_i18n::t!("pet.routine.status.night_lamp").to_string().into(),
+            Self::LateNightDoze => rust_i18n::t!("pet.routine.status.late_night_doze").to_string().into(),
+            Self::WeekendLounge => rust_i18n::t!("pet.routine.status.weekend_lounge").to_string().into(),
+        }
+    }
+
+    pub fn bubble_message(self) -> String {
+        match self {
+            Self::MorningStretch => rust_i18n::t!("pet.routine.bubble.morning_stretch").to_string(),
+            Self::MorningCoffee => rust_i18n::t!("pet.routine.bubble.morning_coffee").to_string(),
+            Self::FocusedPatrol => rust_i18n::t!("pet.routine.bubble.focused_patrol").to_string(),
+            Self::LunchSnack => rust_i18n::t!("pet.routine.bubble.lunch_snack").to_string(),
+            Self::MiddayNap => rust_i18n::t!("pet.routine.bubble.midday_nap").to_string(),
+            Self::AfternoonTea => rust_i18n::t!("pet.routine.bubble.afternoon_tea").to_string(),
+            Self::SunsetStroll => rust_i18n::t!("pet.routine.bubble.sunset_stroll").to_string(),
+            Self::NightLamp => rust_i18n::t!("pet.routine.bubble.night_lamp").to_string(),
+            Self::LateNightDoze => rust_i18n::t!("pet.routine.bubble.late_night_doze").to_string(),
+            Self::WeekendLounge => rust_i18n::t!("pet.routine.bubble.weekend_lounge").to_string(),
         }
     }
 }

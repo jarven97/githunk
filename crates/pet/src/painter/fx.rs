@@ -2,7 +2,9 @@ use std::f32::consts::TAU;
 
 use gpui_kit::{Hsla, Window};
 
-use crate::model::{PetAccessory, PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather};
+use crate::model::{
+    PetAccessory, PetRepoAlertState, PetRoutineActivity, PetScene, PetSpecies, PetStage, PetWeather,
+};
 use crate::painter::{DrawCtx, PetDrawTarget, PetRenderParams, paint_standalone_toy_with_window};
 use crate::rig::EvaluatedRig;
 use crate::runtime::PetMotion;
@@ -111,6 +113,46 @@ pub fn paint_back_stage_fx(
         ctx.raw_oval(target, 0.50, 0.80, 0.12, 0.088, ctx.col(0xFFFBEB, 0.88));
     }
 
+    // Daily routine stage backdrops
+    if let PetMotion::Routine(activity) = params.motion {
+        match activity {
+            PetRoutineActivity::MorningStretch => {
+                ctx.raw_circle(target, 0.20, 0.20, 0.13, ctx.col(0xFDE047, 0.22));
+                ctx.raw_circle(target, 0.20, 0.20, 0.068, ctx.col(0xFACC15, 0.84));
+            }
+            PetRoutineActivity::SunsetStroll => {
+                ctx.raw_oval(target, 0.50, 0.58, 0.44, 0.36, ctx.col(0xFB923C, 0.18));
+                ctx.raw_circle(target, 0.78, 0.22, 0.095, ctx.col(0xF97316, 0.26));
+                ctx.raw_circle(target, 0.78, 0.22, 0.056, ctx.col(0xFDBA74, 0.82));
+            }
+            PetRoutineActivity::NightLamp => {
+                let glow = 0.22 + 0.06 * (params.elapsed_secs * 2.2).sin();
+                ctx.raw_oval(target, 0.52, 0.56, 0.44, 0.38, ctx.col(0x1E293B, 0.30));
+                ctx.raw_circle(target, 0.76, 0.34, 0.18, ctx.col(0xFDE047, glow));
+                paint_sparkle(ctx, target, 0.20, 0.18, 0.024, ctx.col(0xFEF08A, 0.82));
+            }
+            PetRoutineActivity::MiddayNap => {
+                ctx.raw_oval(target, 0.50, 0.82, 0.34, 0.09, ctx.col(0xBFDBFE, 0.60));
+                ctx.raw_oval(target, 0.50, 0.81, 0.26, 0.065, ctx.col(0xEFF6FF, 0.75));
+            }
+            PetRoutineActivity::LateNightDoze => {
+                ctx.raw_oval(target, 0.50, 0.56, 0.44, 0.38, ctx.col(0x0F172A, 0.34));
+                ctx.raw_circle(target, 0.22, 0.20, 0.065, ctx.col(0xFDE68A, 0.88));
+                ctx.raw_circle(target, 0.25, 0.175, 0.055, ctx.col(0x0F172A, 0.82));
+            }
+            PetRoutineActivity::WeekendLounge => {
+                ctx.raw_oval(target, 0.50, 0.82, 0.38, 0.10, ctx.col(0xFBCFE8, 0.65));
+                ctx.raw_oval(target, 0.50, 0.81, 0.22, 0.075, ctx.col(0xFEF08A, 0.72));
+                ctx.raw_circle(target, 0.18, 0.18, 0.085, ctx.col(0xFDE047, 0.24));
+                ctx.raw_circle(target, 0.18, 0.18, 0.048, ctx.col(0xFACC15, 0.85));
+            }
+            PetRoutineActivity::MorningCoffee
+            | PetRoutineActivity::FocusedPatrol
+            | PetRoutineActivity::LunchSnack
+            | PetRoutineActivity::AfternoonTea => {}
+        }
+    }
+
     // Soft pastel rainbow arc easter egg (push success / storm cleared)
     if params.show_rainbow && !params.reduced_motion {
         let pulse = 0.44 + 0.12 * (params.elapsed_secs * 2.4).sin();
@@ -210,7 +252,12 @@ pub fn paint_front_fx_and_weather(
     rig: &EvaluatedRig,
     target: &mut dyn PetDrawTarget,
 ) {
-    let sleeping = matches!(params.motion, PetMotion::Sleep | PetMotion::NightSleep);
+    let sleeping = matches!(
+        params.motion,
+        PetMotion::Sleep
+            | PetMotion::NightSleep
+            | PetMotion::Routine(PetRoutineActivity::MiddayNap | PetRoutineActivity::LateNightDoze)
+    );
 
     // 1. Weather particles & cozy pastel yellow umbrella (roam & preview stages)
     if params.show_weather_fx && !rig.lod_mini && !params.reduced_motion {
@@ -517,6 +564,134 @@ pub fn paint_front_fx_and_weather(
             );
             ctx.circle(target, 0.815, 0.255 + bob, 0.022, ctx.col(0x38BDF8, 0.96));
         }
+        PetMotion::Routine(activity) if !rig.lod_mini => match activity {
+            PetRoutineActivity::MorningStretch => {
+                let tw = 0.032 + 0.010 * (params.elapsed_secs * 5.0).sin();
+                paint_sparkle(ctx, target, 0.80, 0.20, tw, ctx.col(0xFACC15, 0.94));
+                paint_sparkle(ctx, target, 0.22, 0.28, tw * 0.75, ctx.col(0xFDE047, 0.86));
+            }
+            PetRoutineActivity::MorningCoffee | PetRoutineActivity::AfternoonTea => {
+                let cx = 0.77;
+                let cy = 0.65;
+                let cup_top = if activity == PetRoutineActivity::MorningCoffee {
+                    0xFDE68A
+                } else {
+                    0xBBF7D0
+                };
+                let cup_bot = if activity == PetRoutineActivity::MorningCoffee {
+                    0xD97706
+                } else {
+                    0x16A34A
+                };
+                ctx.ellipse_path(
+                    target,
+                    cx,
+                    cy,
+                    0.056,
+                    0.062,
+                    ctx.grad(180.0, cup_top, cup_bot, 0.96),
+                    Some((0.014, ctx.col(0x533423, 0.88))),
+                );
+                ctx.stroke_cubic(
+                    target,
+                    (cx + 0.052, cy - 0.024),
+                    &[((cx + 0.095, cy - 0.024), (cx + 0.095, cy + 0.028), (cx + 0.052, cy + 0.028))],
+                    0.014,
+                    ctx.col(0x533423, 0.84),
+                );
+                if !params.reduced_motion {
+                    let sp = (params.elapsed_secs * 1.1) % 1.0;
+                    let steam_col = ctx.col(0xF8FAFC, (1.0 - sp) * 0.78);
+                    ctx.stroke_cubic(
+                        target,
+                        (cx - 0.014, cy - 0.075 - sp * 0.06),
+                        &[((cx - 0.028, cy - 0.105 - sp * 0.06), (cx + 0.004, cy - 0.125 - sp * 0.06), (cx - 0.010, cy - 0.155 - sp * 0.06))],
+                        0.012,
+                        steam_col,
+                    );
+                }
+            }
+            PetRoutineActivity::FocusedPatrol => {
+                let gx = 0.79;
+                let gy = 0.60;
+                ctx.stroke_line(
+                    target,
+                    (gx - 0.028, gy + 0.028),
+                    (gx - 0.068, gy + 0.068),
+                    0.018,
+                    ctx.col(0x475569, 0.92),
+                );
+                ctx.ellipse_path(
+                    target,
+                    gx,
+                    gy,
+                    0.042,
+                    0.042,
+                    ctx.col(0xBAE6FD, 0.72),
+                    Some((0.015, ctx.col(0x334155, 0.92))),
+                );
+            }
+            PetRoutineActivity::LunchSnack => {
+                let bx = 0.77;
+                let by = 0.64;
+                ctx.poly(
+                    target,
+                    &[(bx, by - 0.060), (bx - 0.062, by + 0.046), (bx + 0.062, by + 0.046)],
+                    ctx.col(0xFFFBEB, 0.98),
+                );
+                ctx.oval(target, bx, by + 0.028, 0.032, 0.020, ctx.col(0x1E293B, 0.92));
+                let tw = 0.028 + 0.008 * (params.elapsed_secs * 6.0).sin();
+                paint_sparkle(ctx, target, 0.22, 0.24, tw, ctx.col(0xFACC15, 0.92));
+            }
+            PetRoutineActivity::MiddayNap | PetRoutineActivity::LateNightDoze => {
+                let zp = (params.elapsed_secs * 0.7) % 1.0;
+                paint_z_glyph(
+                    ctx,
+                    target,
+                    0.75,
+                    0.34 - zp * 0.10,
+                    0.024,
+                    ctx.col(0x93C5FD, (1.0 - zp * 0.4) * 0.88),
+                );
+                paint_z_glyph(
+                    ctx,
+                    target,
+                    0.83,
+                    0.22 - zp * 0.08,
+                    0.032,
+                    ctx.col(0xBAE6FD, (1.0 - zp * 0.5) * 0.82),
+                );
+            }
+            PetRoutineActivity::SunsetStroll => {
+                let tw = 0.030 + 0.008 * (params.elapsed_secs * 3.5).sin();
+                paint_sparkle(ctx, target, 0.20, 0.22, tw, ctx.col(0xFDBA74, 0.92));
+                paint_sparkle(ctx, target, 0.82, 0.26, tw * 0.8, ctx.col(0xFDE68A, 0.86));
+            }
+            PetRoutineActivity::NightLamp => {
+                let lx = 0.80;
+                let ly = 0.52;
+                ctx.stroke_line(
+                    target,
+                    (lx, ly + 0.06),
+                    (lx, ly + 0.22),
+                    0.016,
+                    ctx.col(0x475569, 0.92),
+                );
+                ctx.oval(target, lx, ly + 0.23, 0.052, 0.016, ctx.col(0x475569, 0.92));
+                ctx.poly(
+                    target,
+                    &[(lx - 0.055, ly + 0.06), (lx + 0.055, ly + 0.06), (lx + 0.032, ly - 0.025), (lx - 0.032, ly - 0.025)],
+                    ctx.col(0xFDE047, 0.94),
+                );
+                ctx.circle(target, lx, ly + 0.075, 0.032, ctx.col(0xFEF9C3, 0.55));
+            }
+            PetRoutineActivity::WeekendLounge => {
+                let tw = 0.034 + 0.010 * (params.elapsed_secs * 4.5).sin();
+                paint_sparkle(ctx, target, 0.82, 0.18, tw, ctx.col(0xF472B6, 0.95));
+                paint_sparkle(ctx, target, 0.20, 0.26, tw * 0.85, ctx.col(0x38BDF8, 0.92));
+                paint_heart(ctx, target, 0.78, 0.30, 0.038, ctx.col(0xFB7185, 0.88));
+            }
+        },
         _ => {}
     }
 

@@ -165,3 +165,66 @@ pet.click.perimeter_lap: Zoomies! Doing a lap around the app!
 pet.click.status_dash: Scurrying across the status bar~
 pet.click.dance_spin: Happy little victory dance!
 pet.click.lap_done: What a great run!
+pet.menu.routine: Daily Routine
+pet.daypart.early_morning: Early Morning
+pet.daypart.morning_work: Morning
+pet.daypart.midday_break: Midday
+pet.daypart.afternoon_tea: Afternoon
+pet.daypart.evening_wind_down: Evening
+pet.daypart.night_companion: Night
+pet.daypart.late_night: Late Night
+pet.routine.morning_stretch: Morning stretch
+pet.routine.morning_coffee: Morning coffee
+pet.routine.focused_patrol: Desk patrol
+pet.routine.lunch_snack: Lunch break
+pet.routine.midday_nap: Midday nap
+pet.routine.afternoon_tea: Afternoon tea
+pet.routine.sunset_stroll: Sunset stroll
+pet.routine.night_lamp: Night lamp
+pet.routine.late_night_doze: Late-night doze
+pet.routine.weekend_lounge: Weekend lounge (Easter egg)
+pet.routine.status.morning_stretch: Stretching for the morning
+pet.routine.status.morning_coffee: Sipping morning coffee
+pet.routine.status.focused_patrol: Patrolling the desk
+pet.routine.status.lunch_snack: Enjoying lunch
+pet.routine.status.midday_nap: Taking a midday power nap
+pet.routine.status.afternoon_tea: Sipping afternoon tea
+pet.routine.status.sunset_stroll: Out for a sunset stroll
+pet.routine.status.night_lamp: Keeping watch by the night lamp
+pet.routine.status.late_night_doze: Dozing off late at night
+pet.routine.status.weekend_lounge: Lounging in weekend mode
+pet.routine.bubble.morning_stretch: Good morning! Big stretch to wake up fresh~
+pet.routine.bubble.morning_coffee: Brewed a fresh morning coffee — let's roll!
+pet.routine.bubble.focused_patrol: Morning patrol active! Watching out for sneaky bugs~
+pet.routine.bubble.lunch_snack: Lunchtime! Fuel up and enjoy a good meal~
+pet.routine.bubble.midday_nap: Quick midday power nap for a sharp afternoon~
+pet.routine.bubble.afternoon_tea: Tea o'clock! Hydrate and rest your eyes a bit~
+pet.routine.bubble.sunset_stroll: Golden hour! Time to wrap up commits and unwind~
+pet.routine.bubble.night_lamp: Warm desk lamp on — keeping you company tonight~
+pet.routine.bubble.late_night_doze: "*Yawn*… Getting late! Save your work and get some rest~"
+pet.routine.bubble.weekend_lounge: Weekend easter egg! No deadlines today — pure chill vibes~
+pet.greeting.early_morning: Good morning! Fresh start — stretch and ease into the day~
+pet.greeting.morning_work: Morning! Coffee's ready, let's build something great~
+pet.greeting.midday_break: Happy midday! Take a proper lunch and recharge~
+pet.greeting.afternoon_tea: Good afternoon! Tea break time — roll your shoulders~
+pet.greeting.evening_wind_down: Good evening! Great work today — time to wrap up~
+pet.greeting.night_companion: Good evening~ Night lamp's glowing while I keep you company~
+pet.greeting.weekend_morning: Happy weekend! Take it slow and enjoy the morning~
+pet.greeting.weekend_afternoon: Sunny weekend afternoon! Chill vibes or a fun side project?
+pet.greeting.weekend_night: Cozy weekend night — rest up and recharge for next week~
+pet.click.routine.early_morning_1: Early bird catches the cleanest commits!
+pet.click.routine.early_morning_2: Morning minds are sharpest — grab a glass of water~
+pet.click.routine.morning_work_1: Peak morning focus — cheering you on quietly!
+pet.click.routine.morning_work_2: Coffee powered and ready to ship~
+pet.click.routine.midday_break_1: Good food fuels great code — don't skip lunch!
+pet.click.routine.midday_break_2: A 10-minute midday recharge works wonders~
+pet.click.routine.afternoon_tea_1: Afternoon slump? Tea break to the rescue!
+pet.click.routine.afternoon_tea_2: Look away from the screen for 20 seconds~
+pet.click.routine.evening_wind_down_1: Sunset check-in — don't forget to push your work!
+pet.click.routine.evening_wind_down_2: Almost dinner time — treat yourself tonight!
+pet.click.routine.night_companion_1: Quiet night coding — right here under the warm lamp~
+pet.click.routine.night_companion_2: Easy pace tonight, keep your screen gentle on the eyes~
+pet.click.routine.late_night_1: Super late! That bug will still be there tomorrow~
+pet.click.routine.late_night_2: "*Yawn*… Sleep is the ultimate performance optimization!"
+pet.click.routine.weekend_1: Weekend easter egg! Extra luck boost for coding on a weekend~
+pet.click.routine.weekend_2: Weekend hacking out of pure passion — remember to chill too~

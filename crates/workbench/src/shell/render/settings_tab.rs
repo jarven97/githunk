@@ -251,6 +251,13 @@ impl AppShell {
                             .ok();
                     }
                 }),
+                on_set_pet_daily_routine: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |enabled, cx| {
+                        app.update(cx, |app, cx| app.set_pet_daily_routine(enabled, cx))
+                            .ok();
+                    }
+                }),
                 on_set_pet_reduced_motion: std::rc::Rc::new({
                     let app = app_entity.clone();
                     move |enabled, cx| {

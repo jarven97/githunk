@@ -1,11 +1,11 @@
 use web_time::{Duration, Instant};
 
-use chrono::{Datelike, Local, Timelike};
+use chrono::{Datelike, Local, Timelike, Weekday};
 
 use crate::model::{
-    PetBondTier, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode, PetMood,
-    PetRepoAlertState, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone,
-    PetWanderZone, PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
+    PetBondTier, PetDaypart, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode, PetMood,
+    PetRepoAlertState, PetReviewVerdict, PetRoutineActivity, PetScene, PetSettings, PetSpecies,
+    PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
 };
 use crate::physics::PetPhysicsState;
 
@@ -79,6 +79,24 @@ pub fn detect_greeting_slot(hour: u32, minute: u32) -> Option<PetGreetingSlot> {
     }
 }
 
+/// Maps local `(hour, minute)` into one of the seven daily routine windows.
+pub fn detect_daypart(hour: u32, _minute: u32) -> PetDaypart {
+    match hour % 24 {
+        6..=8 => PetDaypart::EarlyMorning,
+        9..=11 => PetDaypart::MorningWork,
+        12..=13 => PetDaypart::MiddayBreak,
+        14..=17 => PetDaypart::AfternoonTea,
+        18..=20 => PetDaypart::EveningWindDown,
+        21..=22 => PetDaypart::NightCompanion,
+        _ => PetDaypart::LateNight,
+    }
+}
+
+/// Returns `true` on Saturday or Sunday for weekend easter eggs.
+pub fn is_weekend_weekday(weekday: Weekday) -> bool {
+    matches!(weekday, Weekday::Sat | Weekday::Sun)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PetMotion {
     #[default]
@@ -97,6 +115,7 @@ pub enum PetMotion {
     BeachSunbathe,
     NightSleep,
     Mischief,
+    Routine(PetRoutineActivity),
     Eating,
     TummyFull,
     Trick,
@@ -246,6 +265,13 @@ pub struct PetRuntimeState {
     pub consecutive_failures: u8,
     auto_weather_override: bool,
     last_greeting_slot: Option<(String, PetGreetingSlot)>,
+    last_daypart_greeted: Option<(String, PetDaypart)>,
+    pub current_daypart: PetDaypart,
+    pub is_weekend: bool,
+    pub daily_routine_enabled: bool,
+    pub active_routine: Option<PetRoutineActivity>,
+    pub routine_until: Option<Instant>,
+    pub routine_manual: bool,
     pub active_scene: PetScene,
     pub scene_until: Option<Instant>,
     pub micro_action: PetMicroAction,
@@ -331,6 +357,13 @@ impl PetRuntimeState {
             consecutive_failures: 0,
             auto_weather_override: false,
             last_greeting_slot: None,
+            last_daypart_greeted: None,
+            current_daypart: PetDaypart::MorningWork,
+            is_weekend: false,
+            daily_routine_enabled: true,
+            active_routine: None,
+            routine_until: None,
+            routine_manual: false,
             active_scene: PetScene::None,
             scene_until: None,
             micro_action: PetMicroAction::None,
@@ -385,8 +418,101 @@ impl PetRuntimeState {
         }
         state.reduced_motion = settings.reduced_motion;
         state.quiet_mode = settings.quiet_mode;
+        state.daily_routine_enabled = settings.daily_routine_enabled;
         state.bond_tier = settings.bond.tier();
         state
+    }
+
+    pub fn sync_clock(&mut self, hour: u32, minute: u32, is_weekend: bool) {
+        self.current_daypart = detect_daypart(hour, minute);
+        self.is_weekend = is_weekend;
+    }
+
+    pub fn clear_routine(&mut self) {
+        self.active_routine = None;
+        self.routine_until = None;
+        self.routine_manual = false;
+    }
+
+    /// Manually triggers or toggles a daily routine activity preview (including the weekend easter egg).
+    /// Returns `true` if the activity is now active, or `false` if it was toggled off.
+    pub fn trigger_routine_preview(
+        &mut self,
+        activity: PetRoutineActivity,
+        mood: PetMood,
+        now: Instant,
+    ) -> bool {
+        if self.active_routine == Some(activity) && self.routine_manual {
+            self.clear_routine();
+            self.motion = self.resolve_motion(mood, now);
+            return false;
+        }
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.micro_until = None;
+        self.target_norm = None;
+        self.dock_target_norm = None;
+        self.perimeter_lap = None;
+        self.active_toy = None;
+        self.cursor_chase = false;
+        self.cursor_chase_until = None;
+        self.cursor_chase_moving = false;
+        self.active_routine = Some(activity);
+        self.routine_until = Some(now + activity.preview_duration());
+        self.routine_manual = true;
+        self.physics.trigger_pet_squish();
+        self.set_speech_bubble(
+            activity.bubble_message(),
+            SPEECH_BUBBLE_DURATION,
+            None,
+            now,
+        );
+        self.motion = self.resolve_motion(mood, now);
+        true
+    }
+
+    pub fn pick_routine_for_daypart(
+        &mut self,
+        daypart: PetDaypart,
+        is_weekend: bool,
+    ) -> PetRoutineActivity {
+        if is_weekend {
+            let weekend_chance = if daypart == PetDaypart::LateNight {
+                0.20
+            } else {
+                0.45
+            };
+            if self.next_f32() < weekend_chance {
+                return PetRoutineActivity::WeekendLounge;
+            }
+        }
+        match daypart {
+            PetDaypart::EarlyMorning => {
+                if (self.next_u64() & 1) == 0 {
+                    PetRoutineActivity::MorningStretch
+                } else {
+                    PetRoutineActivity::MorningCoffee
+                }
+            }
+            PetDaypart::MorningWork => {
+                if (self.next_u64() & 1) == 0 {
+                    PetRoutineActivity::MorningCoffee
+                } else {
+                    PetRoutineActivity::FocusedPatrol
+                }
+            }
+            PetDaypart::MiddayBreak => {
+                if (self.next_u64() & 1) == 0 {
+                    PetRoutineActivity::LunchSnack
+                } else {
+                    PetRoutineActivity::MiddayNap
+                }
+            }
+            PetDaypart::AfternoonTea => PetRoutineActivity::AfternoonTea,
+            PetDaypart::EveningWindDown => PetRoutineActivity::SunsetStroll,
+            PetDaypart::NightCompanion => PetRoutineActivity::NightLamp,
+            PetDaypart::LateNight => PetRoutineActivity::LateNightDoze,
+        }
     }
 
     pub fn set_rng_seed(&mut self, seed: u64) {
@@ -467,6 +593,70 @@ impl PetRuntimeState {
         true
     }
 
+    /// Daypart- and weekend-aware greeting check. Falls back to legacy 3-slot greeting when
+    /// `daily_routine_enabled` is false.
+    #[allow(clippy::too_many_arguments)]
+    pub fn maybe_trigger_routine_greeting(
+        &mut self,
+        date_str: &str,
+        hour: u32,
+        minute: u32,
+        is_weekend: bool,
+        daily_routine_enabled: bool,
+        mood: PetMood,
+        now: Instant,
+    ) -> bool {
+        self.sync_clock(hour, minute, is_weekend);
+        self.daily_routine_enabled = daily_routine_enabled;
+        if !daily_routine_enabled {
+            return self.maybe_trigger_time_greeting(date_str, hour, minute, mood, now);
+        }
+        if self.quiet_mode
+            || self.is_busy
+            || self.dragging
+            || mood.is_sleep_state()
+            || self.active_scene == PetScene::NightSleep
+            || self.active_speech_bubble(now).is_some()
+        {
+            return false;
+        }
+        let daypart = self.current_daypart;
+        if self
+            .last_daypart_greeted
+            .as_ref()
+            .is_some_and(|(d, p)| d == date_str && *p == daypart)
+        {
+            return false;
+        }
+        self.last_daypart_greeted = Some((date_str.to_owned(), daypart));
+        let key = if is_weekend {
+            match daypart {
+                PetDaypart::EarlyMorning | PetDaypart::MorningWork => {
+                    "pet.greeting.weekend_morning"
+                }
+                PetDaypart::MiddayBreak
+                | PetDaypart::AfternoonTea
+                | PetDaypart::EveningWindDown => "pet.greeting.weekend_afternoon",
+                PetDaypart::NightCompanion | PetDaypart::LateNight => {
+                    "pet.greeting.weekend_night"
+                }
+            }
+        } else {
+            match daypart {
+                PetDaypart::EarlyMorning => "pet.greeting.early_morning",
+                PetDaypart::MorningWork => "pet.greeting.morning_work",
+                PetDaypart::MiddayBreak => "pet.greeting.midday_break",
+                PetDaypart::AfternoonTea => "pet.greeting.afternoon_tea",
+                PetDaypart::EveningWindDown => "pet.greeting.evening_wind_down",
+                PetDaypart::NightCompanion => "pet.greeting.night_companion",
+                PetDaypart::LateNight => "pet.greeting.late_night",
+            }
+        };
+        let msg = rust_i18n::t!(key).into_owned();
+        self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
+        true
+    }
+
     /// Resolves effective motion strictly following priority:
     /// PickedUp > Busy > LevelUp > Celebrate/Stumble > ComboDelight > Petted
     ///   > Rubbing > ToyChase > ActiveScene > Walk > Sleep > Idle.
@@ -509,6 +699,11 @@ impl PetRuntimeState {
                 PetScene::None => PetMotion::Idle,
             };
         }
+        if let Some(routine) = self.active_routine
+            && self.routine_until.is_none_or(|until| now < until)
+        {
+            return PetMotion::Routine(routine);
+        }
         if self.perimeter_lap.is_some() {
             return PetMotion::Walk;
         }
@@ -546,6 +741,7 @@ impl PetRuntimeState {
             self.cursor_chase_moving = false;
             self.toss_vx_px = 0.0;
             self.clear_scene();
+            self.clear_routine();
             self.micro_action = PetMicroAction::None;
         }
         self.motion = self.resolve_motion(mood, now);
@@ -634,6 +830,7 @@ impl PetRuntimeState {
         now: Instant,
     ) {
         self.target_norm = None;
+        self.clear_routine();
         self.micro_action = PetMicroAction::None;
         self.active_scene = scene;
         self.scene_until = if scene == PetScene::None {
@@ -965,7 +1162,51 @@ impl PetRuntimeState {
         }
     }
 
-    fn pick_random_click_quip(&mut self, fallback: &str) -> String {
+    pub fn pick_contextual_click_quip(&mut self, fallback: &str) -> String {
+        if self.daily_routine_enabled {
+            let use_contextual = (self.next_u64() & 1) == 0;
+            if use_contextual {
+                let keys: [&str; 2] = if self.is_weekend && (self.next_u64() & 1) == 0 {
+                    ["pet.click.routine.weekend_1", "pet.click.routine.weekend_2"]
+                } else {
+                    match self.current_daypart {
+                        PetDaypart::EarlyMorning => [
+                            "pet.click.routine.early_morning_1",
+                            "pet.click.routine.early_morning_2",
+                        ],
+                        PetDaypart::MorningWork => [
+                            "pet.click.routine.morning_work_1",
+                            "pet.click.routine.morning_work_2",
+                        ],
+                        PetDaypart::MiddayBreak => [
+                            "pet.click.routine.midday_break_1",
+                            "pet.click.routine.midday_break_2",
+                        ],
+                        PetDaypart::AfternoonTea => [
+                            "pet.click.routine.afternoon_tea_1",
+                            "pet.click.routine.afternoon_tea_2",
+                        ],
+                        PetDaypart::EveningWindDown => [
+                            "pet.click.routine.evening_wind_down_1",
+                            "pet.click.routine.evening_wind_down_2",
+                        ],
+                        PetDaypart::NightCompanion => [
+                            "pet.click.routine.night_companion_1",
+                            "pet.click.routine.night_companion_2",
+                        ],
+                        PetDaypart::LateNight => [
+                            "pet.click.routine.late_night_1",
+                            "pet.click.routine.late_night_2",
+                        ],
+                    }
+                };
+                let idx = (self.next_u64() as usize) % keys.len();
+                let msg = rust_i18n::t!(keys[idx]).into_owned();
+                if !msg.is_empty() {
+                    return msg;
+                }
+            }
+        }
         const KEYS: [&str; 6] = [
             "pet.click.quip_1",
             "pet.click.quip_2",
@@ -1119,7 +1360,7 @@ impl PetRuntimeState {
                 self.micro_action = PetMicroAction::None;
                 self.physics.trigger_pet_squish();
                 self.transient_motion = Some((PetMotion::Petted, now + PETTED_DURATION));
-                let msg = self.pick_random_click_quip(&head_fallback_msg);
+                let msg = self.pick_contextual_click_quip(&head_fallback_msg);
                 self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
                 self.motion = self.resolve_motion(mood, now);
             }
@@ -1974,9 +2215,14 @@ impl PetRuntimeState {
             || (self.cursor_chase && self.cursor_chase_moving)
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
+            || (ambient_fx_allowed && matches!(self.motion, PetMotion::Routine(_)))
             || !matches!(
                 self.motion,
-                PetMotion::Idle | PetMotion::Sleep | PetMotion::EdgePerch | PetMotion::Focusing
+                PetMotion::Idle
+                    | PetMotion::Sleep
+                    | PetMotion::EdgePerch
+                    | PetMotion::Focusing
+                    | PetMotion::Routine(_)
             )
             || (ambient_fx_allowed
                 && self.habitat == PetHabitatMode::FreeRoam
@@ -2016,6 +2262,13 @@ impl PetRuntimeState {
             | PetMotion::Alert => Some(ACTIVE_TICK_INTERVAL),
             PetMotion::Walk | PetMotion::Mischief => Some(CALM_ANIM_TICK_INTERVAL),
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
+            PetMotion::Routine(_) => {
+                if self.reduced_motion || self.quiet_mode {
+                    Some(IDLE_TICK_INTERVAL)
+                } else {
+                    Some(AMBIENT_FX_TICK_INTERVAL)
+                }
+            }
             PetMotion::Focusing => Some(IDLE_TICK_INTERVAL),
             PetMotion::Idle | PetMotion::Sleep | PetMotion::EdgePerch => {
                 if (self.cursor_chase && self.cursor_chase_moving)
@@ -2227,10 +2480,20 @@ impl PetRuntimeState {
         {
             self.clear_speech_bubble();
         }
+        self.daily_routine_enabled = settings.daily_routine_enabled;
+        if !settings.daily_routine_enabled && !self.routine_manual && self.active_routine.is_some() {
+            self.clear_routine();
+        }
         if let Some(until) = self.scene_until
             && now >= until
         {
             self.clear_scene();
+            self.schedule_next_wander(mood, now);
+        }
+        if let Some(until) = self.routine_until
+            && now >= until
+        {
+            self.clear_routine();
             self.schedule_next_wander(mood, now);
         }
         if let Some(until) = self.micro_until
@@ -2700,6 +2963,7 @@ impl PetRuntimeState {
             && self.perimeter_lap.is_none()
             && self.transient_motion.is_none()
             && self.active_scene == PetScene::None
+            && self.active_routine.is_none()
             && self.active_toy.is_none()
             && !self.cursor_chase
             && self.toss_vx_px.abs() <= 8.0
@@ -2776,13 +3040,25 @@ impl PetRuntimeState {
                         self.micro_action = PetMicroAction::None;
                         self.micro_until = None;
                         let roll = self.next_f32();
-                        if Self::is_late_night_now() && roll < 0.42 {
+                        if settings.daily_routine_enabled && roll < 0.48 {
+                            let activity = self
+                                .pick_routine_for_daypart(self.current_daypart, self.is_weekend);
+                            let dur = Duration::from_secs_f32(18.0 + self.next_f32() * 14.0);
+                            self.active_routine = Some(activity);
+                            self.routine_until = Some(now + dur);
+                            self.routine_manual = false;
+                        } else if (if settings.daily_routine_enabled {
+                            self.current_daypart == PetDaypart::LateNight
+                        } else {
+                            Self::is_late_night_now()
+                        }) && roll < 0.62
+                        {
                             let dur = Duration::from_secs_f32(30.0 + self.next_f32() * 25.0);
                             self.trigger_scene(PetScene::NightSleep, dur, None, mood, now);
-                        } else if self.weather == PetWeather::Sunny && roll < 0.28 {
+                        } else if self.weather == PetWeather::Sunny && roll < 0.68 {
                             let dur = Duration::from_secs_f32(22.0 + self.next_f32() * 18.0);
                             self.trigger_scene(PetScene::BeachSunbathe, dur, None, mood, now);
-                        } else if roll < 0.44 {
+                        } else if roll < 0.78 {
                             let dur = Duration::from_secs_f32(10.0 + self.next_f32() * 8.0);
                             self.trigger_scene(PetScene::Mischief, dur, None, mood, now);
                         } else if let Some(target) = self.pick_wander_target(
@@ -2820,11 +3096,21 @@ impl PetRuntimeState {
         // Advance continuous spring physics matching resolved motion
         let sleeping = matches!(
             resolved,
-            PetMotion::Sleep | PetMotion::NightSleep | PetMotion::BeachSunbathe
+            PetMotion::Sleep
+                | PetMotion::NightSleep
+                | PetMotion::BeachSunbathe
+                | PetMotion::Routine(
+                    PetRoutineActivity::MiddayNap | PetRoutineActivity::LateNightDoze
+                )
         );
         let bonded_near = self.bond_tier >= PetBondTier::Synced && self.physics.cursor_near;
         let tail_speed = match resolved {
-            PetMotion::Sleep | PetMotion::NightSleep | PetMotion::TummyFull => 1.5,
+            PetMotion::Sleep
+            | PetMotion::NightSleep
+            | PetMotion::TummyFull
+            | PetMotion::Routine(
+                PetRoutineActivity::MiddayNap | PetRoutineActivity::LateNightDoze
+            ) => 1.5,
             PetMotion::Celebrate
             | PetMotion::LevelUp
             | PetMotion::ComboDelight
@@ -2833,7 +3119,13 @@ impl PetRuntimeState {
             | PetMotion::Trick
             | PetMotion::BellyTickle => 11.5,
             PetMotion::Busy | PetMotion::ToyChase | PetMotion::Eating | PetMotion::Typing => 10.0,
-            PetMotion::Walk | PetMotion::Alert => 7.5,
+            PetMotion::Walk
+            | PetMotion::Alert
+            | PetMotion::Routine(
+                PetRoutineActivity::FocusedPatrol | PetRoutineActivity::SunsetStroll
+            ) => 7.5,
+            PetMotion::Routine(PetRoutineActivity::WeekendLounge) => 6.2,
+            PetMotion::Routine(_) => 3.4,
             PetMotion::Focusing | PetMotion::EdgePerch => 2.2,
             _ if bonded_near => 7.2,
             _ if self.hovering_pet || self.physics.cursor_near => 5.8,

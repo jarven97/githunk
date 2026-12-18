@@ -38,10 +38,11 @@ pub use controller::{PetController, PetControllerEvent};
 pub use growth::{compute_achievement_progress, compute_pet_growth};
 pub use model::{
     PetAccessory, PetAchievement, PetAchievementProgress, PetActivityDay, PetActivityScope,
-    PetActivitySummary, PetBondState, PetBondTier, PetDailyJournal, PetFocusState, PetFocusStatus,
-    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetMood, PetPreviewPose, PetRepoAlertState,
-    PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetStage, PetTouchZone, PetWanderZone,
-    PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
+    PetActivitySummary, PetBondState, PetBondTier, PetDailyJournal, PetDaypart, PetFocusState,
+    PetFocusStatus, PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetMood, PetPreviewPose,
+    PetRepoAlertState, PetReviewVerdict, PetRoutineActivity, PetScene, PetSettings, PetSpecies,
+    PetStage, PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode, PetWorkspaceContext,
+    default_roam_pos,
 };
 pub use overlay::{
     FLOATING_PET_LOCAL_TOP_BASE_PX, FLOATING_PET_WINDOW_BASE_H_PX, FLOATING_PET_WINDOW_BASE_W_PX,
@@ -58,8 +59,8 @@ pub use runtime::{
     CURSOR_AVOID_RADIUS_PX, DOCK_DRAG_OUT_THRESHOLD_PX, DOCK_SNAP_BOTTOM_PX, IDLE_TICK_INTERVAL,
     PET_COMBO_WINDOW, PetBubbleAction, PetClickOutcome, PetFacing, PetGreetingSlot, PetMicroAction,
     PetMotion, PetPointerReleaseOutcome, PetRuntimeState, PetToy, PetTreat, RAINBOW_DURATION,
-    ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX, bubble_horizontal_align, detect_greeting_slot,
-    detect_touch_zone,
+    ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX, bubble_horizontal_align, detect_daypart,
+    detect_greeting_slot, detect_touch_zone, is_weekend_weekday,
 };
 pub use sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
 pub use status_bar::{PetStatusBarView, build_status_bar_pet_context_menu};

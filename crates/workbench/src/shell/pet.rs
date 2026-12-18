@@ -773,6 +773,15 @@ impl AppShell {
         }
     }
 
+    pub fn set_pet_daily_routine(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.pet.daily_routine_enabled != enabled {
+            self.settings_form.settings.pet.daily_routine_enabled = enabled;
+            self.save_settings();
+            self.sync_pet_controller_settings(cx);
+            cx.notify();
+        }
+    }
+
     pub fn set_pet_reduced_motion(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.settings_form.settings.pet.reduced_motion != enabled {
             self.settings_form.settings.pet.reduced_motion = enabled;
