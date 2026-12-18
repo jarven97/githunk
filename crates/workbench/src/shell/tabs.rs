@@ -3920,6 +3920,14 @@ impl AppShell {
     }
 
     pub fn open_remote_ssh_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let connected_ssh_origins: Vec<githunk_git_types::RepoOrigin> = self
+            .services
+            .router
+            .connected_origins()
+            .into_iter()
+            .filter(|origin| origin.is_ssh())
+            .collect();
+
         let destination_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t!("remote_ssh.destination_placeholder").to_string())
@@ -3931,46 +3939,98 @@ impl AppShell {
         let socket_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("remote_ssh.socket_placeholder").to_string())
         });
+        let identity_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("remote_ssh.identity_placeholder").to_string())
+        });
+        let alias_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("remote_ssh.alias_placeholder").to_string())
+        });
+        let save_to_config_state: Entity<bool> = cx.new(|_| false);
+        let connecting_state: Entity<bool> = cx.new(|_| false);
         let error_state: Entity<Option<String>> = cx.new(|_| None);
+
+        #[cfg(not(target_family = "wasm"))]
+        let ssh_config_hosts_state: Entity<Option<Vec<githunk_remote_client::SshConfigHost>>> =
+            cx.new(|_| None);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let hosts_entity = ssh_config_hosts_state.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    let hosts = cx
+                        .background_executor()
+                        .spawn(async { githunk_remote_client::load_ssh_config_hosts() })
+                        .await;
+                    let _ = cx.update(|window, cx| {
+                        hosts_entity.update(cx, |slot, cx| {
+                            *slot = Some(hosts);
+                            cx.notify();
+                        });
+                        window.refresh();
+                    });
+                })
+                .detach();
+        }
+
         destination_input.update(cx, |state, cx| state.focus(window, cx));
 
         let app_weak = cx.weak_entity();
-        let dest_for_ok = destination_input.clone();
-        let path_for_ok = path_input.clone();
-        let port_for_ok = port_input.clone();
-        let socket_for_ok = socket_input.clone();
-        let err_for_ok = error_state.clone();
+        let router = std::rc::Rc::clone(&self.services.router);
 
         window.open_dialog(cx, move |dialog, _, cx| {
+            use gpui_kit::assets::IconName;
+            use gpui_kit::base::StyledExt as _;
+            use gpui_kit::component::checkbox::Checkbox;
             use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
             use gpui_kit::component::input::Input;
-            use gpui_kit::component::v_flex;
+            use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
 
             let colors = cx.theme().colors;
             let dest_input = destination_input.clone();
             let repo_path_input = path_input.clone();
             let ssh_port_input = port_input.clone();
             let ssh_socket_input = socket_input.clone();
+            let ssh_identity_input = identity_input.clone();
+            let ssh_alias_input = alias_input.clone();
+            let save_to_config = *save_to_config_state.read(cx);
+            let is_connecting = *connecting_state.read(cx);
             let error_msg = error_state.read(cx).clone();
 
-            let app_weak = app_weak.clone();
-            let dest_for_ok = dest_for_ok.clone();
-            let path_for_ok = path_for_ok.clone();
-            let port_for_ok = port_for_ok.clone();
-            let socket_for_ok = socket_for_ok.clone();
-            let err_for_ok = err_for_ok.clone();
+            let app_weak_for_ok = app_weak.clone();
+            let router_for_ok = std::rc::Rc::clone(&router);
+            let dest_for_ok = destination_input.clone();
+            let path_for_ok = path_input.clone();
+            let port_for_ok = port_input.clone();
+            let socket_for_ok = socket_input.clone();
+            let identity_for_ok = identity_input.clone();
+            let alias_for_ok = alias_input.clone();
+            let save_for_ok = save_to_config_state.clone();
+            let connecting_for_ok = connecting_state.clone();
+            let err_for_ok = error_state.clone();
+
+            let toggle_save = save_to_config_state.clone();
 
             let footer = DialogFooter::new()
-                .child(
-                    DialogClose::new()
-                        .trigger(|button| button.label(t!("common.cancel").to_string())),
-                )
+                .child(DialogClose::new().trigger(|button| {
+                    button
+                        .label(t!("common.cancel").to_string())
+                        .disabled(is_connecting)
+                }))
                 .child(
                     DialogAction::new().child(
                         Button::new("remote-ssh-connect")
                             .primary()
-                            .label(t!("remote_ssh.connect_action").to_string())
+                            .disabled(is_connecting)
+                            .label(if is_connecting {
+                                t!("remote_ssh.connecting_action").to_string()
+                            } else {
+                                t!("remote_ssh.connect_action").to_string()
+                            })
                             .on_click(move |_, window, cx| {
+                                if *connecting_for_ok.read(cx) {
+                                    return;
+                                }
                                 let destination = dest_for_ok.read(cx).value().trim().to_owned();
                                 let remote_path = path_for_ok.read(cx).value().trim().to_owned();
                                 if destination.is_empty() || remote_path.is_empty() {
@@ -3979,6 +4039,7 @@ impl AppShell {
                                         *err = Some(msg);
                                         cx.notify();
                                     });
+                                    window.refresh();
                                     return;
                                 }
                                 let port_text = port_for_ok.read(cx).value().trim().to_owned();
@@ -3993,6 +4054,7 @@ impl AppShell {
                                                 *err = Some(msg);
                                                 cx.notify();
                                             });
+                                            window.refresh();
                                             return;
                                         }
                                     }
@@ -4000,35 +4062,258 @@ impl AppShell {
                                 let socket_text = socket_for_ok.read(cx).value().trim().to_owned();
                                 let remote_socket =
                                     (!socket_text.is_empty()).then_some(socket_text);
+                                let identity_text =
+                                    identity_for_ok.read(cx).value().trim().to_owned();
+                                let identity_file = (!identity_text.is_empty())
+                                    .then(|| PathBuf::from(identity_text));
+
+                                let should_save_config = *save_for_ok.read(cx);
+                                let alias_text = alias_for_ok.read(cx).value().trim().to_owned();
+                                if should_save_config && alias_text.is_empty() {
+                                    let msg = t!("remote_ssh.alias_required").to_string();
+                                    err_for_ok.update(cx, |err, cx| {
+                                        *err = Some(msg);
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                    return;
+                                }
 
                                 let origin = githunk_git_types::RepoOrigin::RemoteSsh {
-                                    destination,
+                                    destination: destination.clone(),
                                     port,
                                     remote_binary: None,
                                     remote_socket,
-                                    identity_file: None,
+                                    identity_file: identity_file.clone(),
                                 };
-                                app_weak
-                                    .update(cx, |app, cx| {
-                                        app.open_repository_for_origin(
-                                            origin,
-                                            PathBuf::from(remote_path),
-                                            true,
-                                            cx,
-                                        );
+
+                                connecting_for_ok.update(cx, |busy, cx| {
+                                    *busy = true;
+                                    cx.notify();
+                                });
+                                err_for_ok.update(cx, |err, cx| {
+                                    *err = None;
+                                    cx.notify();
+                                });
+                                window.refresh();
+
+                                let router = std::rc::Rc::clone(&router_for_ok);
+                                let app_weak = app_weak_for_ok.clone();
+                                let connecting_done = connecting_for_ok.clone();
+                                let err_done = err_for_ok.clone();
+
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let connect_res = router.connect(origin.clone()).await;
+                                        let _ = cx.update(|window, cx| match connect_res {
+                                            Ok(_) => {
+                                                #[cfg(not(target_family = "wasm"))]
+                                                if should_save_config {
+                                                    let (user, host_name) =
+                                                        match destination.split_once('@') {
+                                                            Some((u, h)) => (
+                                                                Some(u.to_owned()),
+                                                                Some(h.to_owned()),
+                                                            ),
+                                                            None => (None, Some(destination.clone())),
+                                                        };
+                                                    let entry =
+                                                        githunk_remote_client::SshConfigHost {
+                                                            alias: alias_text.clone(),
+                                                            host_name,
+                                                            user,
+                                                            port,
+                                                            identity_file: identity_file.clone(),
+                                                            proxy_jump: None,
+                                                            source_file: None,
+                                                        };
+                                                    if let Err(err) =
+                                                        githunk_remote_client::append_ssh_config_host(
+                                                            &entry,
+                                                        )
+                                                    {
+                                                        app_log::warn(
+                                                            "remote-ssh",
+                                                            "save-ssh-config-failed",
+                                                            err.to_string(),
+                                                        );
+                                                    }
+                                                }
+                                                connecting_done.update(cx, |busy, cx| {
+                                                    *busy = false;
+                                                    cx.notify();
+                                                });
+                                                app_weak
+                                                    .update(cx, |app, cx| {
+                                                        app.open_folder_for_origin(
+                                                            origin,
+                                                            PathBuf::from(remote_path),
+                                                            cx,
+                                                        );
+                                                        app.sync_remote_connection_badge(cx);
+                                                    })
+                                                    .ok();
+                                                window.close_dialog(cx);
+                                            }
+                                            Err(err) => {
+                                                let msg = err.to_string();
+                                                connecting_done.update(cx, |busy, cx| {
+                                                    *busy = false;
+                                                    cx.notify();
+                                                });
+                                                err_done.update(cx, |slot, cx| {
+                                                    *slot = Some(msg);
+                                                    cx.notify();
+                                                });
+                                                app_weak
+                                                    .update(cx, |app, cx| {
+                                                        app.sync_remote_connection_badge(cx);
+                                                        cx.notify();
+                                                    })
+                                                    .ok();
+                                                window.refresh();
+                                            }
+                                        });
                                     })
-                                    .ok();
-                                window.close_dialog(cx);
+                                    .detach();
                             }),
                     ),
                 );
 
+            let connected_section = (!connected_ssh_origins.is_empty()).then(|| {
+                let mut chips = h_flex().flex_wrap().gap_1p5();
+                for (idx, origin) in connected_ssh_origins.iter().enumerate() {
+                    let githunk_git_types::RepoOrigin::RemoteSsh {
+                        destination,
+                        port,
+                        remote_socket,
+                        identity_file,
+                        ..
+                    } = origin
+                    else {
+                        continue;
+                    };
+                    let label = origin
+                        .short_badge_label()
+                        .unwrap_or_else(|| destination.clone());
+                    let dest_val = destination.clone();
+                    let port_val = port.map(|p| p.to_string()).unwrap_or_default();
+                    let sock_val = remote_socket.clone().unwrap_or_default();
+                    let id_val = identity_file
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    let d_in = destination_input.clone();
+                    let p_in = port_input.clone();
+                    let s_in = socket_input.clone();
+                    let i_in = identity_input.clone();
+                    let path_in = path_input.clone();
+                    chips = chips.child(
+                        Button::new(SharedString::from(format!("ssh-connected-chip:{idx}")))
+                            .xsmall()
+                            .outline()
+                            .disabled(is_connecting)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().size(px(6.0)).rounded_full().bg(colors.success))
+                                    .child(label),
+                            )
+                            .on_click(move |_, window, cx| {
+                                d_in.update(cx, |s, cx| s.set_value(dest_val.clone(), window, cx));
+                                p_in.update(cx, |s, cx| s.set_value(port_val.clone(), window, cx));
+                                s_in.update(cx, |s, cx| s.set_value(sock_val.clone(), window, cx));
+                                i_in.update(cx, |s, cx| s.set_value(id_val.clone(), window, cx));
+                                path_in.update(cx, |s, cx| s.focus(window, cx));
+                            }),
+                    );
+                }
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_medium()
+                            .text_color(colors.muted_foreground)
+                            .child(t!("remote_ssh.connected_hosts_label").to_string()),
+                    )
+                    .child(chips)
+            });
+
+            #[cfg(not(target_family = "wasm"))]
+            let ssh_config_section = {
+                let loaded_hosts = ssh_config_hosts_state.read(cx).clone();
+                let content: gpui_kit::AnyElement = match loaded_hosts {
+                    None => div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(t!("remote_ssh.ssh_config_loading").to_string())
+                        .into_any_element(),
+                    Some(hosts) if hosts.is_empty() => div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(t!("remote_ssh.ssh_config_empty").to_string())
+                        .into_any_element(),
+                    Some(hosts) => {
+                        let mut chips = h_flex().flex_wrap().gap_1p5();
+                        for (idx, host) in hosts.into_iter().take(16).enumerate() {
+                            let alias = host.alias.clone();
+                            let subtitle = host.display_subtitle();
+                            let label = match subtitle {
+                                Some(sub) => format!("{alias} ({sub})"),
+                                None => alias.clone(),
+                            };
+                            let d_in = destination_input.clone();
+                            let p_in = port_input.clone();
+                            let i_in = identity_input.clone();
+                            let path_in = path_input.clone();
+                            chips = chips.child(
+                                Button::new(SharedString::from(format!("ssh-config-host:{idx}")))
+                                    .xsmall()
+                                    .outline()
+                                    .disabled(is_connecting)
+                                    .icon(Icon::new(IconName::Globe))
+                                    .label(label)
+                                    .on_click(move |_, window, cx| {
+                                        d_in.update(cx, |s, cx| {
+                                            s.set_value(alias.clone(), window, cx)
+                                        });
+                                        // Clear explicit port/identity so OpenSSH resolves
+                                        // the Host block directly from ~/.ssh/config.
+                                        p_in.update(cx, |s, cx| s.set_value("", window, cx));
+                                        i_in.update(cx, |s, cx| s.set_value("", window, cx));
+                                        path_in.update(cx, |s, cx| s.focus(window, cx));
+                                    }),
+                            );
+                        }
+                        chips.into_any_element()
+                    }
+                };
+                Some(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_medium()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("remote_ssh.ssh_config_label").to_string()),
+                        )
+                        .child(content),
+                )
+            };
+            #[cfg(target_family = "wasm")]
+            let ssh_config_section: Option<gpui_kit::Div> = None;
+
             dialog
                 .title(t!("remote_ssh.dialog_title").to_string())
-                .w(px(460.0))
+                .w(px(520.0))
                 .child(
                     v_flex()
                         .gap_3()
+                        .when_some(connected_section, |col, sec| col.child(sec))
+                        .when_some(ssh_config_section, |col, sec| col.child(sec))
                         .child(
                             v_flex()
                                 .gap_1()
@@ -4052,15 +4337,32 @@ impl AppShell {
                                 .child(Input::new(&repo_path_input)),
                         )
                         .child(
-                            v_flex()
-                                .gap_1()
+                            h_flex()
+                                .gap_2()
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(t!("remote_ssh.port_label").to_string()),
+                                    v_flex()
+                                        .w(px(120.0))
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(t!("remote_ssh.port_label").to_string()),
+                                        )
+                                        .child(Input::new(&ssh_port_input)),
                                 )
-                                .child(Input::new(&ssh_port_input)),
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(t!("remote_ssh.socket_label").to_string()),
+                                        )
+                                        .child(Input::new(&ssh_socket_input)),
+                                ),
                         )
                         .child(
                             v_flex()
@@ -4069,12 +4371,61 @@ impl AppShell {
                                     div()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(t!("remote_ssh.socket_label").to_string()),
+                                        .child(t!("remote_ssh.identity_label").to_string()),
                                 )
-                                .child(Input::new(&ssh_socket_input)),
+                                .child(Input::new(&ssh_identity_input)),
                         )
+                        .when(!cfg!(target_family = "wasm"), |col| {
+                            col.child(
+                                v_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        Checkbox::new("remote-ssh-save-config")
+                                            .checked(save_to_config)
+                                            .label(t!("remote_ssh.save_to_config").to_string())
+                                            .on_click(move |checked, window, cx| {
+                                                toggle_save.update(cx, |slot, cx| {
+                                                    *slot = *checked;
+                                                    cx.notify();
+                                                });
+                                                window.refresh();
+                                            }),
+                                    )
+                                    .when(save_to_config, |inner| {
+                                        inner.child(
+                                            v_flex()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(
+                                                            t!("remote_ssh.alias_label")
+                                                                .to_string(),
+                                                        ),
+                                                )
+                                                .child(Input::new(&ssh_alias_input)),
+                                        )
+                                    }),
+                            )
+                        })
                         .when_some(error_msg, |col, msg| {
-                            col.child(div().text_xs().text_color(colors.danger).child(msg))
+                            col.child(
+                                v_flex()
+                                    .gap_1()
+                                    .p_2()
+                                    .rounded_md()
+                                    .bg(colors.danger.opacity(0.08))
+                                    .border_1()
+                                    .border_color(colors.danger.opacity(0.35))
+                                    .child(div().text_xs().text_color(colors.danger).child(msg))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(colors.muted_foreground)
+                                            .child(t!("remote_ssh.connect_hint").to_string()),
+                                    ),
+                            )
                         }),
                 )
                 .footer(footer)
