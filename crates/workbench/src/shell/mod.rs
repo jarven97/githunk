@@ -1752,7 +1752,26 @@ impl AppShell {
         };
         app.restart_auto_refresh_timer(cx);
         app.start_idle_repo_park_timer(cx);
+        app.start_remote_state_watcher(cx);
         app
+    }
+
+    fn start_remote_state_watcher(&self, cx: &mut Context<Self>) {
+        let router = Rc::clone(&self.services.router);
+        cx.spawn(async move |this, cx| {
+            while router.wait_for_state_change().await {
+                if this
+                    .update(cx, |app, cx| {
+                        app.sync_remote_connection_badge(cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn bundle_for_origin(

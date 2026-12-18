@@ -3,6 +3,8 @@ pub mod client;
 
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
+#[cfg(not(target_family = "wasm"))]
+pub mod ssh_config;
 
 #[cfg(target_family = "wasm")]
 pub mod wasm;
@@ -26,6 +28,8 @@ pub use githunk_remote_proto::ServerCapabilities;
 
 #[cfg(not(target_family = "wasm"))]
 pub use native::{SshProxyConfig, SshProxyTransport};
+#[cfg(not(target_family = "wasm"))]
+pub use ssh_config::{SshConfigHost, append_ssh_config_host, load_ssh_config_hosts, parse_ssh_config};
 
 #[cfg(all(unix, not(target_family = "wasm")))]
 pub use native::UnixSocketTransport;

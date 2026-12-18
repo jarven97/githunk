@@ -1954,6 +1954,13 @@ pub trait BackendRouter {
     fn connection_state(&self, origin: &RepoOrigin) -> OriginConnectionState;
 
     fn connected_origins(&self) -> Vec<RepoOrigin>;
+
+    /// Waits for the next asynchronous remote connection state change (such as
+    /// an unexpected SSH disconnect) and returns `true` when UI state should
+    /// refresh. Returns `false` if this router does not emit background events.
+    fn wait_for_state_change(&self) -> BoxFuture<'static, bool> {
+        Box::pin(async { false })
+    }
 }
 
 /// Simple single-origin [`BackendRouter`] wrapping a pre-built [`RepoServiceBundle`].

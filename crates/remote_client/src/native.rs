@@ -98,6 +98,10 @@ impl SshProxyConfig {
             "-o".to_owned(),
             "BatchMode=yes".to_owned(),
             "-o".to_owned(),
+            "ServerAliveInterval=15".to_owned(),
+            "-o".to_owned(),
+            "ServerAliveCountMax=3".to_owned(),
+            "-o".to_owned(),
             format!(
                 "StrictHostKeyChecking={}",
                 if self.strict_host_key_checking {
@@ -128,6 +132,48 @@ impl SshProxyConfig {
 }
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<ResponseEnvelope, BackendError>>>;
+type OnCloseCallback = Arc<dyn Fn(String) + Send + Sync>;
+
+const STDERR_TAIL_LIMIT: usize = 8 * 1024;
+
+fn append_bounded_stderr(buf: &mut Vec<u8>, chunk: &[u8]) {
+    if chunk.len() >= STDERR_TAIL_LIMIT {
+        buf.clear();
+        buf.extend_from_slice(&chunk[chunk.len() - STDERR_TAIL_LIMIT..]);
+        return;
+    }
+    let overflow = (buf.len() + chunk.len()).saturating_sub(STDERR_TAIL_LIMIT);
+    if overflow > 0 {
+        buf.drain(..overflow);
+    }
+    buf.extend_from_slice(chunk);
+}
+
+fn read_stderr_tail(stderr_tail: &Arc<Mutex<Vec<u8>>>) -> String {
+    stderr_tail
+        .lock()
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+        .unwrap_or_default()
+}
+
+fn format_close_reason(base: String, stderr_tail: Option<&Arc<Mutex<Vec<u8>>>>) -> String {
+    let Some(tail_buf) = stderr_tail else {
+        return base;
+    };
+    let mut stderr = read_stderr_tail(tail_buf);
+    if stderr.is_empty() {
+        // Give the stderr reader thread a brief moment to drain trailing diagnostics
+        // emitted right as the SSH child exits.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        stderr = read_stderr_tail(tail_buf);
+    }
+    if stderr.is_empty() {
+        base
+    } else {
+        format!("{base}\n{stderr}")
+    }
+}
 
 /// Full-duplex multiplexed framed RPC transport backed by a dedicated reader thread.
 /// Multiple caller threads can have concurrent in-flight RPCs without serializing
@@ -146,6 +192,8 @@ impl<W: Write + Send + 'static> MultiplexedIo<W> {
         writer: W,
         compress: bool,
         label: &'static str,
+        stderr_tail: Option<Arc<Mutex<Vec<u8>>>>,
+        on_close: Option<OnCloseCallback>,
     ) -> Result<Self, BackendError> {
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let closed = Arc::new(AtomicBool::new(false));
@@ -155,7 +203,7 @@ impl<W: Write + Send + 'static> MultiplexedIo<W> {
         std::thread::Builder::new()
             .name(format!("githunk-{label}-reader"))
             .spawn(move || {
-                let close_reason = loop {
+                let base_reason = loop {
                     match read_frame_from::<R, ResponseEnvelope>(&mut reader) {
                         Ok(Some(resp)) => {
                             let sender = pending_bg
@@ -174,11 +222,15 @@ impl<W: Write + Send + 'static> MultiplexedIo<W> {
                         }
                     }
                 };
+                let close_reason = format_close_reason(base_reason, stderr_tail.as_ref());
                 closed_bg.store(true, Ordering::Release);
                 if let Ok(mut map) = pending_bg.lock() {
                     for (_, tx) in map.drain() {
                         let _ = tx.send(Err(BackendError::Transport(close_reason.clone())));
                     }
+                }
+                if let Some(cb) = on_close {
+                    cb(close_reason);
                 }
             })
             .map_err(|e| {
@@ -253,7 +305,7 @@ impl UnixSocketTransport {
         let reader = writer
             .try_clone()
             .map_err(|e| BackendError::Transport(format!("UDS clone failed: {e}")))?;
-        let io = MultiplexedIo::new(reader, writer, compress, "UDS")?;
+        let io = MultiplexedIo::new(reader, writer, compress, "UDS", None, None)?;
         Ok(Self { io })
     }
 
@@ -293,12 +345,20 @@ pub struct SshProxyTransport {
 
 impl SshProxyTransport {
     pub fn spawn(config: &SshProxyConfig, compress: bool) -> Result<Self, BackendError> {
+        Self::spawn_with_on_close(config, compress, None)
+    }
+
+    pub fn spawn_with_on_close(
+        config: &SshProxyConfig,
+        compress: bool,
+        on_close: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    ) -> Result<Self, BackendError> {
         let args = config.validated_ssh_args()?;
         let mut child = std::process::Command::new("ssh")
             .args(args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::piped())
             .spawn()
             .map_err(|e| BackendError::Transport(format!("failed to spawn ssh proxy: {e}")))?;
         let stdin = child
@@ -309,7 +369,31 @@ impl SshProxyTransport {
             .stdout
             .take()
             .ok_or_else(|| BackendError::Transport("missing ssh stdout pipe".to_owned()))?;
-        let io = match MultiplexedIo::new(stdout, stdin, compress, "SSH") {
+        let stderr_tail = Arc::new(Mutex::new(Vec::<u8>::new()));
+        if let Some(mut stderr) = child.stderr.take() {
+            let tail_bg = Arc::clone(&stderr_tail);
+            let _ = std::thread::Builder::new()
+                .name("githunk-ssh-stderr".to_owned())
+                .spawn(move || {
+                    let mut buf = [0u8; 2048];
+                    while let Ok(n) = stderr.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        if let Ok(mut guard) = tail_bg.lock() {
+                            append_bounded_stderr(&mut guard, &buf[..n]);
+                        }
+                    }
+                });
+        }
+        let io = match MultiplexedIo::new(
+            stdout,
+            stdin,
+            compress,
+            "SSH",
+            Some(stderr_tail),
+            on_close,
+        ) {
             Ok(io) => io,
             Err(err) => {
                 let _ = child.kill();
@@ -326,6 +410,7 @@ impl SshProxyTransport {
 
 impl Drop for SshProxyTransport {
     fn drop(&mut self) {
+        self.io.closed.store(true, Ordering::Release);
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut child) = guard.take()
         {
@@ -366,6 +451,42 @@ mod tests {
             "~/'/.local/bin/githunk server' proxy --socket '/tmp/my'\\''sock;rm -rf /'"
                 .replace("~/'/", "~/'")
         );
+        assert!(args.contains(&"ServerAliveInterval=15".to_owned()));
+        assert!(args.contains(&"ServerAliveCountMax=3".to_owned()));
+    }
+
+    #[test]
+    fn bounded_stderr_tail_keeps_most_recent_bytes() {
+        let mut buf = Vec::new();
+        let big = vec![b'a'; STDERR_TAIL_LIMIT + 100];
+        append_bounded_stderr(&mut buf, &big);
+        assert_eq!(buf.len(), STDERR_TAIL_LIMIT);
+        append_bounded_stderr(&mut buf, b"Permission denied (publickey)");
+        assert_eq!(buf.len(), STDERR_TAIL_LIMIT);
+        assert!(buf.ends_with(b"Permission denied (publickey)"));
+    }
+
+    #[test]
+    fn multiplexed_io_invokes_on_close_with_stderr_tail_on_eof() {
+        let stderr_tail = Arc::new(Mutex::new(b"Permission denied (publickey).\n".to_vec()));
+        let (tx, rx) = mpsc::sync_channel::<String>(1);
+        let on_close: OnCloseCallback = Arc::new(move |reason| {
+            let _ = tx.send(reason);
+        });
+        let reader = std::io::Cursor::new(Vec::<u8>::new());
+        let writer = Vec::<u8>::new();
+        let _io = MultiplexedIo::new(
+            reader,
+            writer,
+            false,
+            "SSH",
+            Some(stderr_tail),
+            Some(on_close),
+        )
+        .unwrap();
+        let reason = rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        assert!(reason.contains("SSH remote closed connection"));
+        assert!(reason.contains("Permission denied (publickey)."));
     }
 
     #[test]
