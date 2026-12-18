@@ -1,4 +1,4 @@
-use crate::model::{PetMood, PetSpecies};
+use crate::model::{PetMood, PetRoutineActivity, PetSpecies};
 use crate::physics::PetPhysicsState;
 use crate::runtime::{PetMicroAction, PetMotion};
 
@@ -343,6 +343,120 @@ pub fn evaluate_rig(
             tail_angle = tail_sin * 0.55;
             eyebrow_lift = 0.12;
         }
+        PetMotion::Routine(activity) => match activity {
+            PetRoutineActivity::MorningStretch => {
+                let stretch = 0.5 + 0.5 * (elapsed_secs * 1.8).sin();
+                body_scale.0 *= 1.06 + stretch * 0.08;
+                body_scale.1 *= 0.94 - stretch * 0.06;
+                body_offset.1 += 0.02 + stretch * 0.015;
+                head_offset.1 += 0.015;
+                paw_l_offset = (-0.05, 0.03);
+                paw_r_offset = (0.06, 0.03);
+                tail_angle = 0.36 + stretch * 0.10;
+                eye_style = EyeStyle::HappyArc;
+                mouth_style = MouthStyle::HappySmile;
+            }
+            PetRoutineActivity::MorningCoffee | PetRoutineActivity::AfternoonTea => {
+                let sip = (elapsed_secs * 2.2).sin();
+                head_offset.1 += 0.01 + sip.max(0.0) * 0.015;
+                head_tilt += 0.06 * sip;
+                paw_r_offset = (0.04, -0.08 + sip.max(0.0) * 0.015);
+                eye_style = EyeStyle::HappyArc;
+                mouth_style = MouthStyle::HappySmile;
+                blush_intensity = 0.85;
+                tail_angle = tail_sin * 0.22;
+            }
+            PetRoutineActivity::FocusedPatrol => {
+                let scan = (elapsed_secs * 2.4).sin();
+                head_tilt += scan * 0.12;
+                look_offset = (scan * 0.018, -0.004);
+                ear_l_angle += 0.14;
+                ear_r_angle += 0.14;
+                eye_style = EyeStyle::Sparkle;
+                mouth_style = MouthStyle::CatW;
+                tail_angle = tail_sin * 0.34;
+            }
+            PetRoutineActivity::LunchSnack => {
+                let munch = (elapsed_secs * 6.5).sin();
+                let pos = 0.5 + 0.5 * munch;
+                body_scale.0 *= 1.0 + pos * 0.035;
+                body_scale.1 *= 1.0 - pos * 0.025;
+                head_offset.1 += 0.015 + pos * 0.016;
+                paw_l_offset = (0.03, -0.07);
+                paw_r_offset = (-0.02, -0.07);
+                eye_style = EyeStyle::HappyArc;
+                mouth_style = if munch > 0.2 {
+                    MouthStyle::OpenHappy
+                } else {
+                    MouthStyle::HappySmile
+                };
+                blush_intensity = 0.92;
+            }
+            PetRoutineActivity::MiddayNap => {
+                curled_sleep = !lod_mini;
+                eye_style = EyeStyle::Sleepy;
+                mouth_style = MouthStyle::Sleeping;
+                blink = 1.0;
+                look_offset = (0.0, 0.0);
+                body_offset.1 += if lod_mini { 0.03 } else { 0.07 };
+                body_scale = (1.06 + breath * 0.028, 0.92 - breath * 0.022);
+                head_offset.1 += 0.03 + breath * 0.006;
+                head_tilt = 0.08;
+                ear_l_angle -= 0.16;
+                ear_r_angle -= 0.16;
+                tail_angle = tail_sin * 0.08;
+            }
+            PetRoutineActivity::SunsetStroll => {
+                let sway = (elapsed_secs * 3.0).sin();
+                body_offset.1 -= sway.abs() * 0.022;
+                body_tilt += sway * 0.05;
+                head_tilt += -0.04 + sway * 0.04;
+                eye_style = EyeStyle::HappyArc;
+                mouth_style = MouthStyle::HappySmile;
+                blush_intensity = 0.80;
+                tail_angle = tail_sin * 0.34;
+            }
+            PetRoutineActivity::NightLamp => {
+                let calm = (elapsed_secs * 1.6).sin();
+                body_offset.1 += 0.02;
+                head_offset.1 += 0.015 + calm * 0.006;
+                head_tilt += 0.05 + calm * 0.03;
+                eye_style = EyeStyle::Sparkle;
+                mouth_style = MouthStyle::HappySmile;
+                paw_l_offset = (0.02, 0.0);
+                paw_r_offset = (0.04, 0.0);
+                tail_angle = tail_sin * 0.16;
+            }
+            PetRoutineActivity::LateNightDoze => {
+                let nod = (elapsed_secs * 1.4).sin().max(0.0);
+                eye_style = EyeStyle::Sleepy;
+                mouth_style = if nod > 0.72 {
+                    MouthStyle::Yawn
+                } else {
+                    MouthStyle::Sleeping
+                };
+                blink = 0.75 + nod * 0.25;
+                body_offset.1 += 0.04;
+                head_offset.1 += 0.025 + nod * 0.02;
+                head_tilt = 0.10 + nod * 0.06;
+                ear_l_angle -= 0.20;
+                ear_r_angle -= 0.20;
+                tail_angle = tail_sin * 0.08;
+            }
+            PetRoutineActivity::WeekendLounge => {
+                let chill = (elapsed_secs * 2.4).sin();
+                eye_style = EyeStyle::Cool;
+                mouth_style = MouthStyle::HappySmile;
+                blink = 0.0;
+                body_offset.1 += 0.03;
+                body_tilt += chill * 0.05;
+                head_tilt = -0.08 + chill * 0.04;
+                paw_l_offset = (-0.04, -0.04);
+                paw_r_offset = (0.04, -0.04);
+                blush_intensity = 0.88;
+                tail_angle = tail_sin * 0.26;
+            }
+        },
         PetMotion::Eating => {
             let p = treat_progress.unwrap_or(0.5).clamp(0.0, 1.0);
             // Smooth anticipation while treat drops (0.0..0.22), rhythmic chewing (0.22..0.88),

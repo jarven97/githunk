@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use crate::controller::PetController;
 use crate::model::{
-    PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetRepoAlertState, PetScene, PetSettings,
-    PetSpecies, PetWeatherMode,
+    PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetRepoAlertState, PetRoutineActivity,
+    PetScene, PetSettings, PetSpecies, PetWeatherMode,
 };
 use crate::painter::fx::paint_standalone_toy;
 use crate::runtime::{
@@ -139,6 +139,7 @@ pub fn capture_roam_frame(
         accessory: settings.accessory,
         weather: runtime.weather,
         scene: runtime.active_scene,
+        routine: runtime.active_routine,
         lightning_flash: runtime.is_lightning_flashing(now),
         thunder_cowering: runtime.is_thunder_cowering(now),
         show_weather_fx: !settings.quiet_mode && !settings.reduced_motion,
@@ -198,6 +199,11 @@ pub fn format_pet_tooltip(
             growth.today_commits
         )
     };
+    let base = if let Some(routine) = runtime.active_routine {
+        format!("{base} \u{00B7} {}", routine.status_label())
+    } else {
+        base
+    };
     if runtime.focus.is_active() {
         let prefix = match runtime.focus.status {
             PetFocusStatus::Paused => rust_i18n::t!("pet.focus.paused_prefix"),
@@ -230,6 +236,7 @@ pub fn build_pet_context_menu(
         quiet_mode,
         weather_mode,
         active_scene,
+        active_routine,
     ) = {
         let ctrl = ctrl_entity.read(cx);
         (
@@ -240,6 +247,7 @@ pub fn build_pet_context_menu(
             ctrl.settings.quiet_mode,
             ctrl.settings.weather_mode,
             ctrl.runtime.active_scene,
+            ctrl.runtime.active_routine,
         )
     };
     let label_feed_treat = crate::tr("pet.action.feed_treat");
@@ -257,6 +265,7 @@ pub fn build_pet_context_menu(
         crate::tr("pet.action.focus_pause")
     };
     let label_focus_stop = crate::tr("pet.action.focus_stop");
+    let label_menu_routine = crate::tr("pet.menu.routine");
     let label_menu_scenes = crate::tr("pet.menu.scenes");
     let label_menu_weather = crate::tr("pet.menu.weather");
     let label_scene_stroll = crate::tr("pet.scene.stroll");
@@ -281,6 +290,7 @@ pub fn build_pet_context_menu(
     let c_toy = controller.clone();
     let c_chase = controller.clone();
     let c_focus = controller.clone();
+    let c_routine = controller.clone();
     let c_scenes = controller.clone();
     let c_weather = controller.clone();
     let c_dock = controller.clone();
@@ -370,6 +380,21 @@ pub fn build_pet_context_menu(
         }
     })
     .separator()
+    .submenu(label_menu_routine, window, cx, move |mut sub, _, _| {
+        for activity in PetRoutineActivity::ALL {
+            let c_act = c_routine.clone();
+            sub = sub.item(
+                PopupMenuItem::new(activity.label())
+                    .checked(active_routine == Some(activity))
+                    .on_click(move |_, _, cx| {
+                        c_act
+                            .update(cx, |this, cx| this.trigger_routine_preview(activity, cx))
+                            .ok();
+                    }),
+            );
+        }
+        sub
+    })
     .submenu(label_menu_scenes, window, cx, move |sub, _, _| {
         let c_stroll = c_scenes.clone();
         let c_beach = c_scenes.clone();
@@ -759,6 +784,7 @@ impl Render for PetFloatingWindowView {
             accessory: ctrl.settings.accessory,
             weather: ctrl.runtime.weather,
             scene: ctrl.runtime.active_scene,
+            routine: ctrl.runtime.active_routine,
             lightning_flash: ctrl.runtime.is_lightning_flashing(now),
             thunder_cowering: ctrl.runtime.is_thunder_cowering(now),
             show_weather_fx: !ctrl.settings.quiet_mode && !ctrl.settings.reduced_motion,
@@ -1121,6 +1147,7 @@ fn render_pet_roam_overlay_for_controller(
         accessory: settings.accessory,
         weather: runtime.weather,
         scene: runtime.active_scene,
+        routine: runtime.active_routine,
         lightning_flash: runtime.is_lightning_flashing(now),
         thunder_cowering: runtime.is_thunder_cowering(now),
         show_weather_fx: !settings.quiet_mode && !settings.reduced_motion,

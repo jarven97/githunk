@@ -9,7 +9,8 @@ use gpui_kit::{
 };
 
 use crate::model::{
-    PetAccessory, PetMood, PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather,
+    PetAccessory, PetMood, PetRepoAlertState, PetRoutineActivity, PetScene, PetSpecies, PetStage,
+    PetWeather,
 };
 use crate::physics::PetPhysicsState;
 use crate::rig::{EvaluatedRig, evaluate_rig};
@@ -26,6 +27,7 @@ pub struct PetRenderParams {
     pub accessory: Option<PetAccessory>,
     pub weather: PetWeather,
     pub scene: PetScene,
+    pub routine: Option<PetRoutineActivity>,
     pub lightning_flash: bool,
     pub thunder_cowering: bool,
     pub show_weather_fx: bool,
@@ -56,6 +58,7 @@ impl Default for PetRenderParams {
             accessory: None,
             weather: PetWeather::Sunny,
             scene: PetScene::None,
+            routine: None,
             lightning_flash: false,
             thunder_cowering: false,
             show_weather_fx: false,

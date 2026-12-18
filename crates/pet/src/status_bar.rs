@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::controller::PetController;
-use crate::model::{PetFocusStatus, PetHabitatMode, PetSpecies};
+use crate::model::{PetFocusStatus, PetHabitatMode, PetRoutineActivity, PetSpecies};
 use crate::overlay::format_pet_tooltip;
 use crate::sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
 
@@ -24,12 +24,13 @@ pub fn build_status_bar_pet_context_menu(
     let Some(ctrl_entity) = controller.upgrade() else {
         return menu;
     };
-    let (focus_active, focus_paused, quiet_mode) = {
+    let (focus_active, focus_paused, quiet_mode, active_routine) = {
         let ctrl = ctrl_entity.read(cx);
         (
             ctrl.runtime.focus.is_active(),
             ctrl.runtime.focus.status == PetFocusStatus::Paused,
             ctrl.settings.quiet_mode,
+            ctrl.runtime.active_routine,
         )
     };
     let label_feed_treat = crate::tr("pet.action.feed_treat");
@@ -46,6 +47,7 @@ pub fn build_status_bar_pet_context_menu(
         crate::tr("pet.action.focus_pause")
     };
     let label_focus_stop = crate::tr("pet.action.focus_stop");
+    let label_menu_routine = crate::tr("pet.menu.routine");
     let label_undock = crate::tr("pet.action.undock");
     let label_quiet_mode = crate::tr("pet.action.quiet_mode");
     let label_open_card = crate::tr("pet.action.open_card");
@@ -58,6 +60,7 @@ pub fn build_status_bar_pet_context_menu(
     let c_lap = controller.clone();
     let c_toy = controller.clone();
     let c_focus = controller.clone();
+    let c_routine = controller.clone();
     let c_undock = controller.clone();
     let c_quiet = controller.clone();
     let c_card = controller.clone();
@@ -134,6 +137,21 @@ pub fn build_status_bar_pet_context_menu(
         } else {
             sub
         }
+    })
+    .submenu(label_menu_routine, window, cx, move |mut sub, _, _| {
+        for activity in PetRoutineActivity::ALL {
+            let c_act = c_routine.clone();
+            sub = sub.item(
+                PopupMenuItem::new(activity.label())
+                    .checked(active_routine == Some(activity))
+                    .on_click(move |_, _, cx| {
+                        c_act
+                            .update(cx, |this, cx| this.trigger_routine_preview(activity, cx))
+                            .ok();
+                    }),
+            );
+        }
+        sub
     })
     .separator()
     .item(PopupMenuItem::new(label_undock).on_click(move |_, _, cx| {
@@ -359,6 +377,7 @@ fn render_status_bar_pet_slot_for_controller(
         micro_action: runtime.micro_action,
         facing: runtime.facing,
         accessory: settings.accessory,
+        routine: runtime.active_routine,
         is_dark_theme: is_dark,
         physics: runtime.physics.clone(),
         elapsed_secs: runtime.elapsed_secs,

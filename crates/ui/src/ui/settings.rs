@@ -152,6 +152,7 @@ pub struct SettingsCallbacks {
     pub on_set_pet_weekend_freeze: SetBoolCallback,
     pub on_set_pet_typing_accompaniment: SetBoolCallback,
     pub on_set_pet_workspace_awareness: SetBoolCallback,
+    pub on_set_pet_daily_routine: SetBoolCallback,
     pub on_set_pet_reduced_motion: SetBoolCallback,
     pub on_set_language: SetLanguageCallback,
     pub branch_grouping: Option<BranchGroupingCallbacks>,
@@ -641,6 +642,7 @@ pub fn render(
         let on_set_weekend_freeze = callbacks.on_set_pet_weekend_freeze.clone();
         let on_set_typing_accompaniment = callbacks.on_set_pet_typing_accompaniment.clone();
         let on_set_workspace_awareness = callbacks.on_set_pet_workspace_awareness.clone();
+        let on_set_daily_routine = callbacks.on_set_pet_daily_routine.clone();
         let on_set_reduced_motion = callbacks.on_set_pet_reduced_motion.clone();
         SettingGroup::new()
             .title(crate::t!("settings.pet.title").to_string())
@@ -887,6 +889,15 @@ pub fn render(
                                     }),
                             ))
                             .child(switch_row(
+                                Switch::new("settings-pet-daily-routine")
+                                    .checked(pet_settings.daily_routine_enabled)
+                                    .label(crate::t!("settings.pet.daily_routine").to_string())
+                                    .on_click({
+                                        let on_set_daily_routine = on_set_daily_routine.clone();
+                                        move |next, _, cx| on_set_daily_routine(*next, cx)
+                                    }),
+                            ))
+                            .child(switch_row(
                                 Switch::new("settings-pet-reduced-motion")
                                     .checked(pet_settings.reduced_motion)
                                     .label(crate::t!("settings.pet.reduced_motion").to_string())
@@ -906,6 +917,8 @@ pub fn render(
                     "fox".to_owned(),
                     "shiba".to_owned(),
                     "dino".to_owned(),
+                    "routine".to_owned(),
+                    "作息".to_owned(),
                     "宠物".to_owned(),
                     "桌面宠物".to_owned(),
                     "小猫".to_owned(),
