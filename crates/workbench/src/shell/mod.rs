@@ -139,6 +139,8 @@ pub struct TabState {
     /// Cooperative cancellation token per repository tab, cancelled whenever
     /// the tab is closed, parked, switched to another worktree, or refreshed.
     pub tab_cancel_tokens: HashMap<u64, githunk_executor::CancellationToken>,
+    /// Active origin filter (All / Local / Remote) in the Hub.
+    pub hub_origin_filter: ui::HubOriginFilter,
     /// Cached real-time status badges for repositories displayed in the Hub.
     pub hub_repo_statuses: HashMap<PathBuf, (ui::HubRepoBadgeState, Instant)>,
     /// Monotonic generation bumped on manual Hub status refresh to drop stale scans.
@@ -194,6 +196,7 @@ impl TabState {
             tab_activation_seq: 0,
             warm_inactive_repo_budget: WARM_INACTIVE_REPO_BUDGET,
             tab_cancel_tokens: HashMap::new(),
+            hub_origin_filter: ui::HubOriginFilter::All,
             hub_repo_statuses: HashMap::new(),
             hub_status_scan_generation: 0,
             hub_status_scan_task: None,

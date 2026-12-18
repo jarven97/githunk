@@ -606,6 +606,7 @@ impl AppShell {
             let app_rename_repo = app_handle.clone();
             let app_remove_repo = app_handle.clone();
             let app_open_in_app = app_handle.clone();
+            let app_origin_filter = app_handle.clone();
             let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
             let to_hub_app = |app: &githunk_platform::ExternalAppDescriptor| {
                 let app_for_icon = app.clone();
@@ -663,6 +664,46 @@ impl AppShell {
                     }
                 }
             }
+            let mut repo_origin_meta: HashMap<PathBuf, ui::HubRepoOriginMeta> = HashMap::new();
+            let mut local_repo_count = 0usize;
+            let mut remote_repo_count = 0usize;
+            for entry in self.tab_state.workspaces.repositories() {
+                let is_remote = entry.origin.is_remote();
+                if is_remote {
+                    remote_repo_count += 1;
+                } else {
+                    local_repo_count += 1;
+                }
+                let connection_state = if is_remote {
+                    Some(match self.services.router.connection_state(&entry.origin) {
+                        githunk_backend::OriginConnectionState::Connected { .. } => {
+                            ui::HubOriginConnectionState::Connected
+                        }
+                        githunk_backend::OriginConnectionState::Connecting => {
+                            ui::HubOriginConnectionState::Connecting
+                        }
+                        githunk_backend::OriginConnectionState::Error(err) => {
+                            ui::HubOriginConnectionState::Error(err)
+                        }
+                        githunk_backend::OriginConnectionState::Disconnected
+                        | githunk_backend::OriginConnectionState::Local => {
+                            ui::HubOriginConnectionState::Disconnected
+                        }
+                    })
+                } else {
+                    None
+                };
+                repo_origin_meta.insert(
+                    entry.path.clone(),
+                    ui::HubRepoOriginMeta {
+                        is_remote,
+                        badge_label: entry.origin.short_badge_label(),
+                        connection_state,
+                    },
+                );
+            }
+            let has_remote_repos = remote_repo_count > 0;
+            let origin_filter = self.tab_state.hub_origin_filter;
             let batch_pull_states = self.tab_state.hub_batch_pull_states.clone();
             let pulling_workspaces: HashSet<String> = self
                 .tab_state
@@ -680,6 +721,7 @@ impl AppShell {
                     display_names,
                     repo_statuses,
                     repo_sync_meta,
+                    repo_origin_meta,
                     batch_pull_states,
                     pulling_workspaces,
                     refreshing_statuses,
@@ -692,6 +734,10 @@ impl AppShell {
                     preferred_open_in_app,
                     installed_open_in_apps,
                     can_connect_ssh: self.host.capabilities().can_connect_ssh,
+                    origin_filter,
+                    has_remote_repos,
+                    local_repo_count,
+                    remote_repo_count,
                 },
                 ui::HubCallbacks {
                     on_open_picker: std::rc::Rc::new(move |_, window, cx| {
@@ -726,7 +772,17 @@ impl AppShell {
                     }),
                     on_open_repo: std::rc::Rc::new(move |path, _, cx| {
                         app_open_repo
-                            .update(cx, |app, cx| app.open_repository(path, cx))
+                            .update(cx, |app, cx| {
+                                let origin = app
+                                    .tab_state
+                                    .workspaces
+                                    .repositories()
+                                    .iter()
+                                    .find(|entry| entry.path == path)
+                                    .map(|entry| entry.origin.clone())
+                                    .unwrap_or_else(|| app.default_origin());
+                                app.open_repository_for_origin(origin, path, true, cx);
+                            })
                             .ok();
                     }),
                     on_open_in_app: std::rc::Rc::new(move |path, app_id, cx| {
@@ -782,6 +838,14 @@ impl AppShell {
                     on_remove_repo: std::rc::Rc::new(move |path, cx| {
                         app_remove_repo
                             .update(cx, |app, cx| app.remove_repository_from_hub(&path, cx))
+                            .ok();
+                    }),
+                    on_origin_filter_change: std::rc::Rc::new(move |filter, _, cx| {
+                        app_origin_filter
+                            .update(cx, |app, cx| {
+                                app.tab_state.hub_origin_filter = filter;
+                                cx.notify();
+                            })
                             .ok();
                     }),
                 },

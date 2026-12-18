@@ -83,12 +83,36 @@ pub struct HubRepoSyncMeta {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HubOriginFilter {
+    #[default]
+    All,
+    Local,
+    Remote,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubOriginConnectionState {
+    Connected,
+    Connecting,
+    Disconnected,
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubRepoOriginMeta {
+    pub is_remote: bool,
+    pub badge_label: Option<String>,
+    pub connection_state: Option<HubOriginConnectionState>,
+}
+
 pub struct HubProps<'a> {
     pub navigation_rail: AnyElement,
     pub recent: Vec<PathBuf>,
     pub display_names: HashMap<PathBuf, String>,
     pub repo_statuses: HashMap<PathBuf, HubRepoBadgeState>,
     pub repo_sync_meta: HashMap<PathBuf, HubRepoSyncMeta>,
+    pub repo_origin_meta: HashMap<PathBuf, HubRepoOriginMeta>,
     pub batch_pull_states: HashMap<PathBuf, HubBatchPullState>,
     pub pulling_workspaces: HashSet<String>,
     pub refreshing_statuses: bool,
@@ -101,6 +125,10 @@ pub struct HubProps<'a> {
     pub preferred_open_in_app: Option<HubExternalApp>,
     pub installed_open_in_apps: Rc<[HubExternalApp]>,
     pub can_connect_ssh: bool,
+    pub origin_filter: HubOriginFilter,
+    pub has_remote_repos: bool,
+    pub local_repo_count: usize,
+    pub remote_repo_count: usize,
 }
 
 type HubClickFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -110,6 +138,7 @@ type HubStringWindowFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type HubBatchPullFn = Rc<dyn Fn(String, BatchPullStrategy, &mut Window, &mut App)>;
 type HubAssignRepoFn = Rc<dyn Fn(PathBuf, Option<String>, &mut App)>;
 type HubPathAppFn = Rc<dyn Fn(PathBuf, &mut App)>;
+type HubOriginFilterFn = Rc<dyn Fn(HubOriginFilter, &mut Window, &mut App)>;
 
 pub struct HubCallbacks {
     pub on_open_picker: HubClickFn,
@@ -128,6 +157,7 @@ pub struct HubCallbacks {
     pub on_assign_repo: HubAssignRepoFn,
     pub on_rename_repo: HubPathWindowFn,
     pub on_remove_repo: HubPathAppFn,
+    pub on_origin_filter_change: HubOriginFilterFn,
 }
 
 fn render_badge_pill(bg: Hsla, fg: Hsla, text: impl Into<SharedString>) -> AnyElement {
@@ -380,6 +410,7 @@ fn render_repo_row(
     custom_alias: Option<&str>,
     badge_state: Option<&HubRepoBadgeState>,
     sync_meta: Option<&HubRepoSyncMeta>,
+    origin_meta: Option<&HubRepoOriginMeta>,
     pull_state: Option<&HubBatchPullState>,
     accent: Option<Hsla>,
     preferred_app: Option<&HubExternalApp>,
@@ -392,6 +423,7 @@ fn render_repo_row(
 ) -> AnyElement {
     let theme = cx.theme();
     let colors = theme.colors;
+    let is_remote = origin_meta.is_some_and(|m| m.is_remote);
     let full_path = path.display().to_string();
     let name = custom_alias
         .map(str::trim)
@@ -407,11 +439,11 @@ fn render_repo_row(
     let hover_group = SharedString::from(format!("hub-repo-hover:{id_prefix}:{full_path}"));
     let tooltip = SharedString::from(full_path.clone());
 
-    let preferred_action = preferred_app.map(|app| {
+    let preferred_action = (!is_remote).then(|| preferred_app).flatten().map(|app| {
         let tooltip = crate::t!("open_in.tooltip", app = app.label.as_str()).to_string();
         (app.id, tooltip, (app.render_icon)(px(14.0)))
     });
-    let has_external_apps = preferred_action.is_some() || !installed_apps.is_empty();
+    let has_external_apps = !is_remote && (preferred_action.is_some() || !installed_apps.is_empty());
     let finder_tooltip = crate::t!("files.show_in_finder").to_string();
     let remove_tooltip = crate::t!("hub.remove_repo").to_string();
 
@@ -428,7 +460,11 @@ fn render_repo_row(
     let menu_open_cb = on_open_repo;
     let menu_app_path = path.clone();
     let menu_app_cb = on_open_in_app;
-    let menu_apps: Vec<HubExternalApp> = installed_apps.to_vec();
+    let menu_apps: Vec<HubExternalApp> = if is_remote {
+        Vec::new()
+    } else {
+        installed_apps.to_vec()
+    };
     let menu_rename_path = path.clone();
     let menu_rename_cb = on_rename_repo;
     let menu_remove_path = path.clone();
@@ -539,9 +575,17 @@ fn render_repo_row(
                 .items_center()
                 .justify_center()
                 .child(
-                    Icon::new(IconName::FolderGit2)
-                        .size_4()
-                        .text_color(accent.unwrap_or(colors.muted_foreground)),
+                    Icon::new(if is_remote {
+                        IconName::Globe
+                    } else {
+                        IconName::FolderGit2
+                    })
+                    .size_4()
+                    .text_color(accent.unwrap_or(if is_remote {
+                        colors.primary
+                    } else {
+                        colors.muted_foreground
+                    })),
                 ),
         )
         .child({
@@ -560,6 +604,51 @@ fn render_repo_row(
                 .map(|err| crate::t!("sync.last_error_tooltip", error = err).to_string());
             let sync_time_id = SharedString::from(format!("hub-repo-sync-time:{id}"));
             let sync_err_id = SharedString::from(format!("hub-repo-sync-err:{id}"));
+            let remote_pill = origin_meta.filter(|m| m.is_remote).map(|meta| {
+                let pill_id = SharedString::from(format!("hub-repo-origin:{id}"));
+                let label = meta
+                    .badge_label
+                    .clone()
+                    .unwrap_or_else(|| crate::t!("hub.remote_ssh").to_string());
+                let (dot_color, status_tooltip) = match meta.connection_state.as_ref() {
+                    Some(HubOriginConnectionState::Connected) => (
+                        colors.success,
+                        crate::t!("hub.remote_status_connected").to_string(),
+                    ),
+                    Some(HubOriginConnectionState::Connecting) => (
+                        colors.warning,
+                        crate::t!("hub.remote_status_connecting").to_string(),
+                    ),
+                    Some(HubOriginConnectionState::Error(err)) => (
+                        colors.danger,
+                        crate::t!("hub.remote_status_error", error = err.as_str()).to_string(),
+                    ),
+                    _ => (
+                        colors.muted_foreground.opacity(0.6),
+                        crate::t!("hub.remote_status_disconnected").to_string(),
+                    ),
+                };
+                h_flex()
+                    .id(pill_id)
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded_sm()
+                    .bg(colors.primary.opacity(0.12))
+                    .text_color(colors.primary)
+                    .text_size(px(10.0))
+                    .line_height(px(14.0))
+                    .font_medium()
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(status_tooltip.clone())
+                            .build(window, cx)
+                    })
+                    .child(div().size(px(6.0)).rounded_full().bg(dot_color))
+                    .child(Icon::new(IconName::Globe).size(px(10.0)).text_color(colors.primary))
+                    .child(label)
+            });
             v_flex()
                 .flex_1()
                 .min_w_0()
@@ -577,6 +666,7 @@ fn render_repo_row(
                                 .text_color(colors.foreground)
                                 .child(name),
                         )
+                        .when_some(remote_pill, |row, pill| row.child(pill))
                         .when_some(sync_error_tooltip, |row, err_tip| {
                             row.child(
                                 div()
@@ -687,6 +777,7 @@ fn render_repo_grid(
     display_names: &HashMap<PathBuf, String>,
     repo_statuses: &HashMap<PathBuf, HubRepoBadgeState>,
     repo_sync_meta: &HashMap<PathBuf, HubRepoSyncMeta>,
+    repo_origin_meta: &HashMap<PathBuf, HubRepoOriginMeta>,
     batch_pull_states: &HashMap<PathBuf, HubBatchPullState>,
     accent: Option<Hsla>,
     preferred_app: Option<&HubExternalApp>,
@@ -707,6 +798,7 @@ fn render_repo_grid(
             let alias = display_names.get(&path).map(String::as_str);
             let badge_state = repo_statuses.get(&path);
             let sync_meta = repo_sync_meta.get(&path);
+            let origin_meta = repo_origin_meta.get(&path);
             let pull_state = batch_pull_states.get(&path);
             render_repo_row(
                 id_prefix,
@@ -714,6 +806,7 @@ fn render_repo_grid(
                 alias,
                 badge_state,
                 sync_meta,
+                origin_meta,
                 pull_state,
                 accent,
                 preferred_app,
@@ -726,6 +819,19 @@ fn render_repo_grid(
             )
         }))
         .into_any_element()
+}
+
+fn repo_matches_origin_filter(
+    path: &PathBuf,
+    origin_meta: &HashMap<PathBuf, HubRepoOriginMeta>,
+    filter: HubOriginFilter,
+) -> bool {
+    let is_remote = origin_meta.get(path).is_some_and(|m| m.is_remote);
+    match filter {
+        HubOriginFilter::All => true,
+        HubOriginFilter::Local => !is_remote,
+        HubOriginFilter::Remote => is_remote,
+    }
 }
 
 pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElement {
@@ -742,9 +848,24 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
     let on_init_repo = callbacks.on_init_repo.clone();
     let on_create_workspace = callbacks.on_create_workspace.clone();
 
+    let active_filter = if props.has_remote_repos {
+        props.origin_filter
+    } else {
+        HubOriginFilter::All
+    };
     let repo_section = if props.should_group {
         let mut sections = v_flex().id("hub-workspace-groups").gap_3();
-        for group in props.grouped.groups {
+        let mut any_visible = false;
+        for mut group in props.grouped.groups {
+            if active_filter != HubOriginFilter::All {
+                group.repositories.retain(|p| {
+                    repo_matches_origin_filter(p, &props.repo_origin_meta, active_filter)
+                });
+                if group.repositories.is_empty() {
+                    continue;
+                }
+            }
+            any_visible = true;
             let ws = group.workspace;
             let ws_id = ws.id.clone();
             let accent = ws.color.accent(is_dark);
@@ -937,6 +1058,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                             &props.display_names,
                             &props.repo_statuses,
                             &props.repo_sync_meta,
+                            &props.repo_origin_meta,
                             &props.batch_pull_states,
                             Some(accent),
                             preferred_app.as_ref(),
@@ -953,8 +1075,16 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
             sections = sections.child(card);
         }
 
-        if !props.grouped.ungrouped.is_empty() {
-            let ungrouped: Vec<PathBuf> = props.grouped.ungrouped.into_iter().take(20).collect();
+        let filtered_ungrouped: Vec<PathBuf> = props
+            .grouped
+            .ungrouped
+            .into_iter()
+            .filter(|p| repo_matches_origin_filter(p, &props.repo_origin_meta, active_filter))
+            .take(20)
+            .collect();
+        if !filtered_ungrouped.is_empty() {
+            any_visible = true;
+            let ungrouped = filtered_ungrouped;
             let ungrouped_count = ungrouped.len();
             let on_drop_ungrouped = callbacks.on_assign_repo.clone();
             let ungrouped_card = v_flex()
@@ -1001,6 +1131,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                     &props.display_names,
                     &props.repo_statuses,
                     &props.repo_sync_meta,
+                    &props.repo_origin_meta,
                     &props.batch_pull_states,
                     None,
                     preferred_app.as_ref(),
@@ -1014,10 +1145,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
             sections = sections.child(ungrouped_card);
         }
 
-        sections.into_any_element()
-    } else {
-        let recent: Vec<PathBuf> = props.recent.into_iter().take(20).collect();
-        if recent.is_empty() {
+        if !any_visible && active_filter != HubOriginFilter::All {
             Empty::new()
                 .header(
                     EmptyHeader::new()
@@ -1026,7 +1154,34 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                 .with_variant(EmptyMediaVariant::Icon)
                                 .child(Icon::new(IconName::FolderGit2)),
                         )
-                        .title(EmptyTitle::new().child(crate::t!("hub.empty_recent").to_string())),
+                        .title(EmptyTitle::new().child(crate::t!("hub.empty_filtered").to_string())),
+                )
+                .into_any_element()
+        } else {
+            sections.into_any_element()
+        }
+    } else {
+        let recent: Vec<PathBuf> = props
+            .recent
+            .into_iter()
+            .filter(|p| repo_matches_origin_filter(p, &props.repo_origin_meta, active_filter))
+            .take(20)
+            .collect();
+        if recent.is_empty() {
+            let empty_title = if active_filter != HubOriginFilter::All {
+                crate::t!("hub.empty_filtered").to_string()
+            } else {
+                crate::t!("hub.empty_recent").to_string()
+            };
+            Empty::new()
+                .header(
+                    EmptyHeader::new()
+                        .media(
+                            EmptyMedia::new()
+                                .with_variant(EmptyMediaVariant::Icon)
+                                .child(Icon::new(IconName::FolderGit2)),
+                        )
+                        .title(EmptyTitle::new().child(empty_title)),
                 )
                 .into_any_element()
         } else {
@@ -1039,6 +1194,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                     &props.display_names,
                     &props.repo_statuses,
                     &props.repo_sync_meta,
+                    &props.repo_origin_meta,
                     &props.batch_pull_states,
                     None,
                     preferred_app.as_ref(),
@@ -1243,7 +1399,45 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
-                                        .child(
+                                        .child({
+                                            let origin_filter_bar = props.has_remote_repos.then(|| {
+                                                let total_count = props.local_repo_count + props.remote_repo_count;
+                                                let on_filter = callbacks.on_origin_filter_change.clone();
+                                                let make_pill = |id: &'static str, filter: HubOriginFilter, label: String| {
+                                                    let active = active_filter == filter;
+                                                    let on_filter = on_filter.clone();
+                                                    let btn = Button::new(id)
+                                                        .xsmall()
+                                                        .label(label)
+                                                        .on_click(move |_, window, cx| {
+                                                            on_filter(filter, window, cx);
+                                                        });
+                                                    if active { btn.primary() } else { btn.ghost() }
+                                                };
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_0p5()
+                                                    .p(px(2.0))
+                                                    .rounded_md()
+                                                    .bg(colors.group_box)
+                                                    .border_1()
+                                                    .border_color(colors.border.opacity(0.6))
+                                                    .child(make_pill(
+                                                        "hub-filter-all",
+                                                        HubOriginFilter::All,
+                                                        crate::t!("hub.filter_all", count = total_count).to_string(),
+                                                    ))
+                                                    .child(make_pill(
+                                                        "hub-filter-local",
+                                                        HubOriginFilter::Local,
+                                                        crate::t!("hub.filter_local", count = props.local_repo_count).to_string(),
+                                                    ))
+                                                    .child(make_pill(
+                                                        "hub-filter-remote",
+                                                        HubOriginFilter::Remote,
+                                                        crate::t!("hub.filter_remote", count = props.remote_repo_count).to_string(),
+                                                    ))
+                                            });
                                             h_flex()
                                                 .items_center()
                                                 .gap_2()
@@ -1253,10 +1447,11 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                                         .font_semibold()
                                                         .child(crate::t!("hub.recent").to_string()),
                                                 )
+                                                .when_some(origin_filter_bar, |row, bar| row.child(bar))
                                                 .when_some(single_workspace_chip, |row, chip| {
                                                     row.child(chip)
-                                                }),
-                                        )
+                                                })
+                                        })
                                         .child(
                                             h_flex()
                                                 .items_center()
@@ -1333,4 +1528,77 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
         .child(header)
         .child(body)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_filter_partitions_local_and_remote_repos() {
+        let local_path = PathBuf::from("/tmp/local-repo");
+        let remote_path = PathBuf::from("/srv/remote-repo");
+        let unknown_path = PathBuf::from("/tmp/unknown-repo");
+
+        let mut meta = HashMap::new();
+        meta.insert(
+            local_path.clone(),
+            HubRepoOriginMeta {
+                is_remote: false,
+                badge_label: None,
+                connection_state: None,
+            },
+        );
+        meta.insert(
+            remote_path.clone(),
+            HubRepoOriginMeta {
+                is_remote: true,
+                badge_label: Some("dev-box".to_owned()),
+                connection_state: Some(HubOriginConnectionState::Connected),
+            },
+        );
+
+        assert!(repo_matches_origin_filter(
+            &local_path,
+            &meta,
+            HubOriginFilter::All
+        ));
+        assert!(repo_matches_origin_filter(
+            &remote_path,
+            &meta,
+            HubOriginFilter::All
+        ));
+
+        assert!(repo_matches_origin_filter(
+            &local_path,
+            &meta,
+            HubOriginFilter::Local
+        ));
+        assert!(repo_matches_origin_filter(
+            &unknown_path,
+            &meta,
+            HubOriginFilter::Local
+        ));
+        assert!(!repo_matches_origin_filter(
+            &remote_path,
+            &meta,
+            HubOriginFilter::Local
+        ));
+
+        assert!(!repo_matches_origin_filter(
+            &local_path,
+            &meta,
+            HubOriginFilter::Remote
+        ));
+        assert!(!repo_matches_origin_filter(
+            &unknown_path,
+            &meta,
+            HubOriginFilter::Remote
+        ));
+        assert!(repo_matches_origin_filter(
+            &remote_path,
+            &meta,
+            HubOriginFilter::Remote
+        ));
+    }
 }

@@ -97,8 +97,8 @@ pub use githunk_file_tree::{
     selected_tree_item_id,
 };
 pub use hub::{
-    HubBatchPullState, HubCallbacks, HubExternalApp, HubProps, HubRepoBadgeState, HubRepoSyncMeta,
-    render as render_hub,
+    HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
+    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,
 };
 pub use image_viewer::{
     ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
