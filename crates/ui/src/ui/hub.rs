@@ -100,6 +100,7 @@ pub struct HubProps<'a> {
     pub busy_message: Option<&'a str>,
     pub preferred_open_in_app: Option<HubExternalApp>,
     pub installed_open_in_apps: Rc<[HubExternalApp]>,
+    pub can_connect_ssh: bool,
 }
 
 type HubClickFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -112,9 +113,9 @@ type HubPathAppFn = Rc<dyn Fn(PathBuf, &mut App)>;
 
 pub struct HubCallbacks {
     pub on_open_picker: HubClickFn,
+    pub on_connect_ssh: HubClickFn,
     pub on_clone_repo: HubClickFn,
     pub on_init_repo: HubClickFn,
-    pub on_open_workspace: HubClickFn,
     pub on_create_workspace: HubClickFn,
     pub on_refresh_statuses: HubClickFn,
     pub on_open_repo: HubPathWindowFn,
@@ -736,9 +737,9 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
     let installed_apps = props.installed_open_in_apps;
 
     let on_open_picker = callbacks.on_open_picker.clone();
+    let on_connect_ssh = callbacks.on_connect_ssh.clone();
     let on_clone_repo = callbacks.on_clone_repo.clone();
     let on_init_repo = callbacks.on_init_repo.clone();
-    let on_open_workspace = callbacks.on_open_workspace.clone();
     let on_create_workspace = callbacks.on_create_workspace.clone();
 
     let repo_section = if props.should_group {
@@ -1164,15 +1165,18 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .disabled(busy)
                         .on_click(move |e, w, cx| on_open_picker(e, w, cx)),
                 )
-                .child(
-                    Button::new("hub-open-workspace")
-                        .small()
-                        .icon(Icon::new(IconName::FolderGit2))
-                        .label(crate::t!("hub.open_workspace").to_string())
-                        .outline()
-                        .disabled(busy)
-                        .on_click(move |e, w, cx| on_open_workspace(e, w, cx)),
-                )
+                .when(props.can_connect_ssh, |row| {
+                    let on_connect_ssh = on_connect_ssh.clone();
+                    row.child(
+                        Button::new("hub-connect-ssh")
+                            .small()
+                            .icon(Icon::new(IconName::Globe))
+                            .label(crate::t!("hub.remote_ssh").to_string())
+                            .outline()
+                            .disabled(busy)
+                            .on_click(move |e, w, cx| on_connect_ssh(e, w, cx)),
+                    )
+                })
                 .child(
                     Button::new("hub-new-workspace")
                         .small()

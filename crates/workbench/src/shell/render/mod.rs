@@ -590,9 +590,10 @@ impl AppShell {
                 cx,
             );
             let app_open_picker = app_handle.clone();
+            let app_connect_ssh = app_handle.clone();
             let app_clone_repo = app_handle.clone();
             let app_init_repo = app_handle.clone();
-            let app_open_workspace = app_handle.clone();
+
             let app_create_workspace = app_handle.clone();
             let app_refresh_statuses = app_handle.clone();
             let app_open_repo = app_handle.clone();
@@ -690,11 +691,17 @@ impl AppShell {
                     busy_message: open_busy.as_deref(),
                     preferred_open_in_app,
                     installed_open_in_apps,
+                    can_connect_ssh: self.host.capabilities().can_connect_ssh,
                 },
                 ui::HubCallbacks {
                     on_open_picker: std::rc::Rc::new(move |_, window, cx| {
                         app_open_picker
                             .update(cx, |app, cx| app.open_picker(window, cx))
+                            .ok();
+                    }),
+                    on_connect_ssh: std::rc::Rc::new(move |_, window, cx| {
+                        app_connect_ssh
+                            .update(cx, |app, cx| app.open_remote_ssh_dialog(window, cx))
                             .ok();
                     }),
                     on_clone_repo: std::rc::Rc::new(move |_, window, cx| {
@@ -705,11 +712,6 @@ impl AppShell {
                     on_init_repo: std::rc::Rc::new(move |_, window, cx| {
                         app_init_repo
                             .update(cx, |app, cx| app.open_init_dialog(window, cx))
-                            .ok();
-                    }),
-                    on_open_workspace: std::rc::Rc::new(move |_, window, cx| {
-                        app_open_workspace
-                            .update(cx, |app, cx| app.open_workspace_picker(window, cx))
                             .ok();
                     }),
                     on_create_workspace: std::rc::Rc::new(move |_, window, cx| {

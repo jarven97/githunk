@@ -4868,3 +4868,107 @@ fn open_workspace_repositories_opens_all_repos_on_async_remote_backend(
         assert!(app_ref.tab_state.restored_tabs.contains(&tabs[2].0));
     });
 }
+
+#[gpui_kit::test]
+fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let unique = format!(
+        "githunk-open-folder-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(&unique);
+    let empty_dir = root.join("empty");
+    let multi_dir = root.join("workspace_root");
+    let repo_a = multi_dir.join("repo-a");
+    let repo_b = multi_dir.join("repo-b");
+    let single_repo = root.join("standalone");
+    fs::create_dir_all(&empty_dir).expect("create empty dir");
+    fs::create_dir_all(&repo_a).expect("create repo-a dir");
+    fs::create_dir_all(&repo_b).expect("create repo-b dir");
+    fs::create_dir_all(&single_repo).expect("create standalone dir");
+
+    for dir in [&repo_a, &repo_b, &single_repo] {
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status()
+            .expect("run git init");
+        assert!(status.success(), "git init should succeed in {}", dir.display());
+    }
+
+    let (app, cx) = mount_empty(cx);
+
+    // 1. Empty non-git folder -> sets open_error and opens no repository tabs.
+    app.update(cx, |app, cx| {
+        app.open_folder_for_origin(githunk_git_types::RepoOrigin::Local, empty_dir.clone(), cx);
+    });
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            app_ref.repository_tabs().next().is_none(),
+            "empty folder must not open any repository tab"
+        );
+        assert!(
+            app_ref.tab_state.open_error.is_some(),
+            "empty folder should surface open_error"
+        );
+    });
+
+    // 2. Single git repository -> opens directly without creating a workspace.
+    app.update(cx, |app, cx| {
+        app.open_folder_for_origin(
+            githunk_git_types::RepoOrigin::Local,
+            single_repo.clone(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(app_ref.repository_tabs().count(), 1);
+        assert!(
+            app_ref.tab_state.workspaces.workspaces().is_empty(),
+            "opening a single repo directly must not create a workspace"
+        );
+        assert!(app_ref.tab_state.open_error.is_none());
+    });
+
+    // 3. Multi-repo folder -> creates a workspace and opens first repo active + second lazy.
+    app.update(cx, |app, cx| {
+        app.open_folder_for_origin(githunk_git_types::RepoOrigin::Local, multi_dir.clone(), cx);
+    });
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(
+            app_ref.tab_state.workspaces.workspaces().len(),
+            1,
+            "multi-repo folder should create a workspace"
+        );
+        assert_eq!(
+            app_ref.repository_tabs().count(),
+            3,
+            "standalone + two workspace repos should all have tabs"
+        );
+        let ws_tabs: Vec<_> = app_ref
+            .repository_tabs()
+            .filter(|tab| tab.read(cx).root_repo_path.starts_with(
+                fs::canonicalize(&multi_dir).unwrap_or_else(|_| multi_dir.clone()),
+            ))
+            .map(|tab| tab.read(cx).id)
+            .collect();
+        assert_eq!(ws_tabs.len(), 2);
+        assert!(
+            app_ref.tab_state.restored_tabs.contains(&ws_tabs[1]),
+            "second workspace repo should be opened lazily"
+        );
+    });
+
+    let _ = fs::remove_dir_all(&root);
+}

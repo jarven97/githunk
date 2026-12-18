@@ -385,8 +385,9 @@ impl AppShell {
     }
 
     pub fn open_repositories(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let origin = self.default_origin();
         for path in paths {
-            self.open_repository(path, cx);
+            self.open_folder_for_origin(origin.clone(), path, cx);
         }
     }
 
@@ -738,6 +739,16 @@ impl AppShell {
     /// the user selects it, keeping multi-repo workspace imports instantaneous.
     pub fn open_repository_lazy(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let origin = self.default_origin();
+        self.open_repository_lazy_for_origin(origin, path, cx);
+    }
+
+    /// Origin-aware variant of [`Self::open_repository_lazy`].
+    pub fn open_repository_lazy_for_origin(
+        &mut self,
+        origin: githunk_git_types::RepoOrigin,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let origin_key = origin.connection_key();
         let path = self.normalize_path_for_origin(&origin, &path);
         if self
@@ -750,11 +761,13 @@ impl AppShell {
         {
             return;
         }
-        let Some(bundle) = self.bundle_for_origin(&origin) else {
-            return;
+        let sync_probe = match self.bundle_for_origin(&origin) {
+            Some(bundle) => bundle.read.try_resolve_repository_target_sync(&path),
+            None if origin.is_local() => return,
+            None => None,
         };
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-        match bundle.read.try_resolve_repository_target_sync(&path) {
+        match sync_probe {
             Some(Ok(resolved)) => {
                 if self.repository_tabs().any(|tab| {
                     let state = tab.read(cx);
@@ -843,6 +856,138 @@ impl AppShell {
                 );
             }
         }
+    }
+
+    /// Unified folder open flow for both local and remote origins.
+    ///
+    /// - If `folder` is itself a Git repository, opens it directly.
+    /// - Otherwise scans immediate children (and one nested level) via
+    ///   `discover_workspace_repositories`:
+    ///   - 0 repos -> surfaces `hub.workspace_empty` error.
+    ///   - 1 repo -> opens that single repository directly.
+    ///   - >= 2 repos -> creates or reuses an origin-aware workspace and opens
+    ///     the first repository active and the rest lazily.
+    pub fn open_folder_for_origin(
+        &mut self,
+        origin: githunk_git_types::RepoOrigin,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = self.normalize_path_for_origin(&origin, &folder);
+        self.tab_state.open_error = None;
+
+        let sync_probe = self
+            .bundle_for_origin(&origin)
+            .and_then(|bundle| bundle.read.try_resolve_repository_target_sync(&folder));
+
+        if let Some(Ok(_)) = sync_probe {
+            self.open_repository_for_origin(origin, folder, true, cx);
+            return;
+        }
+
+        let needs_async_direct_probe = sync_probe.is_none();
+        let existing_bundle = self.bundle_for_origin(&origin);
+        let router = std::rc::Rc::clone(&self.services.router);
+        let app = cx.entity();
+
+        cx.spawn(async move |_, cx| {
+            let bundle = match existing_bundle {
+                Some(bundle) => bundle,
+                None => match router.connect(origin.clone()).await {
+                    Ok(bundle) => bundle,
+                    Err(err) => {
+                        let error = err.to_string();
+                        app.update(cx, |app, cx| {
+                            app.report_invalid_repository_open(&origin, &folder, &error, true, cx);
+                            app.sync_remote_connection_badge(cx);
+                        });
+                        return;
+                    }
+                },
+            };
+
+            if needs_async_direct_probe
+                && bundle
+                    .read
+                    .resolve_repository_target(folder.clone())
+                    .await
+                    .is_ok()
+            {
+                app.update(cx, |app, cx| {
+                    app.open_repository_for_origin(origin, folder, true, cx);
+                });
+                return;
+            }
+
+            let repos = bundle
+                .read
+                .discover_workspace_repositories(folder.clone())
+                .await
+                .unwrap_or_default();
+
+            app.update(cx, |app, cx| {
+                if repos.is_empty() {
+                    let message = t!(
+                        "hub.workspace_empty",
+                        path = folder.display().to_string()
+                    )
+                    .to_string();
+                    app.tab_state.open_error = Some(message.clone());
+                    if let Some(welcome_index) = app.app_tab_index(AppTabId::Hub) {
+                        app.activate_app_tab(welcome_index, cx);
+                    } else if let Some(active_tab) = app.active_tab() {
+                        active_tab.update(cx, |tab, cx| {
+                            tab.error = Some(message);
+                            cx.notify();
+                        });
+                    } else {
+                        app.show_initial_hub(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+
+                if repos.len() == 1 {
+                    let repo = repos.into_iter().next().unwrap();
+                    app.open_repository_for_origin(origin, repo, true, cx);
+                    return;
+                }
+
+                app_log::info(
+                    "repo",
+                    "open-folder-workspace",
+                    format!("{} ({} repos)", folder.display(), repos.len()),
+                );
+                let host = Arc::clone(&app.host);
+                let (_ws_id, _created) = app
+                    .tab_state
+                    .workspaces
+                    .open_or_create_for_folder_with_origin(
+                        origin.clone(),
+                        &folder,
+                        &repos,
+                        |p| {
+                            if origin.is_local() {
+                                host.normalize_path(p)
+                            } else {
+                                githunk_platform::normalize_lexical_path(p)
+                            }
+                        },
+                    );
+                app.save_workspaces(cx);
+                for (index, repo) in repos.into_iter().enumerate() {
+                    if index == 0 {
+                        app.open_repository_for_origin(origin.clone(), repo, true, cx);
+                    } else {
+                        app.open_repository_lazy_for_origin(origin.clone(), repo, cx);
+                    }
+                }
+                app.sync_recent_repositories(cx);
+                app.sync_remote_connection_badge(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn dismiss_restore_hub(&mut self) {
@@ -2326,7 +2471,10 @@ impl AppShell {
             if let Ok(Ok(Some(mut paths))) = paths.await
                 && let Some(path) = paths.pop()
             {
-                app.update(cx, |app, cx| app.open_repository(path, cx));
+                app.update(cx, |app, cx| {
+                    let origin = app.default_origin();
+                    app.open_folder_for_origin(origin, path, cx);
+                });
             }
         })
         .detach();
@@ -2482,72 +2630,7 @@ impl AppShell {
     }
 
     pub fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(bundle) = self.bundle_for_origin(&self.default_origin()) else {
-            return;
-        };
-        let app = cx.entity();
-        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(t!("hub.open_workspace").to_string().into()),
-        });
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(mut paths))) = paths.await else {
-                return;
-            };
-            let Some(workspace_dir) = paths.pop() else {
-                return;
-            };
-            let repos = bundle
-                .read
-                .discover_workspace_repositories(workspace_dir.clone())
-                .await
-                .unwrap_or_default();
-            app.update(cx, |app, cx| {
-                if repos.is_empty() {
-                    let message = t!(
-                        "hub.workspace_empty",
-                        path = workspace_dir.display().to_string()
-                    )
-                    .to_string();
-                    app.tab_state.open_error = Some(message.clone());
-                    if let Some(welcome_index) = app.app_tab_index(AppTabId::Hub) {
-                        app.activate_app_tab(welcome_index, cx);
-                    } else if let Some(active_tab) = app.active_tab() {
-                        active_tab.update(cx, |tab, cx| {
-                            tab.error = Some(message);
-                            cx.notify();
-                        });
-                    }
-                    cx.notify();
-                    return;
-                }
-                app_log::info(
-                    "repo",
-                    "open-workspace",
-                    format!("{} ({} repos)", workspace_dir.display(), repos.len()),
-                );
-                let host = Arc::clone(&app.host);
-                let (_ws_id, _created) = app.tab_state.workspaces.open_or_create_for_folder_with(
-                    &workspace_dir,
-                    &repos,
-                    |p| host.normalize_path(p),
-                );
-                app.save_workspaces(cx);
-                for (index, repo) in repos.into_iter().enumerate() {
-                    if index == 0 {
-                        app.open_repository_with_activation(repo, true, cx);
-                    } else {
-                        app.open_repository_lazy(repo, cx);
-                    }
-                }
-                app.sync_recent_repositories(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        let _ = window;
+        self.open_picker(window, cx);
     }
 
     pub fn save_workspaces(&mut self, cx: &mut Context<Self>) -> bool {
@@ -3638,19 +3721,34 @@ impl AppShell {
     }
 
     pub fn open_workspace_repositories(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
-        let Some(repos) = self
+        let default_origin = self.default_origin();
+        let Some(repos): Option<Vec<(githunk_git_types::RepoOrigin, PathBuf)>> = self
             .tab_state
             .workspaces
             .get(workspace_id)
-            .map(|ws| self.tab_state.workspaces.workspace_repo_paths(ws))
+            .map(|ws| {
+                ws.repositories
+                    .iter()
+                    .filter_map(|id| {
+                        self.tab_state.workspaces.repo_entry(id).map(|entry| {
+                            let origin = if entry.origin.is_local() && !default_origin.is_local() {
+                                default_origin.clone()
+                            } else {
+                                entry.origin.clone()
+                            };
+                            (origin, entry.path.clone())
+                        })
+                    })
+                    .collect()
+            })
         else {
             return;
         };
-        for (index, repo) in repos.into_iter().enumerate() {
+        for (index, (origin, repo)) in repos.into_iter().enumerate() {
             if index == 0 {
-                self.open_repository_with_activation(repo, true, cx);
+                self.open_repository_for_origin(origin, repo, true, cx);
             } else {
-                self.open_repository_lazy(repo, cx);
+                self.open_repository_lazy_for_origin(origin, repo, cx);
             }
         }
         self.sync_recent_repositories(cx);

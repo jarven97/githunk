@@ -472,7 +472,7 @@ impl AppShell {
             CommandPaletteAction::ConnectRemoteSsh => self.open_remote_ssh_dialog(window, cx),
             CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
             CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
-            CommandPaletteAction::OpenWorkspace => self.open_workspace_picker(window, cx),
+            CommandPaletteAction::OpenWorkspace => self.open_picker(window, cx),
             CommandPaletteAction::CreateWorkspace => self.open_create_workspace_dialog(window, cx),
             CommandPaletteAction::SearchCommits => self.focus_commit_search(window, cx),
             CommandPaletteAction::SearchSidebar => self.focus_left_sidebar_search(window, cx),
