@@ -1153,6 +1153,9 @@ impl AppShell {
             {
                 continue;
             }
+            if self.sync_registry.is_auto_backed_off(&repo_id, now_unix) {
+                continue;
+            }
             if self.sync_registry.enqueue_background(
                 repo_id,
                 root_repo_path,

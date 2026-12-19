@@ -3,6 +3,12 @@ use std::path::{Path, PathBuf};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAX_CONCURRENT_BG_FETCHES: usize = 3;
+/// Initial exponential backoff duration (2 minutes) after a background fetch
+/// fails or times out, preventing deleted/unreachable repositories from
+/// repeatedly occupying the `BackgroundFetch` pool on every auto-refresh tick.
+pub const AUTO_FETCH_BACKOFF_BASE_SECS: u64 = 120;
+/// Maximum exponential backoff duration (30 minutes) for failing auto-fetches.
+pub const AUTO_FETCH_BACKOFF_MAX_SECS: u64 = 1_800;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncTrigger {
@@ -51,6 +57,8 @@ pub struct RepoSyncEntry {
     pub uses_bg_slot: bool,
     pub started_at: Option<Instant>,
     pub last_error: Option<String>,
+    pub consecutive_failures: u32,
+    pub auto_backoff_until_unix: Option<i64>,
 }
 
 /// Builds an ephemeral deduplication key for manual submodule refreshes from an
@@ -121,6 +129,8 @@ impl RepoSyncRegistry {
                 uses_bg_slot: false,
                 started_at: Some(now),
                 last_error: None,
+                consecutive_failures: 0,
+                auto_backoff_until_unix: None,
             },
         );
         SyncBeginOutcome::Started
@@ -172,6 +182,8 @@ impl RepoSyncRegistry {
                     uses_bg_slot: false,
                     started_at: None,
                     last_error: None,
+                    consecutive_failures: 0,
+                    auto_backoff_until_unix: None,
                 },
             );
         }
@@ -203,6 +215,8 @@ impl RepoSyncRegistry {
                 uses_bg_slot: false,
                 started_at: None,
                 last_error: None,
+                consecutive_failures: 0,
+                auto_backoff_until_unix: None,
             });
         entry.trigger = Some(req.trigger);
         entry.pending_trigger = None;
@@ -235,9 +249,22 @@ impl RepoSyncRegistry {
     }
 
     /// Marks an in-flight sync as completed, releases its background concurrency
-    /// slot if it held one, and returns the final effective trigger (which may
-    /// have been promoted to `Manual` while running).
+    /// slot if it held one, updates exponential auto-fetch backoff state, and
+    /// returns the final effective trigger (which may have been promoted to
+    /// `Manual` while running).
     pub fn finish(&mut self, repo_id: &str, error: Option<String>) -> Option<SyncTrigger> {
+        self.finish_at(repo_id, error, now_unix_secs())
+    }
+
+    /// Deterministic timestamp variant of [`Self::finish`], updating
+    /// exponential backoff on failure (2m -> 4m -> 8m -> 16m -> 30m) and
+    /// resetting backoff on success.
+    pub fn finish_at(
+        &mut self,
+        repo_id: &str,
+        error: Option<String>,
+        now_unix: i64,
+    ) -> Option<SyncTrigger> {
         let entry = self.entries.get_mut(repo_id)?;
         let final_trigger = entry.trigger.take();
         if entry.uses_bg_slot {
@@ -245,8 +272,34 @@ impl RepoSyncRegistry {
             self.in_flight_bg_count = self.in_flight_bg_count.saturating_sub(1);
         }
         entry.started_at = None;
+        if error.is_some() {
+            entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+            let shift = entry.consecutive_failures.saturating_sub(1).min(4);
+            let backoff_secs = AUTO_FETCH_BACKOFF_BASE_SECS
+                .saturating_mul(1u64 << shift)
+                .min(AUTO_FETCH_BACKOFF_MAX_SECS);
+            entry.auto_backoff_until_unix = Some(now_unix.saturating_add(backoff_secs as i64));
+        } else {
+            entry.consecutive_failures = 0;
+            entry.auto_backoff_until_unix = None;
+        }
         entry.last_error = error;
         final_trigger
+    }
+
+    /// Returns `true` while automatic periodic fetches for `repo_id` should be
+    /// deferred due to prior failures or timeouts.
+    pub fn is_auto_backed_off(&self, repo_id: &str, now_unix: i64) -> bool {
+        self.entries
+            .get(repo_id)
+            .and_then(|entry| entry.auto_backoff_until_unix)
+            .is_some_and(|until| now_unix < until)
+    }
+
+    pub fn consecutive_failures(&self, repo_id: &str) -> u32 {
+        self.entries
+            .get(repo_id)
+            .map_or(0, |entry| entry.consecutive_failures)
     }
 
     pub fn is_syncing(&self, repo_id: &str) -> bool {
@@ -684,5 +737,45 @@ mod tests {
         let summary = summarize_sync_error(&long);
         assert_eq!(summary.chars().count(), 121);
         assert!(summary.ends_with('…'));
+    }
+
+    #[test]
+    fn auto_fetch_backoff_scales_exponentially_and_resets_on_success() {
+        let mut reg = RepoSyncRegistry::default();
+        let repo_id = "r_backoff1";
+        let expected_delays = [120_i64, 240, 480, 960, 1800, 1800];
+        let mut now = 10_000_i64;
+
+        for (idx, delay) in expected_delays.into_iter().enumerate() {
+            assert_eq!(
+                reg.enqueue_background(
+                    repo_id.into(),
+                    PathBuf::from("/tmp/failing"),
+                    None,
+                    SyncTrigger::Auto,
+                    None,
+                ),
+                EnqueueOutcome::Queued
+            );
+            assert!(reg.pop_next_runnable().is_some());
+            assert_eq!(
+                reg.finish_at(repo_id, Some("exit 128".into()), now),
+                Some(SyncTrigger::Auto)
+            );
+            assert_eq!(reg.consecutive_failures(repo_id), (idx + 1) as u32);
+            assert!(reg.is_auto_backed_off(repo_id, now));
+            assert!(reg.is_auto_backed_off(repo_id, now + delay - 1));
+            assert!(!reg.is_auto_backed_off(repo_id, now + delay));
+            now += delay;
+        }
+
+        // Manual fetch bypasses backoff and clears it on success.
+        assert_eq!(
+            reg.try_begin(repo_id, SyncTrigger::Manual),
+            SyncBeginOutcome::Started
+        );
+        assert_eq!(reg.finish_at(repo_id, None, now), Some(SyncTrigger::Manual));
+        assert_eq!(reg.consecutive_failures(repo_id), 0);
+        assert!(!reg.is_auto_backed_off(repo_id, now));
     }
 }

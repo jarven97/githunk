@@ -3119,12 +3119,12 @@ impl AppShell {
                 continue;
             };
             let app = cx.entity();
-            let started = Instant::now();
+            let queued_started = Instant::now();
             cx.spawn(async move |_, cx| {
                 let scan_path = req.repo_path.clone();
                 let fetch_path = req.fetch_worktree_path.clone();
                 let is_hub_batch = req.trigger == sync_registry::SyncTrigger::HubBatch;
-                let fetch_result = match bundle.read.open_repo_context(fetch_path).await {
+                let (fetch_result, fetch_started) = match bundle.read.open_repo_context(fetch_path).await {
                     Ok(ctx) => {
                         let has_remotes = bundle
                             .read
@@ -3141,18 +3141,18 @@ impl AppShell {
                                 .unwrap_or(false)
                         };
                         if has_remotes || has_submodules {
-                            Some(
-                                bundle
-                                    .write
-                                    .fetch_all_background(ctx)
-                                    .await
-                                    .map_err(|e| e.to_string()),
-                            )
+                            let fetch_started = Instant::now();
+                            let result = bundle
+                                .write
+                                .fetch_all_background(ctx)
+                                .await
+                                .map_err(|e| e.to_string());
+                            (Some(result), fetch_started)
                         } else {
-                            None
+                            (None, queued_started)
                         }
                     }
-                    Err(_) => None,
+                    Err(_) => (None, queued_started),
                 };
                 let status = if is_hub_batch {
                     bundle.read.inspect_repo_badge_status(scan_path).await.ok()
@@ -3176,12 +3176,15 @@ impl AppShell {
                         } else {
                             "auto-fetch-all"
                         };
-                        app_log::timed(
-                            "git",
-                            op_name,
-                            req.repo_path.display().to_string(),
-                            started,
-                        );
+                        let prep_ms = fetch_started
+                            .saturating_duration_since(queued_started)
+                            .as_millis();
+                        let detail = if prep_ms >= 50 {
+                            format!("{} (prep={}ms)", req.repo_path.display(), prep_ms)
+                        } else {
+                            req.repo_path.display().to_string()
+                        };
+                        app_log::timed("git", op_name, detail, fetch_started);
                         let recorded_at = if !is_hub_batch && !promoted_to_manual {
                             req.enqueued_at_unix
                         } else {
@@ -3208,10 +3211,11 @@ impl AppShell {
                         } else {
                             "auto-fetch-all"
                         };
+                        let failures = app.sync_registry.consecutive_failures(&req.repo_id);
                         app_log::warn(
                             "git",
                             op_name,
-                            format!("{}: {err}", req.repo_path.display()),
+                            format!("{} (failures={failures}): {err}", req.repo_path.display()),
                         );
                     }
 
