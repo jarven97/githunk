@@ -1005,7 +1005,7 @@ impl SearchInputState {
 
 #[derive(Default)]
 pub struct WatcherState {
-    pub _watch_guard: Option<Box<dyn std::any::Any>>,
+    pub _watch_guard: Option<githunk_backend::WatchGuard>,
     pub watch_task: Option<Task<()>>,
     pub watched_key: Option<(String, PathBuf)>,
     pub watch_generation: u64,

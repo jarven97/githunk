@@ -1254,6 +1254,59 @@ pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), C
     fetch_all_background_with_timeout(cli, context, DEFAULT_BACKGROUND_FETCH_TIMEOUT, None)
 }
 
+/// Maximum number of submodules fetched concurrently during a background fetch.
+const MAX_PARALLEL_SUBMODULE_FETCHES: usize = 3;
+
+fn fetch_single_submodule_background(
+    cli: &GitCli,
+    sub_ctx: &RepoContext,
+    deadline: std::time::Instant,
+    cancel: Option<&crate::CancellationToken>,
+) -> Result<(), CliError> {
+    let Some(remaining) = deadline
+        .checked_duration_since(std::time::Instant::now())
+        .filter(|d| !d.is_zero())
+    else {
+        githunk_logger::app_log::warn(
+            "git",
+            "submodule-bg-fetch-skipped",
+            format!(
+                "{}: background fetch timeout budget exhausted",
+                sub_ctx.work_dir.display()
+            ),
+        );
+        return Ok(());
+    };
+    if let Err(err) = cli.run_with_environment_and_timeout(
+        &sub_ctx.work_dir,
+        &[
+            "-c",
+            "credential.interactive=false",
+            "fetch",
+            "--all",
+            "--prune",
+            "--no-prune-tags",
+        ],
+        &[
+            ("GCM_INTERACTIVE", "Never"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("SSH_ASKPASS_REQUIRE", "never"),
+        ],
+        Some(remaining),
+        cancel,
+    ) {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return Err(err);
+        }
+        githunk_logger::app_log::warn(
+            "git",
+            "submodule-bg-fetch-failed",
+            format!("{}: {err}", sub_ctx.work_dir.display()),
+        );
+    }
+    Ok(())
+}
+
 /// Non-interactive background fetch with an explicit wall-clock `timeout`
 /// (clamped to [`MAX_BACKGROUND_FETCH_TIMEOUT`]) and optional cancellation token.
 pub fn fetch_all_background_with_timeout(
@@ -1286,50 +1339,59 @@ pub fn fetch_all_background_with_timeout(
             cancel,
         )?;
     }
-    for sub_ctx in collect_initialized_submodule_contexts(context) {
-        if !repo_has_remotes(&sub_ctx) {
-            continue;
+    let submodules: Vec<RepoContext> = collect_initialized_submodule_contexts(context)
+        .into_iter()
+        .filter(repo_has_remotes)
+        .collect();
+    if submodules.len() <= 1 {
+        if let Some(sub_ctx) = submodules.first() {
+            fetch_single_submodule_background(cli, sub_ctx, deadline, cancel)?;
         }
-        let Some(remaining) = deadline
+        return Ok(());
+    }
+    for chunk in submodules.chunks(MAX_PARALLEL_SUBMODULE_FETCHES) {
+        if cancel.is_some_and(|c| c.is_cancelled()) {
+            return Err(CliError::Cancelled {
+                program: "git fetch".to_owned(),
+            });
+        }
+        if deadline
             .checked_duration_since(std::time::Instant::now())
             .filter(|d| !d.is_zero())
-        else {
-            githunk_logger::app_log::warn(
-                "git",
-                "submodule-bg-fetch-skipped",
-                format!(
-                    "{}: background fetch timeout budget exhausted",
-                    sub_ctx.work_dir.display()
-                ),
-            );
-            break;
-        };
-        if let Err(err) = cli.run_with_environment_and_timeout(
-            &sub_ctx.work_dir,
-            &[
-                "-c",
-                "credential.interactive=false",
-                "fetch",
-                "--all",
-                "--prune",
-                "--no-prune-tags",
-            ],
-            &[
-                ("GCM_INTERACTIVE", "Never"),
-                ("GIT_TERMINAL_PROMPT", "0"),
-                ("SSH_ASKPASS_REQUIRE", "never"),
-            ],
-            Some(remaining),
-            cancel,
-        ) {
-            if cancel.is_some_and(|c| c.is_cancelled()) {
-                return Err(err);
+            .is_none()
+        {
+            for sub_ctx in chunk {
+                githunk_logger::app_log::warn(
+                    "git",
+                    "submodule-bg-fetch-skipped",
+                    format!(
+                        "{}: background fetch timeout budget exhausted",
+                        sub_ctx.work_dir.display()
+                    ),
+                );
             }
-            githunk_logger::app_log::warn(
-                "git",
-                "submodule-bg-fetch-failed",
-                format!("{}: {err}", sub_ctx.work_dir.display()),
-            );
+            break;
+        }
+        let mut first_err: Option<CliError> = None;
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|sub_ctx| {
+                    scope.spawn(move || {
+                        fetch_single_submodule_background(cli, sub_ctx, deadline, cancel)
+                    })
+                })
+                .collect();
+            for handle in handles {
+                if let Ok(Err(err)) = handle.join()
+                    && first_err.is_none()
+                {
+                    first_err = Some(err);
+                }
+            }
+        });
+        if let Some(err) = first_err {
+            return Err(err);
         }
     }
     Ok(())

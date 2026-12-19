@@ -111,14 +111,37 @@ pub trait AsyncActivityBackend {
     ) -> BoxFuture<'_, Result<Vec<ActivityCommitDetail>, BackendError>>;
 }
 
+/// Opaque keep-alive guard held by [`WatchSubscription`].
+///
+/// On native targets the guard is `Send` so OS file watchers (such as macOS
+/// FSEvents / `notify::RecommendedWatcher`) can be created and dropped on
+/// background worker threads without blocking the UI thread. On WASM,
+/// browser `WebSocket` handles are single-threaded and do not implement `Send`.
+#[cfg(not(target_family = "wasm"))]
+pub type WatchGuard = Box<dyn std::any::Any + Send>;
+#[cfg(target_family = "wasm")]
+pub type WatchGuard = Box<dyn std::any::Any>;
+
 /// Active repository watch stream whose underlying OS watcher or server
 /// subscription stays alive until dropped.
 pub struct WatchSubscription {
     pub events: UnboundedReceiver<WatchEvent>,
-    _guard: Box<dyn std::any::Any>,
+    _guard: WatchGuard,
 }
 
 impl WatchSubscription {
+    #[cfg(not(target_family = "wasm"))]
+    pub fn new(
+        events: UnboundedReceiver<WatchEvent>,
+        guard: impl std::any::Any + Send + 'static,
+    ) -> Self {
+        Self {
+            events,
+            _guard: Box::new(guard),
+        }
+    }
+
+    #[cfg(target_family = "wasm")]
     pub fn new(events: UnboundedReceiver<WatchEvent>, guard: impl std::any::Any + 'static) -> Self {
         Self {
             events,
@@ -134,7 +157,7 @@ impl WatchSubscription {
         }
     }
 
-    pub fn into_parts(self) -> (UnboundedReceiver<WatchEvent>, Box<dyn std::any::Any>) {
+    pub fn into_parts(self) -> (UnboundedReceiver<WatchEvent>, WatchGuard) {
         (self.events, self._guard)
     }
 }

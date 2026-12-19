@@ -1770,7 +1770,8 @@ impl AppShell {
                 .map(|snapshot| (tab_ref.origin.clone(), snapshot.context.work_dir.clone()))
         }) else {
             self.watcher.watch_generation += 1;
-            self.watcher._watch_guard = None;
+            let old_guard = self.watcher._watch_guard.take();
+            drop_watch_guard_in_background(old_guard, cx.background_executor());
             self.watcher.watch_task = None;
             self.watcher.watched_key = None;
             self.watcher.next_worktree_refresh_after = None;
@@ -1786,6 +1787,7 @@ impl AppShell {
         self.watcher.watch_generation += 1;
         let generation = self.watcher.watch_generation;
         let old_guard = self.watcher._watch_guard.take();
+        drop_watch_guard_in_background(old_guard, cx.background_executor());
         self.watcher.watch_task = None;
         self.watcher.watched_key = Some(watch_key);
         self.watcher.next_worktree_refresh_after = None;
@@ -1794,20 +1796,16 @@ impl AppShell {
         // deterministic `TestScheduler`: waking a local GPUI foreground task
         // from an external OS thread triggers a non-determinism panic/SIGABRT.
         if cfg!(any(test, feature = "test-support")) {
-            drop(old_guard);
             return;
         }
         let Some(bundle) = self.bundle_for_origin(&origin) else {
-            drop(old_guard);
             return;
         };
         if !bundle.capabilities.supports_watch {
-            drop(old_guard);
             return;
         }
         let app = cx.entity();
         self.watcher.watch_task = Some(cx.spawn(async move |_, cx| {
-            drop(old_guard);
             let subscription = match bundle.watch.subscribe(vec![path]).await {
                 Ok(sub) => sub,
                 Err(error) => {
@@ -1816,14 +1814,16 @@ impl AppShell {
                 }
             };
             let (mut rx, guard) = subscription.into_parts();
+            let mut guard_slot = Some(guard);
             let attached = app.update(cx, |app_cx, _| {
                 if app_cx.watcher.watch_generation != generation {
                     return false;
                 }
-                app_cx.watcher._watch_guard = Some(guard);
+                app_cx.watcher._watch_guard = guard_slot.take();
                 true
             });
             if !attached {
+                drop_watch_guard_in_background(guard_slot.take(), cx.background_executor());
                 return;
             }
             let mut pending_cooldown_wait: Option<Duration> = None;
@@ -1885,7 +1885,8 @@ impl AppShell {
                             if let Some(tab) = app_cx.active_tab() {
                                 tab.update(cx, |tab, _| tab.notice = Some(message));
                             }
-                            app_cx.watcher._watch_guard = None;
+                            let failed_guard = app_cx.watcher._watch_guard.take();
+                            drop_watch_guard_in_background(failed_guard, cx.background_executor());
                             app_cx.watcher.watched_key = None;
                             app_cx.watcher.pending_worktree_refresh_scope = None;
                             return (true, WatchScope::EMPTY, true, None);
@@ -1975,6 +1976,31 @@ impl AppShell {
                 }
             }
         }));
+    }
+}
+
+/// Drops an OS file-watcher guard on a background thread so macOS FSEvents
+/// teardown (`FSEventStreamStop` / `Invalidate`) never stalls the GPUI main
+/// thread during tab switches or window teardown.
+fn drop_watch_guard_in_background(
+    guard: Option<githunk_backend::WatchGuard>,
+    executor: &gpui_kit::BackgroundExecutor,
+) {
+    let Some(guard) = guard else {
+        return;
+    };
+    #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+    {
+        executor
+            .spawn(async move {
+                drop(guard);
+            })
+            .detach();
+    }
+    #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+    {
+        let _ = executor;
+        drop(guard);
     }
 }
 

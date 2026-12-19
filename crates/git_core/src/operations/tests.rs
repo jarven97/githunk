@@ -3721,3 +3721,152 @@ fn merge_branch_always_creates_merge_commit_without_fast_forward() {
         .collect();
     assert_eq!(parents, vec![base_oid, feature_oid]);
 }
+
+#[cfg(unix)]
+#[test]
+fn fetch_all_background_fetches_multiple_submodules_in_parallel() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let cli = GitCli::default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "githunk-parallel-sub-fetch-{}-{nonce}",
+        std::process::id()
+    ));
+    let parent = root.join("parent");
+    std::fs::create_dir_all(&parent).unwrap();
+    cli.run(&parent, &["init", "-q", "-b", "main"]).unwrap();
+    cli.run(&parent, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&parent, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&parent, &["config", "commit.gpgsign", "false"])
+        .unwrap();
+    std::fs::write(parent.join("README.md"), "parent\n").unwrap();
+    cli.run(&parent, &["add", "README.md"]).unwrap();
+    cli.run(&parent, &["commit", "-qm", "parent init"]).unwrap();
+
+    // Wrapper that sleeps 350ms before delegating to git-upload-pack.
+    // 3 submodules fetched serially would take >= 1050ms; fetched in parallel
+    // (MAX_PARALLEL_SUBMODULE_FETCHES = 3) they complete well under 1000ms.
+    let delayed_upload_pack = root.join("delayed-upload-pack.sh");
+    std::fs::write(
+        &delayed_upload_pack,
+        "#!/bin/sh\nsleep 0.35\nexec git-upload-pack \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &delayed_upload_pack,
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    let mut sub_seeds = Vec::new();
+    for idx in 0..3 {
+        let seed = root.join(format!("sub-seed-{idx}"));
+        let bare = root.join(format!("sub-{idx}.git"));
+        std::fs::create_dir_all(&seed).unwrap();
+        cli.run(&seed, &["init", "-q", "-b", "main"]).unwrap();
+        cli.run(&seed, &["config", "user.name", "GitHunk Test"])
+            .unwrap();
+        cli.run(&seed, &["config", "user.email", "test@example.com"])
+            .unwrap();
+        cli.run(&seed, &["config", "commit.gpgsign", "false"])
+            .unwrap();
+        std::fs::write(seed.join("lib.txt"), format!("v1-{idx}\n")).unwrap();
+        cli.run(&seed, &["add", "lib.txt"]).unwrap();
+        cli.run(&seed, &["commit", "-qm", "sub v1"]).unwrap();
+        cli.run(
+            &root,
+            &[
+                "clone",
+                "--bare",
+                "-q",
+                seed.to_str().unwrap(),
+                bare.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        cli.run(&seed, &["remote", "add", "origin", bare.to_str().unwrap()])
+            .unwrap();
+
+        let rel_path = format!("vendor/sub-{idx}");
+        cli.run(
+            &parent,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                bare.to_str().unwrap(),
+                &rel_path,
+            ],
+        )
+        .unwrap();
+        cli.run(
+            &parent.join(&rel_path),
+            &[
+                "config",
+                "remote.origin.uploadpack",
+                delayed_upload_pack.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        sub_seeds.push((seed, rel_path));
+    }
+    cli.run(&parent, &["commit", "-qm", "add 3 submodules"])
+        .unwrap();
+
+    let mut expected_v2 = Vec::new();
+    for (idx, (seed, rel_path)) in sub_seeds.iter().enumerate() {
+        std::fs::write(seed.join("lib.txt"), format!("v2-{idx}\n")).unwrap();
+        cli.run(seed, &["add", "lib.txt"]).unwrap();
+        cli.run(seed, &["commit", "-qm", "sub v2"]).unwrap();
+        cli.run(seed, &["push", "-q", "origin", "main"]).unwrap();
+        let oid = String::from_utf8(
+            cli.output(seed, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        expected_v2.push((rel_path.clone(), oid));
+    }
+
+    let parent_ctx = RepoContext::open(&parent).unwrap();
+    let started = Instant::now();
+    fetch_all_background_with_timeout(&cli, &parent_ctx, Duration::from_secs(10), None).unwrap();
+    let elapsed = started.elapsed();
+
+    for (rel_path, expected_oid) in expected_v2 {
+        let fetched_oid = String::from_utf8(
+            cli.output(
+                &parent.join(&rel_path),
+                &["rev-parse", "refs/remotes/origin/main"],
+                None,
+            )
+            .unwrap()
+            .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        assert_eq!(
+            fetched_oid, expected_oid,
+            "submodule {rel_path} should have fetched v2"
+        );
+    }
+
+    assert!(
+        elapsed < Duration::from_millis(1000),
+        "expected 3 submodules with 350ms delay each to fetch in parallel (< 1000ms), took {elapsed:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

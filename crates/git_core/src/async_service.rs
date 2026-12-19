@@ -2202,7 +2202,7 @@ impl AsyncRepoWatchService for LocalAsyncGitService {
         &self,
         paths: Vec<PathBuf>,
     ) -> BoxFuture<'_, Result<WatchSubscription, BackendError>> {
-        Box::pin(async move {
+        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
             let (tx, rx) = mpsc::unbounded();
             let watcher = crate::spawn_watcher_with_callback(paths, move |event| {
                 tx.unbounded_send(event).is_ok()
