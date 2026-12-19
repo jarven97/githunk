@@ -1023,6 +1023,27 @@ impl WatcherState {
     }
 }
 
+impl Drop for WatcherState {
+    fn drop(&mut self) {
+        let Some(guard) = self._watch_guard.take() else {
+            return;
+        };
+        #[cfg(all(not(target_family = "wasm"), not(any(test, feature = "test-support"))))]
+        {
+            // Offload OS watcher teardown (e.g. macOS FSEventStreamStop/Invalidate)
+            // when the window/AppShell drops directly; if spawning fails, `guard`
+            // drops synchronously as a safe fallback.
+            let _ = std::thread::Builder::new()
+                .name("watch-guard-drop".into())
+                .spawn(move || drop(guard));
+        }
+        #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
+        {
+            drop(guard);
+        }
+    }
+}
+
 pub struct TerminalInstance {
     pub id: u64,
     pub view: Entity<ui::TerminalView>,
