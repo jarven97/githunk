@@ -138,11 +138,15 @@ pub fn load_worktree_file_diffs(
             let after = read_index_entry(path)?;
             (before, after)
         };
-        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-            diffs.push(skipped_diff(path, size, &before, &after));
+        let mut diff = if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            skipped_diff(path, size, &before, &after)
         } else {
-            diffs.push(diff_sources(path, &before, &after)?);
+            diff_sources(path, &before, &after)?
+        };
+        if staged || (!change.is_untracked() && change.unstaged.is_none()) {
+            diff.old_path = change.old_path.clone().filter(|old| old != path);
         }
+        diffs.push(diff);
     }
     Ok(diffs)
 }
@@ -205,11 +209,13 @@ pub fn load_commit_file_diffs(
                 before = BlobSource::Missing;
             }
         }
-        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-            diffs.push(skipped_diff(path, size, &before, &after));
+        let mut diff = if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            skipped_diff(path, size, &before, &after)
         } else {
-            diffs.push(diff_sources(path, &before, &after)?);
-        }
+            diff_sources(path, &before, &after)?
+        };
+        diff.old_path = change.old_path.clone().filter(|old| old != path);
+        diffs.push(diff);
     }
     Ok(diffs)
 }
@@ -245,11 +251,13 @@ pub fn load_commit_pair_file_diffs(
             change.old_path.as_deref().unwrap_or(path),
         )?;
         let after = read_tree_blob(&repo, target_tree_id, path)?;
-        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-            diffs.push(skipped_diff(path, size, &before, &after));
+        let mut diff = if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            skipped_diff(path, size, &before, &after)
         } else {
-            diffs.push(diff_sources(path, &before, &after)?);
-        }
+            diff_sources(path, &before, &after)?
+        };
+        diff.old_path = change.old_path.clone().filter(|old| old != path);
+        diffs.push(diff);
     }
     Ok(diffs)
 }
@@ -291,11 +299,13 @@ pub fn load_commit_worktree_file_diffs(
             change.old_path.as_deref().unwrap_or(path),
         )?;
         let after = read_worktree(&context.work_dir, path)?;
-        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-            diffs.push(skipped_diff(path, size, &before, &after));
+        let mut diff = if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            skipped_diff(path, size, &before, &after)
         } else {
-            diffs.push(diff_sources(path, &before, &after)?);
-        }
+            diff_sources(path, &before, &after)?
+        };
+        diff.old_path = change.old_path.clone().filter(|old| old != path);
+        diffs.push(diff);
     }
     Ok(diffs)
 }
@@ -495,6 +505,7 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDif
     };
     Ok(FileDiff {
         path: path.to_path_buf(),
+        old_path: None,
         rows: diff.rows,
         patch: Arc::new(normalize_quoted_patch_paths(diff.patch)),
         full_patch: Arc::new(normalize_quoted_patch_paths(diff.full_patch)),
@@ -565,6 +576,7 @@ fn diff_sources(
     };
     Ok(FileDiff {
         path: path.to_path_buf(),
+        old_path: None,
         rows: diff.rows,
         patch: Arc::new(diff.patch),
         full_patch: Arc::new(diff.full_patch),
@@ -627,6 +639,7 @@ fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileD
     let full_patch = Arc::clone(&patch);
     FileDiff {
         path: path.to_path_buf(),
+        old_path: None,
         rows,
         patch,
         full_patch,
@@ -706,6 +719,7 @@ fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource)
     let full_patch = Arc::clone(&patch);
     FileDiff {
         path: path.to_path_buf(),
+        old_path: None,
         rows: diff.rows,
         patch,
         full_patch,

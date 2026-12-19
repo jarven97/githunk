@@ -73,6 +73,7 @@ pub async fn load_worktree_changes_diff(
             return Ok((
                 FileDiff {
                     path: target.path().to_path_buf(),
+                    old_path: change.old_path.clone(),
                     rows: Arc::new(Vec::new()),
                     patch: Arc::new(String::new()),
                     full_patch: Arc::new(String::new()),
@@ -149,6 +150,10 @@ pub fn combine_change_diffs(
             target.path().as_os_str().as_encoded_bytes(),
         );
         std::hash::Hasher::write(&mut fingerprint, diff.path.as_os_str().as_encoded_bytes());
+        if let Some(old_path) = &diff.old_path {
+            std::hash::Hasher::write(&mut fingerprint, &[1]);
+            std::hash::Hasher::write(&mut fingerprint, old_path.as_os_str().as_encoded_bytes());
+        }
         std::hash::Hasher::write(&mut fingerprint, &[0]);
         std::hash::Hasher::write(&mut fingerprint, diff.patch.as_bytes());
         if diff.full_patch.is_empty() {
@@ -239,6 +244,7 @@ pub fn combine_change_diffs(
     Ok((
         FileDiff {
             path: target.path().to_path_buf(),
+            old_path: None,
             rows: Arc::new(rows),
             patch: Arc::new(patch),
             full_patch: Arc::new(full_patch),

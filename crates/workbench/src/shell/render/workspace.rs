@@ -501,6 +501,7 @@ impl AppShell {
                 .as_ref()
                 .map(|m| (Arc::as_ptr(m) as usize, m.len()))
                 .hash(&mut h);
+            diff.old_path.hash(&mut h);
             diff.markdown_before
                 .as_ref()
                 .map(|m| (Arc::as_ptr(m) as usize, m.len()))
@@ -1125,6 +1126,7 @@ impl AppShell {
         ui::render_diff(
             ui::DiffViewerProps {
                 selected_path,
+                old_path: active_diff.as_ref().and_then(|d| d.old_path.clone()),
                 has_diff,
                 error,
                 is_worktree,

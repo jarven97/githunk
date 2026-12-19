@@ -68,6 +68,8 @@ pub struct ConflictStages {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileDiff {
     pub path: PathBuf,
+    #[serde(default)]
+    pub old_path: Option<PathBuf>,
     pub rows: Arc<Vec<DiffRow>>,
     pub patch: Arc<String>,
     pub full_patch: Arc<String>,
@@ -86,6 +88,7 @@ impl FileDiff {
     /// and metadata so UI refreshes can skip resetting scroll or fold state.
     pub fn is_equivalent_to(&self, other: &Self) -> bool {
         self.path == other.path
+            && self.old_path == other.old_path
             && self.fingerprint == other.fingerprint
             && self.added == other.added
             && self.removed == other.removed

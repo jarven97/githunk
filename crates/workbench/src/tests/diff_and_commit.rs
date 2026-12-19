@@ -4,6 +4,7 @@ use super::*;
 fn directory_diffs_combine_patches_files_and_statistics() {
     let first = FileDiff {
         path: "src/one.rs".into(),
+        old_path: None,
         rows: Arc::new(Vec::new()),
         patch: Arc::new(
             concat!(
@@ -38,6 +39,7 @@ fn directory_diffs_combine_patches_files_and_statistics() {
     };
     let second = FileDiff {
         path: "src/nested/two.rs".into(),
+        old_path: None,
         rows: Arc::new(Vec::new()),
         patch: Arc::new(
             concat!(
@@ -778,6 +780,7 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
             tab.update(cx, |tab, _| tab.generation += 1);
             let stale = githunk_git_core::FileDiff {
                 path: "notes.txt".into(),
+                old_path: None,
                 rows: std::sync::Arc::new(Vec::new()),
                 patch: std::sync::Arc::new("stale".to_owned()),
                 full_patch: std::sync::Arc::new("stale".to_owned()),

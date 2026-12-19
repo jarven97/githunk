@@ -174,8 +174,21 @@ pub(super) fn file_tree_section_body(
     } else if files.is_empty() {
         centered_message(&crate::t!("commit_detail.no_changed_files"), colors)
     } else {
+        let old_paths = std::sync::Arc::new(
+            files
+                .iter()
+                .filter_map(|file| {
+                    let old = file
+                        .old_path
+                        .as_ref()
+                        .filter(|old| *old != &file.path)?;
+                    Some((file.path.clone(), old.clone()))
+                })
+                .collect::<HashMap<PathBuf, PathBuf>>(),
+        );
         Tree::new(&tree.clone(), {
             let on_file_click = on_file_click.clone();
+            let old_paths = std::sync::Arc::clone(&old_paths);
             move |_, entry, _, window, cx| {
                 let item = entry.item();
                 let id = item.id.clone();
@@ -237,6 +250,11 @@ pub(super) fn file_tree_section_body(
                     .child(disclosure)
                     .child(type_icon)
                     .child(div().flex_1().min_w_0().truncate().child(label));
+                let rename_tooltip = path.as_ref().and_then(|path| {
+                    old_paths
+                        .get(path)
+                        .map(|old| format!("{} → {}", old.display(), path.display()))
+                });
                 if let Some(path) = path
                     && let Some(kind) = statuses.get(&path)
                 {
@@ -256,6 +274,12 @@ pub(super) fn file_tree_section_body(
                     .pl(gpui_kit::rems(0.5 * (entry.depth() + 1) as f32)
                         .to_pixels(window.rem_size()))
                     .pr_2()
+                    .when_some(rename_tooltip, |item, tip| {
+                        item.tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                .build(window, cx)
+                        })
+                    })
                     .when(preview_path.is_some(), |item| {
                         item.on_click(move |_, window, cx| {
                             cx.stop_propagation();

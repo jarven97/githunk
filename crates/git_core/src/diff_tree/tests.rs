@@ -422,6 +422,7 @@ fn compares_a_committed_rename_against_its_old_path() {
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].old_path, Some(PathBuf::from("old.txt")));
     let diff = load_commit_file_diff(&context, &oid, &changes[0]).unwrap();
+    assert_eq!(diff.old_path, Some(PathBuf::from("old.txt")));
     assert!(!diff.patch.contains("new file mode"));
     assert_eq!(diff.added, 0);
     assert_eq!(diff.removed, 0);
@@ -714,9 +715,15 @@ fn renamed_then_modified_diff_uses_the_new_index_path() {
     assert!(change.unstaged.is_some());
 
     let diff = load_file_diff(&context, change).unwrap();
+    assert_eq!(diff.old_path, None);
     assert!(diff.patch.contains("-one\n-two\n+worktree\n"));
     assert!(!diff.patch.contains("--- /dev/null"));
     assert!(!diff.patch.contains("new file mode"));
+
+    let staged_diff = load_staged_file_diff(&context, change).unwrap();
+    assert_eq!(staged_diff.old_path, Some(PathBuf::from("tracked.txt")));
+    assert_eq!(staged_diff.added, 0);
+    assert_eq!(staged_diff.removed, 0);
 }
 
 #[test]
@@ -1058,6 +1065,7 @@ fn pairs_staged_rename_with_modification_in_status_and_diff() {
     );
 
     let diff = load_staged_file_diff(&repo.context(), moved).unwrap();
+    assert_eq!(diff.old_path, Some(PathBuf::from("original.txt")));
     assert_eq!(diff.added, 1);
     assert_eq!(diff.removed, 1);
     assert!(diff.patch.contains("-line 5"));

@@ -201,6 +201,11 @@ diff.image_before: 修改前
 diff.image_after: 修改后
 diff.image_deleted: 图片已删除
 diff.not_present: 此版本不存在
+diff.renamed_badge: 已重命名
+diff.renamed_from: 原路径
+diff.renamed_to: 新路径
+diff.renamed_no_changes_title: 文件已重命名或移动
+diff.renamed_no_changes_desc: 该文件仅变更了路径或文件名，内容没有改动。
 image.zoom_out: 缩小
 image.zoom_in: 放大
 image.reset_zoom: 重置缩放与位置

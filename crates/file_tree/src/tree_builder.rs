@@ -201,6 +201,17 @@ pub fn all_file_items_expanded(changes: &[FileChange], expanded: &HashSet<Shared
     true
 }
 
+fn change_list_label(change: &FileChange, include_rename: bool) -> String {
+    let new_path = normalize_tree_path_id(&change.path);
+    if include_rename
+        && let Some(old_path) = change.old_path.as_deref()
+        && old_path != change.path.as_path()
+    {
+        return format!("{} → {new_path}", normalize_tree_path_id(old_path));
+    }
+    new_path
+}
+
 pub fn build_commit_items(
     files: &[FileChange],
     expanded: &HashSet<SharedString>,
@@ -218,7 +229,7 @@ pub fn build_commit_items(
                 .map(|file| {
                     TreeItem::new(
                         format!("file:{}", normalize_tree_path_id(&file.path)),
-                        normalize_tree_path_id(&file.path),
+                        change_list_label(file, true),
                     )
                 })
                 .collect()
@@ -686,12 +697,13 @@ pub fn build_section_change_items(
                 ChangeSection::Unstaged => "file:unstaged:",
                 ChangeSection::Staged => "file:staged:",
             };
+            let include_rename = section == ChangeSection::Staged;
             section_changes
                 .into_iter()
                 .map(|change| {
                     TreeItem::new(
                         format!("{prefix}{}", normalize_tree_path_id(&change.path)),
-                        normalize_tree_path_id(&change.path),
+                        change_list_label(change, include_rename),
                     )
                 })
                 .collect()
@@ -885,5 +897,45 @@ mod status_tests {
         assert_eq!(prepared.nodes[0].id, "dir:sub");
         assert_eq!(prepared.nodes[0].children.len(), 1);
         assert_eq!(prepared.nodes[0].children[0].id, "file:sub/child.rs");
+    }
+
+    #[test]
+    fn list_view_formats_renamed_files_while_keeping_new_path_ids() {
+        use githunk_git_types::{ChangeKind, FileChange};
+
+        let renamed = FileChange {
+            path: PathBuf::from("src/new_name.rs"),
+            old_path: Some(PathBuf::from("src/old_name.rs")),
+            staged: Some(ChangeKind::Modified),
+            unstaged: Some(ChangeKind::Modified),
+        };
+        let commit_items = super::build_commit_items(
+            std::slice::from_ref(&renamed),
+            &HashSet::new(),
+            FileTreeView::List,
+        );
+        assert_eq!(commit_items.len(), 1);
+        assert_eq!(commit_items[0].id, "file:src/new_name.rs");
+        assert_eq!(commit_items[0].label, "src/old_name.rs → src/new_name.rs");
+
+        let staged_items = super::build_section_change_items(
+            std::slice::from_ref(&renamed),
+            &HashSet::new(),
+            FileTreeView::List,
+            ChangeSection::Staged,
+        );
+        assert_eq!(staged_items.len(), 1);
+        assert_eq!(staged_items[0].id, "file:staged:src/new_name.rs");
+        assert_eq!(staged_items[0].label, "src/old_name.rs → src/new_name.rs");
+
+        let unstaged_items = super::build_section_change_items(
+            std::slice::from_ref(&renamed),
+            &HashSet::new(),
+            FileTreeView::List,
+            ChangeSection::Unstaged,
+        );
+        assert_eq!(unstaged_items.len(), 1);
+        assert_eq!(unstaged_items[0].id, "file:unstaged:src/new_name.rs");
+        assert_eq!(unstaged_items[0].label, "src/new_name.rs");
     }
 }

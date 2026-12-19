@@ -201,6 +201,11 @@ diff.image_before: Before
 diff.image_after: After
 diff.image_deleted: Image deleted
 diff.not_present: Not present
+diff.renamed_badge: Renamed
+diff.renamed_from: From
+diff.renamed_to: To
+diff.renamed_no_changes_title: File renamed or moved
+diff.renamed_no_changes_desc: This file was moved or renamed with no content changes.
 image.zoom_out: Zoom out
 image.zoom_in: Zoom in
 image.reset_zoom: Reset zoom & pan

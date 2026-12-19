@@ -309,6 +309,7 @@ pub fn build_file_diff(data: FileDiffData) -> FileDiff {
         );
         return FileDiff {
             path,
+            old_path: None,
             rows: skipped.rows,
             patch: Arc::new(skipped.patch),
             full_patch: Arc::new(skipped.full_patch),
@@ -330,6 +331,7 @@ pub fn build_file_diff(data: FileDiffData) -> FileDiff {
     ) {
         Ok(blob) => FileDiff {
             path,
+            old_path: None,
             rows: blob.rows,
             patch: Arc::new(blob.patch),
             full_patch: Arc::new(blob.full_patch),
@@ -346,6 +348,7 @@ pub fn build_file_diff(data: FileDiffData) -> FileDiff {
             let fallback = skipped_file_diff(&path, 0, false, false, false);
             FileDiff {
                 path,
+                old_path: None,
                 rows: fallback.rows,
                 patch: Arc::new(fallback.patch),
                 full_patch: Arc::new(fallback.full_patch),
