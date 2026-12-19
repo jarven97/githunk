@@ -7,3 +7,6 @@ desktop = "run --locked -p githunk"
 
 [target.wasm32-unknown-unknown]
 rustflags = ["-C", "link-arg=-zstack-size=8388608"]
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.0"
