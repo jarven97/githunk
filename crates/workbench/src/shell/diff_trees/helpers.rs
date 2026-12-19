@@ -290,6 +290,19 @@ pub fn exceeds_syntax_highlight_limits(text: &str) -> bool {
             .any(|line| line.len() > MAX_SYNTAX_HIGHLIGHT_LINE_BYTES)
 }
 
+/// Returns `true` when every parsed file has displayable lines but zero
+/// additions and zero deletions (e.g., a pure rename with identical content).
+/// Keeping `context_lines` disabled for these files ensures both sides display
+/// the complete file identically instead of collapsing all lines.
+pub fn is_unchanged_two_sided_diff(files: &[DiffFile]) -> bool {
+    !files.is_empty()
+        && files.iter().all(|file| {
+            file.additions() == 0
+                && file.deletions() == 0
+                && file.source_lines().next().is_some()
+        })
+}
+
 pub fn should_bypass_syntax_highlighting(files: &[DiffFile]) -> bool {
     let mut total_bytes = 0usize;
     for file in files {
@@ -1187,5 +1200,27 @@ mod extra_language_tests {
         assert_eq!(resolved.side(), DiffSide::Modified);
         assert_eq!(resolved.start(), 2);
         assert_eq!(resolved.end(), 3);
+    }
+
+    #[test]
+    fn pure_rename_identical_blobs_parse_as_two_sided_unchanged_diff() {
+        use super::{is_unchanged_two_sided_diff, prepare_display_patch};
+        use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
+
+        let content = b"fn main() {\n    println!(\"hi\");\n}\n";
+        let blob = githunk_review_model::diff_blobs(
+            std::path::Path::new("new_name.rs"),
+            content,
+            content,
+        )
+        .expect("diff identical blobs");
+        let display_patch = prepare_display_patch(&blob.full_patch);
+        let files = DiffFile::parse(display_patch.as_ref()).expect("parse pure rename patch");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].status(), DiffFileStatus::Modified);
+        assert_eq!(files[0].additions(), 0);
+        assert_eq!(files[0].deletions(), 0);
+        assert!(is_unchanged_two_sided_diff(&files));
+        assert_eq!(files[0].source_lines().count(), 3);
     }
 }

@@ -305,7 +305,22 @@ pub fn diff_blobs_with_presence(
     let est_full_cap = patch.len() + before.len().max(after.len()) + 512;
     let mut full_collector = PatchOnlyCollector::with_capacity(est_full_cap);
     full_collector.patch.push_str(&patch);
-    collect_unified_hunks(&diff, &input, full_context_lines, &mut full_collector);
+    if !added
+        && !deleted
+        && collected.added == 0
+        && collected.removed == 0
+        && !input.before.is_empty()
+    {
+        let line_count = input.before.len() as u32;
+        let context_lines: Vec<(HunkLineKind, &[u8])> = input
+            .before
+            .iter()
+            .map(|&token| (HunkLineKind::Context, input.interner[token]))
+            .collect();
+        full_collector.on_hunk(1, line_count, 1, line_count, &context_lines);
+    } else {
+        collect_unified_hunks(&diff, &input, full_context_lines, &mut full_collector);
+    }
 
     rows[0] = DiffRow::FileHeader {
         path: path.to_path_buf(),
@@ -740,5 +755,15 @@ mod tests {
         assert!(added_row.len() < huge_utf8.len());
         assert!(diff.patch.contains(&huge_utf8));
         assert!(diff.full_patch.contains(&huge_utf8));
+    }
+
+    #[test]
+    fn emits_full_context_hunk_in_full_patch_for_identical_blobs() {
+        let content = b"alpha\nbeta\ngamma\n";
+        let diff = diff_blobs(Path::new("renamed.rs"), content, content).unwrap();
+        assert_eq!(diff.added, 0);
+        assert_eq!(diff.removed, 0);
+        assert!(!diff.patch.contains("@@ "));
+        assert!(diff.full_patch.contains("@@ -1,3 +1,3 @@\n alpha\n beta\n gamma\n"));
     }
 }

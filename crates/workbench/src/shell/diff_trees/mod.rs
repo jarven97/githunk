@@ -1221,10 +1221,13 @@ impl AppShell {
                 state.set_mode(mode, cx);
             }
             state.set_inline_unit(inline_unit, cx);
-            if full_context {
+            let unchanged_two_sided = is_unchanged_two_sided_diff(state.files());
+            if full_context || unchanged_two_sided {
                 state.set_context_lines(None, cx);
                 state.expand_unchanged(cx);
-                scroll_diff_to_first_change(state, overview_patch, cx);
+                if !unchanged_two_sided {
+                    scroll_diff_to_first_change(state, overview_patch, cx);
+                }
             } else {
                 state.set_context_lines(Some(3), cx);
                 state.collapse_unchanged(cx);

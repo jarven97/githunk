@@ -659,25 +659,11 @@ pub fn render_diff(
     let showing_markdown_preview =
         has_diff && has_markdown && markdown_preview_active && !is_conflict_view;
     let showing_image_visual = has_diff && has_image;
-    let is_pure_rename = has_diff
-        && renamed_from.is_some()
-        && !is_submodule
-        && !showing_image_visual
-        && !showing_markdown_preview
-        && !showing_structured_conflict
-        && added == 0
-        && removed == 0
-        && diff_state
-            .read(cx)
-            .files()
-            .iter()
-            .all(|f| !f.has_changes());
     let showing_text_diff = has_diff
         && !is_submodule
         && !showing_markdown_preview
         && !showing_image_visual
-        && !showing_structured_conflict
-        && !is_pure_rename;
+        && !showing_structured_conflict;
     let showing_blame_view = showing_text_diff && blame.as_ref().is_some_and(|b| b.enabled);
 
     let conflict_bar = is_conflict_view.then(|| {
@@ -1206,122 +1192,6 @@ pub fn render_diff(
             colors,
             cx,
         )
-    } else if is_pure_rename
-        && let (Some(old), Some(new)) = (renamed_from, selected_path.as_ref())
-    {
-        let old_display = old.display().to_string();
-        let new_display = new.display().to_string();
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .debug_selector(|| "diff-pure-rename-view".into())
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(560.0))
-                    .p_5()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.sidebar)
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .bg(colors.info.opacity(0.14))
-                                    .text_color(colors.info)
-                                    .child(crate::t!("diff.renamed_badge").to_string()),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(colors.foreground)
-                                    .child(crate::t!("diff.renamed_no_changes_title").to_string()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child(crate::t!("diff.renamed_no_changes_desc").to_string()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .p_3()
-                            .rounded_md()
-                            .bg(colors.background)
-                            .border_1()
-                            .border_color(colors.border)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .w(px(56.0))
-                                            .flex_shrink_0()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(crate::t!("diff.renamed_from").to_string()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(old_display),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .w(px(56.0))
-                                            .flex_shrink_0()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(crate::t!("diff.renamed_to").to_string()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_xs()
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                            .text_color(colors.foreground)
-                                            .child(new_display),
-                                    ),
-                            ),
-                    ),
-            )
-            .into_any_element()
     } else if has_diff {
         let show_file_headers = diff_state.read(cx).files().len() > 1;
         let on_text_hover = callbacks.on_text_hover.clone();
@@ -1625,18 +1495,6 @@ pub fn render_diff(
                             gpui_kit::component::tooltip::Tooltip::new(full_rename.clone())
                                 .build(window, cx)
                         })
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded_sm()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                .bg(colors.info.opacity(0.14))
-                                .text_color(colors.info)
-                                .child(crate::t!("diff.renamed_badge").to_string()),
-                        )
                         .child(
                             div()
                                 .min_w_0()

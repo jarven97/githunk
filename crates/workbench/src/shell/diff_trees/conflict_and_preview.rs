@@ -616,7 +616,7 @@ impl AppShell {
         self.file_tree_diff.diff_full_context = next;
         let apply = |state: &Entity<DiffState>, cx: &mut Context<Self>| {
             state.update(cx, |state, cx| {
-                if next {
+                if next || is_unchanged_two_sided_diff(state.files()) {
                     state.set_context_lines(None, cx);
                     state.expand_unchanged(cx);
                 } else {
