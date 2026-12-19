@@ -22,6 +22,10 @@ pub enum GitExecutorPool {
     /// Background periodic and Hub batch `git fetch` network I/O, isolated from
     /// interactive and diff/metadata pools so slow remotes never stall local UI.
     BackgroundFetch,
+    /// Heavy background full-history traversals, isolated from `RepoLoad` so
+    /// interactive snapshot refreshes and first-page history loads never queue
+    /// behind multi-second full-history scans.
+    BackgroundHistory,
 }
 
 impl GitExecutorPool {
@@ -31,6 +35,7 @@ impl GitExecutorPool {
             Self::RepoLoad => "githunk-git-repo-load",
             Self::DiffAndMetadata => "githunk-git-diff",
             Self::BackgroundFetch => "githunk-git-bg-fetch",
+            Self::BackgroundHistory => "githunk-git-bg-history",
         }
     }
 }

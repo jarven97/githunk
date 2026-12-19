@@ -194,6 +194,12 @@ pub fn background_fetch_worker_threads() -> usize {
     3
 }
 
+pub fn background_history_worker_threads() -> usize {
+    thread::available_parallelism()
+        .map(|n| (n.get() / 4).clamp(1, 2))
+        .unwrap_or(1)
+}
+
 /// Process-wide isolated thread pools for Git CLI and `gix` work.
 ///
 /// Initialize via [`init_git_executor`] on the `main()` thread before GPUI
@@ -204,6 +210,7 @@ pub struct GitExecutor {
     repo_load: WorkerPool,
     diff_and_metadata: WorkerPool,
     background_fetch: WorkerPool,
+    background_history: WorkerPool,
     counters: Arc<PoolCounters>,
 }
 
@@ -227,14 +234,15 @@ impl GitExecutor {
         let repo_load_n = repo_load_worker_threads();
         let diff_n = diff_worker_threads();
         let bg_fetch_n = background_fetch_worker_threads();
+        let bg_history_n = background_history_worker_threads();
         githunk_logger::app_log::info(
             "executor",
             "init",
             format!(
-                "interactive={interactive_n} repo_load={repo_load_n} diff={diff_n} bg_fetch={bg_fetch_n}"
+                "interactive={interactive_n} repo_load={repo_load_n} diff={diff_n} bg_fetch={bg_fetch_n} bg_history={bg_history_n}"
             ),
         );
-        Self::with_all_thread_counts(interactive_n, repo_load_n, diff_n, bg_fetch_n)
+        Self::with_all_thread_counts(interactive_n, repo_load_n, diff_n, bg_fetch_n, bg_history_n)
     }
 
     pub fn with_thread_counts(
@@ -247,6 +255,7 @@ impl GitExecutor {
             repo_load,
             diff_and_metadata,
             background_fetch_worker_threads(),
+            background_history_worker_threads(),
         )
     }
 
@@ -255,6 +264,7 @@ impl GitExecutor {
         repo_load: usize,
         diff_and_metadata: usize,
         background_fetch: usize,
+        background_history: usize,
     ) -> Self {
         let counters = Arc::new(PoolCounters::new());
         Self {
@@ -278,6 +288,11 @@ impl GitExecutor {
                 background_fetch,
                 Arc::clone(&counters),
             ),
+            background_history: WorkerPool::new(
+                GitExecutorPool::BackgroundHistory.name(),
+                background_history,
+                Arc::clone(&counters),
+            ),
             counters,
         }
     }
@@ -288,6 +303,7 @@ impl GitExecutor {
             GitExecutorPool::RepoLoad => &self.repo_load,
             GitExecutorPool::DiffAndMetadata => &self.diff_and_metadata,
             GitExecutorPool::BackgroundFetch => &self.background_fetch,
+            GitExecutorPool::BackgroundHistory => &self.background_history,
         }
     }
 
@@ -356,6 +372,7 @@ impl GitExecutor {
         self.repo_load.join();
         self.diff_and_metadata.join();
         self.background_fetch.join();
+        self.background_history.join();
     }
 }
 
@@ -451,6 +468,23 @@ mod tests {
 
         let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || "interactive-ok");
         assert_eq!(futures::executor::block_on(rx), Ok("interactive-ok"));
+        let _ = release_tx.send(());
+        executor.join();
+    }
+
+    #[test]
+    fn repo_load_pool_is_isolated_from_blocked_background_history_pool() {
+        let executor = GitExecutor::with_all_thread_counts(1, 1, 1, 1, 1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        executor.spawn(GitExecutorPool::BackgroundHistory, move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let rx = executor.spawn_oneshot(GitExecutorPool::RepoLoad, || "repo-load-ok");
+        assert_eq!(futures::executor::block_on(rx), Ok("repo-load-ok"));
         let _ = release_tx.send(());
         executor.join();
     }
