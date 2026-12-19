@@ -22,7 +22,8 @@ pub use activity::{
 };
 pub use commit::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,
-    matching_commit_indexes, matching_commit_indexes_with_options, next_history_window,
+    HistoryLoadTimings, matching_commit_indexes, matching_commit_indexes_with_options,
+    next_history_window,
 };
 pub use compact::{CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
 pub use context::{RepoContext, RepoTargetKind, ResolvedRepoTarget};

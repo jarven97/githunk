@@ -656,6 +656,12 @@ pub fn git_index_and_metadata_stamp(context: &RepoContext) -> Option<u64> {
     refs::git_index_and_metadata_stamp(context)
 }
 
+/// Computes both `(git_index_and_metadata_stamp, git_metadata_stamp)` in a
+/// single pass over `.git` metadata files so callers never stat loose refs twice.
+pub fn git_stamps(context: &RepoContext) -> (Option<u64>, Option<u64>) {
+    refs::git_stamps(context)
+}
+
 fn read_oid_head(git_dir: &std::path::Path, file: &str) -> Option<[u8; 20]> {
     let content = std::fs::read_to_string(git_dir.join(file)).ok()?;
     let first_line = content.lines().find(|line| !line.trim().is_empty())?;

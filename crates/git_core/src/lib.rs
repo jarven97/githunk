@@ -149,7 +149,7 @@ pub use oplog::{OpLogEntry, OpLogKind};
 pub use repository::{
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RemoteInfo, RepoBadgeStatus, RepoOperationBadge,
     RepoSnapshot, SnapshotError, SnapshotRefreshTimings, StashInfo, WorktreeInfo, apply_local_refs,
-    apply_remote_and_tag_refs, git_index_and_metadata_stamp, git_metadata_stamp,
+    apply_remote_and_tag_refs, git_index_and_metadata_stamp, git_metadata_stamp, git_stamps,
     inspect_repo_badge_status, inspect_repo_badge_status_with_cli, load_local_refs,
     load_remote_and_tag_refs, load_snapshot, load_snapshot_fast, load_snapshot_head_only,
     load_snapshot_with_parents, load_snapshot_with_parents_with_timings,
@@ -189,7 +189,7 @@ pub use commit_actions::{
 pub use commit_store::{
     CommitHistory, CommitInfo, CommitPair, CommitRefs, CompactAuthor, CompactBody, CompactSubject,
     CompactTimestamp, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW, HistoryError,
-    HistoryVisibility, VisibilityTarget, head_oid, load_commit_body, load_commit_files,
+    HistoryLoadTimings, HistoryVisibility, VisibilityTarget, head_oid, load_commit_body, load_commit_files,
     load_commit_pair_files, load_history, load_history_at_head_with_visibility,
     load_history_first_page_fast, load_history_for, load_history_page, load_history_page_at_head,
     load_history_page_for, load_history_page_with_visibility, load_history_with_visibility,

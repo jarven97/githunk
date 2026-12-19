@@ -434,6 +434,17 @@ pub trait AsyncRepoReadService {
         Box::pin(async { Ok(None) })
     }
 
+    fn git_stamps(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<(Option<u64>, Option<u64>), BackendError>> {
+        Box::pin(async move {
+            let git_stamp = self.git_index_and_metadata_stamp(context.clone()).await?;
+            let meta_stamp = self.git_metadata_stamp(context).await?;
+            Ok((git_stamp, meta_stamp))
+        })
+    }
+
     fn inspect_repo_badge_status(
         &self,
         path: PathBuf,

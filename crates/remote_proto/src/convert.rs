@@ -550,6 +550,7 @@ pub fn commit_history_from_wire(wire: WireCommitHistory) -> CommitHistory {
             })
             .collect(),
         truncated: wire.truncated,
+        timings: Default::default(),
     }
 }
 
@@ -666,6 +667,7 @@ mod tests {
                 ]),
             }],
             truncated: true,
+            timings: Default::default(),
         };
         let round_tripped = commit_history_from_wire(commit_history_to_wire(history.clone()));
         assert_eq!(round_tripped.head, history.head);

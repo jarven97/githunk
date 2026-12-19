@@ -400,19 +400,7 @@ impl AppShell {
                 return;
             }
             let stamps = if let Ok(snap) = &full {
-                let git_stamp = bundle
-                    .read
-                    .git_index_and_metadata_stamp(snap.context.clone())
-                    .await
-                    .ok()
-                    .flatten();
-                let meta_stamp = bundle
-                    .read
-                    .git_metadata_stamp(snap.context.clone())
-                    .await
-                    .ok()
-                    .flatten();
-                Some((git_stamp, meta_stamp))
+                bundle.read.git_stamps(snap.context.clone()).await.ok()
             } else {
                 None
             };
@@ -529,14 +517,7 @@ impl AppShell {
                 return;
             }
             let stamps = if result.is_ok() {
-                let git_stamp = bundle
-                    .read
-                    .git_index_and_metadata_stamp(context.clone())
-                    .await
-                    .ok()
-                    .flatten();
-                let meta_stamp = bundle.read.git_metadata_stamp(context).await.ok().flatten();
-                Some((git_stamp, meta_stamp))
+                bundle.read.git_stamps(context).await.ok()
             } else {
                 None
             };
@@ -614,14 +595,7 @@ impl AppShell {
                 return;
             }
             let stamps = if result.is_ok() {
-                let git_stamp = bundle
-                    .read
-                    .git_index_and_metadata_stamp(context.clone())
-                    .await
-                    .ok()
-                    .flatten();
-                let meta_stamp = bundle.read.git_metadata_stamp(context).await.ok().flatten();
-                Some((git_stamp, meta_stamp))
+                bundle.read.git_stamps(context).await.ok()
             } else {
                 None
             };

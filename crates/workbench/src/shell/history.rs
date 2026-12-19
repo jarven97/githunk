@@ -894,10 +894,12 @@ impl AppShell {
                                     "history",
                                     "history-first-page",
                                     format!(
-                                        "{} (complete=true, commits={}, lanes={}, layout={}ms, filter={})",
+                                        "{} (complete=true, commits={}, lanes={}, queue={}ms, walk={}ms, layout={}ms, filter={})",
                                         history_path.display(),
                                         history.commits.len(),
                                         layout.lane_count,
+                                        history.timings.queue_ms,
+                                        history.timings.walk_ms,
                                         layout_ms,
                                         filter_desc
                                     ),
@@ -926,10 +928,12 @@ impl AppShell {
                                     "history",
                                     "history-first-page",
                                     format!(
-                                        "{} (complete=false, commits={}, lanes={}, layout={}ms, filter={})",
+                                        "{} (complete=false, commits={}, lanes={}, queue={}ms, walk={}ms, layout={}ms, filter={})",
                                         history_path.display(),
                                         history.commits.len(),
                                         layout.lane_count,
+                                        history.timings.queue_ms,
+                                        history.timings.walk_ms,
                                         layout_ms,
                                         filter_desc
                                     ),
@@ -1071,11 +1075,13 @@ impl AppShell {
                                 "history",
                                 label,
                                 format!(
-                                    "{} (commits={}, truncated={}, lanes={}, layout={}ms, filter={})",
+                                    "{} (commits={}, truncated={}, lanes={}, queue={}ms, walk={}ms, layout={}ms, filter={})",
                                     history_path.display(),
                                     history.commits.len(),
                                     history.truncated,
                                     layout.lane_count,
+                                    history.timings.queue_ms,
+                                    history.timings.walk_ms,
                                     layout_ms,
                                     filter_desc
                                 ),

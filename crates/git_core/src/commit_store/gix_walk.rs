@@ -383,6 +383,7 @@ pub(super) fn load_history_limited_gix(
         head,
         commits: ordered,
         truncated,
+        timings: Default::default(),
     })
 }
 
@@ -413,5 +414,6 @@ pub(super) fn load_history_single_ref_gix(
         head,
         commits: ordered,
         truncated,
+        timings: Default::default(),
     })
 }

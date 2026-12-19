@@ -11,17 +11,20 @@ use githunk_backend::{
     GitUserIdentity, RefreshSnapshotRequest, RefreshSnapshotSmartOutcome, RepoServiceBundle,
     WatchSubscription,
 };
-use githunk_executor::{CancellationToken, GitExecutor, GitExecutorPool, MutationGate};
+use githunk_executor::{
+    CancellationToken, GitExecutor, GitExecutorPool, LatestTaskSlot, MutationGate,
+};
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BatchPullOutcome,
     BatchPullStrategy, BisectMark, BisectStatus, CommitHistory, CommitLineStats, CommitPair,
     CommitPatchKind, ConflictStages, FileBlame, FileChange, FileDiff, FileHistoryEntry,
-    HistoryVisibility, IncrementalHeaderScanOutcome, LocalRefsSnapshot, PullMode,
-    RangeAuthorSummary, RebasePlanItem, ReflogEntry, RemoteAndTagRefsSnapshot, RepoBadgeStatus,
-    RepoContext, RepoFilePreview, RepoOrigin, RepoSnapshot, RepoTargetKind, ResetMode,
-    ResolvedRepoTarget, Rewrite, SnapshotRefreshTimings, SubmoduleConflictResolution, WatchScope,
+    HistoryLoadTimings, HistoryVisibility, IncrementalHeaderScanOutcome, LocalRefsSnapshot,
+    PullMode, RangeAuthorSummary, RebasePlanItem, ReflogEntry, RemoteAndTagRefsSnapshot,
+    RepoBadgeStatus, RepoContext, RepoFilePreview, RepoOrigin, RepoSnapshot, RepoTargetKind,
+    ResetMode, ResolvedRepoTarget, Rewrite, SnapshotRefreshTimings, SubmoduleConflictResolution,
+    WatchScope,
 };
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 
 use crate::cli_runner::GitCli;
 use crate::error::{
@@ -87,6 +90,7 @@ fn map_activity_err(err: ActivityError) -> BackendError {
 pub struct LocalAsyncGitService {
     cli: Arc<RwLock<GitCli>>,
     runner: Option<AsyncDeliveryRunner>,
+    refresh_slots: Arc<Mutex<HashMap<PathBuf, LatestTaskSlot>>>,
 }
 
 impl std::fmt::Debug for LocalAsyncGitService {
@@ -102,6 +106,7 @@ impl LocalAsyncGitService {
         Self {
             cli: Arc::new(RwLock::new(cli)),
             runner: None,
+            refresh_slots: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -109,6 +114,7 @@ impl LocalAsyncGitService {
         Self {
             cli: Arc::new(RwLock::new(cli)),
             runner: Some(runner),
+            refresh_slots: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -127,6 +133,14 @@ impl LocalAsyncGitService {
             cli: Arc::clone(&self.cli),
             runner: self.runner.clone(),
         })
+    }
+
+    fn refresh_slot_for(&self, path: &Path) -> LatestTaskSlot {
+        self.refresh_slots
+            .lock()
+            .entry(path.to_path_buf())
+            .or_default()
+            .clone()
     }
 
     fn spawn_git<T: Send + 'static>(
@@ -156,6 +170,27 @@ impl LocalAsyncGitService {
         }
     }
 
+    fn spawn_git_latest<T: Send + 'static>(
+        &self,
+        pool: GitExecutorPool,
+        slot: &LatestTaskSlot,
+        task: impl FnOnce() -> Result<T, BackendError> + Send + 'static,
+    ) -> BoxFuture<'static, Result<T, BackendError>> {
+        let inner_rx = GitExecutor::global().spawn_latest_oneshot(pool, slot, task);
+        if let Some(deliver) = &self.runner {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            deliver(Box::new(move || {
+                let result = futures::executor::block_on(inner_rx)
+                    .map_err(|_| BackendError::Cancelled)
+                    .and_then(|res| res);
+                let _ = tx.send(result);
+            }));
+            Box::pin(async move { rx.await.map_err(|_| BackendError::Cancelled)? })
+        } else {
+            Box::pin(async move { inner_rx.await.map_err(|_| BackendError::Cancelled)? })
+        }
+    }
+
     fn spawn_git_write<T: Send + 'static>(
         &self,
         pool: GitExecutorPool,
@@ -176,6 +211,14 @@ impl LocalAsyncGitService {
             advanced: Rc::clone(&self) as Rc<dyn AsyncRepoAdvancedService>,
             watch: self as Rc<dyn AsyncRepoWatchService>,
         })
+    }
+}
+
+fn history_page_pool(limit: usize) -> GitExecutorPool {
+    if limit > githunk_git_types::HISTORY_FIRST_PAGE_SIZE {
+        GitExecutorPool::BackgroundHistory
+    } else {
+        GitExecutorPool::RepoLoad
     }
 }
 
@@ -390,8 +433,9 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         use crate::context::RepoContextExt as _;
 
         let cli = self.cli();
+        let slot = self.refresh_slot_for(&request.path);
         let enqueued_at = std::time::Instant::now();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
+        self.spawn_git_latest(GitExecutorPool::RepoLoad, &slot, move || {
             let queue_ms = enqueued_at.elapsed().as_millis() as u64;
             let cancel = request.cancel;
             if cancel.is_cancelled() {
@@ -426,8 +470,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                     && prev.context.work_dir == path
                 {
                     let stamp_started = std::time::Instant::now();
-                    let current_meta_stamp = crate::git_metadata_stamp(&prev.context);
-                    let current_git_stamp = crate::git_index_and_metadata_stamp(&prev.context);
+                    let (current_git_stamp, current_meta_stamp) = crate::git_stamps(&prev.context);
                     stamp_ms += stamp_started.elapsed().as_millis() as u64;
                     if probe.watcher_active
                         && probe.prev_git_stamp.is_some()
@@ -469,8 +512,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
                     _ => crate::load_snapshot_with_parents_with_timings(&path, parent_stack, &cli)?,
                 };
                 let post_stamp_started = std::time::Instant::now();
-                let git_stamp = crate::git_index_and_metadata_stamp(&snapshot.context);
-                let meta_stamp = crate::git_metadata_stamp(&snapshot.context);
+                let (git_stamp, meta_stamp) = crate::git_stamps(&snapshot.context);
                 stamp_ms += post_stamp_started.elapsed().as_millis() as u64;
                 Ok(RefreshSnapshotSmartOutcome::Snapshot {
                     snapshot: Box::new(snapshot),
@@ -515,6 +557,15 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         })
     }
 
+    fn git_stamps(
+        &self,
+        context: RepoContext,
+    ) -> BoxFuture<'_, Result<(Option<u64>, Option<u64>), BackendError>> {
+        self.spawn_git(GitExecutorPool::DiffAndMetadata, move || {
+            Ok(crate::git_stamps(&context))
+        })
+    }
+
     fn inspect_repo_badge_status(
         &self,
         path: PathBuf,
@@ -533,9 +584,18 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
+        let enqueued_at = std::time::Instant::now();
         self.spawn_git(GitExecutorPool::RepoLoad, move || {
-            crate::load_history_first_page_fast(&context, &cli, head, limit, &visibility)
-                .map_err(map_history_err)
+            let queue_ms = enqueued_at.elapsed().as_millis() as u64;
+            let walk_started = std::time::Instant::now();
+            let mut history =
+                crate::load_history_first_page_fast(&context, &cli, head, limit, &visibility)
+                    .map_err(map_history_err)?;
+            history.timings = HistoryLoadTimings {
+                queue_ms,
+                walk_ms: walk_started.elapsed().as_millis() as u64,
+            };
+            Ok(history)
         })
     }
 
@@ -546,9 +606,18 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
-            crate::load_history_page_with_visibility(&context, &cli, limit, &visibility)
-                .map_err(map_history_err)
+        let enqueued_at = std::time::Instant::now();
+        self.spawn_git(history_page_pool(limit), move || {
+            let queue_ms = enqueued_at.elapsed().as_millis() as u64;
+            let walk_started = std::time::Instant::now();
+            let mut history =
+                crate::load_history_page_with_visibility(&context, &cli, limit, &visibility)
+                    .map_err(map_history_err)?;
+            history.timings = HistoryLoadTimings {
+                queue_ms,
+                walk_ms: walk_started.elapsed().as_millis() as u64,
+            };
+            Ok(history)
         })
     }
 
@@ -558,9 +627,17 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
+        let enqueued_at = std::time::Instant::now();
         self.spawn_git(GitExecutorPool::BackgroundHistory, move || {
-            crate::load_history_with_visibility(&context, &cli, &visibility)
-                .map_err(map_history_err)
+            let queue_ms = enqueued_at.elapsed().as_millis() as u64;
+            let walk_started = std::time::Instant::now();
+            let mut history = crate::load_history_with_visibility(&context, &cli, &visibility)
+                .map_err(map_history_err)?;
+            history.timings = HistoryLoadTimings {
+                queue_ms,
+                walk_ms: walk_started.elapsed().as_millis() as u64,
+            };
+            Ok(history)
         })
     }
 
@@ -571,9 +648,18 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
+        let enqueued_at = std::time::Instant::now();
         self.spawn_git(GitExecutorPool::BackgroundHistory, move || {
-            crate::load_history_at_head_with_visibility(&context, &cli, head, &visibility)
-                .map_err(map_history_err)
+            let queue_ms = enqueued_at.elapsed().as_millis() as u64;
+            let walk_started = std::time::Instant::now();
+            let mut history =
+                crate::load_history_at_head_with_visibility(&context, &cli, head, &visibility)
+                    .map_err(map_history_err)?;
+            history.timings = HistoryLoadTimings {
+                queue_ms,
+                walk_ms: walk_started.elapsed().as_millis() as u64,
+            };
+            Ok(history)
         })
     }
 
@@ -585,9 +671,18 @@ impl AsyncRepoReadService for LocalAsyncGitService {
         visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         let cli = self.cli();
-        self.spawn_git(GitExecutorPool::RepoLoad, move || {
-            crate::load_history_page_at_head(&context, &cli, head, limit, &visibility)
-                .map_err(map_history_err)
+        let enqueued_at = std::time::Instant::now();
+        self.spawn_git(history_page_pool(limit), move || {
+            let queue_ms = enqueued_at.elapsed().as_millis() as u64;
+            let walk_started = std::time::Instant::now();
+            let mut history =
+                crate::load_history_page_at_head(&context, &cli, head, limit, &visibility)
+                    .map_err(map_history_err)?;
+            history.timings = HistoryLoadTimings {
+                queue_ms,
+                walk_ms: walk_started.elapsed().as_millis() as u64,
+            };
+            Ok(history)
         })
     }
 
@@ -927,6 +1022,7 @@ impl AsyncRepoReadService for LocalAsyncGitService {
 
     fn evict_repo_cache(&self, work_dir: &Path, common_dir: Option<&Path>) {
         crate::evict_cached_repo(work_dir, common_dir);
+        self.refresh_slots.lock().remove(work_dir);
         if let Some(common_dir) = common_dir {
             MutationGate::global().evict(common_dir);
         }
@@ -2650,5 +2746,141 @@ mod tests {
             }
             other => panic!("expected Snapshot outcome, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn history_page_pool_isolates_large_windows_to_background_pool() {
+        assert_eq!(
+            history_page_pool(githunk_git_types::HISTORY_FIRST_PAGE_SIZE),
+            GitExecutorPool::RepoLoad
+        );
+        assert_eq!(
+            history_page_pool(githunk_git_types::HISTORY_FIRST_PAGE_SIZE + 1),
+            GitExecutorPool::BackgroundHistory
+        );
+        assert_eq!(
+            history_page_pool(githunk_git_types::HISTORY_INITIAL_WINDOW),
+            GitExecutorPool::BackgroundHistory
+        );
+    }
+
+    #[test]
+    fn git_stamps_matches_individual_stamp_helpers() {
+        let repo = TempGitRepo::new("single-pass-stamps");
+        let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
+        futures::executor::block_on(async {
+            let ctx = service.open_repo_context(repo.0.clone()).await.unwrap();
+            let (combined_git, combined_meta) = service.git_stamps(ctx.clone()).await.unwrap();
+            let single_git = service
+                .git_index_and_metadata_stamp(ctx.clone())
+                .await
+                .unwrap();
+            let single_meta = service.git_metadata_stamp(ctx).await.unwrap();
+            assert_eq!(combined_git, single_git);
+            assert_eq!(combined_meta, single_meta);
+        });
+    }
+
+    #[test]
+    fn refresh_snapshot_smart_coalesces_superseded_queued_requests_for_same_repo() {
+        let repo = TempGitRepo::new("coalesce-refresh");
+        let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
+        let worker_count = githunk_executor::repo_load_worker_threads();
+
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let mut release_txs = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            let started_tx = started_tx.clone();
+            let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+            release_txs.push(release_tx);
+            GitExecutor::global().spawn(GitExecutorPool::RepoLoad, move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            });
+        }
+        for _ in 0..worker_count {
+            started_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("repo load worker should start blocker");
+        }
+
+        let make_req = || RefreshSnapshotRequest {
+            path: repo.0.clone(),
+            parent_stack: Vec::new(),
+            previous_snapshot: None,
+            scope: None,
+            scan_other_worktrees: false,
+            allow_try_read_gate: false,
+            probe: None,
+            cancel: CancellationToken::new(),
+        };
+
+        let first = service.refresh_snapshot_smart(make_req());
+        let second = service.refresh_snapshot_smart(make_req());
+
+        for tx in release_txs {
+            let _ = tx.send(());
+        }
+
+        let (first_res, second_res) =
+            futures::executor::block_on(futures::future::join(first, second));
+        assert!(
+            matches!(first_res, Err(BackendError::Cancelled)),
+            "expected superseded queued refresh to cancel before executing, got {first_res:?}"
+        );
+        assert!(
+            matches!(second_res, Ok(RefreshSnapshotSmartOutcome::Snapshot { .. })),
+            "expected latest queued refresh to succeed, got {second_res:?}"
+        );
+    }
+
+    #[test]
+    fn load_history_first_page_fast_reports_real_queue_and_walk_timings() {
+        let repo = TempGitRepo::new("history-queue-wait");
+        let service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
+        let (ctx, head) = futures::executor::block_on(async {
+            let ctx = service.open_repo_context(repo.0.clone()).await.unwrap();
+            let (snap, _) = service
+                .load_snapshot_with_parents(ctx.work_dir.clone(), Vec::new())
+                .await
+                .unwrap();
+            (ctx, snap.head.expect("head oid"))
+        });
+
+        let worker_count = githunk_executor::repo_load_worker_threads();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let mut release_txs = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            let started_tx = started_tx.clone();
+            let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+            release_txs.push(release_tx);
+            GitExecutor::global().spawn(GitExecutorPool::RepoLoad, move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            });
+        }
+        for _ in 0..worker_count {
+            started_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("repo load worker should start blocker");
+        }
+
+        let fut = service.load_history_first_page_fast(
+            ctx,
+            head,
+            githunk_git_types::HISTORY_FIRST_PAGE_SIZE,
+            HistoryVisibility::default(),
+        );
+        std::thread::sleep(Duration::from_millis(40));
+        for tx in release_txs {
+            let _ = tx.send(());
+        }
+
+        let history = futures::executor::block_on(fut).unwrap();
+        assert!(
+            history.timings.queue_ms >= 25,
+            "expected history.timings.queue_ms >= 25ms, got {}ms",
+            history.timings.queue_ms
+        );
     }
 }

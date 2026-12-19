@@ -1695,6 +1695,7 @@ mod related_chain_tests {
             ],
             head: Some(oid(4)),
             truncated: false,
+            timings: Default::default(),
         };
         let layout = build_layout(&history);
         let chain = RelatedCommitChain::compute(&history, &layout, oid(3));
@@ -1732,6 +1733,7 @@ mod related_chain_tests {
             ],
             head: Some(oid(4)),
             truncated: false,
+            timings: Default::default(),
         };
         let layout = build_layout(&history);
         let chain = RelatedCommitChain::compute(&history, &layout, oid(2));
@@ -1761,6 +1763,7 @@ mod related_chain_tests {
             ],
             head: Some(oid(3)),
             truncated: true,
+            timings: Default::default(),
         };
         let layout = build_layout(&history);
         let chain = RelatedCommitChain::compute(&history, &layout, oid(3));

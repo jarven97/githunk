@@ -597,13 +597,19 @@ pub(super) fn git_remote_and_tag_refs_stamp(context: &RepoContext) -> Option<u64
     Some(hasher.finish())
 }
 
-pub(super) fn git_index_and_metadata_stamp(context: &RepoContext) -> Option<u64> {
-    let meta_stamp = git_metadata_stamp(context)?;
+pub(super) fn git_stamps(context: &RepoContext) -> (Option<u64>, Option<u64>) {
+    let Some(meta_stamp) = git_metadata_stamp(context) else {
+        return (None, None);
+    };
     let mut hasher = DefaultHasher::new();
     meta_stamp.hash(&mut hasher);
     b"index".hash(&mut hasher);
     hash_path_metadata(&context.git_dir.join("index"), &mut hasher);
-    Some(hasher.finish())
+    (Some(hasher.finish()), Some(meta_stamp))
+}
+
+pub(super) fn git_index_and_metadata_stamp(context: &RepoContext) -> Option<u64> {
+    git_stamps(context).0
 }
 
 fn hash_head_file(path: &std::path::Path, hasher: &mut DefaultHasher) {

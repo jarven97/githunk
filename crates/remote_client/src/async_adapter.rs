@@ -278,6 +278,7 @@ pub fn build_commit_history(
         head,
         commits,
         truncated,
+        timings: Default::default(),
     }
 }
 

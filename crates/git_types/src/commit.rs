@@ -31,6 +31,12 @@ impl CommitInfo {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryLoadTimings {
+    pub queue_ms: u64,
+    pub walk_ms: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CommitHistory {
     pub head: Option<[u8; 20]>,
@@ -38,6 +44,7 @@ pub struct CommitHistory {
     /// True when the query was capped at a page limit and reached that limit
     /// before post-processing (such as filtering stash helper commits).
     pub truncated: bool,
+    pub timings: HistoryLoadTimings,
 }
 
 impl CommitHistory {

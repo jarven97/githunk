@@ -430,6 +430,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
             },
         ],
         truncated: false,
+        timings: Default::default(),
     };
 
     assert_eq!(matching_commit_indexes(&history, "GRAPH"), [0]);
@@ -481,6 +482,7 @@ fn short_hash_search_does_not_match_scattered_letters_in_subjects_or_refs() {
             },
         ],
         truncated: false,
+        timings: Default::default(),
     };
 
     assert_eq!(matching_commit_indexes(&history, "deadbee"), [0]);
@@ -804,6 +806,7 @@ fn supports_structured_graph_filters() {
             },
         ],
         truncated: false,
+        timings: Default::default(),
     };
 
     assert_eq!(matching_commit_indexes(&history, "is:merge"), [0]);
