@@ -1062,11 +1062,42 @@ pub type UpdateGlobalHotkeyCallback =
     Rc<dyn Fn(Option<&str>, &mut App) -> Result<Option<String>, String>>;
 pub type WarmupEnvironmentCallback = Rc<dyn Fn(Rc<dyn Fn(&mut App)>, &mut App)>;
 
-/// Optional platform integration callbacks injected by `apps/desktop` into the
-/// shared `AppShell` (tray/dock recent lists, native menu localization, OS global
-/// hotkey updates, background login-shell warmup, and remote config persistence).
-/// Web and headless shells use [`ShellPlatformCallbacks::default()`] which provides
-/// safe no-ops.
+/// Optional window chrome & titlebar interaction options injected by a host
+/// (such as Playground Web OS) when mounting `AppShell` inside a custom or
+/// virtual window frame. Desktop and standalone Web builds use [`Default`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowChromeOptions {
+    pub window_corner_radius: Option<gpui_kit::Pixels>,
+    pub stop_titlebar_control_mouse_down: bool,
+    pub collapse_fullscreen_titlebar_inset: bool,
+}
+
+impl Default for WindowChromeOptions {
+    fn default() -> Self {
+        Self {
+            window_corner_radius: None,
+            stop_titlebar_control_mouse_down: false,
+            collapse_fullscreen_titlebar_inset: true,
+        }
+    }
+}
+
+/// Controls how the command palette is mounted inside the host window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandPalettePresentation {
+    /// Open as a window-level dialog via `window.open_dialog` (default).
+    #[default]
+    WindowDialog,
+    /// Mount as an inline overlay inside `AppShell`'s own element tree.
+    InlineOverlay,
+}
+
+/// Optional platform integration callbacks injected by `apps/desktop`, `apps/web`,
+/// or embedded hosts into the shared `AppShell` (tray/dock recent lists, native menu
+/// localization, OS global hotkey updates, background login-shell warmup, remote
+/// config persistence, titlebar leading inset, window chrome/palette options, and
+/// theme/locale/zoom hooks).
+/// Headless shells use [`ShellPlatformCallbacks::default()`] which provides safe no-ops.
 #[derive(Clone)]
 pub struct ShellPlatformCallbacks {
     pub on_sync_recent_repos: SyncRecentReposCallback,
@@ -1075,6 +1106,22 @@ pub struct ShellPlatformCallbacks {
     pub on_warmup_environment: Option<WarmupEnvironmentCallback>,
     pub on_save_settings_json: Option<Rc<dyn Fn(String)>>,
     pub on_save_keymap_json: Option<Rc<dyn Fn(String)>>,
+    pub titlebar_leading_inset: Option<gpui_kit::Pixels>,
+    pub titlebar_leading_inset_fn: Option<Rc<dyn Fn() -> Option<gpui_kit::Pixels>>>,
+    pub window_chrome: WindowChromeOptions,
+    pub command_palette_presentation: CommandPalettePresentation,
+    pub on_theme_change: Option<Rc<dyn Fn(crate::settings::ThemePreference, &mut App)>>,
+    pub on_locale_change: Option<Rc<dyn Fn(&'static str, &mut App)>>,
+    pub on_ui_zoom_change: Option<Rc<dyn Fn(f32, &mut App)>>,
+}
+
+impl ShellPlatformCallbacks {
+    pub fn resolved_titlebar_leading_inset(&self) -> Option<gpui_kit::Pixels> {
+        if let Some(f) = &self.titlebar_leading_inset_fn {
+            return f();
+        }
+        self.titlebar_leading_inset
+    }
 }
 
 impl Default for ShellPlatformCallbacks {
@@ -1086,6 +1133,13 @@ impl Default for ShellPlatformCallbacks {
             on_warmup_environment: None,
             on_save_settings_json: None,
             on_save_keymap_json: None,
+            titlebar_leading_inset: None,
+            titlebar_leading_inset_fn: None,
+            window_chrome: WindowChromeOptions::default(),
+            command_palette_presentation: CommandPalettePresentation::default(),
+            on_theme_change: None,
+            on_locale_change: None,
+            on_ui_zoom_change: None,
         }
     }
 }

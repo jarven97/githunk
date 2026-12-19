@@ -1318,9 +1318,11 @@ pub fn retain_cached<K: std::hash::Hash + Eq + Clone, V>(
 }
 
 #[derive(Clone, Copy, Default)]
-pub struct CurrentThemePreference(ThemePreference);
+pub struct CurrentThemePreference(pub ThemePreference);
 
 impl Global for CurrentThemePreference {}
+
+
 
 pub use githunk_ui::{
     BASE_REM_SIZE, CurrentCodeDiffFontSize, CurrentUiZoom, DEFAULT_APP_FONT_SIZE,
@@ -1393,7 +1395,29 @@ pub fn apply_code_diff_font_size_to_window(size: f32, window: &mut Window, cx: &
     window.refresh();
 }
 
+/// Applies `locale` directly to GitHunk's i18n globals.
+/// Embedded hosts call this inside a render/layout scope to isolate GitHunk's locale.
+pub fn apply_locale_direct(locale: &str) {
+    i18n::apply_locale(locale);
+}
+
 pub fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
+    apply_theme_inner(preference, window, true, cx);
+}
+
+/// Applies `preference` directly to the active GPUI global `Theme` without
+/// changing OS window appearance. Embedded hosts call this inside a
+/// theme-capture scope to compute GitHunk's isolated theme snapshot.
+pub fn apply_theme_direct(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
+    apply_theme_inner(preference, window, false, cx);
+}
+
+fn apply_theme_inner(
+    preference: ThemePreference,
+    window: Option<&mut Window>,
+    sync_window_appearance: bool,
+    cx: &mut App,
+) {
     cx.set_global(CurrentThemePreference(preference));
     let zoom = current_ui_zoom(cx);
     let code_font_size = base_code_diff_font_size_f32(cx);
@@ -1403,7 +1427,9 @@ pub fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx:
         } else {
             WindowAppearance::Light
         };
-        cx.set_window_appearance(Some(appearance));
+        if sync_window_appearance {
+            cx.set_window_appearance(Some(appearance));
+        }
         let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
@@ -1421,12 +1447,14 @@ pub fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx:
     let default_dark = gpui_kit::component::ThemeRegistry::global(cx)
         .default_dark_theme()
         .clone();
-    cx.set_window_appearance(match preference {
-        ThemePreference::System => None,
-        ThemePreference::Light => Some(WindowAppearance::Light),
-        ThemePreference::Dark => Some(WindowAppearance::Dark),
-        _ => unreachable!(),
-    });
+    if sync_window_appearance {
+        cx.set_window_appearance(match preference {
+            ThemePreference::System => None,
+            ThemePreference::Light => Some(WindowAppearance::Light),
+            ThemePreference::Dark => Some(WindowAppearance::Dark),
+            _ => unreachable!(),
+        });
+    }
     let target_dark = match preference {
         ThemePreference::Light => false,
         ThemePreference::Dark => true,
@@ -1549,11 +1577,19 @@ impl AppShell {
             workspaces_path,
         } = paths;
         githunk_ui::keymap::apply_keybindings(&keymap, cx);
+        let on_theme_change = platform_callbacks.on_theme_change.clone();
         let initial_code_font_size =
             settings::sanitize_code_diff_font_size(settings.code_diff_font_size);
         cx.set_global(CurrentCodeDiffFontSize(initial_code_font_size));
         let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
-        apply_ui_zoom_to_window(initial_zoom, window, cx);
+        if let Some(on_ui_zoom_change) = platform_callbacks.on_ui_zoom_change.as_ref() {
+            cx.set_global(CurrentUiZoom(initial_zoom));
+            if (initial_zoom - settings::UI_ZOOM_DEFAULT).abs() >= 0.001 {
+                on_ui_zoom_change(initial_zoom, cx);
+            }
+        } else {
+            apply_ui_zoom_to_window(initial_zoom, window, cx);
+        }
         let settings_form =
             SettingsFormState::new_with(settings, keymap, settings_path, keymap_path);
         let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
@@ -1561,17 +1597,24 @@ impl AppShell {
         let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let _appearance_subscription = window.observe_window_appearance(|window, cx| {
-            if cx
-                .try_global::<CurrentThemePreference>()
-                .is_some_and(|preference| preference.0 == ThemePreference::System)
-            {
-                let zoom = current_ui_zoom(cx);
-                let code_font_size = base_code_diff_font_size_f32(cx);
-                gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
-                gpui_kit::component::Theme::update(cx, |theme| {
-                    apply_app_theme_defaults(theme, zoom, code_font_size);
+        let appearance_app_weak = cx.weak_entity();
+        let _appearance_subscription = window.observe_window_appearance(move |window, cx| {
+            let follows_system = appearance_app_weak
+                .upgrade()
+                .is_some_and(|entity| {
+                    entity.read(cx).settings_form.settings.theme == ThemePreference::System
                 });
+            if follows_system {
+                if let Some(callback) = on_theme_change.as_ref() {
+                    callback(ThemePreference::System, cx);
+                } else {
+                    let zoom = current_ui_zoom(cx);
+                    let code_font_size = base_code_diff_font_size_f32(cx);
+                    gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
+                    gpui_kit::component::Theme::update(cx, |theme| {
+                        apply_app_theme_defaults(theme, zoom, code_font_size);
+                    });
+                }
             }
         });
         let sidebar_view = cx.new(ui::sidebar::SidebarView::new);
@@ -1810,21 +1853,53 @@ impl AppShell {
         self.bundle_for_origin(&tab.read(cx).origin)
     }
 
+    pub(super) fn apply_shell_theme(
+        &self,
+        preference: ThemePreference,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) {
+        if let Some(callback) = self.platform_callbacks.on_theme_change.as_ref() {
+            callback(preference, cx);
+        } else {
+            apply_theme(preference, window, cx);
+        }
+    }
+
     pub fn ui_zoom(&self) -> f32 {
         settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
+    }
+
+    pub fn apply_embedded_or_global_ui_zoom(
+        &self,
+        scale: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scale = settings::sanitize_ui_zoom(scale);
+        if let Some(cb) = &self.platform_callbacks.on_ui_zoom_change {
+            cx.set_global(CurrentUiZoom(scale));
+            cb(scale, cx);
+        } else {
+            apply_ui_zoom_to_window(scale, window, cx);
+        }
     }
 
     pub fn set_ui_zoom(&mut self, next: f32, window: &mut Window, cx: &mut Context<Self>) {
         let prev = self.ui_zoom();
         let next = settings::sanitize_ui_zoom(next);
         if (next - prev).abs() < 0.001 {
-            apply_ui_zoom_to_window(next, window, cx);
+            self.apply_embedded_or_global_ui_zoom(next, window, cx);
             return;
         }
         let ratio = next / prev;
         self.settings_form.settings.ui_zoom = next;
-        apply_ui_zoom_to_window(next, window, cx);
-        let rem_size = window.rem_size();
+        self.apply_embedded_or_global_ui_zoom(next, window, cx);
+        let rem_size = if self.platform_callbacks.on_ui_zoom_change.is_some() {
+            BASE_REM_SIZE * next
+        } else {
+            window.rem_size()
+        };
         let min_sidebar = rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         let max_sidebar = rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
         self.sidebar_expanded_width =

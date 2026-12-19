@@ -1,4 +1,4 @@
-mod assets;
+pub mod assets;
 mod pet_canvas;
 
 use std::cell::RefCell;
@@ -19,10 +19,13 @@ use std::path::Path;
 
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
 use githunk_remote_client::DemoAsyncGitService;
-use githunk_ui::ShellPlatformCallbacks;
+pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowChromeOptions};
 use githunk_ui::keymap::KeymapStore;
-use githunk_ui::settings::{AppSettings, LanguagePreference, ThemePreference};
+pub use githunk_ui::settings::ThemePreference;
+use githunk_ui::settings::{AppSettings, LanguagePreference};
 use githunk_workbench::AppShell;
+pub use githunk_ui::i18n::current as current_locale;
+pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
 use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
@@ -369,21 +372,79 @@ fn web_startup_config() -> StartupConfig {
     }
 }
 
+/// Initializes GitHunk's language grammars, i18n, and keybindings inside a host
+/// GPUI application that has already called `gpui_kit::init(cx)` and loaded fonts.
+pub fn init_embedded_runtime(cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    {
+        githunk_ui::keymap::set_macos_platform(browser_is_macos());
+    }
+    githunk_workbench::shell::register_extra_languages();
+    githunk_ui::i18n::apply(LanguagePreference::Auto);
+    githunk_ui::keymap::bind_default_context_keys(cx);
+    githunk_ui::keymap::apply_keybindings(&KeymapStore::default(), cx);
+}
+
+fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
+    ShellPlatformCallbacks {
+        titlebar_leading_inset: Some(gpui_kit::px(8.0)),
+        ..Default::default()
+    }
+}
+
+/// Creates a standalone `AppShell` entity preloaded with the in-memory demo repository.
+pub fn create_demo_app_shell(window: &mut Window, cx: &mut App) -> Entity<AppShell> {
+    create_demo_app_shell_with_callbacks(standalone_web_platform_callbacks(), window, cx)
+}
+
+/// Creates an embeddable `AppShell` entity preloaded with the in-memory demo repository
+/// using explicit host chrome options and callbacks (e.g. Playground Web OS).
+pub fn create_demo_app_shell_with_callbacks(
+    platform_callbacks: ShellPlatformCallbacks,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<AppShell> {
+    let (services, demo_path) = build_demo_services();
+    let startup = web_startup_config();
+    let paths = web_bootstrap_paths();
+    let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
+    cx.new(|cx| {
+        let mut app = AppShell::new_with_services(
+            startup,
+            paths,
+            services,
+            host,
+            platform_callbacks,
+            window,
+            cx,
+        );
+        app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
+        app
+    })
+}
+
+/// Creates an embeddable [`WebShellHost`] wrapping `AppShell` with in-window
+/// pet drag/roam overlay support for multi-window hosts (e.g. Playground Web OS).
+pub fn create_demo_embedded_host_with_callbacks(
+    platform_callbacks: ShellPlatformCallbacks,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<WebShellHost> {
+    let shell = create_demo_app_shell_with_callbacks(platform_callbacks, window, cx);
+    WebShellHost::wrap_embedded(shell, cx)
+}
+
 fn init_web_runtime(cx: &mut App) {
     #[cfg(target_family = "wasm")]
     {
         use std::borrow::Cow;
-        githunk_ui::keymap::set_macos_platform(browser_is_macos());
         let _ = cx.text_system().add_fonts(vec![
             Cow::Borrowed(WEB_UI_FONT),
             Cow::Borrowed(WEB_MONO_FONT),
         ]);
     }
     gpui_kit::init(cx);
-    githunk_workbench::shell::register_extra_languages();
-    githunk_ui::i18n::apply(LanguagePreference::Auto);
-    githunk_ui::keymap::bind_default_context_keys(cx);
-    githunk_ui::keymap::apply_keybindings(&KeymapStore::default(), cx);
+    init_embedded_runtime(cx);
     apply_theme(ThemePreference::TokyoNight, None, cx);
 }
 
@@ -557,11 +618,12 @@ fn web_application() -> gpui_kit::Application {
 /// Full-window Web host that wraps `AppShell` in a cached container and mounts
 /// the free-roaming pet overlay as a sibling (backed by an independent Canvas 2D
 /// DOM overlay on WebAssembly so pet animation never triggers full-window redraws).
-struct WebShellHost {
+pub struct WebShellHost {
     content: Entity<AppShell>,
     pet_controller: Entity<githunk_pet::PetController>,
     pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
     context_menu_host: Entity<pet_canvas::WebPetContextMenuHost>,
+    embedded: bool,
     #[cfg(target_family = "wasm")]
     _pet_canvas_host: Option<Rc<pet_canvas::WebPetCanvasHost>>,
     #[cfg(target_family = "wasm")]
@@ -647,6 +709,7 @@ impl WebShellHost {
                     pet_controller,
                     pet_overlay,
                     context_menu_host,
+                    embedded: false,
                     _pet_canvas_host: canvas_host,
                     _subscriptions: subscriptions,
                 }
@@ -661,8 +724,32 @@ impl WebShellHost {
                 pet_controller,
                 pet_overlay,
                 context_menu_host,
+                embedded: false,
             })
         }
+    }
+
+    fn wrap_embedded(shell: Entity<AppShell>, cx: &mut App) -> Entity<Self> {
+        let (pet_controller, pet_overlay) = {
+            let app = shell.read(cx);
+            (
+                app.pet_controller.clone(),
+                app.pet_roam_overlay_view.clone(),
+            )
+        };
+        let context_menu_host =
+            cx.new(|_| pet_canvas::WebPetContextMenuHost::new(pet_controller.clone()));
+        cx.new(|_| Self {
+            content: shell,
+            pet_controller,
+            pet_overlay,
+            context_menu_host,
+            embedded: true,
+            #[cfg(target_family = "wasm")]
+            _pet_canvas_host: None,
+            #[cfg(target_family = "wasm")]
+            _subscriptions: Vec::new(),
+        })
     }
 
     fn handle_pet_mouse_move(
@@ -671,14 +758,13 @@ impl WebShellHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let cursor = (f32::from(position.x), f32::from(position.y));
-        let viewport = window.viewport_size();
-        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
-        let should_track = {
+        let (cursor, win_size, should_track) = {
             let ctrl = self.pet_controller.read(cx);
+            let cursor = ctrl.to_local_cursor(position);
+            let win_size = ctrl.effective_window_size(window);
             let roaming = ctrl.settings.species.is_visible()
                 && ctrl.runtime.habitat == githunk_pet::PetHabitatMode::FreeRoam;
-            if ctrl.runtime.is_pointer_tracking() || ctrl.runtime.cursor_chase {
+            let should_track = if ctrl.runtime.is_pointer_tracking() || ctrl.runtime.cursor_chase {
                 true
             } else if roaming {
                 let rem_scale = ctrl.rem_scale.clamp(0.5, 4.0);
@@ -700,7 +786,8 @@ impl WebShellHost {
                     || ctrl.runtime.physics.has_cursor_look_target()
             } else {
                 false
-            }
+            };
+            (cursor, win_size, should_track)
         };
         if !should_track {
             return;
@@ -716,12 +803,16 @@ impl WebShellHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.pet_controller.read(cx).runtime.is_pointer_tracking() {
-            return;
-        }
-        let cursor = (f32::from(position.x), f32::from(position.y));
-        let viewport = window.viewport_size();
-        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        let (cursor, win_size) = {
+            let ctrl = self.pet_controller.read(cx);
+            if !ctrl.runtime.is_pointer_tracking() {
+                return;
+            }
+            (
+                ctrl.to_local_cursor(position),
+                ctrl.effective_window_size(window),
+            )
+        };
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.handle_window_mouse_up(cursor, win_size, cx);
         });
@@ -730,25 +821,39 @@ impl WebShellHost {
 
 impl Render for WebShellHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .relative()
-            .child(
-                self.content
-                    .clone()
-                    .cached(StyleRefinement::default().size_full()),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.handle_pet_mouse_move(event.position, window, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                    this.handle_pet_mouse_up(event.position, window, cx);
-                }),
-            )
-            .child(self.pet_overlay.clone())
-            .child(self.context_menu_host.clone())
+        let mut root = div().size_full().relative();
+        if self.embedded {
+            let ctrl = self.pet_controller.clone();
+            root = root.child(
+                gpui_kit::canvas(
+                    move |bounds, _, cx| {
+                        ctrl.read(cx).set_embedded_bounds(
+                            (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+                            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                        );
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        root.child(
+            self.content
+                .clone()
+                .cached(StyleRefinement::default().size_full()),
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+            this.handle_pet_mouse_move(event.position, window, cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                this.handle_pet_mouse_up(event.position, window, cx);
+            }),
+        )
+        .child(self.pet_overlay.clone())
+        .child(self.context_menu_host.clone())
     }
 }
 
@@ -770,7 +875,7 @@ pub fn launch_demo_workbench() {
                         paths,
                         services,
                         host,
-                        ShellPlatformCallbacks::default(),
+                        standalone_web_platform_callbacks(),
                         window,
                         cx,
                     );
@@ -817,7 +922,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                         paths,
                         services,
                         host,
-                        ShellPlatformCallbacks::default(),
+                        standalone_web_platform_callbacks(),
                         window,
                         cx,
                     );

@@ -135,7 +135,7 @@ impl AppShell {
 
     pub fn set_theme(&mut self, theme: ThemePreference, cx: &mut Context<Self>) {
         self.settings_form.settings.theme = theme;
-        apply_theme(theme, None, cx);
+        self.apply_shell_theme(theme, None, cx);
         self.save_settings();
         cx.notify();
     }
@@ -143,6 +143,10 @@ impl AppShell {
     pub fn refresh_locale_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let recent_paths = self.tab_state.workspaces.repository_paths();
         (self.platform_callbacks.on_refresh_native_menus)(&recent_paths, cx);
+        self.refresh_locale_input_placeholders(window, cx);
+    }
+
+    fn refresh_locale_input_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sidebar_group = self
             .active_sidebar_panel
             .sidebar_group()
@@ -226,6 +230,25 @@ impl AppShell {
         });
     }
 
+    fn apply_embedded_or_global_language(
+        &mut self,
+        language: LanguagePreference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(callback) = self.platform_callbacks.on_locale_change.clone() {
+            let locale = i18n::resolve(language);
+            let saved = i18n::current();
+            i18n::apply_locale(locale);
+            self.refresh_locale_input_placeholders(window, cx);
+            i18n::apply_locale(&saved);
+            callback(locale, cx);
+            return;
+        }
+        i18n::apply(language);
+        self.refresh_locale_inputs(window, cx);
+    }
+
     pub fn set_language(
         &mut self,
         language: LanguagePreference,
@@ -233,8 +256,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.settings_form.settings.language = language;
-        i18n::apply(language);
-        self.refresh_locale_inputs(window, cx);
+        self.apply_embedded_or_global_language(language, window, cx);
         self.save_settings();
         cx.notify();
     }
@@ -729,10 +751,9 @@ impl AppShell {
             && let Ok(parsed) = serde_json::from_str::<AppSettings>(json)
         {
             self.settings_form.settings = parsed.clone();
-            apply_theme(parsed.theme, Some(window), cx);
-            i18n::apply(parsed.language);
-            self.refresh_locale_inputs(window, cx);
-            apply_ui_zoom_to_window(parsed.ui_zoom, window, cx);
+            self.apply_shell_theme(parsed.theme, Some(window), cx);
+            self.apply_embedded_or_global_language(parsed.language, window, cx);
+            self.apply_embedded_or_global_ui_zoom(parsed.ui_zoom, window, cx);
             apply_code_diff_font_size_to_window(parsed.code_diff_font_size, window, cx);
             self.file_tree_diff.diff_mode = parsed.diff_mode;
             self.file_tree_diff.diff_split_ratio = parsed
@@ -953,8 +974,8 @@ impl AppShell {
         self.restart_auto_refresh_timer(cx);
 
         apply_code_diff_font_size_to_window(defaults.code_diff_font_size, window, cx);
-        apply_ui_zoom_to_window(defaults.ui_zoom, window, cx);
-        apply_theme(defaults.theme, Some(window), cx);
+        self.apply_embedded_or_global_ui_zoom(defaults.ui_zoom, window, cx);
+        self.apply_shell_theme(defaults.theme, Some(window), cx);
         self.set_language(defaults.language, window, cx);
         self.file_tree_diff.diff_mode = defaults.diff_mode;
         self.file_tree_diff.diff_split_ratio = defaults

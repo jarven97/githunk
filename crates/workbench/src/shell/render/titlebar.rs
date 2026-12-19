@@ -38,6 +38,10 @@ impl AppShell {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         active.hash(&mut h);
         window.is_fullscreen().hash(&mut h);
+        self.platform_callbacks
+            .resolved_titlebar_leading_inset()
+            .map(|inset| f32::from(inset).to_bits())
+            .hash(&mut h);
         f32::from(window.rem_size()).to_bits().hash(&mut h);
         window.scale_factor().to_bits().hash(&mut h);
         current_ui_zoom(cx).to_bits().hash(&mut h);
@@ -96,13 +100,11 @@ impl AppShell {
         let key = self.titlebar_cache_key(active, window, cx);
         let view = self.titlebar_view.clone();
         view.update(cx, |view, cx| view.sync(active, key, cx));
-        view.cached(
-            gpui_kit::StyleRefinement::default()
-                .w_full()
-                .h_10()
-                .flex_shrink_0(),
-        )
-        .into_any_element()
+        let style = gpui_kit::StyleRefinement::default()
+            .w_full()
+            .h_10()
+            .flex_shrink_0();
+        view.cached(style).into_any_element()
     }
 
     #[inline(never)]
@@ -273,6 +275,8 @@ impl AppShell {
             show_tab_mode_toggle: self.tab_state.workspaces.should_group(),
             tab_mode_grouped: self.settings_form.settings.tab_bar_display_mode
                 == TabBarDisplayMode::WorkspaceGroups,
+            titlebar_leading_inset: self.platform_callbacks.resolved_titlebar_leading_inset(),
+            window_chrome: self.platform_callbacks.window_chrome,
         };
 
         let app = cx.weak_entity();

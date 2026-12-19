@@ -354,10 +354,20 @@ impl Render for AppShell {
         };
         let status_bar = self.render_status_bar(active, has_repository_tab, cx);
 
+        let embedded_palette = (self.command_palette_open
+            && self.command_palette_dialog_id.is_none())
+        .then(|| self.command_palette_view.clone())
+        .flatten();
+
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
+            .when_some(
+                self.platform_callbacks.window_chrome.window_corner_radius,
+                |this, radius| this.rounded(radius).overflow_hidden(),
+            )
             .bg(colors.background)
             .text_color(colors.foreground)
             .track_focus(&self.focus_handle)
@@ -413,6 +423,15 @@ impl Render for AppShell {
                 })
             })
             .on_action(cx.listener(|app, _: &CloseDiff, window, cx| {
+                if app.command_palette_open && app.command_palette_dialog_id.is_none() {
+                    if let Some(view) = app.command_palette_view.clone() {
+                        view.update(cx, |palette, cx| palette.handle_escape(window, cx));
+                    } else {
+                        app.command_palette_open = false;
+                        cx.notify();
+                    }
+                    return;
+                }
                 let dismissed = app
                     .sidebar_view
                     .update(cx, |view, cx| view.dismiss_context_menu(cx));
@@ -546,6 +565,53 @@ impl Render for AppShell {
             .when_some(command_toolbar, |this, bar| this.child(bar))
             .child(main_body)
             .child(status_bar)
+            .when_some(embedded_palette, |this, palette_view| {
+                this.child(
+                    div()
+                        .id("embedded-command-palette-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .justify_center()
+                        .items_start()
+                        .pt(px(36.0))
+                        .px(px(16.0))
+                        .pb(px(16.0))
+                        .bg(gpui_kit::black().opacity(0.35))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|app, _, window, cx| {
+                                app.command_palette_open = false;
+                                app.command_palette_dialog_id = None;
+                                app.command_palette_view = None;
+                                app.focus_handle.focus(window, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .id("embedded-command-palette-surface")
+                                .w_full()
+                                .max_w(rems(40.0))
+                                .max_h_full()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .rounded(px(10.0))
+                                .overflow_hidden()
+                                .bg(colors.popover)
+                                .text_color(colors.popover_foreground)
+                                .border_1()
+                                .border_color(colors.border)
+                                .shadow_lg()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(palette_view),
+                        ),
+                )
+            })
     }
 }
 

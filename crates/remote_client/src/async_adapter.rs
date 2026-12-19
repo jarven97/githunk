@@ -8,8 +8,7 @@ use std::time::Duration;
 use githunk_backend::{
     AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWatchService, AsyncRepoWriteService,
     AsyncReviewStore, BackendError, BoxFuture, DemoRepoBackend, GitBackendCapabilities,
-    GitUserIdentity, NoopRepoWatchService, RepoBackend, RepoServiceBundle,
-    UnsupportedAdvancedService, WatchSubscription,
+    GitUserIdentity, NoopRepoWatchService, RepoBackend, RepoServiceBundle, WatchSubscription,
 };
 use githunk_executor::CancellationToken;
 use githunk_git_types::{
@@ -3110,8 +3109,8 @@ impl DemoAsyncGitService {
             origin: RepoOrigin::Demo,
             capabilities: self.capabilities,
             read: Rc::clone(&self) as Rc<dyn AsyncRepoReadService>,
-            write: self as Rc<dyn AsyncRepoWriteService>,
-            advanced: Rc::new(UnsupportedAdvancedService),
+            write: Rc::clone(&self) as Rc<dyn AsyncRepoWriteService>,
+            advanced: self as Rc<dyn AsyncRepoAdvancedService>,
             watch: Rc::new(NoopRepoWatchService),
         })
     }
@@ -3536,6 +3535,18 @@ impl AsyncRepoWriteService for DemoAsyncGitService {
         oid: String,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let res = self.backend.checkout_ref(&oid);
+        Box::pin(async move { res })
+    }
+}
+
+impl AsyncRepoAdvancedService for DemoAsyncGitService {
+    fn reset_commit(
+        &self,
+        _context: RepoContext,
+        oid: String,
+        mode: ResetMode,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let res = self.backend.reset_commit(&oid, mode);
         Box::pin(async move { res })
     }
 }

@@ -1121,8 +1121,7 @@ fn render_pet_roam_overlay_for_controller(
     let pet_w = (ROAM_PET_BASE_W_PX * rem_scale).round();
     let pet_h = (ROAM_PET_BASE_H_PX * rem_scale).round();
 
-    let viewport = window.viewport_size();
-    let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+    let win_size = ctrl.effective_window_size(window);
     let (left_px, top_px) = runtime.clamped_pixel_pos(win_size, (pet_w, pet_h));
 
     let tooltip_text = (!runtime.dragging).then(|| {
@@ -1206,14 +1205,13 @@ fn render_pet_roam_overlay_for_controller(
             el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            let viewport = window.viewport_size();
-            let win_size = (f32::from(viewport.width), f32::from(viewport.height));
             let rem_scale = f32::from(window.rem_size()) / 16.0;
-            let mx = f32::from(event.position.x);
-            let my = f32::from(event.position.y);
+            let raw_pos = event.position;
             let click_count = event.click_count;
             c_down
                 .update(cx, |this, cx| {
+                    let win_size = this.effective_window_size(window);
+                    let (mx, my) = this.to_local_cursor(raw_pos);
                     let pet_size = (
                         (ROAM_PET_BASE_W_PX * rem_scale).round().max(1.0),
                         (ROAM_PET_BASE_H_PX * rem_scale).round().max(1.0),

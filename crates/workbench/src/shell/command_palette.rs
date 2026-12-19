@@ -16,16 +16,21 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let initial_query = if is_commands { ">" } else { "" };
-        if self.command_palette_open && window.has_active_dialog(cx) {
+        let inline_overlay = self.platform_callbacks.command_palette_presentation
+            == githunk_ui::CommandPalettePresentation::InlineOverlay;
+        if self.command_palette_open && (inline_overlay || window.has_active_dialog(cx)) {
             if self.command_palette_is_commands == is_commands {
                 let dialog_id = self.command_palette_dialog_id.take();
                 self.command_palette_open = false;
                 self.command_palette_view = None;
                 if let Some(dialog_id) = dialog_id {
                     window.close_dialog_by_id(dialog_id, cx);
+                } else if inline_overlay {
+                    self.focus_handle.focus(window, cx);
                 } else {
                     window.close_dialog(cx);
                 }
+                cx.notify();
             } else {
                 self.command_palette_is_commands = is_commands;
                 if let Some(view) = self.command_palette_view.clone() {
@@ -71,13 +76,16 @@ impl AppShell {
                 // Defer clearing state so closing the dialog synchronously from
                 // inside a `AppShell` method (e.g. toggling Cmd+K) cannot
                 // re-entrantly borrow `AppShell`.
-                window.defer(cx, move |_, cx| {
+                window.defer(cx, move |window, cx| {
                     app_weak
                         .update(cx, |app, cx| {
                             if target_id.is_none() || app.command_palette_dialog_id == target_id {
                                 app.command_palette_open = false;
                                 app.command_palette_dialog_id = None;
                                 app.command_palette_view = None;
+                                if target_id.is_none() {
+                                    app.focus_handle.focus(window, cx);
+                                }
                                 cx.notify();
                             }
                         })
@@ -87,19 +95,36 @@ impl AppShell {
         });
         self.command_palette_open = true;
         self.command_palette_is_commands = is_commands;
-        let (dialog_id, view) = ui::open_command_palette(
-            snapshot,
-            active_tab,
-            initial_query,
-            on_execute,
-            on_switch_mode,
-            on_close,
-            window,
-            cx,
-        );
-        closed_dialog_id.set(Some(dialog_id));
-        self.command_palette_dialog_id = Some(dialog_id);
-        self.command_palette_view = Some(view);
+        if inline_overlay {
+            let view = ui::create_inline_command_palette(
+                snapshot,
+                active_tab,
+                initial_query,
+                on_execute,
+                on_switch_mode,
+                on_close,
+                window,
+                cx,
+            );
+            view.update(cx, |palette, cx| palette.focus_input(window, cx));
+            self.command_palette_dialog_id = None;
+            self.command_palette_view = Some(view);
+            cx.notify();
+        } else {
+            let (dialog_id, view) = ui::open_command_palette(
+                snapshot,
+                active_tab,
+                initial_query,
+                on_execute,
+                on_switch_mode,
+                on_close,
+                window,
+                cx,
+            );
+            closed_dialog_id.set(Some(dialog_id));
+            self.command_palette_dialog_id = Some(dialog_id);
+            self.command_palette_view = Some(view);
+        }
     }
 
     pub fn record_command_palette_mru(&mut self, key: String) {

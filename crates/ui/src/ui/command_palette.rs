@@ -2989,6 +2989,7 @@ pub struct CommandPaletteView {
     on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
     dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
+    presentation: crate::host::CommandPalettePresentation,
     _input_subscription: Subscription,
     _tab_observer: Option<Subscription>,
 }
@@ -3003,6 +3004,7 @@ impl CommandPaletteView {
         on_switch_mode: CommandPaletteSwitchModeCallback,
         on_close: CommandPaletteCloseCallback,
         dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
+        presentation: crate::host::CommandPalettePresentation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -3056,9 +3058,14 @@ impl CommandPaletteView {
             on_switch_mode,
             on_close,
             dialog_id,
+            presentation,
             _input_subscription,
             _tab_observer,
         }
+    }
+
+    pub fn focus_input(&self, window: &mut Window, cx: &mut App) {
+        self.input.focus_handle(cx).focus(window, cx);
     }
 
     pub fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3103,8 +3110,6 @@ impl CommandPaletteView {
     fn close_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dialog_id) = self.dialog_id.get() {
             window.close_dialog_by_id(dialog_id, cx);
-        } else {
-            window.close_dialog(cx);
         }
         (self.on_close)(window, cx);
     }
@@ -3116,7 +3121,7 @@ impl CommandPaletteView {
         }
     }
 
-    fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let trimmed = self.last_query.trim();
         if !trimmed.is_empty() && trimmed != ">" {
             self.set_query("", window, cx);
@@ -3157,6 +3162,8 @@ impl Render for CommandPaletteView {
         } else {
             div()
                 .h(rems(24.0))
+                .min_h(px(80.0))
+                .flex_shrink(1.0)
                 .w_full()
                 .relative()
                 .overflow_hidden()
@@ -3318,6 +3325,8 @@ impl Render for CommandPaletteView {
             .debug_selector(|| "command-palette-dialog".into())
             .test_support()
             .w_full()
+            .max_h_full()
+            .min_h_0()
             .flex()
             .flex_col()
             .on_action(move |_: &crate::actions::OpenCommandPalette, window, cx| {
@@ -3326,6 +3335,14 @@ impl Render for CommandPaletteView {
             .on_action(move |_: &crate::actions::OpenFilePalette, window, cx| {
                 on_switch_mode_file(false, window, cx);
             })
+            .when(
+                self.presentation == crate::host::CommandPalettePresentation::InlineOverlay,
+                |el| {
+                    el.on_action(cx.listener(|this, _: &crate::actions::CloseDiff, window, cx| {
+                        this.handle_escape(window, cx);
+                    }))
+                },
+            )
             .capture_key_down(
                 cx.listener(|this, event: &gpui_kit::KeyDownEvent, window, cx| {
                     match event.keystroke.key.as_str() {
@@ -3430,6 +3447,7 @@ pub fn open_command_palette(
             on_switch_mode,
             on_close_for_view,
             dialog_id.clone(),
+            crate::host::CommandPalettePresentation::WindowDialog,
             window,
             cx,
         )
@@ -3456,4 +3474,36 @@ pub fn open_command_palette(
     dialog_id.set(Some(opened_id));
 
     (opened_id, view)
+}
+
+/// Creates a [`CommandPaletteView`] intended to be mounted directly inside
+/// `AppShell`'s own element tree (`CommandPalettePresentation::InlineOverlay`)
+/// so it inherits the app's isolated theme/locale scope and fits within custom
+/// or virtual window bounds.
+#[allow(clippy::too_many_arguments)]
+pub fn create_inline_command_palette(
+    snapshot: CommandPaletteSnapshot,
+    active_tab: Option<Entity<RepoTab>>,
+    initial_query: &str,
+    on_execute: CommandPaletteExecuteCallback,
+    on_switch_mode: CommandPaletteSwitchModeCallback,
+    on_close: CommandPaletteCloseCallback,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<CommandPaletteView> {
+    let dialog_id = Rc::new(Cell::new(None));
+    cx.new(|cx| {
+        CommandPaletteView::new(
+            snapshot,
+            active_tab,
+            initial_query,
+            on_execute,
+            on_switch_mode,
+            on_close,
+            dialog_id,
+            crate::host::CommandPalettePresentation::InlineOverlay,
+            window,
+            cx,
+        )
+    })
 }

@@ -405,10 +405,11 @@ fn render_status_bar_pet_slot_for_controller(
             .when(wide_track, |el| el.justify_start())
             .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                let pos = (f32::from(event.position.x), f32::from(event.position.y));
+                let raw_pos = event.position;
                 let click_count = event.click_count;
                 c_down
                     .update(cx, |this, cx| {
+                        let pos = this.to_local_cursor(raw_pos);
                         this.handle_docked_mouse_down_with_clicks(pos, click_count, cx);
                     })
                     .ok();

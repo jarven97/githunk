@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use githunk_git_types::{
-    ChangeKind, CommitSummary, FileChange, FileDiffData, RefInfo, RefKind, RepoContext, StashEntry,
-    SubmoduleInfo, WorkbenchWorktreeEntry,
+    ChangeKind, CommitSummary, FileChange, FileDiffData, RefInfo, RefKind, RepoContext, ResetMode,
+    StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
 
 use crate::{BackendError, RepoBackend};
@@ -28,6 +28,7 @@ struct DemoState {
     worktrees: Vec<WorkbenchWorktreeEntry>,
     submodules: Vec<SubmoduleInfo>,
     commits: Vec<CommitSummary>,
+    detached_commits: HashMap<String, CommitSummary>,
     working_diffs: HashMap<String, (Option<String>, Option<String>)>,
     commit_files: HashMap<String, Vec<FileChange>>,
     commit_diffs: HashMap<(String, String), (Option<String>, Option<String>)>,
@@ -69,6 +70,237 @@ impl DemoRepoBackend {
     /// Returns the number of commits created since initialization or reset.
     pub fn commit_count(&self) -> u64 {
         self.state.lock().map(|g| g.commit_count).unwrap_or(0)
+    }
+
+    /// Resets the current HEAD of the in-memory demo repository to `oid`.
+    ///
+    /// Supports both moving backward along first-parent history (e.g. Undo
+    /// Commit) and moving forward to previously detached commits (e.g. Redo
+    /// Commit).
+    pub fn reset_commit(&self, oid: &str, mode: ResetMode) -> Result<(), BackendError> {
+        let target_oid = oid.trim();
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| BackendError::Git("demo state lock poisoned".to_owned()))?;
+
+        if target_oid == guard.head_oid {
+            match mode {
+                ResetMode::Soft => {}
+                ResetMode::Mixed => {
+                    for change in &mut guard.changes {
+                        if let Some(staged_kind) = change.staged.take() {
+                            change.unstaged.get_or_insert(match staged_kind {
+                                ChangeKind::Added => ChangeKind::Untracked,
+                                other => other,
+                            });
+                        }
+                    }
+                }
+                ResetMode::Hard => {
+                    guard.changes.clear();
+                }
+            }
+            return Ok(());
+        }
+
+        // Case 1: Reset backward along the first-parent chain from HEAD.
+        let mut chain_indices = Vec::new();
+        let mut cursor = guard.head_oid.clone();
+        let mut reached_target = false;
+        while let Some(idx) = guard.commits.iter().position(|c| c.oid == cursor) {
+            let parent = guard.commits[idx].parents.first().cloned();
+            chain_indices.push(idx);
+            if let Some(parent_oid) = parent {
+                if parent_oid == target_oid {
+                    reached_target = true;
+                    break;
+                }
+                cursor = parent_oid;
+            } else {
+                break;
+            }
+        }
+
+        if reached_target && guard.commits.iter().any(|c| c.oid == target_oid) {
+            let mut popped = Vec::with_capacity(chain_indices.len());
+            let mut remove_indices = chain_indices;
+            remove_indices.sort_unstable_by(|a, b| b.cmp(a));
+            for idx in remove_indices {
+                popped.push(guard.commits.remove(idx));
+            }
+            let popped_count = popped.len() as u32;
+            let mut restored_files = Vec::new();
+            for commit in popped {
+                if let Some(files) = guard.commit_files.get(&commit.oid) {
+                    restored_files.extend(files.iter().cloned());
+                }
+                guard.detached_commits.insert(commit.oid.clone(), commit);
+            }
+
+            guard.head_oid = target_oid.to_owned();
+            let active_branch = guard.head_branch.clone();
+            for r in &mut guard.refs {
+                if r.kind == RefKind::LocalBranch && r.name == active_branch {
+                    r.target_oid = target_oid.to_owned();
+                    r.ahead = r.ahead.saturating_sub(popped_count);
+                }
+            }
+
+            match mode {
+                ResetMode::Soft => {
+                    for file in restored_files {
+                        let staged_kind = file.staged.or(file.unstaged).unwrap_or(ChangeKind::Modified);
+                        if let Some(existing) = guard.changes.iter_mut().find(|c| c.path == file.path) {
+                            existing.staged = Some(staged_kind);
+                        } else {
+                            guard.changes.push(FileChange {
+                                path: file.path,
+                                old_path: file.old_path,
+                                staged: Some(staged_kind),
+                                unstaged: None,
+                            });
+                        }
+                    }
+                }
+                ResetMode::Mixed => {
+                    for change in &mut guard.changes {
+                        if let Some(staged_kind) = change.staged.take() {
+                            change.unstaged.get_or_insert(match staged_kind {
+                                ChangeKind::Added => ChangeKind::Untracked,
+                                other => other,
+                            });
+                        }
+                    }
+                    for file in restored_files {
+                        let raw_kind = file.staged.or(file.unstaged).unwrap_or(ChangeKind::Modified);
+                        let unstaged_kind = match raw_kind {
+                            ChangeKind::Added => ChangeKind::Untracked,
+                            other => other,
+                        };
+                        if let Some(existing) = guard.changes.iter_mut().find(|c| c.path == file.path) {
+                            existing.unstaged = Some(unstaged_kind);
+                        } else {
+                            guard.changes.push(FileChange {
+                                path: file.path,
+                                old_path: file.old_path,
+                                staged: None,
+                                unstaged: Some(unstaged_kind),
+                            });
+                        }
+                    }
+                }
+                ResetMode::Hard => {
+                    guard.changes.clear();
+                }
+            }
+            return Ok(());
+        }
+
+        // Case 2: Reset forward to a previously detached commit (e.g. Redo Commit).
+        if guard.detached_commits.contains_key(target_oid) {
+            let mut chain_oids = Vec::new();
+            let mut cur = target_oid.to_owned();
+            while let Some(commit) = guard.detached_commits.get(&cur) {
+                chain_oids.push(cur.clone());
+                if let Some(parent) = commit.parents.first() {
+                    if guard.commits.iter().any(|c| c.oid == *parent) {
+                        break;
+                    }
+                    cur = parent.clone();
+                } else {
+                    break;
+                }
+            }
+
+            let mut restored_commits = Vec::with_capacity(chain_oids.len());
+            for commit_oid in chain_oids {
+                if let Some(commit) = guard.detached_commits.remove(&commit_oid) {
+                    restored_commits.push(commit);
+                }
+            }
+            let restored_count = restored_commits.len() as u32;
+            let mut committed_paths = Vec::new();
+            for commit in restored_commits.into_iter().rev() {
+                if let Some(files) = guard.commit_files.get(&commit.oid) {
+                    committed_paths.extend(files.iter().map(|f| f.path.clone()));
+                }
+                guard.commits.insert(0, commit);
+            }
+
+            guard.head_oid = target_oid.to_owned();
+            let active_branch = guard.head_branch.clone();
+            for r in &mut guard.refs {
+                if r.kind == RefKind::LocalBranch && r.name == active_branch {
+                    r.target_oid = target_oid.to_owned();
+                    r.ahead += restored_count;
+                }
+            }
+
+            match mode {
+                ResetMode::Soft => {
+                    for change in &mut guard.changes {
+                        if committed_paths.iter().any(|p| p == &change.path) {
+                            change.staged = None;
+                        }
+                    }
+                    guard
+                        .changes
+                        .retain(|c| c.staged.is_some() || c.unstaged.is_some());
+                }
+                ResetMode::Mixed => {
+                    for change in &mut guard.changes {
+                        if committed_paths.iter().any(|p| p == &change.path) {
+                            change.staged = None;
+                        } else if let Some(staged_kind) = change.staged.take() {
+                            change.unstaged.get_or_insert(match staged_kind {
+                                ChangeKind::Added => ChangeKind::Untracked,
+                                other => other,
+                            });
+                        }
+                    }
+                    guard
+                        .changes
+                        .retain(|c| c.staged.is_some() || c.unstaged.is_some());
+                }
+                ResetMode::Hard => {
+                    guard.changes.clear();
+                }
+            }
+            return Ok(());
+        }
+
+        // Case 3: Target exists elsewhere in commit history.
+        if guard.commits.iter().any(|c| c.oid == target_oid) {
+            guard.head_oid = target_oid.to_owned();
+            let active_branch = guard.head_branch.clone();
+            for r in &mut guard.refs {
+                if r.kind == RefKind::LocalBranch && r.name == active_branch {
+                    r.target_oid = target_oid.to_owned();
+                }
+            }
+            match mode {
+                ResetMode::Soft => {}
+                ResetMode::Mixed => {
+                    for change in &mut guard.changes {
+                        if let Some(staged_kind) = change.staged.take() {
+                            change.unstaged.get_or_insert(match staged_kind {
+                                ChangeKind::Added => ChangeKind::Untracked,
+                                other => other,
+                            });
+                        }
+                    }
+                }
+                ResetMode::Hard => {
+                    guard.changes.clear();
+                }
+            }
+            return Ok(());
+        }
+
+        Err(BackendError::NotFound(format!(
+            "commit not found in demo repo: {target_oid}"
+        )))
     }
 }
 
@@ -433,6 +665,7 @@ fn initial_state() -> DemoState {
             status: "clean".to_owned(),
         }],
         commits: initial_commits(),
+        detached_commits: HashMap::new(),
         working_diffs: initial_working_diffs(),
         commit_files: initial_commit_files(),
         commit_diffs: initial_commit_diffs(),
@@ -798,5 +1031,81 @@ mod tests {
         assert_eq!(demo.head_hex().unwrap().unwrap(), initial_head);
         assert_eq!(demo.list_changes().unwrap().len(), 5);
         assert_eq!(demo.list_commits(20).unwrap().len(), 8);
+    }
+
+    #[test]
+    fn demo_repo_supports_reset_commit_undo_and_redo() {
+        let demo = DemoRepoBackend::new();
+        let prev_head = demo.head_hex().unwrap().unwrap();
+
+        // Initial state has src/main.rs (staged) and src/diff/renderer.rs (staged + unstaged).
+        demo.commit("feat: test undo commit").unwrap();
+        let committed_head = demo.head_hex().unwrap().unwrap();
+        assert_ne!(committed_head, prev_head);
+        assert_eq!(demo.list_commits(20).unwrap().len(), 9);
+        assert!(
+            !demo
+                .list_changes()
+                .unwrap()
+                .iter()
+                .any(|c| c.is_staged())
+        );
+
+        // Undo commit via soft reset restores HEAD, commit count, and staged files.
+        demo.reset_commit(&prev_head, ResetMode::Soft).unwrap();
+        assert_eq!(demo.head_hex().unwrap().as_deref(), Some(prev_head.as_str()));
+        assert_eq!(demo.list_commits(20).unwrap().len(), 8);
+        let changes_after_undo = demo.list_changes().unwrap();
+        let main_file = changes_after_undo
+            .iter()
+            .find(|c| c.path == Path::new("src/main.rs"))
+            .expect("src/main.rs restored");
+        assert_eq!(main_file.staged, Some(ChangeKind::Modified));
+        let renderer_file = changes_after_undo
+            .iter()
+            .find(|c| c.path == Path::new("src/diff/renderer.rs"))
+            .expect("src/diff/renderer.rs preserved");
+        assert_eq!(renderer_file.staged, Some(ChangeKind::Modified));
+        assert_eq!(renderer_file.unstaged, Some(ChangeKind::Modified));
+
+        // Redo commit via soft reset restores committed HEAD and clears staged entries.
+        demo.reset_commit(&committed_head, ResetMode::Soft).unwrap();
+        assert_eq!(
+            demo.head_hex().unwrap().as_deref(),
+            Some(committed_head.as_str())
+        );
+        assert_eq!(demo.list_commits(20).unwrap().len(), 9);
+        assert!(
+            !demo
+                .list_changes()
+                .unwrap()
+                .iter()
+                .any(|c| c.is_staged())
+        );
+
+        // Mixed reset unstages restored files; Hard reset clears all working tree changes.
+        demo.reset_commit(&prev_head, ResetMode::Mixed).unwrap();
+        assert!(
+            !demo
+                .list_changes()
+                .unwrap()
+                .iter()
+                .any(|c| c.is_staged())
+        );
+        assert!(
+            demo.list_changes()
+                .unwrap()
+                .iter()
+                .any(|c| c.path == Path::new("src/main.rs") && c.unstaged == Some(ChangeKind::Modified))
+        );
+
+        demo.reset_commit(&prev_head, ResetMode::Hard).unwrap();
+        assert!(demo.list_changes().unwrap().is_empty());
+
+        // Unknown commit returns NotFound.
+        assert!(matches!(
+            demo.reset_commit("0000000000000000000000000000000000000000", ResetMode::Soft),
+            Err(BackendError::NotFound(_))
+        ));
     }
 }

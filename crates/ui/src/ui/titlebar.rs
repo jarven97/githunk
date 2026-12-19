@@ -13,6 +13,7 @@ use gpui_kit::{
     MouseButton, Pixels, Point, ScrollHandle, SharedString, Window, div, px, rems,
 };
 
+use crate::host::WindowChromeOptions;
 use crate::t;
 use crate::types::{AppTabId, DragInsertSide, WorkspaceColor, WorkspaceColorExt as _};
 
@@ -81,6 +82,8 @@ pub struct TitleBarProps {
     pub pending_scroll_target: Option<AppTabId>,
     pub show_tab_mode_toggle: bool,
     pub tab_mode_grouped: bool,
+    pub titlebar_leading_inset: Option<Pixels>,
+    pub window_chrome: WindowChromeOptions,
 }
 
 pub struct TitleBarCallbacks {
@@ -134,12 +137,16 @@ pub fn render(
     let tab_max_w = rems(16.).to_pixels(window.rem_size());
 
     let on_open_hub = Rc::clone(&callbacks.on_open_hub);
+    let stop_control_mouse_down = props.window_chrome.stop_titlebar_control_mouse_down;
     let pinned_hub_tab = div()
         .flex()
         .flex_shrink_0()
         .items_center()
         .h_full()
         .pr_1()
+        .when(stop_control_mouse_down, |el| {
+            el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
         .child(
             Button::new("titlebar-add-repository")
                 .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
@@ -317,6 +324,9 @@ pub fn render(
                     }
                 })
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if stop_control_mouse_down {
+                        cx.stop_propagation();
+                    }
                     let edge = pill_edges_for_click
                         .borrow()
                         .get(pill_idx)
@@ -545,6 +555,9 @@ pub fn render(
                 .max_w(tab_max_w)
                 .items_center()
                 .rounded_t_md()
+                .when(stop_control_mouse_down, |tab| {
+                    tab.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                })
                 .when(selected, |tab| tab.bg(colors.accent))
                 .when(!selected, |tab| {
                     tab.group_hover(hover_group.clone(), |tab| tab.bg(hover_background))
@@ -975,6 +988,9 @@ pub fn render(
         .items_center()
         .gap_2()
         .pl_2()
+        .when(stop_control_mouse_down, |actions| {
+            actions.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
         .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
         .when(cfg!(target_os = "windows"), |actions| {
             actions.pr(rems(10.5).to_pixels(window.rem_size()))
@@ -1052,14 +1068,32 @@ pub fn render(
         .child(
             TitleBar::new()
                 .h_10()
-                .when(cfg!(target_os = "macos") && window.is_fullscreen(), |bar| {
-                    bar.pl_0()
-                })
-                .when(cfg!(target_family = "wasm"), |bar| bar.pl_2())
+                .when_some(
+                    effective_titlebar_leading_inset(
+                        props.titlebar_leading_inset,
+                        props.window_chrome,
+                        cfg!(target_os = "macos"),
+                        window.is_fullscreen(),
+                    ),
+                    |bar, inset| bar.pl(inset),
+                )
                 .child(tab_bar)
                 .child(titlebar_actions),
         )
         .into_any_element()
+}
+
+fn effective_titlebar_leading_inset(
+    leading_inset: Option<Pixels>,
+    window_chrome: WindowChromeOptions,
+    is_macos: bool,
+    is_fullscreen: bool,
+) -> Option<Pixels> {
+    if window_chrome.collapse_fullscreen_titlebar_inset && is_macos && is_fullscreen {
+        Some(px(0.0))
+    } else {
+        leading_inset
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1665,6 +1699,33 @@ mod sticky_workspace_pill_tests {
                 true,
             ),
             Some(px(-60.0))
+        );
+    }
+
+    #[test]
+    fn titlebar_leading_inset_respects_collapse_fullscreen_option() {
+        let desktop = crate::host::WindowChromeOptions::default();
+        assert!(desktop.collapse_fullscreen_titlebar_inset);
+        assert_eq!(
+            super::effective_titlebar_leading_inset(Some(px(76.0)), desktop, true, true),
+            Some(px(0.0))
+        );
+        assert_eq!(
+            super::effective_titlebar_leading_inset(Some(px(76.0)), desktop, true, false),
+            Some(px(76.0))
+        );
+        assert_eq!(
+            super::effective_titlebar_leading_inset(Some(px(76.0)), desktop, false, true),
+            Some(px(76.0))
+        );
+
+        let virtual_host = crate::host::WindowChromeOptions {
+            collapse_fullscreen_titlebar_inset: false,
+            ..desktop
+        };
+        assert_eq!(
+            super::effective_titlebar_leading_inset(Some(px(76.0)), virtual_host, true, true),
+            Some(px(76.0))
         );
     }
 }

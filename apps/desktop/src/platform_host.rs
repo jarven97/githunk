@@ -114,6 +114,7 @@ pub(crate) fn desktop_platform_callbacks(
         on_warmup_environment,
         on_save_settings_json: None,
         on_save_keymap_json: None,
+        ..Default::default()
     }
 }
 

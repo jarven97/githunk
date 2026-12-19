@@ -454,8 +454,7 @@ impl AppShell {
                 view.read(cx).focus_handle(cx).is_focused(window)
             });
 
-        let viewport = window.viewport_size();
-        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        let win_size = self.pet_controller.read(cx).effective_window_size(window);
         let rem_scale = f32::from(window.rem_size()) / 16.0;
 
         let modal_open = self.command_palette_open

@@ -3989,7 +3989,8 @@ impl AppShell {
             use gpui_kit::component::checkbox::Checkbox;
             use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
             use gpui_kit::component::input::Input;
-            use gpui_kit::component::{Disableable, Icon, Sizable, h_flex, v_flex};
+            use gpui_kit::component::Icon;
+            use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 
             let colors = cx.theme().colors;
             let dest_input = destination_input.clone();

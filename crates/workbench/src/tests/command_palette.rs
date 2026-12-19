@@ -302,6 +302,150 @@ fn command_palette_escape_clears_query_then_closes_dialog() {
 }
 
 #[test]
+fn embedded_command_palette_escape_clears_query_then_closes_inside_shell() {
+    with_test_context("embedded_command_palette_escape_flow", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            app.update(cx, |app, _| {
+                app.platform_callbacks.window_chrome = githunk_ui::WindowChromeOptions {
+                    window_corner_radius: Some(gpui_kit::px(10.0)),
+                    stop_titlebar_control_mouse_down: true,
+                    collapse_fullscreen_titlebar_inset: false,
+                };
+                app.platform_callbacks.command_palette_presentation =
+                    githunk_ui::CommandPalettePresentation::InlineOverlay;
+            });
+        });
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.open_command_palette(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            !cx.update(|window, cx| window.has_active_dialog(cx)),
+            "inline overlay mode must mount command palette inside AppShell rather than global dialog"
+        );
+        assert!(with_app(cx, |cx| app.read(cx).command_palette_open));
+        assert!(with_app(cx, |cx| app.read(cx).command_palette_view.is_some()));
+
+        cx.simulate_input("push");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // First Escape clears the non-empty query; inline overlay palette stays open.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            with_app(cx, |cx| app.read(cx).command_palette_open),
+            "first escape clears the query without closing the inline overlay palette"
+        );
+
+        // Second Escape closes the inline overlay palette cleanly and restores AppShell focus.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        assert!(
+            !with_app(cx, |cx| app.read(cx).command_palette_open),
+            "second escape must close the inline overlay command palette"
+        );
+        assert!(with_app(cx, |cx| app.read(cx).command_palette_view.is_none()));
+        assert!(
+            cx.update(|window, cx| app.read(cx).focus_handle.is_focused(window)),
+            "closing the inline overlay command palette must restore AppShell focus"
+        );
+
+        // Re-open and toggle close via open_command_palette; focus must also be restored.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.open_command_palette(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(with_app(cx, |cx| app.read(cx).command_palette_open));
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.open_command_palette(window, cx));
+        });
+        cx.run_until_parked();
+        assert!(!with_app(cx, |cx| app.read(cx).command_palette_open));
+        assert!(
+            cx.update(|window, cx| app.read(cx).focus_handle.is_focused(window)),
+            "toggling the inline overlay command palette closed must restore AppShell focus"
+        );
+    });
+}
+
+#[test]
+fn injected_host_callbacks_isolate_theme_and_locale_from_native_globals() {
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    with_test_context("injected_host_callbacks_isolation", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+
+        let theme_calls = Arc::new(AtomicUsize::new(0));
+        let locale_calls = Arc::new(AtomicUsize::new(0));
+        let native_menu_refreshes = Arc::new(AtomicUsize::new(0));
+
+        let theme_calls_cb = Arc::clone(&theme_calls);
+        let locale_calls_cb = Arc::clone(&locale_calls);
+        let native_menu_refreshes_cb = Arc::clone(&native_menu_refreshes);
+
+        cx.update(|_, cx| {
+            cx.set_global(crate::shell::CurrentThemePreference(ThemePreference::Dark));
+            app.update(cx, |app, _| {
+                app.platform_callbacks.on_theme_change = Some(Rc::new(move |_pref, _cx| {
+                    theme_calls_cb.fetch_add(1, Ordering::SeqCst);
+                }));
+                app.platform_callbacks.on_locale_change = Some(Rc::new(move |_locale, _cx| {
+                    locale_calls_cb.fetch_add(1, Ordering::SeqCst);
+                }));
+                app.platform_callbacks.on_refresh_native_menus =
+                    Rc::new(move |_recent, _cx| {
+                        native_menu_refreshes_cb.fetch_add(1, Ordering::SeqCst);
+                    });
+            });
+        });
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.set_theme(ThemePreference::Light, cx);
+                app.set_language(
+                    crate::settings::LanguagePreference::SimplifiedChinese,
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+
+        assert_eq!(theme_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            cx.update(|_, cx| cx.global::<crate::shell::CurrentThemePreference>().0),
+            ThemePreference::Dark,
+            "injected on_theme_change must not overwrite global CurrentThemePreference"
+        );
+        assert_eq!(locale_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            native_menu_refreshes.load(Ordering::SeqCst),
+            0,
+            "injected on_locale_change must not trigger native menu refresh"
+        );
+    });
+}
+
+#[test]
 fn command_palette_toggles_inspector_panel() {
     with_test_context("command_palette_toggle_inspector", |cx| {
         rust_i18n::set_locale("en");

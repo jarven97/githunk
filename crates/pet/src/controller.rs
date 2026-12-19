@@ -50,6 +50,7 @@ pub struct PetController {
     window_visible: bool,
     window_active: bool,
     card_revision: u64,
+    embedded_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
 }
 
 impl EventEmitter<PetControllerEvent> for PetController {}
@@ -83,7 +84,36 @@ impl PetController {
             window_visible: true,
             window_active: true,
             card_revision: 0,
+            embedded_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
         }
+    }
+
+    pub fn set_embedded_bounds(&self, origin: (f32, f32), size: (f32, f32)) {
+        if size.0 > 0.0 && size.1 > 0.0 {
+            self.embedded_bounds
+                .set(Some((origin.0, origin.1, size.0, size.1)));
+        }
+    }
+
+    pub fn to_local_cursor(&self, pos: gpui_kit::Point<gpui_kit::Pixels>) -> (f32, f32) {
+        let x = f32::from(pos.x);
+        let y = f32::from(pos.y);
+        if let Some((ox, oy, _, _)) = self.embedded_bounds.get() {
+            (x - ox, y - oy)
+        } else {
+            (x, y)
+        }
+    }
+
+    pub fn effective_window_size(&self, window: &gpui_kit::Window) -> (f32, f32) {
+        if let Some((_, _, w, h)) = self.embedded_bounds.get()
+            && w > 0.0
+            && h > 0.0
+        {
+            return (w, h);
+        }
+        let viewport = window.viewport_size();
+        (f32::from(viewport.width), f32::from(viewport.height))
     }
 
     pub fn card_revision(&self) -> u64 {

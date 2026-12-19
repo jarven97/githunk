@@ -40,7 +40,8 @@ pub use command_palette::{
     CommandPaletteCloseCallback, CommandPaletteExecuteCallback, CommandPaletteExternalApp,
     CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
     CommandPaletteSubmodule, CommandPaletteSwitchModeCallback, CommandPaletteView,
-    CommandPaletteWorktree, PaletteQueryMode, open_command_palette,
+    CommandPaletteWorktree, PaletteQueryMode, create_inline_command_palette,
+    open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
