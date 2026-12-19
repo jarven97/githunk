@@ -1204,34 +1204,174 @@ pub fn repo_has_fetchable_submodules(context: &RepoContext) -> bool {
         .any(repo_has_remotes)
 }
 
+/// Maximum number of submodules fetched concurrently within a single repository.
+const MAX_PARALLEL_SUBMODULE_FETCHES: usize = 3;
+
+/// Maximum number of submodules fetched concurrently across all repositories
+/// in the process, capping fan-out when multiple repositories sync in parallel.
+const MAX_GLOBAL_PARALLEL_SUBMODULE_FETCHES: usize = 4;
+
+struct SubmoduleFetchSemaphore {
+    in_flight: std::sync::Mutex<usize>,
+    available: std::sync::Condvar,
+    limit: usize,
+}
+
+struct SubmoduleFetchPermit<'a>(&'a SubmoduleFetchSemaphore);
+
+impl Drop for SubmoduleFetchPermit<'_> {
+    fn drop(&mut self) {
+        let mut in_flight = self
+            .0
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *in_flight = in_flight.saturating_sub(1);
+        self.0.available.notify_one();
+    }
+}
+
+impl SubmoduleFetchSemaphore {
+    fn global() -> &'static Self {
+        static SEMAPHORE: std::sync::OnceLock<SubmoduleFetchSemaphore> = std::sync::OnceLock::new();
+        SEMAPHORE.get_or_init(|| Self {
+            in_flight: std::sync::Mutex::new(0),
+            available: std::sync::Condvar::new(),
+            limit: MAX_GLOBAL_PARALLEL_SUBMODULE_FETCHES,
+        })
+    }
+
+    fn acquire(
+        &self,
+        deadline: Option<std::time::Instant>,
+        cancel: Option<&crate::CancellationToken>,
+    ) -> Result<Option<SubmoduleFetchPermit<'_>>, CliError> {
+        let mut in_flight = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        loop {
+            if cancel.is_some_and(|c| c.is_cancelled()) {
+                return Err(CliError::Cancelled {
+                    program: "git fetch".to_owned(),
+                });
+            }
+            if let Some(deadline) = deadline
+                && deadline
+                    .checked_duration_since(std::time::Instant::now())
+                    .filter(|d| !d.is_zero())
+                    .is_none()
+            {
+                return Ok(None);
+            }
+            if *in_flight < self.limit {
+                *in_flight += 1;
+                return Ok(Some(SubmoduleFetchPermit(self)));
+            }
+            if deadline.is_some() || cancel.is_some() {
+                let wait_slice = deadline
+                    .and_then(|d| d.checked_duration_since(std::time::Instant::now()))
+                    .map(|rem| rem.min(std::time::Duration::from_millis(100)))
+                    .unwrap_or_else(|| std::time::Duration::from_millis(100));
+                let (next_guard, _) = self
+                    .available
+                    .wait_timeout(in_flight, wait_slice)
+                    .unwrap_or_else(|poison| poison.into_inner());
+                in_flight = next_guard;
+            } else {
+                in_flight = self
+                    .available
+                    .wait(in_flight)
+                    .unwrap_or_else(|poison| poison.into_inner());
+            }
+        }
+    }
+}
+
+fn log_submodule_bg_fetch_skipped(sub_ctx: &RepoContext) {
+    githunk_logger::app_log::warn(
+        "git",
+        "submodule-bg-fetch-skipped",
+        format!(
+            "{}: background fetch timeout budget exhausted",
+            sub_ctx.work_dir.display()
+        ),
+    );
+}
+
+fn fetch_single_submodule_foreground(cli: &GitCli, sub_ctx: &RepoContext) -> Result<(), CliError> {
+    let _permit = SubmoduleFetchSemaphore::global().acquire(None, None)?;
+    if let Err(err) = cli.run(
+        &sub_ctx.work_dir,
+        &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
+    ) {
+        githunk_logger::app_log::warn(
+            "git",
+            "submodule-fetch-failed",
+            format!("{}: {err}", sub_ctx.work_dir.display()),
+        );
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Fetches all configured remotes and prunes deleted remote-tracking branches
 /// without pruning local tags, and also fetches all initialized submodules in
-/// the current worktree.
+/// the current worktree (up to [`MAX_PARALLEL_SUBMODULE_FETCHES`] in parallel).
 pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(
         &context.work_dir,
         &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
     )?;
-    let mut first_err: Option<CliError> = None;
-    for sub_ctx in collect_initialized_submodule_contexts(context) {
-        if !repo_has_remotes(&sub_ctx) {
-            continue;
+    let submodules: Vec<RepoContext> = collect_initialized_submodule_contexts(context)
+        .into_iter()
+        .filter(repo_has_remotes)
+        .collect();
+    if submodules.len() <= 1 {
+        if let Some(sub_ctx) = submodules.first() {
+            fetch_single_submodule_foreground(cli, sub_ctx)?;
         }
-        if let Err(err) = cli.run(
-            &sub_ctx.work_dir,
-            &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
-        ) {
-            githunk_logger::app_log::warn(
-                "git",
-                "submodule-fetch-failed",
-                format!("{}: {err}", sub_ctx.work_dir.display()),
-            );
-            if first_err.is_none() {
-                first_err = Some(err);
+        return Ok(());
+    }
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let first_err: std::sync::Mutex<Option<CliError>> = std::sync::Mutex::new(None);
+    let worker_count = submodules.len().min(MAX_PARALLEL_SUBMODULE_FETCHES);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..worker_count)
+            .map(|_| {
+                scope.spawn(|| loop {
+                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(sub_ctx) = submodules.get(idx) else {
+                        break;
+                    };
+                    if let Err(err) = fetch_single_submodule_foreground(cli, sub_ctx) {
+                        let mut slot = first_err
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        if slot.is_none() {
+                            *slot = Some(err);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            if handle.join().is_err() {
+                githunk_logger::app_log::warn(
+                    "git",
+                    "submodule-fetch-worker-panicked",
+                    format!(
+                        "{}: submodule fetch worker thread panicked",
+                        context.work_dir.display()
+                    ),
+                );
             }
         }
-    }
-    match first_err {
+    });
+    match first_err
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner())
+    {
         Some(err) => Err(err),
         None => Ok(()),
     }
@@ -1254,28 +1394,27 @@ pub fn fetch_all_background(cli: &GitCli, context: &RepoContext) -> Result<(), C
     fetch_all_background_with_timeout(cli, context, DEFAULT_BACKGROUND_FETCH_TIMEOUT, None)
 }
 
-/// Maximum number of submodules fetched concurrently during a background fetch.
-const MAX_PARALLEL_SUBMODULE_FETCHES: usize = 3;
+enum SubmoduleBgFetchOutcome {
+    Done,
+    TimedOut,
+}
 
 fn fetch_single_submodule_background(
     cli: &GitCli,
     sub_ctx: &RepoContext,
     deadline: std::time::Instant,
     cancel: Option<&crate::CancellationToken>,
-) -> Result<(), CliError> {
+) -> Result<SubmoduleBgFetchOutcome, CliError> {
+    let Some(_permit) = SubmoduleFetchSemaphore::global().acquire(Some(deadline), cancel)? else {
+        log_submodule_bg_fetch_skipped(sub_ctx);
+        return Ok(SubmoduleBgFetchOutcome::TimedOut);
+    };
     let Some(remaining) = deadline
         .checked_duration_since(std::time::Instant::now())
         .filter(|d| !d.is_zero())
     else {
-        githunk_logger::app_log::warn(
-            "git",
-            "submodule-bg-fetch-skipped",
-            format!(
-                "{}: background fetch timeout budget exhausted",
-                sub_ctx.work_dir.display()
-            ),
-        );
-        return Ok(());
+        log_submodule_bg_fetch_skipped(sub_ctx);
+        return Ok(SubmoduleBgFetchOutcome::TimedOut);
     };
     if let Err(err) = cli.run_with_environment_and_timeout(
         &sub_ctx.work_dir,
@@ -1304,7 +1443,7 @@ fn fetch_single_submodule_background(
             format!("{}: {err}", sub_ctx.work_dir.display()),
         );
     }
-    Ok(())
+    Ok(SubmoduleBgFetchOutcome::Done)
 }
 
 /// Non-interactive background fetch with an explicit wall-clock `timeout`
@@ -1349,49 +1488,77 @@ pub fn fetch_all_background_with_timeout(
         }
         return Ok(());
     }
-    for chunk in submodules.chunks(MAX_PARALLEL_SUBMODULE_FETCHES) {
-        if cancel.is_some_and(|c| c.is_cancelled()) {
-            return Err(CliError::Cancelled {
-                program: "git fetch".to_owned(),
-            });
-        }
-        if deadline
-            .checked_duration_since(std::time::Instant::now())
-            .filter(|d| !d.is_zero())
-            .is_none()
-        {
-            for sub_ctx in chunk {
+
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let timed_out = std::sync::atomic::AtomicBool::new(false);
+    let first_err: std::sync::Mutex<Option<CliError>> = std::sync::Mutex::new(None);
+    let worker_count = submodules.len().min(MAX_PARALLEL_SUBMODULE_FETCHES);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..worker_count)
+            .map(|_| {
+                scope.spawn(|| loop {
+                    if cancel.is_some_and(|c| c.is_cancelled()) {
+                        let mut slot = first_err
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        if slot.is_none() {
+                            *slot = Some(CliError::Cancelled {
+                                program: "git fetch".to_owned(),
+                            });
+                        }
+                        break;
+                    }
+                    if timed_out.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    let Some(sub_ctx) = submodules.get(idx) else {
+                        break;
+                    };
+                    match fetch_single_submodule_background(cli, sub_ctx, deadline, cancel) {
+                        Ok(SubmoduleBgFetchOutcome::Done) => {}
+                        Ok(SubmoduleBgFetchOutcome::TimedOut) => {
+                            timed_out.store(true, std::sync::atomic::Ordering::Release);
+                            break;
+                        }
+                        Err(err) => {
+                            let mut slot = first_err
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            if slot.is_none() {
+                                *slot = Some(err);
+                            }
+                            break;
+                        }
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            if handle.join().is_err() {
                 githunk_logger::app_log::warn(
                     "git",
-                    "submodule-bg-fetch-skipped",
+                    "submodule-bg-fetch-worker-panicked",
                     format!(
-                        "{}: background fetch timeout budget exhausted",
-                        sub_ctx.work_dir.display()
+                        "{}: submodule background fetch worker thread panicked",
+                        context.work_dir.display()
                     ),
                 );
             }
-            break;
         }
-        let mut first_err: Option<CliError> = None;
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = chunk
-                .iter()
-                .map(|sub_ctx| {
-                    scope.spawn(move || {
-                        fetch_single_submodule_background(cli, sub_ctx, deadline, cancel)
-                    })
-                })
-                .collect();
-            for handle in handles {
-                if let Ok(Err(err)) = handle.join()
-                    && first_err.is_none()
-                {
-                    first_err = Some(err);
-                }
-            }
-        });
-        if let Some(err) = first_err {
-            return Err(err);
+    });
+    if let Some(err) = first_err
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner())
+    {
+        return Err(err);
+    }
+    if timed_out.load(std::sync::atomic::Ordering::Acquire) {
+        let claimed = next_idx
+            .load(std::sync::atomic::Ordering::Acquire)
+            .min(submodules.len());
+        for sub_ctx in &submodules[claimed..] {
+            log_submodule_bg_fetch_skipped(sub_ctx);
         }
     }
     Ok(())
