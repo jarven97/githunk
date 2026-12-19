@@ -3951,6 +3951,7 @@ impl AppShell {
             InputState::new(window, cx).placeholder(t!("remote_ssh.alias_placeholder").to_string())
         });
         let save_to_config_state: Entity<bool> = cx.new(|_| false);
+        let show_advanced_state: Entity<bool> = cx.new(|_| false);
         let connecting_state: Entity<bool> = cx.new(|_| false);
         let error_state: Entity<Option<String>> = cx.new(|_| None);
 
@@ -3998,6 +3999,7 @@ impl AppShell {
             let ssh_identity_input = identity_input.clone();
             let ssh_alias_input = alias_input.clone();
             let save_to_config = *save_to_config_state.read(cx);
+            let show_advanced = *show_advanced_state.read(cx);
             let is_connecting = *connecting_state.read(cx);
             let error_msg = error_state.read(cx).clone();
 
@@ -4010,10 +4012,12 @@ impl AppShell {
             let identity_for_ok = identity_input.clone();
             let alias_for_ok = alias_input.clone();
             let save_for_ok = save_to_config_state.clone();
+            let show_advanced_for_ok = show_advanced_state.clone();
             let connecting_for_ok = connecting_state.clone();
             let err_for_ok = error_state.clone();
 
             let toggle_save = save_to_config_state.clone();
+            let toggle_advanced = show_advanced_state.clone();
 
             let footer = DialogFooter::new()
                 .child(DialogClose::new().trigger(|button| {
@@ -4054,6 +4058,10 @@ impl AppShell {
                                         Some(port) => Some(port),
                                         None => {
                                             let msg = t!("remote_ssh.invalid_port").to_string();
+                                            show_advanced_for_ok.update(cx, |open, cx| {
+                                                *open = true;
+                                                cx.notify();
+                                            });
                                             err_for_ok.update(cx, |err, cx| {
                                                 *err = Some(msg);
                                                 cx.notify();
@@ -4340,45 +4348,6 @@ impl AppShell {
                                 )
                                 .child(Input::new(&repo_path_input)),
                         )
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    v_flex()
-                                        .w(px(120.0))
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(t!("remote_ssh.port_label").to_string()),
-                                        )
-                                        .child(Input::new(&ssh_port_input)),
-                                )
-                                .child(
-                                    v_flex()
-                                        .flex_1()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(t!("remote_ssh.socket_label").to_string()),
-                                        )
-                                        .child(Input::new(&ssh_socket_input)),
-                                ),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(t!("remote_ssh.identity_label").to_string()),
-                                )
-                                .child(Input::new(&ssh_identity_input)),
-                        )
                         .when(!cfg!(target_family = "wasm"), |col| {
                             col.child(
                                 v_flex()
@@ -4411,6 +4380,89 @@ impl AppShell {
                                                 .child(Input::new(&ssh_alias_input)),
                                         )
                                     }),
+                            )
+                        })
+                        .child(
+                            h_flex()
+                                .id("remote-ssh-advanced-toggle")
+                                .items_center()
+                                .gap_1()
+                                .pt_1()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .hover(|s| s.text_color(colors.foreground))
+                                .on_click(move |_, window, cx| {
+                                    toggle_advanced.update(cx, |open, cx| {
+                                        *open = !*open;
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                })
+                                .child(
+                                    Icon::new(if show_advanced {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .size(px(12.0)),
+                                )
+                                .child(t!("remote_ssh.advanced_options").to_string()),
+                        )
+                        .when(show_advanced, |col| {
+                            col.child(
+                                v_flex()
+                                    .gap_2p5()
+                                    .pl_3()
+                                    .border_l_1()
+                                    .border_color(colors.border.opacity(0.6))
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                v_flex()
+                                                    .w(px(120.0))
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(
+                                                                t!("remote_ssh.port_label")
+                                                                    .to_string(),
+                                                            ),
+                                                    )
+                                                    .child(Input::new(&ssh_port_input)),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .flex_1()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(
+                                                                t!("remote_ssh.socket_label")
+                                                                    .to_string(),
+                                                            ),
+                                                    )
+                                                    .child(Input::new(&ssh_socket_input)),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        t!("remote_ssh.identity_label").to_string(),
+                                                    ),
+                                            )
+                                            .child(Input::new(&ssh_identity_input)),
+                                    ),
                             )
                         })
                         .when_some(error_msg, |col, msg| {
