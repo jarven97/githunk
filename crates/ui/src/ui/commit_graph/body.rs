@@ -966,9 +966,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
             })
             .on_scroll(
                 cx.listener(move |view, event: &gpui_kit::ScrollEvent, window, cx| {
-                    if event.modifiers.control || event.modifiers.platform {
-                        return;
-                    }
                     let viewport = view.scroll_handle.bounds();
                     let delta = event.delta.pixel_delta(window.line_height());
                     let can_scroll_x = graph_width > graph_viewport_width;

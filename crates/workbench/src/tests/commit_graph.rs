@@ -3343,3 +3343,45 @@ fn commit_card_message_copy_includes_subject_and_body() {
         );
     });
 }
+
+#[test]
+fn commit_graph_scrolls_while_holding_control_key() {
+    with_test_context("commit_graph_scrolls_while_holding_control_key", |cx| {
+        let (repo, _older_oid) = paginated_history_repo();
+        let (app, cx, _tab) = mount_truncated_repo(cx, &repo, repo.history.commits.len());
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(360.)));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let scroll_bounds = cx
+            .debug_bounds("commit-history-scroll")
+            .expect("commit-history-scroll should be visible");
+        let before_y = app.read_with(cx, |app, _| app.graph_ui.commit_graph_scroll.offset().y);
+
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::ScrollEvent {
+                    position: scroll_bounds.center(),
+                    delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -4.0)),
+                    modifiers: gpui_kit::Modifiers::control(),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let after_y = app.read_with(cx, |app, _| app.graph_ui.commit_graph_scroll.offset().y);
+        assert!(
+            after_y < before_y,
+            "expected commit graph to scroll down while holding Ctrl, before={before_y:?}, after={after_y:?}"
+        );
+    });
+}
