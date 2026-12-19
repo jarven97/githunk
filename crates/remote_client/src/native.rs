@@ -9,6 +9,11 @@ use githunk_remote_proto::{RequestEnvelope, ResponseEnvelope, read_frame_from, w
 
 use crate::client::RpcTransport;
 
+/// Default per-user Unix domain socket path on the remote SSH host.
+/// Expanded by the remote POSIX shell (`~/...`) so multi-user machines never
+/// collide on `/tmp/githunk.sock` and the parent directory stays `0700`.
+pub const DEFAULT_REMOTE_SOCKET: &str = "~/.githunk/githunk-server.sock";
+
 /// SSH target configuration for launching `githunk-server proxy` over stdio.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshProxyConfig {

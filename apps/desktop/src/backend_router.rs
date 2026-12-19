@@ -14,7 +14,8 @@ use githunk_executor::{GitExecutor, GitExecutorPool};
 use githunk_git_core::{GitCli, LocalAsyncGitService};
 use githunk_git_types::RepoOrigin;
 use githunk_remote_client::{
-    RemoteAsyncGitService, RemoteClient, ServerCapabilities, SshProxyConfig, SshProxyTransport,
+    DEFAULT_REMOTE_SOCKET, RemoteAsyncGitService, RemoteClient, ServerCapabilities,
+    SshProxyConfig, SshProxyTransport,
 };
 
 pub(crate) type SshOnCloseFn = Arc<dyn Fn(String) + Send + Sync>;
@@ -97,7 +98,7 @@ fn default_ssh_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> SshCon
             let mut cfg = SshProxyConfig::new(
                 destination,
                 remote_binary.unwrap_or_else(|| "githunk-server".to_owned()),
-                remote_socket.unwrap_or_else(|| "/tmp/githunk.sock".to_owned()),
+                remote_socket.unwrap_or_else(|| DEFAULT_REMOTE_SOCKET.to_owned()),
             );
             cfg.port = port;
             cfg.identity_file = identity_file;

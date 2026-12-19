@@ -27,7 +27,7 @@ log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "sync", "fs"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "signal", "sync", "fs", "time"] }
 tokio-tungstenite = "0.29"
 
 [dev-dependencies]

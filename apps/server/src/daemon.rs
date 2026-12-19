@@ -65,6 +65,13 @@ pub async fn run_daemon(socket_path: &Path, state: ServerState) -> Result<()> {
     }
 
     if std::fs::symlink_metadata(socket_path).is_ok() {
+        if std::os::unix::net::UnixStream::connect(socket_path).is_ok() {
+            log::info!(
+                "githunk-server daemon is already listening on {}; exiting duplicate startup",
+                socket_path.display()
+            );
+            return Ok(());
+        }
         let _ = std::fs::remove_file(socket_path);
     }
 

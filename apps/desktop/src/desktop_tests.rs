@@ -647,7 +647,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             let stage_calls = Arc::clone(&stage_calls);
             let commit_calls = Arc::clone(&commit_calls);
             let staged = Arc::clone(&staged);
-            move |origin| {
+            move |origin, _on_close| {
                 let origin = origin.clone();
                 let runner = Arc::clone(&runner);
                 let stage_calls = Arc::clone(&stage_calls);

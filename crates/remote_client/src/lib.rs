@@ -27,7 +27,7 @@ pub use githunk_remote_proto as proto;
 pub use githunk_remote_proto::ServerCapabilities;
 
 #[cfg(not(target_family = "wasm"))]
-pub use native::{SshProxyConfig, SshProxyTransport};
+pub use native::{DEFAULT_REMOTE_SOCKET, SshProxyConfig, SshProxyTransport};
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_config::{SshConfigHost, append_ssh_config_host, load_ssh_config_hosts, parse_ssh_config};
 
