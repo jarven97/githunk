@@ -1885,8 +1885,13 @@ impl AppShell {
 
     /// Mounts all registered plugins in dependency topological order, syncs
     /// persisted plugin settings, registers any origin backends contributed
-    /// during `on_mount`, and installs plugin default keybindings into GPUI.
+    /// during `on_mount`, syncs the global file icon registry, and installs
+    /// plugin default keybindings into GPUI.
     pub fn mount_plugins(&mut self, cx: &mut App) {
+        if self.plugins.status(githunk_file_tree::BuiltinIconPackPlugin::ID).is_none() {
+            self.plugins
+                .register(Rc::new(githunk_file_tree::BuiltinIconPackPlugin));
+        }
         self.plugins
             .settings_store()
             .replace_all(self.settings_form.settings.plugins.clone());
@@ -1900,6 +1905,13 @@ impl AppShell {
                 log::warn!("plugin host mount failed: {err}");
             }
         }
+        if let Some(theme_id) = self.settings_form.settings.file_icon_theme.as_deref() {
+            self.plugins.file_icons_mut().set_active_provider(theme_id);
+        }
+        githunk_file_tree::set_global_file_icon_registry(
+            Rc::new(self.plugins.file_icons().clone()),
+            cx,
+        );
         let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> = self
             .plugins
             .command_bus()

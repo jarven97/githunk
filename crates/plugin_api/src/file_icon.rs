@@ -95,6 +95,16 @@ impl Default for FileIconRegistry {
     }
 }
 
+impl Clone for FileIconRegistry {
+    fn clone(&self) -> Self {
+        Self {
+            providers: self.providers.clone(),
+            active_provider_id: self.active_provider_id.clone(),
+            cache: RefCell::new(HashMap::new()),
+        }
+    }
+}
+
 impl FileIconRegistry {
     pub fn new() -> Self {
         Self {

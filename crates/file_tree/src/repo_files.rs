@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, The
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Hsla, Window, div};
 
-use crate::language_icons::file_icon_for_path;
+use crate::icon_plugin::render_tree_item_icon;
 use crate::tree_builder::{FileTreeView, file_path_from_tree_id, folder_path_from_tree_id};
 
 pub type RepoFilesActionCallback = Rc<dyn Fn(&mut App)>;
@@ -345,27 +345,20 @@ pub fn render_repo_files(
                             .as_ref()
                             .and_then(|path| status_maps.folders.get(path).copied());
 
-                        let type_icon = if is_folder {
-                            Icon::new(if entry.is_expanded() {
-                                IconName::FolderOpen
-                            } else {
-                                IconName::FolderClosed
-                            })
-                            .size_4()
-                            .text_color(colors.muted_foreground)
-                            .into_any_element()
-                        } else if let Some(path) = &file_path {
-                            let spec = file_icon_for_path(path);
-                            Icon::new(spec.icon)
-                                .size_4()
-                                .text_color(spec.accent.color(colors))
-                                .into_any_element()
+                        let is_dark = cx.theme().is_dark();
+                        let icon_path = if is_folder {
+                            folder_path.as_deref()
                         } else {
-                            Icon::new(IconName::File)
-                                .size_4()
-                                .text_color(colors.muted_foreground)
-                                .into_any_element()
+                            file_path.as_deref()
                         };
+                        let type_icon = render_tree_item_icon(
+                            icon_path,
+                            is_folder,
+                            entry.is_expanded(),
+                            colors,
+                            is_dark,
+                            cx,
+                        );
 
                         let label_color = file_status
                             .or(folder_status)

@@ -1,5 +1,6 @@
 pub mod changed_files;
 pub mod file_order;
+pub mod icon_plugin;
 pub mod language_icons;
 pub mod repo_files;
 pub mod tree_builder;
@@ -18,6 +19,10 @@ pub use changed_files::{
     render_changed_files_toolbar,
 };
 pub use file_order::{compare_file_names, compare_paths};
+pub use icon_plugin::{
+    BuiltinFileIconProvider, BuiltinIconPackPlugin, FileIconRegistryGlobal,
+    render_tree_item_icon, set_global_file_icon_registry,
+};
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
 pub use repo_files::{
     ChangeStatusMaps, RepoFilesActionCallback, RepoFilesBoolCallback, RepoFilesCallbacks,
