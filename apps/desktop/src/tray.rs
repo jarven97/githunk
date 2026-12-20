@@ -12,6 +12,9 @@ use tray_icon::{
 use crate::dock::{self, RecentMenuEntry};
 use crate::events::{self, AppAction};
 
+#[cfg(target_os = "macos")]
+const ICON_SIZE: u32 = 44;
+#[cfg(not(target_os = "macos"))]
 const ICON_SIZE: u32 = 32;
 const RECENT_REPO_ID_PREFIX: &str = "recent-repo:";
 #[cfg(target_os = "macos")]
@@ -238,7 +241,7 @@ fn decode_tray_icon_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
         image.to_rgba8()
     } else {
         image
-            .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Triangle)
+            .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Lanczos3)
             .to_rgba8()
     };
     Ok((image.into_raw(), ICON_SIZE, ICON_SIZE))
