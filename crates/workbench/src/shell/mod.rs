@@ -2062,18 +2062,28 @@ impl AppShell {
 
     /// Dispatches a CLI subcommand invocation to the owning plugin registered in
     /// the shell's [`crate::plugin::PluginRegistry`].
-    pub fn execute_cli_invocation(
-        &mut self,
+    ///
+    /// Takes `&Entity<Self>` rather than `&mut self` so the `AppShell` entity
+    /// lease is released before plugin execution, allowing [`ShellNavigator`]
+    /// methods to safely read or update `AppShell` without re-entrant borrows.
+    pub fn dispatch_cli_invocation(
+        app: &Entity<Self>,
         invocation: &crate::plugin::CliInvocation,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut App,
     ) -> crate::plugin::CliOutcome {
-        let ctx = self.build_plugin_context(cx);
-        self.plugins
-            .dispatch_cli_command(invocation, ctx, window, cx)
-            .unwrap_or_else(|| {
-                crate::plugin::CliOutcome::error(format!("unknown command: {}", invocation.command))
-            })
+        let (normalized, candidates, ctx) = app.update(cx, |app, cx| {
+            let ctx = app.build_plugin_context(cx);
+            let (normalized, candidates) = app.plugins.prepare_cli_dispatch(invocation);
+            (normalized, candidates, ctx)
+        });
+        for plugin in candidates {
+            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx)
+            {
+                return outcome;
+            }
+        }
+        crate::plugin::CliOutcome::error(format!("unknown command: {}", invocation.command))
     }
 
     pub fn execute_plugin_command(

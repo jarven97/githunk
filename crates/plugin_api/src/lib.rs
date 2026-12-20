@@ -835,16 +835,15 @@ impl PluginHost {
         self.dispatch_command(M::ID, ctx, window, cx)
     }
 
-    /// Dispatches a CLI subcommand invocation to plugins, resolving aliases to
-    /// their canonical subcommand name and lazily activating any
-    /// [`ActivationPolicy::OnCliCommand`] plugin matching the subcommand.
-    pub fn dispatch_cli_command(
+    /// Resolves alias -> canonical command name, lazily activates any matching
+    /// [`ActivationPolicy::OnCliCommand`] plugin, and snapshots candidate
+    /// plugins so callers holding a GPUI entity lease can release it before
+    /// executing plugin code (avoiding re-entrant borrow panics via
+    /// [`ShellNavigator`]).
+    pub fn prepare_cli_dispatch(
         &mut self,
         invocation: &CliInvocation,
-        ctx: PluginContext,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<CliOutcome> {
+    ) -> (CliInvocation, Vec<Rc<dyn WorkbenchPlugin>>) {
         let canonical = self
             .cli_registry
             .canonical_name(&invocation.command)
@@ -874,6 +873,20 @@ impl PluginHost {
             .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
             .map(|e| Rc::clone(&e.plugin))
             .collect();
+        (normalized, candidates)
+    }
+
+    /// Dispatches a CLI subcommand invocation to plugins, resolving aliases to
+    /// their canonical subcommand name and lazily activating any
+    /// [`ActivationPolicy::OnCliCommand`] plugin matching the subcommand.
+    pub fn dispatch_cli_command(
+        &mut self,
+        invocation: &CliInvocation,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<CliOutcome> {
+        let (normalized, candidates) = self.prepare_cli_dispatch(invocation);
         for plugin in candidates {
             if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx) {
                 return Some(outcome);
