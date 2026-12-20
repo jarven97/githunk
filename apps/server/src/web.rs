@@ -8,8 +8,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Json, Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONNECTION, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SEC_WEBSOCKET_ACCEPT,
-    SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, SET_COOKIE, UPGRADE,
+    AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, COOKIE, HOST, ORIGIN,
+    SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, SET_COOKIE, UPGRADE,
 };
 use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -182,6 +182,16 @@ async fn inject_security_headers(req: Request, next: Next) -> Response {
 fn cookie_token(headers: &HeaderMap) -> Option<&str> {
     let raw = headers.get(COOKIE)?.to_str().ok()?;
     extract_cookie_value(raw, SESSION_COOKIE_NAME)
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = raw.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (!token.is_empty()).then_some(token)
 }
 
 fn is_secure_request(headers: &HeaderMap, trust_proxy: bool) -> bool {
@@ -452,7 +462,8 @@ async fn ws_upgrade_handler(State(app): State<WebAppState>, req: Request) -> Res
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0);
     let client_key = client_rate_limit_key(headers, peer, app.trust_proxy);
-    let cookie_authenticated = app.server.is_authorized(cookie_token(headers));
+    let cookie_authenticated = app.server.is_authorized(cookie_token(headers))
+        || app.server.is_authorized(bearer_token(headers));
     if auth_required && !cookie_authenticated {
         return (
             StatusCode::UNAUTHORIZED,
@@ -885,4 +896,27 @@ pub async fn run_web(listen: SocketAddr, state: ServerState, trust_proxy: bool) 
     })
     .await
     .context("web server failed")
+}
+
+#[cfg(test)]
+mod bearer_auth_tests {
+    use super::*;
+
+    #[test]
+    fn bearer_token_parses_case_insensitive_scheme_and_rejects_malformed() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(bearer_token(&headers), None);
+
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer secret-123"));
+        assert_eq!(bearer_token(&headers), Some("secret-123"));
+
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("bearer   tok_abc  "));
+        assert_eq!(bearer_token(&headers), Some("tok_abc"));
+
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Basic dXNlcjpwYXNz"));
+        assert_eq!(bearer_token(&headers), None);
+
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer   "));
+        assert_eq!(bearer_token(&headers), None);
+    }
 }

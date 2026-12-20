@@ -1,5 +1,7 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod ssh_backend;
+#[cfg(not(target_family = "wasm"))]
+pub mod ws_backend;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -21,6 +23,8 @@ use gpui_kit::{App, Entity, SharedString, Window, div, px};
 pub use githunk_plugin_remote_api::RemoteSessionKey;
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_backend::{SshConnectorFn, SshOnCloseFn, SshOriginBackendProvider};
+#[cfg(not(target_family = "wasm"))]
+pub use ws_backend::{WebSocketOriginBackendProvider, WsConnectorFn};
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -34,6 +38,8 @@ pub type RemotePlugin = SshRemotePlugin;
 /// self-registering [`RemoteSessionKey`] during [`WorkbenchPlugin::on_mount`].
 pub struct SshRemotePlugin {
     registry: RemoteRegistry,
+    #[cfg(not(target_family = "wasm"))]
+    ws_provider: Option<Rc<WebSocketOriginBackendProvider>>,
 }
 
 impl Default for SshRemotePlugin {
@@ -54,20 +60,31 @@ impl SshRemotePlugin {
     pub fn new(delivery_runner: Option<AsyncDeliveryRunner>) -> Self {
         let registry = RemoteRegistry::new();
         #[cfg(not(target_family = "wasm"))]
-        {
-            registry.register(Rc::new(SshOriginBackendProvider::new(delivery_runner)));
-        }
+        let ws_provider = {
+            registry.register(Rc::new(SshOriginBackendProvider::new(
+                delivery_runner.clone(),
+            )));
+            let ws = Rc::new(WebSocketOriginBackendProvider::new(delivery_runner));
+            registry.register(Rc::clone(&ws) as Rc<dyn RemoteTransportProvider>);
+            Some(ws)
+        };
         #[cfg(target_family = "wasm")]
         {
             let _ = delivery_runner;
         }
-        Self { registry }
+        Self {
+            registry,
+            #[cfg(not(target_family = "wasm"))]
+            ws_provider,
+        }
     }
 
     /// Creates an empty remote plugin with no pre-registered transports.
     pub fn empty() -> Self {
         Self {
             registry: RemoteRegistry::new(),
+            #[cfg(not(target_family = "wasm"))]
+            ws_provider: None,
         }
     }
 
@@ -83,6 +100,7 @@ impl SshRemotePlugin {
         Self {
             registry: RemoteRegistry::new()
                 .with_provider(Rc::new(SshOriginBackendProvider::with_connector(connector))),
+            ws_provider: None,
         }
     }
 
@@ -129,6 +147,10 @@ impl WorkbenchPlugin for SshRemotePlugin {
             .with_keywords(vec![
                 "remote".into(),
                 "ssh".into(),
+                "https".into(),
+                "wss".into(),
+                "web".into(),
+                "server".into(),
                 "connect".into(),
                 "远端".into(),
                 "连接".into(),
@@ -158,12 +180,29 @@ impl WorkbenchPlugin for SshRemotePlugin {
         if command_id != Self::CMD_CONNECT {
             return false;
         }
+        #[cfg(not(target_family = "wasm"))]
+        let ws_provider = self.ws_provider.clone();
+        #[cfg(not(target_family = "wasm"))]
+        open_connect_dialog(ctx, ws_provider, window, cx);
+        #[cfg(target_family = "wasm")]
         open_connect_dialog(ctx, window, cx);
         true
     }
 }
 
-fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnectMode {
+    Ssh,
+    #[cfg(not(target_family = "wasm"))]
+    WebSocket,
+}
+
+fn open_connect_dialog(
+    ctx: PluginContext,
+    #[cfg(not(target_family = "wasm"))] ws_provider: Option<Rc<WebSocketOriginBackendProvider>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let connect_ctx = Rc::new(ctx);
     let connected_ssh_origins: Vec<githunk_git_types::RepoOrigin> = connect_ctx
         .router
@@ -171,10 +210,28 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
         .into_iter()
         .filter(|origin| origin.is_ssh())
         .collect();
+    #[cfg(not(target_family = "wasm"))]
+    let connected_web_origins: Vec<githunk_git_types::RepoOrigin> = connect_ctx
+        .router
+        .connected_origins()
+        .into_iter()
+        .filter(|origin| matches!(origin, githunk_git_types::RepoOrigin::RemoteWeb { .. }))
+        .collect();
 
+    let mode_state: Entity<ConnectMode> = cx.new(|_| ConnectMode::Ssh);
     let destination_input = cx.new(|cx| {
         InputState::new(window, cx)
             .placeholder(t!("remote_ssh.destination_placeholder").to_string())
+    });
+    #[cfg(not(target_family = "wasm"))]
+    let ws_url_input = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(t!("remote_ssh.ws_url_placeholder").to_string())
+    });
+    #[cfg(not(target_family = "wasm"))]
+    let ws_token_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .masked(true)
+            .placeholder(t!("remote_ssh.ws_token_placeholder").to_string())
     });
     let path_input = cx.new(|cx| {
         InputState::new(window, cx).placeholder(t!("remote_ssh.path_placeholder").to_string())
@@ -229,7 +286,12 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
         use gpui_kit::component::{ActiveTheme as _, Disableable, Sizable, h_flex, v_flex};
 
         let colors = cx.theme().colors;
+        let mode = *mode_state.read(cx);
         let dest_input = destination_input.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let ws_url_for_ui = ws_url_input.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let ws_token_for_ui = ws_token_input.clone();
         let repo_path_input = path_input.clone();
         let ssh_port_input = port_input.clone();
         let ssh_socket_input = socket_input.clone();
@@ -241,7 +303,14 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
         let error_msg = error_state.read(cx).clone();
 
         let ctx_for_ok = Rc::clone(&connect_ctx);
+        let mode_for_ok = mode_state.clone();
         let dest_for_ok = destination_input.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let ws_url_for_ok = ws_url_input.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let ws_token_for_ok = ws_token_input.clone();
+        #[cfg(not(target_family = "wasm"))]
+        let ws_provider_for_ok = ws_provider.clone();
         let path_for_ok = path_input.clone();
         let port_for_ok = port_input.clone();
         let socket_for_ok = socket_input.clone();
@@ -275,8 +344,95 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                             if *connecting_for_ok.read(cx) {
                                 return;
                             }
-                            let destination = dest_for_ok.read(cx).value().trim().to_owned();
+                            let current_mode = *mode_for_ok.read(cx);
                             let remote_path = path_for_ok.read(cx).value().trim().to_owned();
+
+                            #[cfg(not(target_family = "wasm"))]
+                            if current_mode == ConnectMode::WebSocket {
+                                let raw_url = ws_url_for_ok.read(cx).value().trim().to_owned();
+                                if raw_url.is_empty() || remote_path.is_empty() {
+                                    let msg = t!("remote_ssh.ws_validation_error").to_string();
+                                    err_for_ok.update(cx, |err, cx| {
+                                        *err = Some(msg);
+                                        cx.notify();
+                                    });
+                                    window.refresh();
+                                    return;
+                                }
+                                let endpoint =
+                                    match githunk_plugin_remote_client::normalize_ws_endpoint(
+                                        &raw_url,
+                                    ) {
+                                        Ok(url) => url,
+                                        Err(err) => {
+                                            let msg = err.to_string();
+                                            err_for_ok.update(cx, |slot, cx| {
+                                                *slot = Some(msg);
+                                                cx.notify();
+                                            });
+                                            window.refresh();
+                                            return;
+                                        }
+                                    };
+                                let token_text =
+                                    ws_token_for_ok.read(cx).value().trim().to_owned();
+                                let token = (!token_text.is_empty()).then_some(token_text);
+                                if let Some(ref provider) = ws_provider_for_ok {
+                                    provider.set_token(&endpoint, token);
+                                }
+                                let origin = githunk_git_types::RepoOrigin::RemoteWeb { endpoint };
+
+                                connecting_for_ok.update(cx, |busy, cx| {
+                                    *busy = true;
+                                    cx.notify();
+                                });
+                                err_for_ok.update(cx, |err, cx| {
+                                    *err = None;
+                                    cx.notify();
+                                });
+                                window.refresh();
+
+                                let ctx_done = Rc::clone(&ctx_for_ok);
+                                let connecting_done = connecting_for_ok.clone();
+                                let err_done = err_for_ok.clone();
+
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        let connect_res =
+                                            ctx_done.router.connect(origin.clone()).await;
+                                        let _ = cx.update(|window, cx| match connect_res {
+                                            Ok(_) => {
+                                                connecting_done.update(cx, |busy, cx| {
+                                                    *busy = false;
+                                                    cx.notify();
+                                                });
+                                                (ctx_done.open_repository)(
+                                                    origin,
+                                                    PathBuf::from(remote_path),
+                                                    cx,
+                                                );
+                                                window.close_dialog(cx);
+                                            }
+                                            Err(err) => {
+                                                let msg = err.to_string();
+                                                connecting_done.update(cx, |busy, cx| {
+                                                    *busy = false;
+                                                    cx.notify();
+                                                });
+                                                err_done.update(cx, |slot, cx| {
+                                                    *slot = Some(msg);
+                                                    cx.notify();
+                                                });
+                                                window.refresh();
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                return;
+                            }
+
+                            let _ = current_mode;
+                            let destination = dest_for_ok.read(cx).value().trim().to_owned();
                             if destination.is_empty() || remote_path.is_empty() {
                                 let msg = t!("remote_ssh.validation_error").to_string();
                                 err_for_ok.update(cx, |err, cx| {
@@ -405,7 +561,6 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                                                 *slot = Some(msg);
                                                 cx.notify();
                                             });
-                                            (ctx_done.notify)(cx);
                                             window.refresh();
                                         }
                                     });
@@ -415,7 +570,67 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                 ),
             );
 
-        let connected_section = (!connected_ssh_origins.is_empty()).then(|| {
+        #[cfg(not(target_family = "wasm"))]
+        let mode_switcher = {
+            let mode_to_ssh = mode_state.clone();
+            let err_to_ssh = error_state.clone();
+            let dest_focus = destination_input.clone();
+            let mode_to_ws = mode_state.clone();
+            let err_to_ws = error_state.clone();
+            let ws_focus = ws_url_input.clone();
+            let mut ssh_btn = Button::new("remote-mode-ssh")
+                .xsmall()
+                .disabled(is_connecting)
+                .label(t!("remote_ssh.mode_ssh").to_string())
+                .on_click(move |_, window, cx| {
+                    mode_to_ssh.update(cx, |m, cx| {
+                        *m = ConnectMode::Ssh;
+                        cx.notify();
+                    });
+                    err_to_ssh.update(cx, |e, cx| {
+                        *e = None;
+                        cx.notify();
+                    });
+                    dest_focus.update(cx, |s, cx| s.focus(window, cx));
+                    window.refresh();
+                });
+            if mode == ConnectMode::Ssh {
+                ssh_btn = ssh_btn.primary();
+            } else {
+                ssh_btn = ssh_btn.outline();
+            }
+            let mut ws_btn = Button::new("remote-mode-wss")
+                .xsmall()
+                .disabled(is_connecting)
+                .label(t!("remote_ssh.mode_wss").to_string())
+                .on_click(move |_, window, cx| {
+                    mode_to_ws.update(cx, |m, cx| {
+                        *m = ConnectMode::WebSocket;
+                        cx.notify();
+                    });
+                    err_to_ws.update(cx, |e, cx| {
+                        *e = None;
+                        cx.notify();
+                    });
+                    ws_focus.update(cx, |s, cx| s.focus(window, cx));
+                    window.refresh();
+                });
+            if mode == ConnectMode::WebSocket {
+                ws_btn = ws_btn.primary();
+            } else {
+                ws_btn = ws_btn.outline();
+            }
+            Some(h_flex().gap_1p5().child(ssh_btn).child(ws_btn))
+        };
+        #[cfg(target_family = "wasm")]
+        let mode_switcher: Option<gpui_kit::Div> = None;
+
+        #[cfg(not(target_family = "wasm"))]
+        let is_ws_mode = mode == ConnectMode::WebSocket;
+        #[cfg(target_family = "wasm")]
+        let is_ws_mode = false;
+
+        let connected_section = (!is_ws_mode && !connected_ssh_origins.is_empty()).then(|| {
             let mut chips = h_flex().flex_wrap().gap_1p5();
             for (idx, origin) in connected_ssh_origins.iter().enumerate() {
                 let githunk_git_types::RepoOrigin::RemoteSsh {
@@ -430,13 +645,13 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                 };
                 let label = origin
                     .short_badge_label()
-                    .unwrap_or_else(|| destination.clone());
+                    .unwrap_or_else(|| origin.connection_key());
                 let dest_val = destination.clone();
                 let port_val = port.map(|p| p.to_string()).unwrap_or_default();
                 let sock_val = remote_socket.clone().unwrap_or_default();
                 let id_val = identity_file
                     .as_ref()
-                    .map(|p| p.display().to_string())
+                    .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 let d_in = destination_input.clone();
                 let p_in = port_input.clone();
@@ -477,7 +692,52 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
         });
 
         #[cfg(not(target_family = "wasm"))]
-        let ssh_config_section = {
+        let connected_ws_section = (is_ws_mode && !connected_web_origins.is_empty()).then(|| {
+            let mut chips = h_flex().flex_wrap().gap_1p5();
+            for (idx, origin) in connected_web_origins.iter().enumerate() {
+                let githunk_git_types::RepoOrigin::RemoteWeb { endpoint } = origin else {
+                    continue;
+                };
+                let label = origin
+                    .short_badge_label()
+                    .unwrap_or_else(|| origin.connection_key());
+                let url_val = endpoint.clone();
+                let u_in = ws_url_input.clone();
+                let path_in = path_input.clone();
+                chips = chips.child(
+                    Button::new(SharedString::from(format!("ws-connected-chip:{idx}")))
+                        .xsmall()
+                        .outline()
+                        .disabled(is_connecting)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(div().size(px(6.0)).rounded_full().bg(colors.success))
+                                .child(label),
+                        )
+                        .on_click(move |_, window, cx| {
+                            u_in.update(cx, |s, cx| s.set_value(url_val.clone(), window, cx));
+                            path_in.update(cx, |s, cx| s.focus(window, cx));
+                        }),
+                );
+            }
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(colors.muted_foreground)
+                        .child(t!("remote_ssh.ws_connected_servers_label").to_string()),
+                )
+                .child(chips)
+        });
+        #[cfg(target_family = "wasm")]
+        let connected_ws_section: Option<gpui_kit::Div> = None;
+
+        #[cfg(not(target_family = "wasm"))]
+        let ssh_config_section = (!is_ws_mode).then(|| {
             let loaded_hosts = ssh_config_hosts_state.read(cx).clone();
             let content: gpui_kit::AnyElement = match loaded_hosts {
                 None => div()
@@ -521,21 +781,49 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                     chips.into_any_element()
                 }
             };
-            Some(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_medium()
-                            .text_color(colors.muted_foreground)
-                            .child(t!("remote_ssh.ssh_config_label").to_string()),
-                    )
-                    .child(content),
-            )
-        };
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(colors.muted_foreground)
+                        .child(t!("remote_ssh.ssh_config_label").to_string()),
+                )
+                .child(content)
+        });
         #[cfg(target_family = "wasm")]
         let ssh_config_section: Option<gpui_kit::Div> = None;
+
+        #[cfg(not(target_family = "wasm"))]
+        let ws_form_fields = is_ws_mode.then(|| {
+            v_flex()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("remote_ssh.ws_url_label").to_string()),
+                        )
+                        .child(Input::new(&ws_url_for_ui)),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("remote_ssh.ws_token_label").to_string()),
+                        )
+                        .child(Input::new(&ws_token_for_ui)),
+                )
+        });
+        #[cfg(target_family = "wasm")]
+        let ws_form_fields: Option<gpui_kit::Div> = None;
 
         dialog
             .title(t!("remote_ssh.dialog_title").to_string())
@@ -543,19 +831,24 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
             .child(
                 v_flex()
                     .gap_3()
+                    .when_some(mode_switcher, |col, switcher| col.child(switcher))
                     .when_some(connected_section, |col, sec| col.child(sec))
+                    .when_some(connected_ws_section, |col, sec| col.child(sec))
                     .when_some(ssh_config_section, |col, sec| col.child(sec))
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(t!("remote_ssh.destination_label").to_string()),
-                            )
-                            .child(Input::new(&dest_input)),
-                    )
+                    .when_some(ws_form_fields, |col, sec| col.child(sec))
+                    .when(!is_ws_mode, |col| {
+                        col.child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(t!("remote_ssh.destination_label").to_string()),
+                                )
+                                .child(Input::new(&dest_input)),
+                        )
+                    })
                     .child(
                         v_flex()
                             .gap_1()
@@ -567,7 +860,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                             )
                             .child(Input::new(&repo_path_input)),
                     )
-                    .when(!cfg!(target_family = "wasm"), |col| {
+                    .when(!is_ws_mode && !cfg!(target_family = "wasm"), |col| {
                         col.child(
                             v_flex()
                                 .gap_1p5()
@@ -598,34 +891,36 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                                 }),
                         )
                     })
-                    .child(
-                        h_flex()
-                            .id("remote-ssh-advanced-toggle")
-                            .items_center()
-                            .gap_1()
-                            .pt_1()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .hover(|s| s.text_color(colors.foreground))
-                            .on_click(move |_, window, cx| {
-                                toggle_advanced.update(cx, |open, cx| {
-                                    *open = !*open;
-                                    cx.notify();
-                                });
-                                window.refresh();
-                            })
-                            .child(
-                                Icon::new(if show_advanced {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
+                    .when(!is_ws_mode, |col| {
+                        col.child(
+                            h_flex()
+                                .id("remote-ssh-advanced-toggle")
+                                .items_center()
+                                .gap_1()
+                                .pt_1()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .hover(|s| s.text_color(colors.foreground))
+                                .on_click(move |_, window, cx| {
+                                    toggle_advanced.update(cx, |open, cx| {
+                                        *open = !*open;
+                                        cx.notify();
+                                    });
+                                    window.refresh();
                                 })
-                                .size(px(12.0)),
-                            )
-                            .child(t!("remote_ssh.advanced_options").to_string()),
-                    )
-                    .when(show_advanced, |col| {
+                                .child(
+                                    Icon::new(if show_advanced {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .size(px(12.0)),
+                                )
+                                .child(t!("remote_ssh.advanced_options").to_string()),
+                        )
+                    })
+                    .when(!is_ws_mode && show_advanced, |col| {
                         col.child(
                             v_flex()
                                 .gap_2p5()
@@ -681,6 +976,11 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                         )
                     })
                     .when_some(error_msg, |col, msg| {
+                        let hint = if is_ws_mode {
+                            t!("remote_ssh.ws_connect_hint").to_string()
+                        } else {
+                            t!("remote_ssh.connect_hint").to_string()
+                        };
                         col.child(
                             v_flex()
                                 .gap_1()
@@ -694,7 +994,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(colors.muted_foreground)
-                                        .child(t!("remote_ssh.connect_hint").to_string()),
+                                        .child(hint),
                                 ),
                         )
                     }),
@@ -722,7 +1022,10 @@ mod tests {
         let plugin = SshRemotePlugin::new(None);
         assert_eq!(plugin.id(), SshRemotePlugin::ID);
         assert!(!plugin.display_name().trim().is_empty());
-        assert!(plugin.origin_backend().is_some());
+        let backend = plugin.origin_backend().expect("origin backend registered");
+        assert!(backend.supports(&githunk_git_types::RepoOrigin::RemoteWeb {
+            endpoint: format!("{}://localhost:7878/ws", "ws"),
+        }));
 
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(TestHost);
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
@@ -742,6 +1045,7 @@ mod tests {
         assert_eq!(cmds[0].id, SshRemotePlugin::CMD_CONNECT);
         assert_eq!(cmds[0].category, "Repo");
         assert!(cmds[0].keywords.iter().any(|k| k == "ssh"));
+        assert!(cmds[0].keywords.iter().any(|k| k == "wss"));
 
         rust_i18n::set_locale("zh-CN");
         assert_eq!(plugin.display_name(), "远程 SSH");
@@ -757,6 +1061,9 @@ mod tests {
         let session_svc = services
             .get::<RemoteSessionKey>()
             .expect("RemoteSessionKey should resolve once registered");
-        assert_eq!(session_svc.transport_names(), vec!["Remote SSH".to_owned()]);
+        assert_eq!(
+            session_svc.transport_names(),
+            vec!["Remote SSH".to_owned(), "HTTPS / WSS".to_owned()]
+        );
     }
 }
