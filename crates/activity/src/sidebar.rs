@@ -556,7 +556,6 @@ const AUTHOR_ROW_HEIGHT_REMS: f32 = 2.625;
 struct FilteredRepoRow {
     common_dir: PathBuf,
     name: String,
-    available: bool,
     checked: bool,
     commit_count: u64,
 }
@@ -589,31 +588,16 @@ fn filter_repo_rows(
     repos
         .iter()
         .filter_map(|entry| {
-            let (common_dir, name, available) = match &entry.status {
-                ActivityRepoStatus::Ready {
-                    context,
-                    display_name,
-                    ..
-                } => (context.common_dir.clone(), display_name.clone(), true),
-                ActivityRepoStatus::Missing => {
-                    let name = entry
-                        .input_path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("missing")
-                        .to_owned();
-                    (entry.input_path.clone(), name, false)
-                }
-                ActivityRepoStatus::Invalid(_) => {
-                    let name = entry
-                        .input_path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("invalid")
-                        .to_owned();
-                    (entry.input_path.clone(), name, false)
-                }
+            let ActivityRepoStatus::Ready {
+                context,
+                display_name,
+                ..
+            } = &entry.status
+            else {
+                return None;
             };
+            let common_dir = context.common_dir.clone();
+            let name = display_name.clone();
             if !query.is_empty() {
                 let matched = if let Some(compiled) = &compiled {
                     compiled.matches(&name)
@@ -631,7 +615,6 @@ fn filter_repo_rows(
             Some(FilteredRepoRow {
                 common_dir,
                 name,
-                available,
                 checked,
                 commit_count,
             })
@@ -717,7 +700,6 @@ fn render_repo_multi_list(
     );
     let row_count = filtered_rows.len();
     let on_toggle_repo = callbacks.on_toggle_repo.clone();
-    let missing_repo_badge = props.labels.missing_repo_badge.clone();
     let repo_scroll = props.repo_list_scroll;
 
     v_flex()
@@ -761,11 +743,9 @@ fn render_repo_multi_list(
                                     let item = &filtered_rows[ix];
                                     let common_dir = item.common_dir.clone();
                                     let name = item.name.clone();
-                                    let available = item.available;
                                     let checked = item.checked;
                                     let count = item.commit_count;
                                     let on_toggle = on_toggle_repo.clone();
-                                    let missing_badge = missing_repo_badge.clone();
                                     let row_id = ElementId::Name(
                                         format!("activity-repo-check:{}", common_dir.display())
                                             .into(),
@@ -777,6 +757,10 @@ fn render_repo_multi_list(
                                         format!("activity-repo-label:{}", common_dir.display())
                                             .into(),
                                     );
+                                    let toggle_dir_cb = common_dir.clone();
+                                    let on_toggle_cb = on_toggle.clone();
+                                    let toggle_dir_label = common_dir;
+                                    let on_toggle_label = on_toggle;
 
                                     div()
                                         .w_full()
@@ -802,75 +786,41 @@ fn render_repo_multi_list(
                                                         .overflow_hidden()
                                                         .items_center()
                                                         .gap_1p5()
-                                                        .when(available, |row| {
-                                                            let toggle_dir_cb = common_dir.clone();
-                                                            let on_toggle_cb = on_toggle.clone();
-                                                            let toggle_dir_label =
-                                                                common_dir.clone();
-                                                            let on_toggle_label = on_toggle.clone();
-                                                            row.child(
-                                                                Checkbox::new(cb_id)
-                                                                    .small()
-                                                                    .flex_shrink_0()
-                                                                    .checked(checked)
-                                                                    .accessibility_label(
-                                                                        name.clone(),
-                                                                    )
-                                                                    .on_click(
-                                                                        move |next, window, cx| {
-                                                                            on_toggle_cb(
-                                                                                toggle_dir_cb
-                                                                                    .clone(),
-                                                                                *next,
-                                                                                window,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    ),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .id(label_id)
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .text_xs()
-                                                                    .truncate()
-                                                                    .cursor_pointer()
-                                                                    .on_click(
-                                                                        move |_, window, cx| {
-                                                                            on_toggle_label(
-                                                                                toggle_dir_label
-                                                                                    .clone(),
-                                                                                !checked,
-                                                                                window,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    )
-                                                                    .child(name.clone()),
-                                                            )
-                                                        })
-                                                        .when(!available, |row| {
-                                                            row.child(
-                                                                div()
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .text_xs()
-                                                                    .text_color(
-                                                                        colors.muted_foreground,
-                                                                    )
-                                                                    .truncate()
-                                                                    .child(name.clone()),
-                                                            )
-                                                            .child(
-                                                                Tag::warning()
-                                                                    .small()
-                                                                    .flex_shrink_0()
-                                                                    .child(missing_badge),
-                                                            )
-                                                        }),
+                                                        .child(
+                                                            Checkbox::new(cb_id)
+                                                                .small()
+                                                                .flex_shrink_0()
+                                                                .checked(checked)
+                                                                .accessibility_label(name.clone())
+                                                                .on_click(move |next, window, cx| {
+                                                                    on_toggle_cb(
+                                                                        toggle_dir_cb.clone(),
+                                                                        *next,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .id(label_id)
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .text_xs()
+                                                                .truncate()
+                                                                .cursor_pointer()
+                                                                .on_click(move |_, window, cx| {
+                                                                    on_toggle_label(
+                                                                        toggle_dir_label.clone(),
+                                                                        !checked,
+                                                                        window,
+                                                                        cx,
+                                                                    );
+                                                                })
+                                                                .child(name),
+                                                        ),
                                                 )
-                                                .when(available && count > 0, |row| {
+                                                .when(count > 0, |row| {
                                                     row.child(
                                                         div()
                                                             .text_xs()
@@ -1189,20 +1139,20 @@ mod tests {
                 input_path: missing_dir.clone(),
                 status: ActivityRepoStatus::Missing,
             },
+            ActivityRepoEntry {
+                input_path: PathBuf::from("/tmp/invalid-repo"),
+                status: ActivityRepoStatus::Invalid("not a git repo".to_owned()),
+            },
         ];
         let mut counts = HashMap::new();
         counts.insert(ready_dir.clone(), 42);
         let selected = Some(HashSet::from([ready_dir.clone()]));
 
         let all = filter_repo_rows(&repos, &counts, &selected, "", SearchOptions::default());
-        assert_eq!(all.len(), 2);
+        assert_eq!(all.len(), 1);
         assert_eq!(all[0].name, "GitHunk");
-        assert!(all[0].available);
         assert!(all[0].checked);
         assert_eq!(all[0].commit_count, 42);
-        assert_eq!(all[1].name, "snapit");
-        assert!(!all[1].available);
-        assert!(!all[1].checked);
 
         let filtered =
             filter_repo_rows(&repos, &counts, &selected, "hunk", SearchOptions::default());

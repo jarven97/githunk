@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
@@ -468,14 +468,12 @@ pub fn render_monthly_report(
                 ),
         )
         .child(
-            DropdownButton::new("monthly-export-menu")
+            Button::new("monthly-export-btn")
                 .outline()
                 .small()
-                .button(
-                    Button::new("monthly-export-btn")
-                        .icon(Icon::new(AssetIconName::Download).size_3p5())
-                        .label(labels.monthly_export.clone()),
-                )
+                .icon(Icon::new(AssetIconName::Download).size_3p5())
+                .label(labels.monthly_export.clone())
+                .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
                     let report_copy = report_for_copy.clone();
                     let scope_copy = scope_copy.clone();
