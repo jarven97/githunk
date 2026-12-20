@@ -2831,6 +2831,7 @@ dependencies = [
  "githunk-plugin-forge-vfs",
  "githunk-review-ledger",
  "gpui-kit",
+ "rust-i18n",
  "serde_json",
 ]
 
@@ -2839,14 +2840,18 @@ name = "githunk-plugin-forge-vfs"
 version = "0.0.1-beta.1"
 dependencies = [
  "futures",
+ "githunk-backend",
+ "githunk-git-types",
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-github",
  "githunk-plugin-forge-gitlab",
+ "githunk-review-model",
  "gix-imara-diff",
  "lru",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
+ "smallvec",
 ]
 
 [[package]]
