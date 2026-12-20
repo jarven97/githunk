@@ -203,7 +203,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
     app.update(cx, |app, cx| {
         app.settings_form.settings_path = Some(path.clone());
         app.open_repository(repo.path.clone(), cx);
-        app.open_settings(cx);
+        app.open_settings_section(crate::app::SettingsSection::Pet, cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
@@ -212,7 +212,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
     app.update(cx, |app, cx| {
         app.set_pet_species(crate::settings::PetSpecies::Dog, cx);
     });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.render_frame(cx));
     assert!(cx.debug_bounds("settings-pet-preview-stage").is_some());
     assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
     assert_eq!(
@@ -224,7 +224,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
     app.update(cx, |app, cx| {
         app.set_pet_habitat(crate::settings::PetHabitatMode::FreeRoam, cx);
     });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.render_frame(cx));
     assert!(cx.debug_bounds("status-bar-pet-slot").is_none());
     assert!(cx.debug_bounds("pet-roam-hit-box").is_some());
     assert_eq!(
@@ -246,7 +246,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
         });
         cx.notify();
     });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.render_frame(cx));
     assert!(cx.debug_bounds("status-bar-pet-slot").is_none());
     assert!(cx.debug_bounds("pet-roam-hit-box").is_none());
     assert!(

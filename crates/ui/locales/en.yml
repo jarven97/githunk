@@ -38,24 +38,25 @@ hub.status_detached: Detached HEAD
 common.choose_directory: Choose folder…
 settings.title: Settings
 settings.general: General
-settings.reset.title: Reset to Default Settings
-settings.reset.description: Restore theme, language, branch grouping, custom commands, diff, graph columns, and dock layout to their default values.
+settings.repository: Repository
+settings.reset.title: Reset to Defaults
+settings.reset.description: Reset all preferences and layouts to defaults.
 settings.reset.action: Reset to Defaults
 settings.reset.confirm_title: Reset all settings to defaults?
-settings.reset.confirm_body: All customized preferences, branch grouping rules, custom commands, and layout settings will be restored to their defaults.
+settings.reset.confirm_body: All custom preferences and layouts will be reset to defaults.
 settings.logs.title: Logs
-settings.logs.description: Logs are written directly to disk without truncation and streamed on demand when Console is open.
+settings.logs.description: Manage local log retention and disk usage.
 settings.logs.summary: "%{files} log files · %{size}"
-settings.logs.retention_label: Retention Period
+settings.logs.retention_label: Retention
 settings.logs.retention_7: 7 days
 settings.logs.retention_30: 30 days
 settings.logs.retention_90: 90 days
 settings.logs.retention_forever: Forever
-settings.logs.clear: Clear Log Files
-settings.logs.open_folder: Open Log Folder
+settings.logs.clear: Clear Logs
+settings.logs.open_folder: Open Folder
 settings.auto_refresh.title: Auto Refresh
-settings.auto_refresh.description: Periodically refresh branches, commit history, and working tree status for the active repository in the background.
-settings.auto_refresh.interval_label: Refresh Interval
+settings.auto_refresh.description: Periodically refresh the active repository in the background.
+settings.auto_refresh.interval_label: Interval
 settings.auto_refresh.off: Off
 settings.auto_refresh.30s: 30s
 settings.auto_refresh.1m: 1m
@@ -69,46 +70,49 @@ settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
 settings.code_diff_font_size.label: Code & diff font size
-settings.code_diff_font_size.description: Base font size for diff, blame, file preview, and conflict editor (10–24px), scaled with UI zoom.
+settings.code_diff_font_size.description: Used in diff, blame, and file preview (10–24px)
 settings.code_diff_font_size.reset: Reset
-settings.highlight_commit_chain.label: Highlight related commits in graph
-settings.highlight_commit_chain.description: Dim unrelated commits and graph lines when selecting a commit in the commit graph.
-settings.pet.title: Desktop pet
-settings.pet.description: An activity-driven companion that lives in the status bar or roams freely across the window and animates during Git operations.
+settings.highlight_commit_chain.label: Highlight related commits
+settings.highlight_commit_chain.description: Dim unrelated commits and graph lines on selection
+settings.pet.title: Desktop Pet
+settings.pet.description: An activity-driven companion for the status bar or window.
+settings.pet.group_companion: Companion
+settings.pet.group_behavior: Placement & Roaming
+settings.pet.group_interactions: Interactions
 settings.pet.species: Companion
 settings.pet.nickname: Nickname
-settings.pet.nickname_placeholder: Optional custom name (max 16 chars)
+settings.pet.nickname_placeholder: Leave empty for default (max 16 chars)
 settings.pet.accessory: Accessory
 settings.pet.accessory_locked: "Locked — unlock via activity milestones"
 settings.pet.habitat: Placement
-settings.pet.habitat_docked: Docked in status bar
-settings.pet.habitat_roam: Free roam in window
-settings.pet.allow_wander: Allow autonomous wandering
-settings.pet.allow_wander_desc: When roaming in the window, occasionally stroll to safe spots away from your cursor.
+settings.pet.habitat_docked: Status bar
+settings.pet.habitat_roam: Free roam
+settings.pet.allow_wander: Autonomous wandering
+settings.pet.allow_wander_desc: Occasionally stroll and avoid the cursor while roaming
 settings.pet.wander_zone: Roaming area
-settings.pet.wander_zone_edges: Edges & corners preferred
+settings.pet.wander_zone_edges: Edges preferred
 settings.pet.wander_zone_full: Full window
 settings.pet.activity_scope: Activity scope
-settings.pet.activity_scope_all: All repositories
-settings.pet.activity_scope_current: Current repository only
+settings.pet.activity_scope_all: All repos
+settings.pet.activity_scope_current: Current repo
 settings.pet.weekend_freeze: Weekend streak freeze
-settings.pet.weekend_freeze_desc: Skipping commits on Saturday and Sunday will not break your streak or make your pet sleepy.
+settings.pet.weekend_freeze_desc: Skipping weekend commits won't break streaks
 settings.pet.typing_accompaniment: Typing accompaniment
 settings.pet.workspace_awareness: Workspace awareness
-settings.pet.daily_routine: Enable daily routine
+settings.pet.daily_routine: Daily routine
 settings.pet.reduced_motion: Reduced motion
 settings.language: Language
 settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto
 settings.language.zh_cn: 简体中文
 settings.language.en: English
-settings.branch_grouping.label: Branch grouping rules
-settings.branch_grouping.description: Rules apply in order to local branch paths and to paths within each remote. Use regular expressions; empty or invalid rules are ignored.
+settings.branch_grouping.label: Branch Grouping
+settings.branch_grouping.description: Regex rules applied in order to group branches; invalid rules are ignored.
 settings.branch_grouping.placeholder: "/"
 settings.branch_grouping.rule_label: Rule %{position}
 settings.branch_grouping.add_rule: Add rule
 settings.branch_grouping.remove_rule: Delete rule
-settings.branch_grouping.empty: No grouping rules. Branch paths appear as flat names.
+settings.branch_grouping.empty: No rules; branches are shown flat.
 settings.branch_grouping.invalid_regex: "Invalid regular expression: %{error}. This rule is ignored."
 common.loading: Loading…
 files.title: Files
@@ -848,22 +852,22 @@ inspector.expand: Expand inspector
 hub.activity: Activity & Review Stats
 commit_menu.view_author_activity: View author activity
 settings.activity.title: Activity
-settings.activity.defaults_title: Activity Statistics Defaults
-settings.activity.defaults_description: Default branch scope, calendar boundaries, and review thresholds for activity analytics.
-settings.activity.large_commit_threshold: Large commit warning threshold
+settings.activity.defaults_title: Defaults
+settings.activity.defaults_description: Default branch scope, calendar boundaries, and thresholds.
+settings.activity.large_commit_threshold: Large commit threshold
 settings.activity.threshold_lines: "> %{count} lines"
-settings.activity.aliases_title: Author Email Alias Groups
-settings.activity.aliases_description: Merge multiple author email addresses into one contributor identity. If any email in a group matches your git user.email, the entire group counts as "Me".
-settings.activity.aliases_empty: No alias groups configured yet.
+settings.activity.aliases_title: Author Aliases
+settings.activity.aliases_description: Merge multiple emails into one author; groups matching your git email count as Me.
+settings.activity.aliases_empty: No alias groups configured.
 settings.activity.alias_add: Add alias group
 settings.activity.alias_name_label: Display name
 settings.activity.alias_name_placeholder: e.g. Jarven
 settings.activity.alias_emails_label: Email addresses (comma or semicolon separated)
 settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
 settings.activity.alias_conflict: "Duplicate email %{email} is already claimed by %{group}"
-settings.activity.cache_title: Line Stats Disk Cache
-settings.activity.cache_summary: "Cached %{repos} repositories · %{commits} commits · %{size}"
-settings.activity.cache_clear: Clear activity cache
+settings.activity.cache_title: Stats Cache
+settings.activity.cache_summary: "%{repos} repos · %{commits} commits · %{size}"
+settings.activity.cache_clear: Clear Cache
 activity.tab: Activity
 activity.branch_scope: Branch Scope
 activity.scope_local_and_head: Local Branches + HEAD
@@ -998,8 +1002,8 @@ command_palette.action.open_settings_general: Open General Settings
 command_palette.action.open_settings_activity: Open Activity Settings
 command_palette.action.install_cli: "Shell Command: Install 'githunk' command in PATH"
 command_palette.action.uninstall_cli: "Shell Command: Uninstall 'githunk' command from PATH"
-settings.cli.title: "Shell Command (githunk)"
-settings.cli.description: "Install the 'githunk' command into your PATH to open repositories from the terminal (e.g. githunk .)"
+settings.cli.title: "CLI (githunk)"
+settings.cli.description: "Install to PATH to open repos from terminal (e.g. githunk .)."
 settings.cli.install: "Install 'githunk'"
 settings.cli.uninstall: "Uninstall 'githunk'"
 settings.cli.status_checking: "Checking CLI status..."
@@ -1011,8 +1015,8 @@ settings.cli.uninstalled_notice: "Removed 'githunk' CLI from %{path}"
 settings.cli.install_failed: "Failed to install CLI: %{error}"
 settings.cli.uninstall_failed: "Failed to uninstall CLI: %{error}"
 settings.keymap.title: "Keyboard Shortcuts"
-settings.keymap.description: "Customize keyboard shortcuts for GitHunk actions. Changes take effect immediately and are saved to keymap.json."
-settings.keymap.hint: "Click a shortcut input, then press any key combination (Esc to cancel, × to clear)."
+settings.keymap.description: "Customize keyboard shortcuts."
+settings.keymap.hint: "Click an input to record; Esc to cancel, × to clear."
 settings.keymap.reset_all: "Reset All"
 settings.keymap.record: "Record"
 settings.keymap.recording: "Press keys..."
@@ -1279,13 +1283,13 @@ code_menu.accept_both_current_first: Accept Both (Current First)
 code_menu.accept_both_incoming_first: Accept Both (Incoming First)
 code_menu.next_unresolved_conflict: Next Unresolved Conflict
 settings.startup.title: Startup
-settings.startup.description: Control whether GitHunk launches automatically when you sign in and whether it starts silently in the system tray.
+settings.startup.description: Startup and system tray behavior.
 settings.startup.launch_at_login.label: Launch at login
-settings.startup.launch_at_login.description: Automatically start GitHunk when you log into your computer.
+settings.startup.launch_at_login.description: Start automatically at login
 settings.startup.silent_start.label: Silent start to tray
-settings.startup.silent_start.description: Start GitHunk in the background with only the system tray icon, without opening the main window.
-settings.startup.global_hotkey.label: Global hotkey to show window
-settings.startup.global_hotkey.description: System-wide shortcut to bring GitHunk to the front or reopen the window when closed to the system tray.
+settings.startup.silent_start.description: Start minimized in the system tray
+settings.startup.global_hotkey.label: Global hotkey
+settings.startup.global_hotkey.description: Show or focus GitHunk from anywhere
 settings.startup.global_hotkey.unset: Click to record shortcut
 settings.startup.global_hotkey.clear: Clear global hotkey
 settings.startup.global_hotkey.invalid: Invalid global shortcut.

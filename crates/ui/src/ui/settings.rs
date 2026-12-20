@@ -309,6 +309,44 @@ fn author_alias_group_row(
         })
 }
 
+fn setting_row(
+    id: impl Into<ElementId>,
+    label: String,
+    hint: Option<String>,
+    control: impl IntoElement,
+    colors: &gpui_kit::component::ThemeColor,
+) -> gpui_kit::AnyElement {
+    h_flex()
+        .id(id)
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(label),
+                )
+                .when_some(hint, |col, hint| {
+                    col.child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(hint),
+                    )
+                }),
+        )
+        .child(div().flex_shrink_0().child(control))
+        .into_any_element()
+}
+
 pub fn render(
     props: SettingsProps<'_>,
     callbacks: SettingsCallbacks,
@@ -324,12 +362,11 @@ pub fn render(
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
-    // ── General Page ──
+    // ── Page 0: General ──
     let appearance_group = {
         let on_set_theme = callbacks.on_set_theme.clone();
         SettingGroup::new()
             .title(crate::t!("settings.appearance").to_string())
-            .description(crate::t!("settings.appearance.description").to_string())
             .item(
                 SettingItem::render(move |_, _, cx| {
                     let colors = cx.theme().colors;
@@ -442,114 +479,78 @@ pub fn render(
                     v_flex()
                         .w_full()
                         .gap_2()
-                        .child(
+                        .child(setting_row(
+                            "settings-code-font-size-row",
+                            crate::t!("settings.code_diff_font_size.label").to_string(),
+                            Some(crate::t!("settings.code_diff_font_size.description").to_string()),
                             h_flex()
-                                .w_full()
                                 .items_center()
-                                .justify_between()
-                                .gap_3()
+                                .gap_1p5()
                                 .child(
-                                    v_flex()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .child(
-                                                    crate::t!("settings.code_diff_font_size.label")
-                                                        .to_string(),
+                                    Button::new("settings-code-font-size-out")
+                                        .debug_selector(|| "settings-code-font-size-out".into())
+                                        .ghost()
+                                        .small()
+                                        .label("-")
+                                        .disabled(is_min)
+                                        .on_click(move |_, window, cx| {
+                                            on_dec(
+                                                crate::settings::code_diff_font_size_step_out(
+                                                    current_size,
                                                 ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!(
-                                                        "settings.code_diff_font_size.description"
-                                                    )
-                                                    .to_string(),
-                                                ),
-                                        ),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
                                 )
                                 .child(
-                                    h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .child(
-                                            Button::new("settings-code-font-size-out")
-                                                .debug_selector(|| {
-                                                    "settings-code-font-size-out".into()
-                                                })
-                                                .ghost()
-                                                .small()
-                                                .label("-")
-                                                .disabled(is_min)
-                                                .on_click(move |_, window, cx| {
-                                                    on_dec(
-                                                        crate::settings::code_diff_font_size_step_out(
-                                                            current_size,
-                                                        ),
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
+                                    div()
+                                        .id("settings-code-font-size-value")
+                                        .debug_selector(|| "settings-code-font-size-value".into())
+                                        .min_w(px(44.0))
+                                        .text_center()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(format!("{}px", current_size.round() as u32)),
+                                )
+                                .child(
+                                    Button::new("settings-code-font-size-in")
+                                        .debug_selector(|| "settings-code-font-size-in".into())
+                                        .ghost()
+                                        .small()
+                                        .label("+")
+                                        .disabled(is_max)
+                                        .on_click(move |_, window, cx| {
+                                            on_inc(
+                                                crate::settings::code_diff_font_size_step_in(
+                                                    current_size,
+                                                ),
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .child(
+                                    Button::new("settings-code-font-size-reset")
+                                        .debug_selector(|| "settings-code-font-size-reset".into())
+                                        .ghost()
+                                        .small()
+                                        .label(
+                                            crate::t!("settings.code_diff_font_size.reset")
+                                                .to_string(),
                                         )
-                                        .child(
-                                            div()
-                                                .id("settings-code-font-size-value")
-                                                .debug_selector(|| {
-                                                    "settings-code-font-size-value".into()
-                                                })
-                                                .min_w(px(44.0))
-                                                .text_center()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .child(format!("{}px", current_size.round() as u32)),
-                                        )
-                                        .child(
-                                            Button::new("settings-code-font-size-in")
-                                                .debug_selector(|| {
-                                                    "settings-code-font-size-in".into()
-                                                })
-                                                .ghost()
-                                                .small()
-                                                .label("+")
-                                                .disabled(is_max)
-                                                .on_click(move |_, window, cx| {
-                                                    on_inc(
-                                                        crate::settings::code_diff_font_size_step_in(
-                                                            current_size,
-                                                        ),
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new("settings-code-font-size-reset")
-                                                .debug_selector(|| {
-                                                    "settings-code-font-size-reset".into()
-                                                })
-                                                .ghost()
-                                                .small()
-                                                .label(
-                                                    crate::t!("settings.code_diff_font_size.reset")
-                                                        .to_string(),
-                                                )
-                                                .disabled(is_default)
-                                                .on_click(move |_, window, cx| {
-                                                    on_reset(
-                                                        crate::settings::CODE_DIFF_FONT_SIZE_DEFAULT,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
-                                        ),
+                                        .disabled(is_default)
+                                        .on_click(move |_, window, cx| {
+                                            on_reset(
+                                                crate::settings::CODE_DIFF_FONT_SIZE_DEFAULT,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
                                 ),
-                        )
+                            colors,
+                        ))
                         .child(
                             div()
                                 .w_full()
@@ -582,42 +583,15 @@ pub fn render(
                 SettingItem::render(move |_, _, cx| {
                     let colors = &cx.theme().colors;
                     let on_set = on_set_highlight.clone();
-                    h_flex()
-                        .id("settings-highlight-commit-chain-row")
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            v_flex()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.foreground)
-                                        .child(
-                                            crate::t!("settings.highlight_commit_chain.label")
-                                                .to_string(),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(
-                                            crate::t!(
-                                                "settings.highlight_commit_chain.description"
-                                            )
-                                            .to_string(),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            Switch::new("settings-highlight-commit-chain")
-                                .checked(highlight_commit_chain)
-                                .on_click(move |checked, _, cx| on_set(*checked, cx)),
-                        )
+                    setting_row(
+                        "settings-highlight-commit-chain-row",
+                        crate::t!("settings.highlight_commit_chain.label").to_string(),
+                        Some(crate::t!("settings.highlight_commit_chain.description").to_string()),
+                        Switch::new("settings-highlight-commit-chain")
+                            .checked(highlight_commit_chain)
+                            .on_click(move |checked, _, cx| on_set(*checked, cx)),
+                        colors,
+                    )
                 })
                 .keywords([
                     crate::t!("settings.highlight_commit_chain.label").to_string(),
@@ -633,308 +607,10 @@ pub fn render(
             })
     };
 
-    let desktop_pet_group = {
-        let on_set_species = callbacks.on_set_pet_species.clone();
-        let on_set_habitat = callbacks.on_set_pet_habitat.clone();
-        let on_set_allow_wander = callbacks.on_set_pet_allow_wander.clone();
-        let on_set_wander_zone = callbacks.on_set_pet_wander_zone.clone();
-        let on_set_activity_scope = callbacks.on_set_pet_activity_scope.clone();
-        let on_set_weekend_freeze = callbacks.on_set_pet_weekend_freeze.clone();
-        let on_set_typing_accompaniment = callbacks.on_set_pet_typing_accompaniment.clone();
-        let on_set_workspace_awareness = callbacks.on_set_pet_workspace_awareness.clone();
-        let on_set_daily_routine = callbacks.on_set_pet_daily_routine.clone();
-        let on_set_reduced_motion = callbacks.on_set_pet_reduced_motion.clone();
-        SettingGroup::new()
-            .title(crate::t!("settings.pet.title").to_string())
-            .description(crate::t!("settings.pet.description").to_string())
-            .item(
-                SettingItem::render(move |_, _window, cx| {
-                    let colors = cx.theme().colors;
-                    let species_button = |species: PetSpecies| {
-                        let selected = pet_settings.species == species;
-                        let cb = on_set_species.clone();
-                        let id = format!("settings-pet-species-{species:?}").to_lowercase();
-                        let label = species.label().to_string();
-                        Button::new(id)
-                            .when(selected, |button| button.secondary())
-                            .when(!selected, |button| button.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .when(species != PetSpecies::None, |row| {
-                                        row.child(
-                                            div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
-                                                githunk_pet::render_pet_canvas(PetSpriteParams {
-                                                    species,
-                                                    stage: pet_growth.stage,
-                                                    mood: pet_growth.mood,
-                                                    motion: PetMotion::Idle,
-                                                    facing: PetFacing::Right,
-                                                    accessory: None,
-                                                    frame_tick: 0,
-                                                    opacity: 1.0,
-                                                    ..PetSpriteParams::default()
-                                                }),
-                                            ),
-                                        )
-                                    })
-                                    .child(label),
-                            )
-                            .on_click(move |_, _, cx| cb(species, cx))
-                    };
-
-                    let habitat_button = |id: &'static str, label: String, mode: PetHabitatMode| {
-                        let selected = pet_settings.habitat == mode;
-                        let cb = on_set_habitat.clone();
-                        Button::new(id)
-                            .small()
-                            .label(label)
-                            .when(selected, |button| button.secondary())
-                            .when(!selected, |button| button.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .on_click(move |_, _, cx| cb(mode, cx))
-                    };
-
-                    let zone_button = |id: &'static str, label: String, zone: PetWanderZone| {
-                        let selected = pet_settings.wander_zone == zone;
-                        let cb = on_set_wander_zone.clone();
-                        Button::new(id)
-                            .small()
-                            .label(label)
-                            .when(selected, |button| button.secondary())
-                            .when(!selected, |button| button.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .on_click(move |_, _, cx| cb(zone, cx))
-                    };
-
-                    let scope_button =
-                        |id: &'static str, label: String, scope: PetActivityScope| {
-                            let selected = pet_settings.activity_scope == scope;
-                            let cb = on_set_activity_scope.clone();
-                            Button::new(id)
-                                .small()
-                                .label(label)
-                                .when(selected, |button| button.secondary())
-                                .when(!selected, |button| button.ghost())
-                                .selected(selected)
-                                .toggled(selected)
-                                .on_click(move |_, _, cx| cb(scope, cx))
-                        };
-
-                    let pet_visible = pet_settings.species.is_visible();
-                    v_flex()
-                        .id("settings-desktop-pet")
-                        .gap_3()
-                        .child(
-                            h_flex()
-                                .id("settings-pet-species-options")
-                                .flex_wrap()
-                                .gap_2()
-                                .children([
-                                    species_button(PetSpecies::Cat),
-                                    species_button(PetSpecies::Dog),
-                                    species_button(PetSpecies::Fox),
-                                    species_button(PetSpecies::Shiba),
-                                    species_button(PetSpecies::Dino),
-                                    species_button(PetSpecies::None),
-                                ]),
-                        )
-                        .when_some(pet_preview_stage.clone(), |col, preview| col.child(preview))
-                        .when(pet_visible, |col| {
-                            col.when_some(pet_nickname_input.clone(), |col, input_state| {
-                                col.child(
-                                    v_flex()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!("settings.pet.nickname").to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            Input::new(&input_state)
-                                                .id("settings-pet-nickname-input")
-                                                .aria_label(
-                                                    crate::t!("settings.pet.nickname").to_string(),
-                                                )
-                                                .max_w(px(280.0)),
-                                        ),
-                                )
-                            })
-                            .child(
-                                v_flex()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(crate::t!("settings.pet.habitat").to_string()),
-                                    )
-                                    .child(h_flex().gap_2().children([
-                                        habitat_button(
-                                            "settings-pet-habitat-docked",
-                                            crate::t!("settings.pet.habitat_docked").to_string(),
-                                            PetHabitatMode::Docked,
-                                        ),
-                                        habitat_button(
-                                            "settings-pet-habitat-roam",
-                                            crate::t!("settings.pet.habitat_roam").to_string(),
-                                            PetHabitatMode::FreeRoam,
-                                        ),
-                                    ])),
-                            )
-                            .child(switch_row(
-                                Switch::new("settings-pet-allow-wander")
-                                    .checked(pet_settings.allow_wander)
-                                    .label(crate::t!("settings.pet.allow_wander").to_string())
-                                    .on_click({
-                                        let on_set_allow_wander = on_set_allow_wander.clone();
-                                        move |next, _, cx| on_set_allow_wander(*next, cx)
-                                    }),
-                            ))
-                            .when(pet_settings.allow_wander, |col| {
-                                col.child(
-                                    v_flex()
-                                        .gap_1p5()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!("settings.pet.wander_zone")
-                                                        .to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex().gap_2().children([
-                                                zone_button(
-                                                    "settings-pet-zone-edges",
-                                                    crate::t!("settings.pet.wander_zone_edges")
-                                                        .to_string(),
-                                                    PetWanderZone::EdgesPreferred,
-                                                ),
-                                                zone_button(
-                                                    "settings-pet-zone-full",
-                                                    crate::t!("settings.pet.wander_zone_full")
-                                                        .to_string(),
-                                                    PetWanderZone::FullWindow,
-                                                ),
-                                            ]),
-                                        ),
-                                )
-                            })
-                            .child(
-                                v_flex()
-                                    .gap_1p5()
-                                    .child(
-                                        div().text_xs().text_color(colors.muted_foreground).child(
-                                            crate::t!("settings.pet.activity_scope").to_string(),
-                                        ),
-                                    )
-                                    .child(
-                                        h_flex().gap_2().children([
-                                            scope_button(
-                                                "settings-pet-scope-all",
-                                                crate::t!("settings.pet.activity_scope_all")
-                                                    .to_string(),
-                                                PetActivityScope::AllRepositories,
-                                            ),
-                                            scope_button(
-                                                "settings-pet-scope-current",
-                                                crate::t!("settings.pet.activity_scope_current")
-                                                    .to_string(),
-                                                PetActivityScope::CurrentRepository,
-                                            ),
-                                        ]),
-                                    ),
-                            )
-                            .child(switch_row(
-                                Switch::new("settings-pet-weekend-freeze")
-                                    .checked(pet_settings.weekend_streak_freeze)
-                                    .label(crate::t!("settings.pet.weekend_freeze").to_string())
-                                    .on_click({
-                                        let on_set_weekend_freeze = on_set_weekend_freeze.clone();
-                                        move |next, _, cx| on_set_weekend_freeze(*next, cx)
-                                    }),
-                            ))
-                            .child(switch_row(
-                                Switch::new("settings-pet-typing-accompaniment")
-                                    .checked(pet_settings.typing_accompaniment)
-                                    .label(
-                                        crate::t!("settings.pet.typing_accompaniment").to_string(),
-                                    )
-                                    .on_click({
-                                        let on_set_typing_accompaniment =
-                                            on_set_typing_accompaniment.clone();
-                                        move |next, _, cx| on_set_typing_accompaniment(*next, cx)
-                                    }),
-                            ))
-                            .child(switch_row(
-                                Switch::new("settings-pet-workspace-awareness")
-                                    .checked(pet_settings.workspace_awareness)
-                                    .label(
-                                        crate::t!("settings.pet.workspace_awareness").to_string(),
-                                    )
-                                    .on_click({
-                                        let on_set_workspace_awareness =
-                                            on_set_workspace_awareness.clone();
-                                        move |next, _, cx| on_set_workspace_awareness(*next, cx)
-                                    }),
-                            ))
-                            .child(switch_row(
-                                Switch::new("settings-pet-daily-routine")
-                                    .checked(pet_settings.daily_routine_enabled)
-                                    .label(crate::t!("settings.pet.daily_routine").to_string())
-                                    .on_click({
-                                        let on_set_daily_routine = on_set_daily_routine.clone();
-                                        move |next, _, cx| on_set_daily_routine(*next, cx)
-                                    }),
-                            ))
-                            .child(switch_row(
-                                Switch::new("settings-pet-reduced-motion")
-                                    .checked(pet_settings.reduced_motion)
-                                    .label(crate::t!("settings.pet.reduced_motion").to_string())
-                                    .on_click({
-                                        let on_set_reduced_motion = on_set_reduced_motion.clone();
-                                        move |next, _, cx| on_set_reduced_motion(*next, cx)
-                                    }),
-                            ))
-                        })
-                })
-                .keywords([
-                    crate::t!("settings.pet.title").to_string(),
-                    "pet".to_owned(),
-                    "companion".to_owned(),
-                    "cat".to_owned(),
-                    "dog".to_owned(),
-                    "fox".to_owned(),
-                    "shiba".to_owned(),
-                    "dino".to_owned(),
-                    "routine".to_owned(),
-                    "作息".to_owned(),
-                    "宠物".to_owned(),
-                    "桌面宠物".to_owned(),
-                    "小猫".to_owned(),
-                    "小狗".to_owned(),
-                    "小狐狸".to_owned(),
-                    "柴犬".to_owned(),
-                    "小恐龙".to_owned(),
-                ]),
-            )
-    };
-
     let language_group = {
         let on_set_language = callbacks.on_set_language.clone();
         SettingGroup::new()
             .title(crate::t!("settings.language").to_string())
-            .description(crate::t!("settings.language.description").to_string())
             .item(
                 SettingItem::render(move |_, _, _| {
                     let language_button =
@@ -985,311 +661,186 @@ pub fn render(
             )
     };
 
-    let branch_grouping_group = props
-        .branch_grouping_rules
-        .zip(callbacks.branch_grouping)
-        .map(|(rules, cbs)| {
-            let on_remove = cbs.on_remove_rule;
-            let on_add = cbs.on_add_rule;
-            SettingGroup::new()
-                .title(crate::t!("settings.branch_grouping.label").to_string())
-                .description(crate::t!("settings.branch_grouping.description").to_string())
-                .item(
-                    SettingItem::render(move |_, _, cx| {
-                        let colors = cx.theme().colors;
-                        let has_rules = !rules.is_empty();
-                        v_flex()
-                            .id("settings-branch-grouping")
-                            .gap_3()
-                            .when(has_rules, |content| {
-                                content.child(v_flex().gap_3().children(
-                                    rules.iter().enumerate().map(|(index, rule)| {
-                                        branch_grouping_rule_row(
-                                            rule,
-                                            index,
-                                            colors.danger,
-                                            on_remove.clone(),
-                                        )
-                                    }),
-                                ))
-                            })
-                            .when(!has_rules, |content| {
-                                content.child(
-                                    div().text_sm().text_color(colors.muted_foreground).child(
-                                        crate::t!("settings.branch_grouping.empty").to_string(),
-                                    ),
-                                )
-                            })
-                            .child(
-                                h_flex().child(
-                                    Button::new("branch-grouping-add-rule")
-                                        .label(
-                                            crate::t!("settings.branch_grouping.add_rule")
-                                                .to_string(),
-                                        )
-                                        .on_click({
-                                            let on_add = on_add.clone();
-                                            move |_, window, cx| on_add(window, cx)
-                                        }),
-                                ),
-                            )
-                    })
-                    .keywords([
-                        crate::t!("settings.branch_grouping.label").to_string(),
-                        "branch".to_owned(),
-                        "group".to_owned(),
-                        "regex".to_owned(),
-                        "separator".to_owned(),
-                        "分支".to_owned(),
-                        "分组".to_owned(),
-                        "正则".to_owned(),
-                    ]),
-                )
-        });
-
-    let auto_refresh_group = {
-        let interval = props.auto_refresh_interval_secs;
-        let on_set_interval = callbacks.on_set_auto_refresh_interval.clone();
+    let startup_group = props.startup.zip(callbacks.startup).map(|(st, cbs)| {
+        let launch_at_login = st.launch_at_login;
+        let silent_start = st.silent_start;
+        let global_hotkey = st.global_hotkey.map(str::to_owned);
+        let global_hotkey_error = st.global_hotkey_error.map(str::to_owned);
+        let record_action_id = st.record_action_id;
+        let is_recording_global_hotkey = props.recording_keymap_action == Some(record_action_id);
+        let on_set_launch_at_login = cbs.on_set_launch_at_login;
+        let on_set_silent_start = cbs.on_set_silent_start;
+        let on_start_record_global = callbacks.on_start_record_keymap.clone();
+        let on_cancel_record_global = callbacks.on_cancel_record_keymap.clone();
+        let on_clear_global_hotkey = cbs.on_clear_global_hotkey;
         SettingGroup::new()
-            .title(crate::t!("settings.auto_refresh.title").to_string())
-            .description(crate::t!("settings.auto_refresh.description").to_string())
+            .title(crate::t!("settings.startup.title").to_string())
             .item(
                 SettingItem::render(move |_, _, cx| {
-                    let colors = cx.theme().colors;
-                    let interval_button = |id: &'static str, label: String, secs: Option<u32>| {
-                        let selected = interval == secs;
-                        let cb = on_set_interval.clone();
-                        Button::new(id)
-                            .label(label)
-                            .when(selected, |b| b.secondary())
-                            .when(!selected, |b| b.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .on_click(move |_, _, cx| cb(secs, cx))
-                    };
-                    v_flex()
-                        .id("settings-auto-refresh")
-                        .gap_1p5()
-                        .child(
-                            div().text_xs().text_color(colors.muted_foreground).child(
-                                crate::t!("settings.auto_refresh.interval_label").to_string(),
-                            ),
-                        )
-                        .child(h_flex().flex_wrap().gap_2().children([
-                            interval_button(
-                                "settings-auto-refresh-off",
-                                crate::t!("settings.auto_refresh.off").to_string(),
-                                None,
-                            ),
-                            interval_button(
-                                "settings-auto-refresh-1m",
-                                crate::t!("settings.auto_refresh.1m").to_string(),
-                                Some(60),
-                            ),
-                            interval_button(
-                                "settings-auto-refresh-5m",
-                                crate::t!("settings.auto_refresh.5m").to_string(),
-                                Some(300),
-                            ),
-                            interval_button(
-                                "settings-auto-refresh-10m",
-                                crate::t!("settings.auto_refresh.10m").to_string(),
-                                Some(600),
-                            ),
-                            interval_button(
-                                "settings-auto-refresh-15m",
-                                crate::t!("settings.auto_refresh.15m").to_string(),
-                                Some(900),
-                            ),
-                            interval_button(
-                                "settings-auto-refresh-30m",
-                                crate::t!("settings.auto_refresh.30m").to_string(),
-                                Some(1800),
-                            ),
-                        ]))
-                })
-                .keywords([
-                    crate::t!("settings.auto_refresh.title").to_string(),
-                    "auto refresh".to_owned(),
-                    "polling".to_owned(),
-                    "interval".to_owned(),
-                    "自动刷新".to_owned(),
-                    "刷新间隔".to_owned(),
-                ]),
-            )
-    };
+                    let colors = &cx.theme().colors;
+                    let on_launch = on_set_launch_at_login.clone();
+                    let on_silent = on_set_silent_start.clone();
+                    let on_start = on_start_record_global.clone();
+                    let on_cancel = on_cancel_record_global.clone();
+                    let on_clear = on_clear_global_hotkey.clone();
+                    let has_hotkey = global_hotkey.is_some();
+                    let global_hotkey_binding = global_hotkey.clone();
 
-    let logs_group = props.logs.zip(callbacks.logs).map(|(log_props, cbs)| {
-        let retention = log_props.retention_days;
-        let files = log_props.files;
-        let total_bytes = log_props.total_bytes;
-        let has_log_dir = log_props.has_log_directory;
-        let on_set_retention = cbs.on_set_retention_days;
-        let on_clear_logs = cbs.on_clear_disk_logs;
-        let on_open_dir = cbs.on_open_log_directory;
-        SettingGroup::new()
-            .title(crate::t!("settings.logs.title").to_string())
-            .description(crate::t!("settings.logs.description").to_string())
-            .item(
-                SettingItem::render(move |_, _, cx| {
-                    let colors = cx.theme().colors;
-                    let retention_button = |id: &'static str, label: String, days: Option<u32>| {
-                        let selected = retention == days;
-                        let cb = on_set_retention.clone();
-                        Button::new(id)
-                            .label(label)
-                            .when(selected, |b| b.secondary())
-                            .when(!selected, |b| b.ghost())
-                            .selected(selected)
-                            .toggled(selected)
-                            .on_click(move |_, _, cx| cb(days, cx))
-                    };
-                    v_flex()
-                        .id("settings-logs")
-                        .gap_3()
-                        .child(
-                            div().text_xs().text_color(colors.muted_foreground).child(
-                                crate::t!(
-                                    "settings.logs.summary",
-                                    files = files,
-                                    size = format_bytes_human(total_bytes)
-                                )
-                                .to_string(),
-                            ),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    div().text_xs().text_color(colors.muted_foreground).child(
-                                        crate::t!("settings.logs.retention_label").to_string(),
-                                    ),
-                                )
-                                .child(h_flex().flex_wrap().gap_2().children([
-                                    retention_button(
-                                        "settings-log-retention-7",
-                                        crate::t!("settings.logs.retention_7").to_string(),
-                                        Some(7),
-                                    ),
-                                    retention_button(
-                                        "settings-log-retention-30",
-                                        crate::t!("settings.logs.retention_30").to_string(),
-                                        Some(30),
-                                    ),
-                                    retention_button(
-                                        "settings-log-retention-90",
-                                        crate::t!("settings.logs.retention_90").to_string(),
-                                        Some(90),
-                                    ),
-                                    retention_button(
-                                        "settings-log-retention-forever",
-                                        crate::t!("settings.logs.retention_forever").to_string(),
-                                        None,
-                                    ),
-                                ])),
-                        )
+                    let hotkey_box = h_flex()
+                        .id("settings-global-hotkey-input-box")
+                        .w(px(220.0))
+                        .h(px(30.0))
+                        .items_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(if is_recording_global_hotkey {
+                            colors.primary
+                        } else if global_hotkey_error.is_some() {
+                            colors.danger
+                        } else {
+                            colors.border
+                        })
+                        .bg(if is_recording_global_hotkey {
+                            colors.primary.opacity(0.08)
+                        } else {
+                            colors.background
+                        })
+                        .when(!is_recording_global_hotkey, |el| {
+                            el.hover(|s| s.border_color(colors.primary.opacity(0.6)))
+                        })
                         .child(
                             h_flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("settings-logs-clear")
-                                        .label(crate::t!("settings.logs.clear").to_string())
-                                        .disabled(files == 0 && total_bytes == 0)
-                                        .on_click({
-                                            let on_clear_logs = on_clear_logs.clone();
-                                            move |_, _, cx| on_clear_logs(cx)
-                                        }),
-                                )
-                                .when(has_log_dir, |row| {
-                                    row.child(
-                                        Button::new("settings-logs-open-dir")
-                                            .ghost()
-                                            .label(
-                                                crate::t!("settings.logs.open_folder").to_string(),
-                                            )
-                                            .on_click({
-                                                let on_open_dir = on_open_dir.clone();
-                                                move |_, _, cx| on_open_dir(cx)
-                                            }),
+                                .id("settings-global-hotkey-record")
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .px_2p5()
+                                .items_center()
+                                .cursor_pointer()
+                                .on_click(move |_, window, cx| {
+                                    if !is_recording_global_hotkey {
+                                        on_start(record_action_id.to_owned(), window, cx);
+                                    }
+                                })
+                                .child(if is_recording_global_hotkey {
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.primary)
+                                        .child(crate::t!("settings.keymap.recording").to_string())
+                                        .into_any_element()
+                                } else if let Some(ref hk) = global_hotkey_binding {
+                                    crate::keymap::kbd_for_binding(hk)
+                                        .outline()
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(
+                                            crate::t!("settings.startup.global_hotkey.unset")
+                                                .to_string(),
+                                        )
+                                        .into_any_element()
+                                }),
+                        )
+                        .when(is_recording_global_hotkey || has_hotkey, |box_el| {
+                            box_el.child(
+                                Button::new("settings-global-hotkey-clear")
+                                    .ghost()
+                                    .xsmall()
+                                    .compact()
+                                    .mr_1()
+                                    .icon(Icon::new(AssetIconName::X).size_3())
+                                    .tooltip(if is_recording_global_hotkey {
+                                        crate::t!("common.cancel").to_string()
+                                    } else {
+                                        crate::t!("settings.startup.global_hotkey.clear")
+                                            .to_string()
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        if is_recording_global_hotkey {
+                                            on_cancel(cx);
+                                        } else {
+                                            on_clear(cx);
+                                        }
+                                    }),
+                            )
+                        });
+
+                    v_flex()
+                        .id("settings-startup")
+                        .w_full()
+                        .gap_3()
+                        .child(setting_row(
+                            "settings-launch-at-login-row",
+                            crate::t!("settings.startup.launch_at_login.label").to_string(),
+                            Some(
+                                crate::t!("settings.startup.launch_at_login.description")
+                                    .to_string(),
+                            ),
+                            Switch::new("settings-launch-at-login")
+                                .checked(launch_at_login)
+                                .on_click(move |checked, _, cx| on_launch(*checked, cx)),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-silent-start-row",
+                            crate::t!("settings.startup.silent_start.label").to_string(),
+                            Some(
+                                crate::t!("settings.startup.silent_start.description").to_string(),
+                            ),
+                            Switch::new("settings-silent-start")
+                                .checked(silent_start)
+                                .on_click(move |checked, _, cx| on_silent(*checked, cx)),
+                            colors,
+                        ))
+                        .child(
+                            v_flex()
+                                .id("settings-global-hotkey-row")
+                                .w_full()
+                                .gap_1()
+                                .child(setting_row(
+                                    "settings-global-hotkey-header",
+                                    crate::t!("settings.startup.global_hotkey.label").to_string(),
+                                    Some(
+                                        crate::t!("settings.startup.global_hotkey.description")
+                                            .to_string(),
+                                    ),
+                                    hotkey_box,
+                                    colors,
+                                ))
+                                .when_some(global_hotkey_error.clone(), |col, err| {
+                                    col.child(
+                                        div().text_xs().text_color(colors.danger).child(err),
                                     )
                                 }),
                         )
                 })
                 .keywords([
-                    crate::t!("settings.logs.title").to_string(),
-                    "log".to_owned(),
-                    "logs".to_owned(),
-                    "retention".to_owned(),
-                    "clear".to_owned(),
-                    "console".to_owned(),
-                    "日志".to_owned(),
-                    "保留".to_owned(),
-                    "清理".to_owned(),
-                    "控制台".to_owned(),
+                    crate::t!("settings.startup.global_hotkey.label").to_string(),
+                    "hotkey".to_owned(),
+                    "global".to_owned(),
+                    "shortcut".to_owned(),
+                    "全局快捷键".to_owned(),
+                    "唤起".to_owned(),
+                    crate::t!("settings.startup.title").to_string(),
+                    crate::t!("settings.startup.launch_at_login.label").to_string(),
+                    crate::t!("settings.startup.silent_start.label").to_string(),
+                    "startup".to_owned(),
+                    "autostart".to_owned(),
+                    "login".to_owned(),
+                    "silent".to_owned(),
+                    "tray".to_owned(),
+                    "开机".to_owned(),
+                    "自启".to_owned(),
+                    "静默".to_owned(),
+                    "托盘".to_owned(),
                 ]),
             )
     });
-
-    let reset_group = {
-        let on_reset = callbacks.on_reset_defaults.clone();
-        SettingGroup::new()
-            .title(crate::t!("settings.reset.title").to_string())
-            .description(crate::t!("settings.reset.description").to_string())
-            .pb_12()
-            .item(
-                SettingItem::render(move |_, _, _| {
-                    let on_reset = on_reset.clone();
-                    h_flex().id("settings-reset-defaults").child(
-                        Button::new("settings-reset-defaults-button")
-                            .danger()
-                            .label(crate::t!("settings.reset.action").to_string())
-                            .on_click(move |_, window, cx| {
-                                let on_reset = on_reset.clone();
-                                window.open_dialog(cx, move |dialog, _, _| {
-                                    let on_reset = on_reset.clone();
-                                    dialog
-                                        .title(
-                                            crate::t!("settings.reset.confirm_title").to_string(),
-                                        )
-                                        .child(div().text_sm().child(
-                                            crate::t!("settings.reset.confirm_body").to_string(),
-                                        ))
-                                        .footer(
-                                            DialogFooter::new()
-                                                .child(DialogClose::new().trigger(|button| {
-                                                    button.label(
-                                                        crate::t!("common.cancel").to_string(),
-                                                    )
-                                                }))
-                                                .child(
-                                                    DialogAction::new().child(
-                                                        Button::new("settings-reset-confirm")
-                                                            .danger()
-                                                            .label(
-                                                                crate::t!("settings.reset.action")
-                                                                    .to_string(),
-                                                            ),
-                                                    ),
-                                                ),
-                                        )
-                                        .on_ok(move |_, window, cx| {
-                                            on_reset(window, cx);
-                                            true
-                                        })
-                                });
-                            }),
-                    )
-                })
-                .keywords([
-                    crate::t!("settings.reset.title").to_string(),
-                    "reset".to_owned(),
-                    "default".to_owned(),
-                    "restore".to_owned(),
-                    "重置".to_owned(),
-                    "恢复默认".to_owned(),
-                ]),
-            )
-    };
 
     let cli_group = props.cli.zip(callbacks.cli).map(|(cli_props, cbs)| {
         let status = cli_props.status;
@@ -1300,6 +851,7 @@ pub fn render(
         SettingGroup::new()
             .title(crate::t!("settings.cli.title").to_string())
             .description(crate::t!("settings.cli.description").to_string())
+            .pb_12()
             .item(
                 SettingItem::render(move |_, _, cx| {
                     let colors = cx.theme().colors;
@@ -1402,321 +954,678 @@ pub fn render(
             )
     });
 
-    let startup_group = props.startup.zip(callbacks.startup).map(|(st, cbs)| {
-        let launch_at_login = st.launch_at_login;
-        let silent_start = st.silent_start;
-        let global_hotkey = st.global_hotkey.map(str::to_owned);
-        let global_hotkey_error = st.global_hotkey_error.map(str::to_owned);
-        let record_action_id = st.record_action_id;
-        let is_recording_global_hotkey = props.recording_keymap_action == Some(record_action_id);
-        let on_set_launch_at_login = cbs.on_set_launch_at_login;
-        let on_set_silent_start = cbs.on_set_silent_start;
-        let on_start_record_global = callbacks.on_start_record_keymap.clone();
-        let on_cancel_record_global = callbacks.on_cancel_record_keymap.clone();
-        let on_clear_global_hotkey = cbs.on_clear_global_hotkey;
-        SettingGroup::new()
-            .title(crate::t!("settings.startup.title").to_string())
-            .description(crate::t!("settings.startup.description").to_string())
-            .item(
-                SettingItem::render(move |_, _, cx| {
-                    let colors = &cx.theme().colors;
-                    let on_launch = on_set_launch_at_login.clone();
-                    let on_silent = on_set_silent_start.clone();
-                    v_flex()
-                        .id("settings-startup")
-                        .w_full()
-                        .gap_3()
-                        .child(
-                            h_flex()
-                                .id("settings-launch-at-login-row")
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    v_flex()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .child(
-                                                    crate::t!(
-                                                        "settings.startup.launch_at_login.label"
-                                                    )
-                                                    .to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!(
-                                                        "settings.startup.launch_at_login.description"
-                                                    )
-                                                    .to_string(),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    Switch::new("settings-launch-at-login")
-                                        .checked(launch_at_login)
-                                        .on_click(move |checked, _, cx| on_launch(*checked, cx)),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .id("settings-silent-start-row")
-                                .w_full()
-                                .items_center()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    v_flex()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(colors.foreground)
-                                                .child(
-                                                    crate::t!(
-                                                        "settings.startup.silent_start.label"
-                                                    )
-                                                    .to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!(
-                                                        "settings.startup.silent_start.description"
-                                                    )
-                                                    .to_string(),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    Switch::new("settings-silent-start")
-                                        .checked(silent_start)
-                                        .on_click(move |checked, _, cx| on_silent(*checked, cx)),
-                                ),
-                        )
-                        .child({
-                            let on_start = on_start_record_global.clone();
-                            let on_cancel = on_cancel_record_global.clone();
-                            let on_clear = on_clear_global_hotkey.clone();
-                            let has_hotkey = global_hotkey.is_some();
-                            let global_hotkey_binding = global_hotkey.clone();
-                            v_flex()
-                                .id("settings-global-hotkey-row")
-                                .w_full()
-                                .gap_1()
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_3()
-                                        .child(
-                                            v_flex()
-                                                .gap_0p5()
-                                                .child(
-                                                    div()
-                                                        .text_sm()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(colors.foreground)
-                                                        .child(
-                                                            crate::t!(
-                                                                "settings.startup.global_hotkey.label"
-                                                            )
-                                                            .to_string(),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(colors.muted_foreground)
-                                                        .child(
-                                                            crate::t!(
-                                                                "settings.startup.global_hotkey.description"
-                                                            )
-                                                            .to_string(),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .id("settings-global-hotkey-input-box")
-                                                .w(px(220.0))
-                                                .h(px(30.0))
-                                                .items_center()
-                                                .rounded_md()
-                                                .border_1()
-                                                .border_color(if is_recording_global_hotkey {
-                                                    colors.primary
-                                                } else if global_hotkey_error.is_some() {
-                                                    colors.danger
-                                                } else {
-                                                    colors.border
-                                                })
-                                                .bg(if is_recording_global_hotkey {
-                                                    colors.primary.opacity(0.08)
-                                                } else {
-                                                    colors.background
-                                                })
-                                                .when(!is_recording_global_hotkey, |el| {
-                                                    el.hover(|s| {
-                                                        s.border_color(colors.primary.opacity(0.6))
-                                                    })
-                                                })
-                                                .child(
-                                                    h_flex()
-                                                        .id("settings-global-hotkey-record")
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .h_full()
-                                                        .px_2p5()
-                                                        .items_center()
-                                                        .cursor_pointer()
-                                                        .on_click(move |_, window, cx| {
-                                                            if !is_recording_global_hotkey {
-                                                                on_start(
-                                                                    record_action_id.to_owned(),
-                                                                    window,
-                                                                    cx,
-                                                                );
-                                                            }
-                                                        })
-                                                        .child(if is_recording_global_hotkey {
-                                                            div()
-                                                                .truncate()
-                                                                .text_xs()
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .text_color(colors.primary)
-                                                                .child(
-                                                                    crate::t!(
-                                                                        "settings.keymap.recording"
-                                                                    )
-                                                                    .to_string(),
-                                                                )
-                                                                .into_any_element()
-                                                        } else if let Some(ref hk) =
-                                                            global_hotkey_binding
-                                                        {
-                                                            crate::keymap::kbd_for_binding(hk)
-                                                                .outline()
-                                                                .into_any_element()
-                                                        } else {
-                                                            div()
-                                                                .truncate()
-                                                                .text_xs()
-                                                                .text_color(colors.muted_foreground)
-                                                                .child(
-                                                                    crate::t!(
-                                                                        "settings.startup.global_hotkey.unset"
-                                                                    )
-                                                                    .to_string(),
-                                                                )
-                                                                .into_any_element()
-                                                        }),
-                                                )
-                                                .when(
-                                                    is_recording_global_hotkey || has_hotkey,
-                                                    |box_el| {
-                                                        box_el.child(
-                                                            Button::new(
-                                                                "settings-global-hotkey-clear",
-                                                            )
-                                                            .ghost()
-                                                            .xsmall()
-                                                            .compact()
-                                                            .mr_1()
-                                                            .icon(
-                                                                Icon::new(AssetIconName::X)
-                                                                    .size_3(),
-                                                            )
-                                                            .tooltip(if is_recording_global_hotkey {
-                                                                crate::t!("common.cancel")
-                                                                    .to_string()
-                                                            } else {
-                                                                crate::t!(
-                                                                    "settings.startup.global_hotkey.clear"
-                                                                )
-                                                                .to_string()
-                                                            })
-                                                            .on_click(move |_, _, cx| {
-                                                                if is_recording_global_hotkey {
-                                                                    on_cancel(cx);
-                                                                } else {
-                                                                    on_clear(cx);
-                                                                }
-                                                            }),
-                                                        )
-                                                    },
-                                                ),
-                                        ),
-                                )
-                                .when_some(global_hotkey_error.clone(), |col, err| {
-                                    col.child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(colors.danger)
-                                            .child(err),
-                                    )
-                                })
-                        })
-                })
-                .keywords([
-                    crate::t!("settings.startup.global_hotkey.label").to_string(),
-                    "hotkey".to_owned(),
-                    "global".to_owned(),
-                    "shortcut".to_owned(),
-                    "全局快捷键".to_owned(),
-                    "唤起".to_owned(),
-                    crate::t!("settings.startup.title").to_string(),
-                    crate::t!("settings.startup.launch_at_login.label").to_string(),
-                    crate::t!("settings.startup.silent_start.label").to_string(),
-                    "startup".to_owned(),
-                    "autostart".to_owned(),
-                    "login".to_owned(),
-                    "silent".to_owned(),
-                    "tray".to_owned(),
-                    "开机".to_owned(),
-                    "自启".to_owned(),
-                    "静默".to_owned(),
-                    "托盘".to_owned(),
-                ]),
-            )
-    });
-
     let mut general_page = SettingPage::new(crate::t!("settings.general").to_string())
         .icon(Icon::new(AssetIconName::Settings))
         .default_open(true)
         .resettable(false)
         .group(appearance_group)
         .group(language_group);
-    if let Some(group) = cli_group {
-        general_page = general_page.group(group);
-    }
     if let Some(group) = startup_group {
         general_page = general_page.group(group);
     }
-    general_page = general_page.group(desktop_pet_group);
-    if let Some(group) = branch_grouping_group {
+    if let Some(group) = cli_group {
         general_page = general_page.group(group);
     }
-    general_page = general_page.group(auto_refresh_group);
-    if let Some(group) = logs_group {
-        general_page = general_page.group(group);
-    }
-    general_page = general_page.group(reset_group);
 
-    // ── Activity Page ──
+    // ── Page 1: Repository ──
+    let branch_grouping_group = props
+        .branch_grouping_rules
+        .zip(callbacks.branch_grouping)
+        .map(|(rules, cbs)| {
+            let on_remove = cbs.on_remove_rule;
+            let on_add = cbs.on_add_rule;
+            SettingGroup::new()
+                .title(crate::t!("settings.branch_grouping.label").to_string())
+                .description(crate::t!("settings.branch_grouping.description").to_string())
+                .item(
+                    SettingItem::render(move |_, _, cx| {
+                        let colors = cx.theme().colors;
+                        let has_rules = !rules.is_empty();
+                        v_flex()
+                            .id("settings-branch-grouping")
+                            .gap_3()
+                            .when(has_rules, |content| {
+                                content.child(v_flex().gap_3().children(
+                                    rules.iter().enumerate().map(|(index, rule)| {
+                                        branch_grouping_rule_row(
+                                            rule,
+                                            index,
+                                            colors.danger,
+                                            on_remove.clone(),
+                                        )
+                                    }),
+                                ))
+                            })
+                            .when(!has_rules, |content| {
+                                content.child(
+                                    div().text_sm().text_color(colors.muted_foreground).child(
+                                        crate::t!("settings.branch_grouping.empty").to_string(),
+                                    ),
+                                )
+                            })
+                            .child(
+                                h_flex().child(
+                                    Button::new("branch-grouping-add-rule")
+                                        .label(
+                                            crate::t!("settings.branch_grouping.add_rule")
+                                                .to_string(),
+                                        )
+                                        .on_click({
+                                            let on_add = on_add.clone();
+                                            move |_, window, cx| on_add(window, cx)
+                                        }),
+                                ),
+                            )
+                    })
+                    .keywords([
+                        crate::t!("settings.branch_grouping.label").to_string(),
+                        "branch".to_owned(),
+                        "group".to_owned(),
+                        "regex".to_owned(),
+                        "separator".to_owned(),
+                        "分支".to_owned(),
+                        "分组".to_owned(),
+                        "正则".to_owned(),
+                    ]),
+                )
+        });
+
+    let auto_refresh_group = {
+        let interval = props.auto_refresh_interval_secs;
+        let on_set_interval = callbacks.on_set_auto_refresh_interval.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.auto_refresh.title").to_string())
+            .description(crate::t!("settings.auto_refresh.description").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let interval_button = |id: &'static str, label: String, secs: Option<u32>| {
+                        let selected = interval == secs;
+                        let cb = on_set_interval.clone();
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .when(selected, |b| b.secondary())
+                            .when(!selected, |b| b.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(secs, cx))
+                    };
+                    setting_row(
+                        "settings-auto-refresh",
+                        crate::t!("settings.auto_refresh.interval_label").to_string(),
+                        None,
+                        h_flex().flex_wrap().gap_1p5().children([
+                            interval_button(
+                                "settings-auto-refresh-off",
+                                crate::t!("settings.auto_refresh.off").to_string(),
+                                None,
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-1m",
+                                crate::t!("settings.auto_refresh.1m").to_string(),
+                                Some(60),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-5m",
+                                crate::t!("settings.auto_refresh.5m").to_string(),
+                                Some(300),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-10m",
+                                crate::t!("settings.auto_refresh.10m").to_string(),
+                                Some(600),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-15m",
+                                crate::t!("settings.auto_refresh.15m").to_string(),
+                                Some(900),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-30m",
+                                crate::t!("settings.auto_refresh.30m").to_string(),
+                                Some(1800),
+                            ),
+                        ]),
+                        colors,
+                    )
+                })
+                .keywords([
+                    crate::t!("settings.auto_refresh.title").to_string(),
+                    "auto refresh".to_owned(),
+                    "polling".to_owned(),
+                    "interval".to_owned(),
+                    "自动刷新".to_owned(),
+                    "刷新间隔".to_owned(),
+                ]),
+            )
+    };
+
+    let logs_group = props.logs.zip(callbacks.logs).map(|(log_props, cbs)| {
+        let retention = log_props.retention_days;
+        let files = log_props.files;
+        let total_bytes = log_props.total_bytes;
+        let has_log_dir = log_props.has_log_directory;
+        let on_set_retention = cbs.on_set_retention_days;
+        let on_clear_logs = cbs.on_clear_disk_logs;
+        let on_open_dir = cbs.on_open_log_directory;
+        SettingGroup::new()
+            .title(crate::t!("settings.logs.title").to_string())
+            .description(crate::t!("settings.logs.description").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let retention_button = |id: &'static str, label: String, days: Option<u32>| {
+                        let selected = retention == days;
+                        let cb = on_set_retention.clone();
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .when(selected, |b| b.secondary())
+                            .when(!selected, |b| b.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(days, cx))
+                    };
+                    v_flex()
+                        .id("settings-logs")
+                        .w_full()
+                        .gap_3()
+                        .child(setting_row(
+                            "settings-logs-retention-row",
+                            crate::t!("settings.logs.retention_label").to_string(),
+                            None,
+                            h_flex().flex_wrap().gap_1p5().children([
+                                retention_button(
+                                    "settings-log-retention-7",
+                                    crate::t!("settings.logs.retention_7").to_string(),
+                                    Some(7),
+                                ),
+                                retention_button(
+                                    "settings-log-retention-30",
+                                    crate::t!("settings.logs.retention_30").to_string(),
+                                    Some(30),
+                                ),
+                                retention_button(
+                                    "settings-log-retention-90",
+                                    crate::t!("settings.logs.retention_90").to_string(),
+                                    Some(90),
+                                ),
+                                retention_button(
+                                    "settings-log-retention-forever",
+                                    crate::t!("settings.logs.retention_forever").to_string(),
+                                    None,
+                                ),
+                            ]),
+                            colors,
+                        ))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div().text_xs().text_color(colors.muted_foreground).child(
+                                        crate::t!(
+                                            "settings.logs.summary",
+                                            files = files,
+                                            size = format_bytes_human(total_bytes)
+                                        )
+                                        .to_string(),
+                                    ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(
+                                            Button::new("settings-logs-clear")
+                                                .small()
+                                                .label(crate::t!("settings.logs.clear").to_string())
+                                                .disabled(files == 0 && total_bytes == 0)
+                                                .on_click({
+                                                    let on_clear_logs = on_clear_logs.clone();
+                                                    move |_, _, cx| on_clear_logs(cx)
+                                                }),
+                                        )
+                                        .when(has_log_dir, |row| {
+                                            row.child(
+                                                Button::new("settings-logs-open-dir")
+                                                    .ghost()
+                                                    .small()
+                                                    .label(
+                                                        crate::t!("settings.logs.open_folder")
+                                                            .to_string(),
+                                                    )
+                                                    .on_click({
+                                                        let on_open_dir = on_open_dir.clone();
+                                                        move |_, _, cx| on_open_dir(cx)
+                                                    }),
+                                            )
+                                        }),
+                                ),
+                        )
+                })
+                .keywords([
+                    crate::t!("settings.logs.title").to_string(),
+                    "log".to_owned(),
+                    "logs".to_owned(),
+                    "retention".to_owned(),
+                    "clear".to_owned(),
+                    "console".to_owned(),
+                    "日志".to_owned(),
+                    "保留".to_owned(),
+                    "清理".to_owned(),
+                    "控制台".to_owned(),
+                ]),
+            )
+    });
+
+    let reset_group = {
+        let on_reset = callbacks.on_reset_defaults.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.reset.title").to_string())
+            .description(crate::t!("settings.reset.description").to_string())
+            .pb_12()
+            .item(
+                SettingItem::render(move |_, _, _| {
+                    let on_reset = on_reset.clone();
+                    h_flex().id("settings-reset-defaults").child(
+                        Button::new("settings-reset-defaults-button")
+                            .danger()
+                            .label(crate::t!("settings.reset.action").to_string())
+                            .on_click(move |_, window, cx| {
+                                let on_reset = on_reset.clone();
+                                window.open_dialog(cx, move |dialog, _, _| {
+                                    let on_reset = on_reset.clone();
+                                    dialog
+                                        .title(
+                                            crate::t!("settings.reset.confirm_title").to_string(),
+                                        )
+                                        .child(div().text_sm().child(
+                                            crate::t!("settings.reset.confirm_body").to_string(),
+                                        ))
+                                        .footer(
+                                            DialogFooter::new()
+                                                .child(DialogClose::new().trigger(|button| {
+                                                    button.label(
+                                                        crate::t!("common.cancel").to_string(),
+                                                    )
+                                                }))
+                                                .child(
+                                                    DialogAction::new().child(
+                                                        Button::new("settings-reset-confirm")
+                                                            .danger()
+                                                            .label(
+                                                                crate::t!("settings.reset.action")
+                                                                    .to_string(),
+                                                            ),
+                                                    ),
+                                                ),
+                                        )
+                                        .on_ok(move |_, window, cx| {
+                                            on_reset(window, cx);
+                                            true
+                                        })
+                                });
+                            }),
+                    )
+                })
+                .keywords([
+                    crate::t!("settings.reset.title").to_string(),
+                    "reset".to_owned(),
+                    "default".to_owned(),
+                    "restore".to_owned(),
+                    "重置".to_owned(),
+                    "恢复默认".to_owned(),
+                ]),
+            )
+    };
+
+    let mut repository_page = SettingPage::new(crate::t!("settings.repository").to_string())
+        .icon(Icon::new(AssetIconName::FolderGit2))
+        .default_open(true)
+        .resettable(false);
+    if let Some(group) = branch_grouping_group {
+        repository_page = repository_page.group(group);
+    }
+    repository_page = repository_page.group(auto_refresh_group);
+    if let Some(group) = logs_group {
+        repository_page = repository_page.group(group);
+    }
+    repository_page = repository_page.group(reset_group);
+
+    // ── Page 2: Desktop Pet ──
+    let pet_visible = pet_settings.species.is_visible();
+    let pet_companion_group = {
+        let pet_settings = pet_settings.clone();
+        let pet_growth = pet_growth.clone();
+        let pet_nickname_input = pet_nickname_input.clone();
+        let pet_preview_stage = pet_preview_stage.clone();
+        let on_set_species = callbacks.on_set_pet_species.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.pet.group_companion").to_string())
+            .description(crate::t!("settings.pet.description").to_string())
+            .item(
+                SettingItem::render(move |_, _window, cx| {
+                    let colors = &cx.theme().colors;
+                    let species_button = |species: PetSpecies| {
+                        let selected = pet_settings.species == species;
+                        let cb = on_set_species.clone();
+                        let id = format!("settings-pet-species-{species:?}").to_lowercase();
+                        let label = species.label().to_string();
+                        Button::new(id)
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(species != PetSpecies::None, |row| {
+                                        row.child(
+                                            div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
+                                                githunk_pet::render_pet_canvas(PetSpriteParams {
+                                                    species,
+                                                    stage: pet_growth.stage,
+                                                    mood: pet_growth.mood,
+                                                    motion: PetMotion::Idle,
+                                                    facing: PetFacing::Right,
+                                                    accessory: None,
+                                                    frame_tick: 0,
+                                                    opacity: 1.0,
+                                                    ..PetSpriteParams::default()
+                                                }),
+                                            ),
+                                        )
+                                    })
+                                    .child(label),
+                            )
+                            .on_click(move |_, _, cx| cb(species, cx))
+                    };
+
+                    v_flex()
+                        .id("settings-desktop-pet")
+                        .w_full()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .id("settings-pet-species-options")
+                                .flex_wrap()
+                                .gap_2()
+                                .children([
+                                    species_button(PetSpecies::Cat),
+                                    species_button(PetSpecies::Dog),
+                                    species_button(PetSpecies::Fox),
+                                    species_button(PetSpecies::Shiba),
+                                    species_button(PetSpecies::Dino),
+                                    species_button(PetSpecies::None),
+                                ]),
+                        )
+                        .when_some(pet_preview_stage.clone(), |col, preview| col.child(preview))
+                        .when(pet_visible, |col| {
+                            col.when_some(pet_nickname_input.clone(), |col, input_state| {
+                                col.child(setting_row(
+                                    "settings-pet-nickname-row",
+                                    crate::t!("settings.pet.nickname").to_string(),
+                                    None,
+                                    Input::new(&input_state)
+                                        .id("settings-pet-nickname-input")
+                                        .aria_label(crate::t!("settings.pet.nickname").to_string())
+                                        .w(px(240.0)),
+                                    colors,
+                                ))
+                            })
+                        })
+                })
+                .keywords([
+                    crate::t!("settings.pet.title").to_string(),
+                    "pet".to_owned(),
+                    "companion".to_owned(),
+                    "cat".to_owned(),
+                    "dog".to_owned(),
+                    "fox".to_owned(),
+                    "shiba".to_owned(),
+                    "dino".to_owned(),
+                    "宠物".to_owned(),
+                    "桌面宠物".to_owned(),
+                    "小猫".to_owned(),
+                    "小狗".to_owned(),
+                    "小狐狸".to_owned(),
+                    "柴犬".to_owned(),
+                    "小恐龙".to_owned(),
+                ]),
+            )
+    };
+
+    let pet_behavior_group = pet_visible.then(|| {
+        let pet_settings = pet_settings.clone();
+        let on_set_habitat = callbacks.on_set_pet_habitat.clone();
+        let on_set_allow_wander = callbacks.on_set_pet_allow_wander.clone();
+        let on_set_wander_zone = callbacks.on_set_pet_wander_zone.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.pet.group_behavior").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let habitat_button = |id: &'static str, label: String, mode: PetHabitatMode| {
+                        let selected = pet_settings.habitat == mode;
+                        let cb = on_set_habitat.clone();
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(mode, cx))
+                    };
+                    let zone_button = |id: &'static str, label: String, zone: PetWanderZone| {
+                        let selected = pet_settings.wander_zone == zone;
+                        let cb = on_set_wander_zone.clone();
+                        Button::new(id)
+                            .small()
+                            .label(label)
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(zone, cx))
+                    };
+                    let on_set_allow_wander = on_set_allow_wander.clone();
+
+                    v_flex()
+                        .id("settings-pet-behavior")
+                        .w_full()
+                        .gap_3()
+                        .child(setting_row(
+                            "settings-pet-habitat-row",
+                            crate::t!("settings.pet.habitat").to_string(),
+                            None,
+                            h_flex().gap_1p5().children([
+                                habitat_button(
+                                    "settings-pet-habitat-docked",
+                                    crate::t!("settings.pet.habitat_docked").to_string(),
+                                    PetHabitatMode::Docked,
+                                ),
+                                habitat_button(
+                                    "settings-pet-habitat-roam",
+                                    crate::t!("settings.pet.habitat_roam").to_string(),
+                                    PetHabitatMode::FreeRoam,
+                                ),
+                            ]),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-pet-allow-wander-row",
+                            crate::t!("settings.pet.allow_wander").to_string(),
+                            Some(crate::t!("settings.pet.allow_wander_desc").to_string()),
+                            Switch::new("settings-pet-allow-wander")
+                                .checked(pet_settings.allow_wander)
+                                .on_click(move |next, _, cx| on_set_allow_wander(*next, cx)),
+                            colors,
+                        ))
+                        .when(pet_settings.allow_wander, |col| {
+                            col.child(setting_row(
+                                "settings-pet-wander-zone-row",
+                                crate::t!("settings.pet.wander_zone").to_string(),
+                                None,
+                                h_flex().gap_1p5().children([
+                                    zone_button(
+                                        "settings-pet-zone-edges",
+                                        crate::t!("settings.pet.wander_zone_edges").to_string(),
+                                        PetWanderZone::EdgesPreferred,
+                                    ),
+                                    zone_button(
+                                        "settings-pet-zone-full",
+                                        crate::t!("settings.pet.wander_zone_full").to_string(),
+                                        PetWanderZone::FullWindow,
+                                    ),
+                                ]),
+                                colors,
+                            ))
+                        })
+                })
+                .keywords([
+                    crate::t!("settings.pet.habitat").to_string(),
+                    crate::t!("settings.pet.allow_wander").to_string(),
+                    "roam".to_owned(),
+                    "wander".to_owned(),
+                    "docked".to_owned(),
+                    "漫游".to_owned(),
+                    "栖息".to_owned(),
+                ]),
+            )
+    });
+
+    let pet_interactions_group = pet_visible.then(|| {
+        let pet_settings = pet_settings.clone();
+        let on_set_activity_scope = callbacks.on_set_pet_activity_scope.clone();
+        let on_set_weekend_freeze = callbacks.on_set_pet_weekend_freeze.clone();
+        let on_set_typing_accompaniment = callbacks.on_set_pet_typing_accompaniment.clone();
+        let on_set_workspace_awareness = callbacks.on_set_pet_workspace_awareness.clone();
+        let on_set_daily_routine = callbacks.on_set_pet_daily_routine.clone();
+        let on_set_reduced_motion = callbacks.on_set_pet_reduced_motion.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.pet.group_interactions").to_string())
+            .pb_12()
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = &cx.theme().colors;
+                    let scope_button =
+                        |id: &'static str, label: String, scope: PetActivityScope| {
+                            let selected = pet_settings.activity_scope == scope;
+                            let cb = on_set_activity_scope.clone();
+                            Button::new(id)
+                                .small()
+                                .label(label)
+                                .when(selected, |button| button.secondary())
+                                .when(!selected, |button| button.ghost())
+                                .selected(selected)
+                                .toggled(selected)
+                                .on_click(move |_, _, cx| cb(scope, cx))
+                        };
+                    let on_set_weekend_freeze = on_set_weekend_freeze.clone();
+                    let on_set_typing_accompaniment = on_set_typing_accompaniment.clone();
+                    let on_set_workspace_awareness = on_set_workspace_awareness.clone();
+                    let on_set_daily_routine = on_set_daily_routine.clone();
+                    let on_set_reduced_motion = on_set_reduced_motion.clone();
+
+                    v_flex()
+                        .id("settings-pet-interactions")
+                        .w_full()
+                        .gap_3()
+                        .child(setting_row(
+                            "settings-pet-activity-scope-row",
+                            crate::t!("settings.pet.activity_scope").to_string(),
+                            None,
+                            h_flex().gap_1p5().children([
+                                scope_button(
+                                    "settings-pet-scope-all",
+                                    crate::t!("settings.pet.activity_scope_all").to_string(),
+                                    PetActivityScope::AllRepositories,
+                                ),
+                                scope_button(
+                                    "settings-pet-scope-current",
+                                    crate::t!("settings.pet.activity_scope_current").to_string(),
+                                    PetActivityScope::CurrentRepository,
+                                ),
+                            ]),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-pet-weekend-freeze-row",
+                            crate::t!("settings.pet.weekend_freeze").to_string(),
+                            Some(crate::t!("settings.pet.weekend_freeze_desc").to_string()),
+                            Switch::new("settings-pet-weekend-freeze")
+                                .checked(pet_settings.weekend_streak_freeze)
+                                .on_click(move |next, _, cx| on_set_weekend_freeze(*next, cx)),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-pet-typing-accompaniment-row",
+                            crate::t!("settings.pet.typing_accompaniment").to_string(),
+                            None,
+                            Switch::new("settings-pet-typing-accompaniment")
+                                .checked(pet_settings.typing_accompaniment)
+                                .on_click(move |next, _, cx| {
+                                    on_set_typing_accompaniment(*next, cx)
+                                }),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-pet-workspace-awareness-row",
+                            crate::t!("settings.pet.workspace_awareness").to_string(),
+                            None,
+                            Switch::new("settings-pet-workspace-awareness")
+                                .checked(pet_settings.workspace_awareness)
+                                .on_click(move |next, _, cx| on_set_workspace_awareness(*next, cx)),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-pet-daily-routine-row",
+                            crate::t!("settings.pet.daily_routine").to_string(),
+                            None,
+                            Switch::new("settings-pet-daily-routine")
+                                .checked(pet_settings.daily_routine_enabled)
+                                .on_click(move |next, _, cx| on_set_daily_routine(*next, cx)),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-pet-reduced-motion-row",
+                            crate::t!("settings.pet.reduced_motion").to_string(),
+                            None,
+                            Switch::new("settings-pet-reduced-motion")
+                                .checked(pet_settings.reduced_motion)
+                                .on_click(move |next, _, cx| on_set_reduced_motion(*next, cx)),
+                            colors,
+                        ))
+                })
+                .keywords([
+                    crate::t!("settings.pet.daily_routine").to_string(),
+                    crate::t!("settings.pet.reduced_motion").to_string(),
+                    "routine".to_owned(),
+                    "streak".to_owned(),
+                    "作息".to_owned(),
+                    "动效".to_owned(),
+                ]),
+            )
+    });
+
+    let mut pet_page = SettingPage::new(crate::t!("settings.pet.title").to_string())
+        .icon(Icon::new(AssetIconName::House))
+        .default_open(true)
+        .resettable(false)
+        .group(pet_companion_group);
+    if let Some(group) = pet_behavior_group {
+        pet_page = pet_page.group(group);
+    }
+    if let Some(group) = pet_interactions_group {
+        pet_page = pet_page.group(group);
+    }
+
+    // ── Page 3: Activity ──
     let act = props.activity_settings.clone();
     let activity_defaults_group = {
         let on_scope = callbacks.on_set_activity_branch_scope.clone();
@@ -1727,15 +1636,15 @@ pub fn render(
         let on_threshold = callbacks.on_set_activity_threshold.clone();
         SettingGroup::new()
             .title(crate::t!("settings.activity.defaults_title").to_string())
-            .description(crate::t!("settings.activity.defaults_description").to_string())
             .item(
                 SettingItem::render(move |_, _, cx| {
-                    let colors = cx.theme().colors;
+                    let colors = &cx.theme().colors;
                     let scope_button =
                         |id: &'static str, label: String, pref: ActivityBranchScopePreference| {
                             let selected = act.branch_scope == pref;
                             let cb = on_scope.clone();
                             Button::new(id)
+                                .small()
                                 .label(label)
                                 .when(selected, |b| b.secondary())
                                 .when(!selected, |b| b.ghost())
@@ -1748,6 +1657,7 @@ pub fn render(
                             let selected = act.week_start == pref;
                             let cb = on_week.clone();
                             Button::new(id)
+                                .small()
                                 .label(label)
                                 .when(selected, |b| b.secondary())
                                 .when(!selected, |b| b.ghost())
@@ -1760,6 +1670,7 @@ pub fn render(
                             let selected = act.date_basis == pref;
                             let cb = on_basis.clone();
                             Button::new(id)
+                                .small()
                                 .label(label)
                                 .when(selected, |b| b.secondary())
                                 .when(!selected, |b| b.ghost())
@@ -1771,6 +1682,7 @@ pub fn render(
                         let selected = act.large_commit_threshold == value;
                         let cb = on_threshold.clone();
                         Button::new(id)
+                            .small()
                             .label(
                                 crate::t!("settings.activity.threshold_lines", count = value)
                                     .to_string(),
@@ -1781,113 +1693,101 @@ pub fn render(
                             .toggled(selected)
                             .on_click(move |_, _, cx| cb(value, cx))
                     };
+                    let on_merges = on_merges.clone();
+                    let on_mailmap = on_mailmap.clone();
+
                     v_flex()
                         .id("settings-activity-panel")
+                        .w_full()
                         .gap_3()
-                        .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::t!("activity.branch_scope").to_string()),
-                                )
-                                .child(h_flex().flex_wrap().gap_2().children([
-                                    scope_button(
-                                        "settings-activity-scope-local",
-                                        crate::t!("activity.scope_local_and_head").to_string(),
-                                        ActivityBranchScopePreference::LocalBranchesAndHead,
-                                    ),
-                                    scope_button(
-                                        "settings-activity-scope-head",
-                                        crate::t!("activity.scope_head_only").to_string(),
-                                        ActivityBranchScopePreference::HeadOnly,
-                                    ),
-                                    scope_button(
-                                        "settings-activity-scope-all",
-                                        crate::t!("activity.scope_all_refs").to_string(),
-                                        ActivityBranchScopePreference::AllRefs,
-                                    ),
-                                ])),
-                        )
-                        .child(switch_row(
+                        .child(setting_row(
+                            "settings-activity-scope-row",
+                            crate::t!("activity.branch_scope").to_string(),
+                            None,
+                            h_flex().flex_wrap().gap_1p5().children([
+                                scope_button(
+                                    "settings-activity-scope-local",
+                                    crate::t!("activity.scope_local_and_head").to_string(),
+                                    ActivityBranchScopePreference::LocalBranchesAndHead,
+                                ),
+                                scope_button(
+                                    "settings-activity-scope-head",
+                                    crate::t!("activity.scope_head_only").to_string(),
+                                    ActivityBranchScopePreference::HeadOnly,
+                                ),
+                                scope_button(
+                                    "settings-activity-scope-all",
+                                    crate::t!("activity.scope_all_refs").to_string(),
+                                    ActivityBranchScopePreference::AllRefs,
+                                ),
+                            ]),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-activity-merges-row",
+                            crate::t!("activity.include_merges").to_string(),
+                            None,
                             Switch::new("settings-activity-merges")
                                 .checked(act.include_merges)
-                                .label(crate::t!("activity.include_merges").to_string())
-                                .on_click({
-                                    let on_merges = on_merges.clone();
-                                    move |next, _, cx| on_merges(*next, cx)
-                                }),
+                                .on_click(move |next, _, cx| on_merges(*next, cx)),
+                            colors,
                         ))
-                        .child(switch_row(
+                        .child(setting_row(
+                            "settings-activity-mailmap-row",
+                            crate::t!("activity.use_mailmap").to_string(),
+                            None,
                             Switch::new("settings-activity-mailmap")
                                 .checked(act.use_mailmap)
-                                .label(crate::t!("activity.use_mailmap").to_string())
-                                .on_click({
-                                    let on_mailmap = on_mailmap.clone();
-                                    move |next, _, cx| on_mailmap(*next, cx)
-                                }),
+                                .on_click(move |next, _, cx| on_mailmap(*next, cx)),
+                            colors,
                         ))
-                        .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::t!("activity.week_start").to_string()),
-                                )
-                                .child(h_flex().gap_2().children([
-                                    week_button(
-                                        "settings-activity-week-sun",
-                                        crate::t!("activity.week_sunday").to_string(),
-                                        ActivityWeekStartPreference::Sunday,
-                                    ),
-                                    week_button(
-                                        "settings-activity-week-mon",
-                                        crate::t!("activity.week_monday").to_string(),
-                                        ActivityWeekStartPreference::Monday,
-                                    ),
-                                ])),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::t!("activity.date_basis").to_string()),
-                                )
-                                .child(h_flex().gap_2().children([
-                                    basis_button(
-                                        "settings-activity-basis-author",
-                                        crate::t!("activity.date_author").to_string(),
-                                        ActivityDateBasisPreference::AuthorDate,
-                                    ),
-                                    basis_button(
-                                        "settings-activity-basis-committer",
-                                        crate::t!("activity.date_committer").to_string(),
-                                        ActivityDateBasisPreference::CommitterDate,
-                                    ),
-                                ])),
-                        )
-                        .child(
-                            v_flex()
-                                .gap_1p5()
-                                .child(
-                                    div().text_xs().text_color(colors.muted_foreground).child(
-                                        crate::t!("settings.activity.large_commit_threshold")
-                                            .to_string(),
-                                    ),
-                                )
-                                .child(h_flex().gap_2().children([
-                                    threshold_button("settings-threshold-300", 300),
-                                    threshold_button("settings-threshold-500", 500),
-                                    threshold_button("settings-threshold-1000", 1000),
-                                ])),
-                        )
+                        .child(setting_row(
+                            "settings-activity-week-row",
+                            crate::t!("activity.week_start").to_string(),
+                            None,
+                            h_flex().gap_1p5().children([
+                                week_button(
+                                    "settings-activity-week-sun",
+                                    crate::t!("activity.week_sunday").to_string(),
+                                    ActivityWeekStartPreference::Sunday,
+                                ),
+                                week_button(
+                                    "settings-activity-week-mon",
+                                    crate::t!("activity.week_monday").to_string(),
+                                    ActivityWeekStartPreference::Monday,
+                                ),
+                            ]),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-activity-basis-row",
+                            crate::t!("activity.date_basis").to_string(),
+                            None,
+                            h_flex().gap_1p5().children([
+                                basis_button(
+                                    "settings-activity-basis-author",
+                                    crate::t!("activity.date_author").to_string(),
+                                    ActivityDateBasisPreference::AuthorDate,
+                                ),
+                                basis_button(
+                                    "settings-activity-basis-committer",
+                                    crate::t!("activity.date_committer").to_string(),
+                                    ActivityDateBasisPreference::CommitterDate,
+                                ),
+                            ]),
+                            colors,
+                        ))
+                        .child(setting_row(
+                            "settings-activity-threshold-row",
+                            crate::t!("settings.activity.large_commit_threshold").to_string(),
+                            None,
+                            h_flex().gap_1p5().children([
+                                threshold_button("settings-threshold-300", 300),
+                                threshold_button("settings-threshold-500", 500),
+                                threshold_button("settings-threshold-1000", 1000),
+                            ]),
+                            colors,
+                        ))
                 })
                 .keywords([
                     crate::t!("settings.activity.defaults_title").to_string(),
@@ -1969,11 +1869,14 @@ pub fn render(
                 .item(
                     SettingItem::render(move |_, _, cx| {
                         let colors = cx.theme().colors;
-                        v_flex()
+                        h_flex()
                             .id("settings-activity-cache")
+                            .w_full()
+                            .items_center()
+                            .justify_between()
                             .gap_3()
                             .child(
-                                div().text_sm().text_color(colors.muted_foreground).child(
+                                div().text_xs().text_color(colors.muted_foreground).child(
                                     crate::t!(
                                         "settings.activity.cache_summary",
                                         repos = cache.files,
@@ -1984,17 +1887,14 @@ pub fn render(
                                 ),
                             )
                             .child(
-                                h_flex().child(
-                                    Button::new("settings-activity-clear-cache")
-                                        .label(
-                                            crate::t!("settings.activity.cache_clear").to_string(),
-                                        )
-                                        .disabled(cache.files == 0)
-                                        .on_click({
-                                            let on_clear_cache = on_clear_cache.clone();
-                                            move |_, _, cx| on_clear_cache(cx)
-                                        }),
-                                ),
+                                Button::new("settings-activity-clear-cache")
+                                    .small()
+                                    .label(crate::t!("settings.activity.cache_clear").to_string())
+                                    .disabled(cache.files == 0)
+                                    .on_click({
+                                        let on_clear_cache = on_clear_cache.clone();
+                                        move |_, _, cx| on_clear_cache(cx)
+                                    }),
                             )
                     })
                     .keywords([
@@ -2019,7 +1919,7 @@ pub fn render(
         activity_page = activity_page.group(group);
     }
 
-    // ── Shortcuts Page ──
+    // ── Page 4: Shortcuts ──
     let keymap_store = props.keymap.clone();
     let recording_action = props.recording_keymap_action.map(str::to_owned);
     let conflicts = keymap_store.detect_conflicts();
@@ -2030,49 +1930,50 @@ pub fn render(
         .resettable(false)
         .group({
             let on_reset_all = callbacks.on_reset_all_keymaps.clone();
-            SettingGroup::new()
-                .title(crate::t!("settings.keymap.title").to_string())
-                .description(crate::t!("settings.keymap.description").to_string())
-                .item(
-                    SettingItem::render(move |_, _, cx| {
-                        let colors = cx.theme().colors;
-                        let on_reset_all = on_reset_all.clone();
-                        h_flex()
-                            .id("settings-keymap-header")
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(crate::t!("settings.keymap.hint").to_string()),
-                            )
-                            .child(
-                                Button::new("settings-keymap-reset-all")
-                                    .ghost()
-                                    .small()
-                                    .label(crate::t!("settings.keymap.reset_all").to_string())
-                                    .disabled(!has_custom_keymaps)
-                                    .on_click(move |_, _, cx| on_reset_all(cx)),
-                            )
-                    })
-                    .keywords([
-                        crate::t!("settings.keymap.title").to_string(),
-                        "shortcut".to_owned(),
-                        "shortcuts".to_owned(),
-                        "keymap".to_owned(),
-                        "keybinding".to_owned(),
-                        "快捷键".to_owned(),
-                        "键位".to_owned(),
-                    ]),
-                )
+            SettingGroup::new().item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = cx.theme().colors;
+                    let on_reset_all = on_reset_all.clone();
+                    h_flex()
+                        .id("settings-keymap-header")
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(crate::t!("settings.keymap.hint").to_string()),
+                        )
+                        .child(
+                            Button::new("settings-keymap-reset-all")
+                                .ghost()
+                                .small()
+                                .label(crate::t!("settings.keymap.reset_all").to_string())
+                                .disabled(!has_custom_keymaps)
+                                .on_click(move |_, _, cx| on_reset_all(cx)),
+                        )
+                })
+                .keywords([
+                    crate::t!("settings.keymap.title").to_string(),
+                    "shortcut".to_owned(),
+                    "shortcuts".to_owned(),
+                    "keymap".to_owned(),
+                    "keybinding".to_owned(),
+                    "快捷键".to_owned(),
+                    "键位".to_owned(),
+                ]),
+            )
         });
 
+    let last_category = crate::keymap::ActionCategory::ALL.last().copied();
     for category in crate::keymap::ActionCategory::ALL {
         let cat_title = crate::t!(category.label_key()).to_string();
         let mut group = SettingGroup::new().title(cat_title.clone());
+        if Some(category) == last_category {
+            group = group.pb_12();
+        }
         for spec in crate::keymap::ACTION_REGISTRY
             .iter()
             .filter(|spec| spec.category == category)
@@ -2309,6 +2210,8 @@ pub fn render(
                 .sidebar_size_range(px(180.0)..px(320.0))
                 .with_group_variant(GroupBoxVariant::Normal)
                 .page(general_page)
+                .page(repository_page)
+                .page(pet_page)
                 .page(activity_page)
                 .page(shortcuts_page),
         )
@@ -2317,6 +2220,7 @@ pub fn render(
 /// Wraps a `Switch` inside a horizontal row so `v_flex()`'s default
 /// `align-items: stretch` does not expand the switch's hit target across the
 /// trailing whitespace of the row.
+#[cfg(all(test, not(target_family = "wasm")))]
 fn switch_row(switch: Switch) -> impl IntoElement {
     h_flex().w_full().items_center().child(switch)
 }

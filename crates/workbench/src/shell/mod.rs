@@ -1768,7 +1768,7 @@ impl AppShell {
                     app.open_activity(None, window, cx);
                 }
                 githunk_pet::PetControllerEvent::OpenSettings => {
-                    app.open_settings_section(SettingsSection::General, cx);
+                    app.open_settings_section(SettingsSection::Pet, cx);
                 }
                 githunk_pet::PetControllerEvent::OpenTerminal => {
                     app.set_log_panel_open(true, window, cx);

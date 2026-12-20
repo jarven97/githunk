@@ -38,23 +38,24 @@ hub.status_detached: 游离 HEAD
 common.choose_directory: 选择目录…
 settings.title: 设置
 settings.general: 通用
+settings.repository: 仓库
 settings.reset.title: 恢复默认设置
-settings.reset.description: 将主题、语言、分支分组规则、自定义命令、Diff、图谱列及面板布局恢复为默认值。
+settings.reset.description: 重置所有偏好与布局为默认值。
 settings.reset.action: 恢复默认设置
 settings.reset.confirm_title: 确认恢复默认设置？
-settings.reset.confirm_body: 所有自定义偏好、分支分组规则、自定义命令和布局配置都将重置为默认值。
+settings.reset.confirm_body: 所有自定义偏好与布局都将恢复为默认值。
 settings.logs.title: 日志存储
-settings.logs.description: 日志不设长度上限直接落盘，打开控制台时按需从文件流式读取。
+settings.logs.description: 管理本地日志的保留时长与磁盘占用。
 settings.logs.summary: "%{files} 个日志文件 · %{size}"
 settings.logs.retention_label: 保留时长
 settings.logs.retention_7: 7 天
 settings.logs.retention_30: 30 天
 settings.logs.retention_90: 90 天
 settings.logs.retention_forever: 永久保留
-settings.logs.clear: 清理日志文件
-settings.logs.open_folder: 打开日志目录
-settings.auto_refresh.title: 仓库自动刷新
-settings.auto_refresh.description: 定期在后台刷新当前仓库的分支、提交历史和工作区状态。
+settings.logs.clear: 清理日志
+settings.logs.open_folder: 打开目录
+settings.auto_refresh.title: 自动刷新
+settings.auto_refresh.description: 定期在后台同步当前仓库状态。
 settings.auto_refresh.interval_label: 刷新间隔
 settings.auto_refresh.off: 关闭
 settings.auto_refresh.30s: 30 秒
@@ -69,46 +70,49 @@ settings.theme.system: 跟随系统
 settings.theme.light: 浅色
 settings.theme.dark: 深色
 settings.code_diff_font_size.label: 代码与 Diff 字号
-settings.code_diff_font_size.description: 控制 Diff、Blame、文件预览与冲突编辑器的基准字体大小（10–24px），并跟随全局界面缩放。
+settings.code_diff_font_size.description: 用于 Diff、Blame 与文件预览（10–24px）
 settings.code_diff_font_size.reset: 重置
-settings.highlight_commit_chain.label: 提交图高亮关联提交
-settings.highlight_commit_chain.description: 在提交图中点击某个提交时，降低无关提交文字与分支连线的透明度以突出关联提交链。
+settings.highlight_commit_chain.label: 高亮关联提交
+settings.highlight_commit_chain.description: 选中提交时淡化无关提交与连线
 settings.pet.title: 桌面宠物
-settings.pet.description: 由真实 Git 活跃度驱动的桌面伴侣，默认停靠在底部状态栏，也可脱离到全窗口自由漫游，并用动作响应 Git 忙碌与完成状态。
+settings.pet.description: 随 Git 活跃度成长的桌面伴侣，可停靠状态栏或在窗口内漫游。
+settings.pet.group_companion: 伴侣
+settings.pet.group_behavior: 栖息与漫游
+settings.pet.group_interactions: 互动与习惯
 settings.pet.species: 宠物形象
 settings.pet.nickname: 宠物昵称
-settings.pet.nickname_placeholder: 自定义昵称（留空使用默认名称，最多 16 字）
+settings.pet.nickname_placeholder: 留空使用默认名称（最多 16 字）
 settings.pet.accessory: 配饰装扮
 settings.pet.accessory_locked: "未解锁 — 通过活跃度里程碑解锁"
 settings.pet.habitat: 栖息位置
-settings.pet.habitat_docked: 停靠在状态栏
-settings.pet.habitat_roam: 全窗口自由漫游
+settings.pet.habitat_docked: 状态栏
+settings.pet.habitat_roam: 自由漫游
 settings.pet.allow_wander: 允许自主漫游
-settings.pet.allow_wander_desc: 在全窗口自由模式下，宠物会按心情偶尔自主跑到安全位置并避开光标。
-settings.pet.wander_zone: 漫游区域偏好
-settings.pet.wander_zone_edges: 边缘与角落优先
-settings.pet.wander_zone_full: 全窗口自由
-settings.pet.activity_scope: 活跃度统计口径
-settings.pet.activity_scope_all: 所有仓库汇总
-settings.pet.activity_scope_current: 仅当前仓库
+settings.pet.allow_wander_desc: 自由漫游时偶尔走动并避开光标
+settings.pet.wander_zone: 漫游区域
+settings.pet.wander_zone_edges: 边缘优先
+settings.pet.wander_zone_full: 全窗口
+settings.pet.activity_scope: 活跃度来源
+settings.pet.activity_scope_all: 所有仓库
+settings.pet.activity_scope_current: 当前仓库
 settings.pet.weekend_freeze: 工作日连击保护
-settings.pet.weekend_freeze_desc: 周六、周日未提交不断连击，也不计入犯困休眠天数。
+settings.pet.weekend_freeze_desc: 周末未提交不中断连击
 settings.pet.typing_accompaniment: 输入敲键陪伴
 settings.pet.workspace_awareness: 工作区状态感知
-settings.pet.daily_routine: 启用每日作息
+settings.pet.daily_routine: 每日作息
 settings.pet.reduced_motion: 减弱动效
 settings.language: 语言
 settings.language.description: 选择 GitHunk 使用的语言。
 settings.language.auto: 自动
 settings.language.zh_cn: 简体中文
 settings.language.en: English
-settings.branch_grouping.label: 分支分组规则
-settings.branch_grouping.description: 规则按顺序应用于本地分支路径及每个远程内的分支路径。可使用正则表达式；空规则和非法规则会被忽略。
+settings.branch_grouping.label: 分支分组
+settings.branch_grouping.description: 按顺序用正则表达式拆分分支层级，空或非法规则将被忽略。
 settings.branch_grouping.placeholder: "/"
 settings.branch_grouping.rule_label: 规则 %{position}
 settings.branch_grouping.add_rule: 添加规则
 settings.branch_grouping.remove_rule: 删除规则
-settings.branch_grouping.empty: 暂无分组规则。分支路径将显示为平铺名称。
+settings.branch_grouping.empty: 暂无规则，分支将平铺显示。
 settings.branch_grouping.invalid_regex: "非法正则表达式：%{error}。此规则已被忽略。"
 common.loading: 加载中…
 files.title: 文件
@@ -847,23 +851,23 @@ inspector.collapse: 收起检查器
 inspector.expand: 展开检查器
 hub.activity: 活跃度与 Review 统计
 commit_menu.view_author_activity: 查看作者活跃度
-settings.activity.title: 活跃度统计
-settings.activity.defaults_title: 默认统计口径
-settings.activity.defaults_description: 配置活跃度统计的默认分支范围、周起始日与报表大提交阈值。
-settings.activity.large_commit_threshold: 大提交告警阈值
+settings.activity.title: 活跃度
+settings.activity.defaults_title: 默认统计
+settings.activity.defaults_description: 配置默认分支范围、周起始日与大提交阈值。
+settings.activity.large_commit_threshold: 大提交阈值
 settings.activity.threshold_lines: "> %{count} 行"
-settings.activity.aliases_title: 自定义邮箱别名分组
-settings.activity.aliases_description: 将同一成员的多个提交邮箱合并为一个统计身份。组内任意邮箱命中本地/全局 git user.email 时，整组自动计入「我」。
-settings.activity.aliases_empty: 暂无自定义别名分组。
+settings.activity.aliases_title: 作者邮箱别名
+settings.activity.aliases_description: 合并同一作者的多个邮箱；包含本人邮箱的分组自动计入「我」。
+settings.activity.aliases_empty: 暂无别名分组。
 settings.activity.alias_add: 添加别名分组
 settings.activity.alias_name_label: 显示名称
 settings.activity.alias_name_placeholder: 例如：Jarven
 settings.activity.alias_emails_label: 邮箱列表（英文逗号或分号分隔）
 settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
 settings.activity.alias_conflict: "重复邮箱 %{email} 已被分组 %{group} 占用"
-settings.activity.cache_title: 行数统计磁盘缓存
-settings.activity.cache_summary: "已缓存 %{repos} 个仓库 · %{commits} 个提交 · %{size}"
-settings.activity.cache_clear: 清理统计缓存
+settings.activity.cache_title: 统计缓存
+settings.activity.cache_summary: "%{repos} 个仓库 · %{commits} 个提交 · %{size}"
+settings.activity.cache_clear: 清理缓存
 activity.tab: 活跃度
 activity.branch_scope: 分支范围
 activity.scope_local_and_head: 全部本地分支 + HEAD
@@ -999,7 +1003,7 @@ command_palette.action.open_settings_activity: 打开活跃度设置
 command_palette.action.install_cli: "Shell 命令：在 PATH 中安装 'githunk' 命令"
 command_palette.action.uninstall_cli: "Shell 命令：从 PATH 中卸载 'githunk' 命令"
 settings.cli.title: "命令行工具 (githunk)"
-settings.cli.description: "将 'githunk' 命令安装到系统 PATH，便于在终端直接打开仓库（如 githunk .）"
+settings.cli.description: "安装到 PATH 后可在终端运行 githunk . 打开仓库。"
 settings.cli.install: "安装 'githunk'"
 settings.cli.uninstall: "卸载 'githunk'"
 settings.cli.status_checking: "正在检查 CLI 状态…"
@@ -1011,8 +1015,8 @@ settings.cli.uninstalled_notice: "已从 %{path} 移除 'githunk' 命令"
 settings.cli.install_failed: "安装 CLI 失败：%{error}"
 settings.cli.uninstall_failed: "卸载 CLI 失败：%{error}"
 settings.keymap.title: "快捷键"
-settings.keymap.description: "自定义 GitHunk 操作的快捷键。修改会立即生效并保存至 keymap.json。"
-settings.keymap.hint: "点击快捷键输入框后按下任意组合键（按 Esc 取消，点击 × 清除绑定）。"
+settings.keymap.description: "自定义快捷键。"
+settings.keymap.hint: "点击输入框录制快捷键，Esc 取消，× 清除。"
 settings.keymap.reset_all: "全部重置"
 settings.keymap.record: "录制"
 settings.keymap.recording: "请按下快捷键..."
@@ -1279,13 +1283,13 @@ code_menu.accept_both_current_first: 保留双方（当前在前）
 code_menu.accept_both_incoming_first: 保留双方（传入在前）
 code_menu.next_unresolved_conflict: 下一处未解决冲突
 settings.startup.title: 启动设置
-settings.startup.description: 配置 GitHunk 是否随系统登录自动启动，以及是否静默启动到系统托盘。
+settings.startup.description: 启动与托盘行为。
 settings.startup.launch_at_login.label: 开机自动启动
-settings.startup.launch_at_login.description: 登录系统时自动启动 GitHunk。
+settings.startup.launch_at_login.description: 登录系统时自动启动
 settings.startup.silent_start.label: 静默启动到托盘
-settings.startup.silent_start.description: 启动时仅常驻系统托盘，不自动弹出主窗口。
-settings.startup.global_hotkey.label: 全局唤起快捷键
-settings.startup.global_hotkey.description: 在窗口关闭但托盘仍在运行时，通过系统级快捷键快速打开或前置 GitHunk 主窗口。
+settings.startup.silent_start.description: 启动后驻留托盘，不显示主窗口
+settings.startup.global_hotkey.label: 全局快捷键
+settings.startup.global_hotkey.description: 在任意应用下快速唤起或前置主窗口
 settings.startup.global_hotkey.unset: 点击录制快捷键
 settings.startup.global_hotkey.clear: 清除全局快捷键
 settings.startup.global_hotkey.invalid: 无效的全局快捷键。

@@ -26,10 +26,7 @@ impl AppShell {
     ) {
         if self.settings_form.settings_view_state.is_none() {
             let active_section = self.settings_form.active_section;
-            let page_ix = match active_section {
-                SettingsSection::General => 0,
-                SettingsSection::Activity => 1,
-            };
+            let page_ix = active_section.page_index();
             let state = cx.new(|cx| {
                 let mut state = gpui_kit::component::setting::SettingsState::new(window, cx);
                 if page_ix != 0 {
@@ -262,10 +259,7 @@ impl AppShell {
     }
 
     pub fn set_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
-        let page_ix = match section {
-            SettingsSection::General => 0,
-            SettingsSection::Activity => 1,
-        };
+        let page_ix = section.page_index();
         if let Some(state) = &self.settings_form.settings_view_state {
             state.update(cx, |state, cx| {
                 state.set_selected_index(
