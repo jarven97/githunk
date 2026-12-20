@@ -7,9 +7,10 @@ use std::rc::Rc;
 use githunk_backend::{AsyncDeliveryRunner, OriginBackendProvider};
 use githunk_logger::app_log;
 use githunk_plugin_api::{
-    CommandMarker, CommandSpec, PluginContext, PluginReadContext, UiItemContribution, UiSlot,
-    WorkbenchPlugin,
+    CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext, PluginRegistrar,
+    UiItemContribution, UiSlot, WorkbenchPlugin,
 };
+use githunk_remote_api::{RemoteRegistry, RemoteSessionProvider, RemoteTransportProvider};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -17,18 +18,22 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div, px};
 
+pub use githunk_remote_api::RemoteSessionKey;
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_backend::{SshConnectorFn, SshOnCloseFn, SshOriginBackendProvider};
 
-rust_i18n::i18n!("../../crates/ui/locales", fallback = "en");
+rust_i18n::i18n!("../../../crates/ui/locales", fallback = "en");
 
 use rust_i18n::t;
 
-/// Pluggable Remote-SSH plugin implementing [`WorkbenchPlugin`] and providing
-/// [`SshOriginBackendProvider`] on desktop targets.
+/// Unified alias for [`SshRemotePlugin`] backed by [`RemoteRegistry`].
+pub type RemotePlugin = SshRemotePlugin;
+
+/// Pluggable Remote plugin implementing [`WorkbenchPlugin`], aggregating
+/// [`RemoteTransportProvider`] backends in [`RemoteRegistry`], and
+/// self-registering [`RemoteSessionKey`] during [`WorkbenchPlugin::on_mount`].
 pub struct SshRemotePlugin {
-    #[cfg(not(target_family = "wasm"))]
-    backend: Rc<SshOriginBackendProvider>,
+    registry: RemoteRegistry,
 }
 
 impl Default for SshRemotePlugin {
@@ -47,24 +52,44 @@ impl SshRemotePlugin {
     pub const CMD_CONNECT: &'static str = RemoteSshConnectCommand::ID;
 
     pub fn new(delivery_runner: Option<AsyncDeliveryRunner>) -> Self {
+        let registry = RemoteRegistry::new();
         #[cfg(not(target_family = "wasm"))]
         {
-            Self {
-                backend: Rc::new(SshOriginBackendProvider::new(delivery_runner)),
-            }
+            registry.register(Rc::new(SshOriginBackendProvider::new(delivery_runner)));
         }
         #[cfg(target_family = "wasm")]
         {
             let _ = delivery_runner;
-            Self {}
         }
+        Self { registry }
+    }
+
+    /// Creates an empty remote plugin with no pre-registered transports.
+    pub fn empty() -> Self {
+        Self {
+            registry: RemoteRegistry::new(),
+        }
+    }
+
+    /// Registers an additional [`RemoteTransportProvider`] (e.g. WebSocket,
+    /// WSL, Docker) into this plugin's [`RemoteRegistry`].
+    pub fn with_transport(self, provider: Rc<dyn RemoteTransportProvider>) -> Self {
+        self.registry.register(provider);
+        self
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub fn with_connector(connector: SshConnectorFn) -> Self {
         Self {
-            backend: Rc::new(SshOriginBackendProvider::with_connector(connector)),
+            registry: RemoteRegistry::new()
+                .with_provider(Rc::new(SshOriginBackendProvider::with_connector(connector))),
         }
+    }
+
+    /// Returns a strongly-typed [`RemoteSessionProvider`] handle registered
+    /// into [`githunk_plugin_api::ServiceRegistry`] via [`RemoteSessionKey`].
+    pub fn session_service(&self) -> Rc<dyn RemoteSessionProvider> {
+        Rc::new(self.registry.clone())
     }
 }
 
@@ -77,14 +102,20 @@ impl WorkbenchPlugin for SshRemotePlugin {
         t!("hub.remote_ssh").to_string()
     }
 
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.provide_service::<RemoteSessionKey>(self.session_service());
+        Ok(())
+    }
+
     fn origin_backend(&self) -> Option<Rc<dyn OriginBackendProvider>> {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            Some(Rc::clone(&self.backend) as Rc<dyn OriginBackendProvider>)
-        }
-        #[cfg(target_family = "wasm")]
-        {
+        if self.registry.is_empty() {
             None
+        } else {
+            Some(Rc::new(self.registry.clone()) as Rc<dyn OriginBackendProvider>)
         }
     }
 
@@ -714,5 +745,12 @@ mod tests {
         let hub_items = plugin.ui_items(UiSlot::HubHeader, &ctx);
         assert_eq!(hub_items.len(), 1);
         assert_eq!(hub_items[0].id, SshRemotePlugin::CMD_CONNECT);
+
+        assert!(services.get::<RemoteSessionKey>().is_none());
+        services.provide::<RemoteSessionKey>(plugin.session_service());
+        let session_svc = services
+            .get::<RemoteSessionKey>()
+            .expect("RemoteSessionKey should resolve once registered");
+        assert_eq!(session_svc.transport_names(), vec!["Remote SSH".to_owned()]);
     }
 }

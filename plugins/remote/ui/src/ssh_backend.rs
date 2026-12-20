@@ -12,6 +12,7 @@ use githunk_backend::{
 };
 use githunk_executor::{GitExecutor, GitExecutorPool};
 use githunk_git_types::RepoOrigin;
+use githunk_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
 use githunk_remote_client::{
     DEFAULT_REMOTE_SOCKET, RemoteAsyncGitService, RemoteClient, ServerCapabilities, SshProxyConfig,
     SshProxyTransport,
@@ -279,6 +280,25 @@ impl OriginBackendProvider for SshOriginBackendProvider {
             }
             true
         })
+    }
+}
+
+impl RemoteTransportProvider for SshOriginBackendProvider {
+    fn display_name(&self) -> &str {
+        "Remote SSH"
+    }
+
+    fn active_sessions(&self) -> Vec<RemoteSessionInfo> {
+        self.remotes
+            .borrow()
+            .iter()
+            .map(|(key, slot)| RemoteSessionInfo {
+                transport_id: Self::ID.to_owned(),
+                connection_key: key.clone(),
+                origin: slot.origin.clone(),
+                state: slot.state.clone(),
+            })
+            .collect()
     }
 }
 

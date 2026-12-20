@@ -2847,6 +2847,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-remote-api"
+version = "0.0.1-beta.1"
+dependencies = [
+ "futures",
+ "githunk-backend",
+ "githunk-git-types",
+ "githunk-plugin-api",
+]
+
+[[package]]
 name = "githunk-remote-client"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -2891,6 +2901,7 @@ dependencies = [
  "githunk-logger",
  "githunk-platform",
  "githunk-plugin-api",
+ "githunk-remote-api",
  "githunk-remote-client",
  "gpui-kit",
  "rust-i18n",

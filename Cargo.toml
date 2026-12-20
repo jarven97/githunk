@@ -10,6 +10,7 @@ members = [
     "crates/platform",
     "crates/plugin_api",
     "plugins/remote/proto",
+    "plugins/remote/api",
     "plugins/remote/client",
     "plugins/remote/ui",
     "plugins/forge/api",
