@@ -1611,11 +1611,14 @@ impl AppShell {
     }
 
     pub fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
-        let visible_id = if self.active_tab().is_some()
+        let terminal_visible = self.active_tab().is_some()
             && self.bottom_panel.log_panel_open
             && !self.bottom_panel.log_panel_minimized
-            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
-        {
+            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal;
+        if terminal_visible {
+            self.notify_plugin_view_opened("terminal");
+        }
+        let visible_id = if terminal_visible {
             let (scope, _) = self.active_terminal_scope(cx);
             match scope {
                 Some(ref key) => self

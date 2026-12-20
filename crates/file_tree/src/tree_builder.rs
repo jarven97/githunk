@@ -320,6 +320,108 @@ impl PreparedRepoTree {
     }
 }
 
+struct IterativeTreeFrame<'a, T> {
+    id: SharedString,
+    label: String,
+    expanded: bool,
+    prev_rel_len: usize,
+    remaining_children: std::vec::IntoIter<(String, TreeNode<'a>)>,
+    built_children: Vec<T>,
+}
+
+/// Iteratively converts a [`TreeNode`] subtree into a target tree node type `T`
+/// using an explicit heap stack so deeply nested repositories cannot overflow
+/// the call stack (especially on `wasm32`).
+fn build_tree_iterative<'a, T>(
+    root_name: String,
+    root_node: TreeNode<'a>,
+    rel_buf: &mut String,
+    id_buf: &mut String,
+    expanded: &HashSet<SharedString>,
+    namespace: &str,
+    make_leaf: fn(SharedString, String) -> T,
+    make_folder: fn(SharedString, String, bool, Vec<T>) -> T,
+) -> T {
+    let push_path = |rel_buf: &mut String, id_buf: &mut String, name: &str, is_folder: bool| {
+        let prev_len = rel_buf.len();
+        if prev_len > 0 {
+            rel_buf.push('/');
+        }
+        rel_buf.push_str(name);
+        id_buf.clear();
+        id_buf.push_str(if is_folder { "dir:" } else { "file:" });
+        id_buf.push_str(namespace);
+        id_buf.push_str(rel_buf);
+        (prev_len, SharedString::from(id_buf.as_str()))
+    };
+
+    let root_is_folder = root_node.file.is_none() || !root_node.children.is_empty();
+    let (root_prev_len, root_id) = push_path(rel_buf, id_buf, &root_name, root_is_folder);
+    if !root_is_folder {
+        let label = root_node
+            .file
+            .and_then(|path| path.file_name())
+            .map(|file_name| file_name.to_string_lossy().into_owned())
+            .unwrap_or(root_name);
+        rel_buf.truncate(root_prev_len);
+        return make_leaf(root_id, label);
+    }
+
+    let root_expanded = expanded.contains(&root_id);
+    let root_children = sorted_children(root_node.children);
+    let mut stack = vec![IterativeTreeFrame {
+        id: root_id,
+        label: root_name,
+        expanded: root_expanded,
+        prev_rel_len: root_prev_len,
+        built_children: Vec::with_capacity(root_children.len()),
+        remaining_children: root_children.into_iter(),
+    }];
+
+    loop {
+        let next_child = stack
+            .last_mut()
+            .and_then(|frame| frame.remaining_children.next());
+        if let Some((child_name, child_node)) = next_child {
+            let is_folder = child_node.file.is_none() || !child_node.children.is_empty();
+            let (prev_len, id) = push_path(rel_buf, id_buf, &child_name, is_folder);
+            if is_folder {
+                let is_expanded = expanded.contains(&id);
+                let sorted = sorted_children(child_node.children);
+                stack.push(IterativeTreeFrame {
+                    id,
+                    label: child_name,
+                    expanded: is_expanded,
+                    prev_rel_len: prev_len,
+                    built_children: Vec::with_capacity(sorted.len()),
+                    remaining_children: sorted.into_iter(),
+                });
+            } else {
+                let label = child_node
+                    .file
+                    .and_then(|path| path.file_name())
+                    .map(|file_name| file_name.to_string_lossy().into_owned())
+                    .unwrap_or(child_name);
+                rel_buf.truncate(prev_len);
+                if let Some(parent) = stack.last_mut() {
+                    parent.built_children.push(make_leaf(id, label));
+                }
+            }
+        } else {
+            let Some(frame) = stack.pop() else {
+                unreachable!("iterative tree stack always contains at least the root frame");
+            };
+            rel_buf.truncate(frame.prev_rel_len);
+            let built = make_folder(frame.id, frame.label, frame.expanded, frame.built_children);
+            if let Some(parent) = stack.last_mut() {
+                parent.built_children.push(built);
+            } else {
+                return built;
+            }
+        }
+    }
+}
+
 fn build_prepared_node(
     name: String,
     node: TreeNode<'_>,
@@ -328,48 +430,26 @@ fn build_prepared_node(
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> PreparedTreeNode {
-    let is_folder = node.file.is_none() || !node.children.is_empty();
-    let prev_len = rel_buf.len();
-    if prev_len > 0 {
-        rel_buf.push('/');
-    }
-    rel_buf.push_str(&name);
-
-    id_buf.clear();
-    id_buf.push_str(if is_folder { "dir:" } else { "file:" });
-    id_buf.push_str(namespace);
-    id_buf.push_str(rel_buf);
-    let id = SharedString::from(id_buf.as_str());
-
-    let prepared = if is_folder {
-        let mut children = Vec::with_capacity(node.children.len());
-        for (child_name, child) in sorted_children(node.children) {
-            children.push(build_prepared_node(
-                child_name, child, rel_buf, id_buf, expanded, namespace,
-            ));
-        }
-        let is_expanded = expanded.contains(&id);
-        PreparedTreeNode {
-            id,
-            label: name,
-            expanded: is_expanded,
-            children,
-        }
-    } else {
-        let label = node
-            .file
-            .and_then(|path| path.file_name())
-            .map(|file_name| file_name.to_string_lossy().into_owned())
-            .unwrap_or(name);
-        PreparedTreeNode {
+    build_tree_iterative(
+        name,
+        node,
+        rel_buf,
+        id_buf,
+        expanded,
+        namespace,
+        |id, label| PreparedTreeNode {
             id,
             label,
             expanded: false,
             children: Vec::new(),
-        }
-    };
-    rel_buf.truncate(prev_len);
-    prepared
+        },
+        |id, label, expanded, children| PreparedTreeNode {
+            id,
+            label,
+            expanded,
+            children,
+        },
+    )
 }
 
 /// Builds a `Send`-safe intermediate representation of the repository file tree
@@ -768,40 +848,20 @@ fn build_item(
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> TreeItem {
-    let is_folder = node.file.is_none() || !node.children.is_empty();
-    let prev_len = rel_buf.len();
-    if prev_len > 0 {
-        rel_buf.push('/');
-    }
-    rel_buf.push_str(&name);
-
-    id_buf.clear();
-    id_buf.push_str(if is_folder { "dir:" } else { "file:" });
-    id_buf.push_str(namespace);
-    id_buf.push_str(rel_buf);
-    let id = SharedString::from(id_buf.as_str());
-
-    let mut item = if is_folder {
-        let mut children = Vec::with_capacity(node.children.len());
-        for (child_name, child) in sorted_children(node.children) {
-            children.push(build_item(
-                child_name, child, rel_buf, id_buf, expanded, namespace,
-            ));
-        }
-        TreeItem::new(id.clone(), name)
-            .children(children)
-            .expanded(expanded.contains(&id))
-    } else {
-        let label = node
-            .file
-            .and_then(|path| path.file_name())
-            .map(|file_name| file_name.to_string_lossy().into_owned())
-            .unwrap_or(name);
-        TreeItem::new(id, label)
-    };
-    let _ = &mut item;
-    rel_buf.truncate(prev_len);
-    item
+    build_tree_iterative(
+        name,
+        node,
+        rel_buf,
+        id_buf,
+        expanded,
+        namespace,
+        TreeItem::new,
+        |id, label, is_expanded, children| {
+            TreeItem::new(id, label)
+                .children(children)
+                .expanded(is_expanded)
+        },
+    )
 }
 
 pub(crate) fn section_from_group_id(id: &str) -> Option<ChangeSection> {
@@ -937,5 +997,25 @@ mod status_tests {
         assert_eq!(unstaged_items.len(), 1);
         assert_eq!(unstaged_items[0].id, "file:unstaged:src/new_name.rs");
         assert_eq!(unstaged_items[0].label, "src/new_name.rs");
+    }
+
+    #[test]
+    fn deeply_nested_file_tree_builds_iteratively_without_stack_overflow() {
+        let mut deep = PathBuf::new();
+        for i in 0..500 {
+            deep.push(format!("d{i}"));
+        }
+        deep.push("leaf.rs");
+        let paths = vec![deep];
+        let items = super::build_repo_file_items(&paths, &HashSet::new(), FileTreeView::Tree, "");
+        assert_eq!(items.len(), 1);
+        let mut cursor = &items[0];
+        for i in 0..500 {
+            assert_eq!(cursor.label, format!("d{i}"));
+            assert_eq!(cursor.children.len(), 1);
+            cursor = &cursor.children[0];
+        }
+        assert_eq!(cursor.label, "leaf.rs");
+        assert!(cursor.children.is_empty());
     }
 }

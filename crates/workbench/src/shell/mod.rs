@@ -428,6 +428,10 @@ impl FileTreeDiffState {
             app.schedule_save_file_tree_expanded_items(cx);
             cx.notify();
         });
+        cx.on_release(|app: &mut AppShell, cx: &mut App| {
+            app.unmount_plugins(cx);
+        })
+        .detach();
         let app_weak = cx.weak_entity();
         let _tree_observer = cx.observe(&file_tree, move |app, tree, cx| {
             let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
@@ -1926,6 +1930,16 @@ impl AppShell {
                 cx,
             );
         }
+    }
+
+    /// Unmounts all mounted plugins in reverse registration order.
+    pub fn unmount_plugins(&mut self, cx: &mut App) {
+        self.plugins.unmount_all(cx);
+    }
+
+    /// Notifies the plugin host that a lazy view (such as `"terminal"`) opened.
+    pub fn notify_plugin_view_opened(&mut self, view_id: &str) {
+        self.plugins.notify_view_opened(view_id);
     }
 
     pub fn active_repo_info(&self, cx: &App) -> Option<crate::plugin::ActiveRepoInfo> {

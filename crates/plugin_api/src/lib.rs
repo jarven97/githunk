@@ -586,11 +586,7 @@ impl PluginHost {
     pub fn emit_event(&mut self, event: WorkbenchEvent, ctx: &PluginContext, cx: &mut App) {
         // Lazily activate OnOriginKind plugins when a matching repo opens.
         if let WorkbenchEvent::RepoOpened { ref origin, .. } = event {
-            let kind = match origin {
-                RepoOrigin::Local => "local",
-                RepoOrigin::RemoteSsh { .. } => "remote_ssh",
-                _ => "remote",
-            };
+            let kind = origin.kind_id();
             for entry in &mut self.entries {
                 if entry.status == PluginStatus::Mounted
                     && entry.manifest.activation == ActivationPolicy::OnOriginKind(kind)
@@ -604,7 +600,7 @@ impl PluginHost {
         let active_plugins: Vec<Rc<dyn WorkbenchPlugin>> = self
             .entries
             .iter()
-            .filter(|e| matches!(e.status, PluginStatus::Active | PluginStatus::Registered))
+            .filter(|e| e.status == PluginStatus::Active)
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         for plugin in active_plugins {
@@ -612,19 +608,25 @@ impl PluginHost {
         }
     }
 
-    /// Collects static + dynamic commands across all non-failed plugins.
+    /// Collects static + dynamic commands across all non-failed plugins in O(N).
     pub fn collect_commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let mut out: Vec<CommandSpec> = self.command_bus.all().to_vec();
-        let mut seen: HashSet<String> = out.iter().map(|c| c.id.clone()).collect();
+        let mut index_by_id: HashMap<String, usize> = out
+            .iter()
+            .enumerate()
+            .map(|(idx, c)| (c.id.clone(), idx))
+            .collect();
         for entry in &self.entries {
             if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
                 continue;
             }
             for cmd in entry.plugin.commands(ctx) {
-                if seen.insert(cmd.id.clone()) {
+                if let Some(&idx) = index_by_id.get(&cmd.id) {
+                    out[idx] = cmd;
+                } else {
+                    let idx = out.len();
+                    index_by_id.insert(cmd.id.clone(), idx);
                     out.push(cmd);
-                } else if let Some(existing) = out.iter_mut().find(|c| c.id == cmd.id) {
-                    *existing = cmd;
                 }
             }
         }
@@ -1020,5 +1022,165 @@ mod tests {
             worktree_path: PathBuf::from("/tmp/repo"),
         });
         assert_eq!(event_bus.recent().len(), 2);
+    }
+
+    struct LifecycleSpyPlugin {
+        id: &'static str,
+        activation: ActivationPolicy,
+        events: Rc<std::cell::RefCell<Vec<&'static str>>>,
+        unmounted: Rc<std::cell::RefCell<Vec<&'static str>>>,
+        dynamic_label: Option<&'static str>,
+    }
+
+    impl WorkbenchPlugin for LifecycleSpyPlugin {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> String {
+            self.id.to_owned()
+        }
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id,
+                display_name: self.id,
+                version: "0.1.0",
+                dependencies: &[],
+                activation: self.activation,
+            }
+        }
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut App,
+        ) -> Result<(), PluginError> {
+            struct SharedCmd;
+            impl CommandMarker for SharedCmd {
+                const ID: &'static str = "shared.cmd";
+            }
+            if self.dynamic_label.is_some() {
+                registrar.register_command(CommandSpec::for_marker::<SharedCmd>(
+                    "Test",
+                    "Static Label",
+                    gpui_kit::assets::IconName::Globe,
+                ));
+            }
+            Ok(())
+        }
+        fn on_unmount(&self, _cx: &mut App) {
+            self.unmounted.borrow_mut().push(self.id);
+        }
+        fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
+            self.events.borrow_mut().push(self.id);
+        }
+        fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+            struct SharedCmd;
+            impl CommandMarker for SharedCmd {
+                const ID: &'static str = "shared.cmd";
+            }
+            match self.dynamic_label {
+                Some(label) => vec![CommandSpec::for_marker::<SharedCmd>(
+                    "Test",
+                    label,
+                    gpui_kit::assets::IconName::Globe,
+                )],
+                None => Vec::new(),
+            }
+        }
+    }
+
+    fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
+        let router: Rc<dyn BackendRouter> =
+            Rc::new(githunk_backend::CompositeBackendRouter::new(RepoOrigin::Local));
+        PluginContext {
+            active_repo: None,
+            host: std::sync::Arc::new(githunk_platform::NoopAppHost),
+            router,
+            services: Rc::clone(host.services()),
+            settings: Rc::clone(host.settings_store()),
+            reviews_dir: PathBuf::from("/tmp/reviews"),
+            open_repository: Rc::new(|_, _, _| {}),
+            refresh_active_tab: Rc::new(|_| {}),
+            notify: Rc::new(|_| {}),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn plugin_lifecycle_enforces_active_events_lazy_activation_and_reverse_unmount(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let unmounted = Rc::new(std::cell::RefCell::new(Vec::new()));
+
+        let mut host = PluginHost::new();
+        host.register(Rc::new(LifecycleSpyPlugin {
+            id: "p.view",
+            activation: ActivationPolicy::OnViewOpen("terminal"),
+            events: Rc::clone(&events),
+            unmounted: Rc::clone(&unmounted),
+            dynamic_label: Some("Dynamic Override"),
+        }));
+        host.register(Rc::new(LifecycleSpyPlugin {
+            id: "p.origin",
+            activation: ActivationPolicy::OnOriginKind("remote_web"),
+            events: Rc::clone(&events),
+            unmounted: Rc::clone(&unmounted),
+            dynamic_label: None,
+        }));
+
+        // Registered (unmounted) plugins must NOT receive events.
+        let ctx = dummy_plugin_context(&host);
+        cx.update(|cx| {
+            host.emit_event(
+                WorkbenchEvent::RepoOpened {
+                    origin: RepoOrigin::Local,
+                    worktree_path: PathBuf::from("/tmp/a"),
+                },
+                &ctx,
+                cx,
+            );
+        });
+        assert!(events.borrow().is_empty());
+
+        // Mount puts lazy plugins into Mounted state (still inactive).
+        cx.update(|cx| {
+            host.mount_all(cx).unwrap();
+        });
+        assert_eq!(host.status("p.view"), Some(&PluginStatus::Mounted));
+        assert_eq!(host.status("p.origin"), Some(&PluginStatus::Mounted));
+
+        // Opening the "terminal" view activates p.view.
+        host.notify_view_opened("terminal");
+        assert_eq!(host.status("p.view"), Some(&PluginStatus::Active));
+        assert_eq!(host.status("p.origin"), Some(&PluginStatus::Mounted));
+
+        // Opening a RemoteWeb repo activates p.origin via origin.kind_id().
+        cx.update(|cx| {
+            host.emit_event(
+                WorkbenchEvent::RepoOpened {
+                    origin: RepoOrigin::RemoteWeb {
+                        endpoint: "remote-web".into(),
+                    },
+                    worktree_path: PathBuf::from("/tmp/b"),
+                },
+                &ctx,
+                cx,
+            );
+        });
+        assert_eq!(host.status("p.origin"), Some(&PluginStatus::Active));
+        assert_eq!(*events.borrow(), vec!["p.view", "p.origin"]);
+
+        // collect_commands overrides static command with dynamic command in O(N).
+        let read_ctx = ctx.read();
+        let cmds = host.collect_commands(&read_ctx);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].label, "Dynamic Override");
+
+        // unmount_all invokes plugins in reverse order.
+        cx.update(|cx| {
+            host.unmount_all(cx);
+        });
+        assert_eq!(*unmounted.borrow(), vec!["p.origin", "p.view"]);
+        assert_eq!(host.status("p.view"), Some(&PluginStatus::Unmounted));
+        assert_eq!(host.status("p.origin"), Some(&PluginStatus::Unmounted));
     }
 }

@@ -455,14 +455,21 @@ impl AppHost for DesktopAppHost {
     }
 
     fn open_url(&self, url: &str) -> Result<(), PlatformError> {
+        let safe_url = validate_external_url(url)?;
         #[cfg(target_os = "macos")]
-        let spawn_result = std::process::Command::new("open").arg(url).spawn();
+        let spawn_result = std::process::Command::new("open")
+            .arg("--")
+            .arg(safe_url)
+            .spawn();
         #[cfg(target_os = "windows")]
-        let spawn_result = std::process::Command::new("cmd")
-            .args(["/c", "start", "", url])
+        let spawn_result = std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(safe_url)
             .spawn();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let spawn_result = std::process::Command::new("xdg-open").arg(url).spawn();
+        let spawn_result = std::process::Command::new("xdg-open")
+            .arg(safe_url)
+            .spawn();
         spawn_result
             .map(|_| ())
             .map_err(|err| PlatformError::Failed(err.to_string()))
@@ -505,19 +512,25 @@ impl AppHost for DesktopAppHost {
     fn set_secret(&self, key: &str, value: &str) -> Result<(), PlatformError> {
         #[cfg(target_os = "macos")]
         {
+            use std::io::Write as _;
+            use std::process::Stdio;
+
             const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
-            let output = std::process::Command::new("/usr/bin/security")
-                .args([
-                    "add-generic-password",
-                    "-U",
-                    "-s",
-                    KEYCHAIN_SERVICE,
-                    "-a",
-                    key,
-                    "-w",
-                    value,
-                ])
-                .output()
+            let stdin_script = format_security_add_password_stdin(KEYCHAIN_SERVICE, key, value)?;
+            let mut child = std::process::Command::new("/usr/bin/security")
+                .arg("-i")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|err| PlatformError::Failed(err.to_string()))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(stdin_script.as_bytes())
+                    .map_err(|err| PlatformError::Failed(err.to_string()))?;
+            }
+            let output = child
+                .wait_with_output()
                 .map_err(|err| PlatformError::Failed(err.to_string()))?;
             if output.status.success() {
                 Ok(())
@@ -564,5 +577,122 @@ impl AppHost for DesktopAppHost {
             let _ = key;
             Err(PlatformError::Unsupported)
         }
+    }
+}
+
+/// Validates an external URL before handing it to the OS URL handler.
+///
+/// Only `http` and `https` schemes with a non-empty authority and zero control
+/// or whitespace characters are permitted, preventing local file opening,
+/// custom URI handler abuse, and shell metacharacter injection.
+pub(crate) fn validate_external_url(raw: &str) -> Result<&str, PlatformError> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err(PlatformError::Failed("external URL must not be empty".into()));
+    }
+    if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err(PlatformError::Failed(
+            "external URL must not contain whitespace or control characters".into(),
+        ));
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(PlatformError::Failed(
+            "external URL must use an explicit http or https scheme".into(),
+        ));
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return Err(PlatformError::Failed(format!(
+            "unsupported external URL scheme '{scheme}'"
+        )));
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err(PlatformError::Failed(
+            "external URL must include a non-empty host".into(),
+        ));
+    }
+    Ok(url)
+}
+
+/// Formats an interactive `/usr/bin/security -i` command line so secret values
+/// are passed over stdin rather than process argv.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn format_security_add_password_stdin(
+    service: &str,
+    key: &str,
+    value: &str,
+) -> Result<String, PlatformError> {
+    fn escape_security_arg(field: &str, s: &str) -> Result<String, PlatformError> {
+        if s.chars().any(|ch| ch == '\0' || ch == '\r' || ch == '\n') {
+            return Err(PlatformError::Failed(format!(
+                "keychain {field} must not contain NUL or newline characters"
+            )));
+        }
+        let mut out = String::with_capacity(s.len() + 2);
+        out.push('"');
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                other => out.push(other),
+            }
+        }
+        out.push('"');
+        Ok(out)
+    }
+
+    let svc = escape_security_arg("service", service)?;
+    let acct = escape_security_arg("key", key)?;
+    let secret = escape_security_arg("value", value)?;
+    Ok(format!(
+        "add-generic-password -U -s {svc} -a {acct} -w {secret}\n"
+    ))
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn validate_external_url_allows_http_and_https_with_queries() {
+        let https_url = ["https", "://example.invalid/org/repo/pull/42?tab=files&w=1#top"].concat();
+        assert_eq!(validate_external_url(&https_url).unwrap(), https_url);
+
+        let http_url = ["HTTP", "://localhost:8080/callback?code=abc"].concat();
+        assert_eq!(validate_external_url(&http_url).unwrap(), http_url);
+    }
+
+    #[test]
+    fn validate_external_url_rejects_dangerous_schemes_and_control_chars() {
+        let file_url = ["file", ":///etc/passwd"].concat();
+        assert!(validate_external_url(&file_url).is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("-a Calculator").is_err());
+        assert!(validate_external_url("").is_err());
+        let empty_host = ["https", ":///only-path"].concat();
+        assert!(validate_external_url(&empty_host).is_err());
+        let injected = ["https", "://example.invalid/a\ncalc.exe"].concat();
+        assert!(validate_external_url(&injected).is_err());
+        let spaced = ["https", "://example.invalid/a b"].concat();
+        assert!(validate_external_url(&spaced).is_err());
+    }
+
+    #[test]
+    fn format_security_stdin_escapes_quotes_and_rejects_newlines() {
+        let script = format_security_add_password_stdin(
+            "dev.GitHunk.GitHunk",
+            "forge.github.token",
+            r#"tok\"en"val"#,
+        )
+        .unwrap();
+        assert!(script.starts_with("add-generic-password -U -s \"dev.GitHunk.GitHunk\" "));
+        assert!(script.contains(r#"-w "tok\\\"en\"val""#));
+        assert!(script.ends_with('\n'));
+
+        assert!(
+            format_security_add_password_stdin("svc", "key", "line1\nadd-generic-password")
+                .is_err()
+        );
+        assert!(format_security_add_password_stdin("svc", "key\0", "val").is_err());
     }
 }

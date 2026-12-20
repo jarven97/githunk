@@ -132,6 +132,32 @@ fn escape_curl_config_value(value: &str) -> String {
     out
 }
 
+/// Maximum HTTP response payload accepted from `curl` (16 MiB).
+#[cfg(not(target_family = "wasm"))]
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum stderr capture from `curl` (64 KiB).
+#[cfg(not(target_family = "wasm"))]
+const MAX_STDERR_BYTES: usize = 64 * 1024;
+
+#[cfg(not(target_family = "wasm"))]
+fn read_capped<R: std::io::Read>(
+    reader: R,
+    max_bytes: usize,
+) -> std::io::Result<(Vec<u8>, bool)> {
+    use std::io::Read as _;
+
+    let mut buf = Vec::new();
+    let mut limited = reader.take(max_bytes.saturating_add(1) as u64);
+    limited.read_to_end(&mut buf)?;
+    if buf.len() > max_bytes {
+        buf.truncate(max_bytes);
+        Ok((buf, true))
+    } else {
+        Ok((buf, false))
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn send_via_curl_blocking(
     timeout_secs: u64,
@@ -143,6 +169,7 @@ fn send_via_curl_blocking(
     let mut config = String::new();
     config.push_str("silent\nshow-error\n");
     config.push_str(&format!("max-time = {timeout_secs}\n"));
+    config.push_str(&format!("max-filesize = {MAX_RESPONSE_BYTES}\n"));
     config.push_str(&format!("request = {}\n", request.method.as_str()));
     config.push_str(&format!("url = {}\n", escape_curl_config_value(&request.url)));
     for (k, v) in &request.headers {
@@ -179,20 +206,47 @@ fn send_via_curl_blocking(
             .map_err(|err| ForgeError::Network(format!("failed to write curl config: {err}")))?;
     }
 
-    let output = child
-        .wait_with_output()
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stderr_handle = std::thread::spawn(move || {
+        stderr_pipe
+            .map(|pipe| read_capped(pipe, MAX_STDERR_BYTES))
+            .transpose()
+    });
+    let (stdout_bytes, stdout_truncated) = match stdout_pipe {
+        Some(pipe) => read_capped(pipe, MAX_RESPONSE_BYTES)
+            .map_err(|err| ForgeError::Network(format!("failed to read curl stdout: {err}")))?,
+        None => (Vec::new(), false),
+    };
+    if stdout_truncated {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stderr_handle.join();
+        return Err(ForgeError::Network(format!(
+            "response body exceeded maximum allowed size ({MAX_RESPONSE_BYTES} bytes)"
+        )));
+    }
+    let status_exit = child
+        .wait()
         .map_err(|err| ForgeError::Network(format!("curl execution failed: {err}")))?;
+    let stderr_bytes = stderr_handle
+        .join()
+        .ok()
+        .and_then(|res| res.ok())
+        .flatten()
+        .map(|(bytes, _)| bytes)
+        .unwrap_or_default();
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !status_exit.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
         return Err(ForgeError::Network(if stderr.is_empty() {
-            format!("curl exited with status {}", output.status)
+            format!("curl exited with status {status_exit}")
         } else {
             stderr
         }));
     }
 
-    let raw = String::from_utf8_lossy(&output.stdout);
+    let raw = String::from_utf8_lossy(&stdout_bytes);
     let (body, code_str) = raw.rsplit_once('\n').ok_or_else(|| {
         ForgeError::Protocol("curl output missing trailing HTTP status code".into())
     })?;
@@ -211,5 +265,30 @@ impl ForgeHttpTransport for CurlHttpTransport {
     fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse> {
         let timeout_secs = self.timeout_secs;
         Box::pin(async move { send_via_curl_blocking(timeout_secs, request) })
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_capped_reads_within_limit_and_flags_overflow() {
+        let (bytes, truncated) = read_capped(Cursor::new(b"hello world"), 11).unwrap();
+        assert_eq!(bytes, b"hello world");
+        assert!(!truncated);
+
+        let (bytes, truncated) = read_capped(Cursor::new(b"hello world!"), 11).unwrap();
+        assert_eq!(bytes, b"hello world");
+        assert!(truncated);
+    }
+
+    #[test]
+    fn escape_curl_config_value_escapes_quotes_backslashes_and_newlines() {
+        assert_eq!(
+            escape_curl_config_value("Bearer \"a\\b\"\r\nc"),
+            "\"Bearer \\\"a\\\\b\\\"  c\""
+        );
     }
 }

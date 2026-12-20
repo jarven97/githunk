@@ -64,16 +64,27 @@ pub enum ResolvedFileIcon {
     },
 }
 
+/// Upper bound on cached icon entries to prevent unbounded memory growth in
+/// huge repositories while keeping hot-path lookups O(1).
+pub const MAX_ICON_CACHE_ENTRIES: usize = 4096;
+
 /// Pluggable file tree icon theme provider (pure read, zero side effects).
 pub trait FileIconProvider: 'static {
     fn id(&self) -> &'static str;
     fn display_name(&self) -> &str;
+    /// Returns `true` if this provider inspects `query.rel_path` (e.g. exact
+    /// relative-path rules like `.github/workflows/ci.yml`). When all active
+    /// providers return `false`, the registry caches by `file_name` so files
+    /// across deep directories share cache entries.
+    fn uses_full_path(&self) -> bool {
+        false
+    }
     fn resolve(&self, query: &FileIconQuery<'_>, is_dark: bool) -> Option<ResolvedFileIcon>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct IconCacheKey {
-    rel_path: String,
+    lookup_key: String,
     is_dir: bool,
     is_expanded: bool,
     is_symlink: bool,
@@ -156,8 +167,14 @@ impl FileIconRegistry {
     /// Resolves an icon by consulting the active provider first, then falling
     /// back through remaining providers in registration order.
     pub fn resolve(&self, query: &FileIconQuery<'_>, is_dark: bool) -> Option<ResolvedFileIcon> {
+        let needs_full_path = self.providers.iter().any(|p| p.uses_full_path());
+        let lookup_key = if needs_full_path {
+            query.rel_path.to_owned()
+        } else {
+            query.file_name.to_owned()
+        };
         let key = IconCacheKey {
-            rel_path: query.rel_path.to_owned(),
+            lookup_key,
             is_dir: query.is_dir,
             is_expanded: query.is_expanded,
             is_symlink: query.is_symlink,
@@ -186,7 +203,11 @@ impl FileIconRegistry {
             }
         }
 
-        self.cache.borrow_mut().insert(key, resolved.clone());
+        let mut cache = self.cache.borrow_mut();
+        if cache.len() >= MAX_ICON_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(key, resolved.clone());
         resolved
     }
 }
@@ -355,8 +376,61 @@ impl FileIconProvider for JsonFileIconThemeProvider {
         &self.theme.name
     }
 
+    fn uses_full_path(&self) -> bool {
+        !self.theme.file_paths.is_empty()
+            || self
+                .theme
+                .light
+                .as_deref()
+                .is_some_and(|l| !l.file_paths.is_empty())
+    }
+
     fn resolve(&self, query: &FileIconQuery<'_>, is_dark: bool) -> Option<ResolvedFileIcon> {
         let key = self.lookup_key(query, is_dark)?;
         self.resolve_def_key(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NameOnlyProvider;
+    impl FileIconProvider for NameOnlyProvider {
+        fn id(&self) -> &'static str {
+            "test.name_only"
+        }
+        fn display_name(&self) -> &str {
+            "Name Only"
+        }
+        fn resolve(&self, _query: &FileIconQuery<'_>, _is_dark: bool) -> Option<ResolvedFileIcon> {
+            Some(ResolvedFileIcon::Builtin {
+                icon: IconName::File,
+                color: None,
+            })
+        }
+    }
+
+    #[test]
+    fn cache_shares_entries_by_file_name_when_no_provider_uses_full_path() {
+        let mut registry = FileIconRegistry::new();
+        registry.register(Rc::new(NameOnlyProvider));
+
+        assert!(registry.resolve(&FileIconQuery::for_file("a/b/mod.rs"), true).is_some());
+        assert!(registry.resolve(&FileIconQuery::for_file("x/y/z/mod.rs"), true).is_some());
+        assert_eq!(registry.cache_len(), 1);
+    }
+
+    #[test]
+    fn cache_enforces_upper_bound_without_unbounded_growth() {
+        let mut registry = FileIconRegistry::new();
+        registry.register(Rc::new(NameOnlyProvider));
+
+        for i in 0..(MAX_ICON_CACHE_ENTRIES + 50) {
+            let name = format!("file_{i}.rs");
+            let _ = registry.resolve(&FileIconQuery::for_file(&name), true);
+        }
+        assert!(registry.cache_len() <= MAX_ICON_CACHE_ENTRIES);
+        assert!(registry.cache_len() > 0);
     }
 }

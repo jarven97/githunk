@@ -42,6 +42,17 @@ impl RepoOrigin {
         matches!(self, Self::Demo)
     }
 
+    /// Stable machine-readable origin kind identifier used for plugin
+    /// `ActivationPolicy::OnOriginKind` matching and diagnostics.
+    pub const fn kind_id(&self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::RemoteSsh { .. } => "remote_ssh",
+            Self::RemoteWeb { .. } => "remote_web",
+            Self::Demo => "demo",
+        }
+    }
+
     /// Stable connection identity key used to deduplicate repositories and
     /// route backend operations to the matching connection.
     pub fn connection_key(&self) -> String {
