@@ -14,6 +14,7 @@ members = [
     "crates/forge_api",
     "crates/forge_github",
     "crates/forge_gitlab",
+    "crates/forge_vfs",
     "crates/git_core",
     "crates/review_model",
     "crates/review_ledger",
