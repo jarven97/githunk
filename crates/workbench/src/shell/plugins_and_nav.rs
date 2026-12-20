@@ -606,12 +606,11 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         rev: String,
         cx: &mut App,
     ) -> Result<(), String> {
-        let oid = resolve_commit_oid(&repo_path, &rev)?;
         self.app
             .update(cx, |app, cx| {
-                app.open_and_reveal_commit(repo_path, oid, cx);
+                app.open_and_reveal_revision(repo_path, rev, cx)
             })
-            .map_err(|_| "workbench window is unavailable".to_owned())
+            .map_err(|_| "workbench window is unavailable".to_owned())?
     }
 
     fn open_file_blame(
@@ -747,38 +746,143 @@ pub(crate) fn parse_hex_oid(hex: &str) -> Option<[u8; 20]> {
     Some(out)
 }
 
-fn resolve_commit_oid(repo_path: &Path, rev: &str) -> Result<[u8; 20], String> {
+pub(crate) fn validate_revision_spec(rev: &str) -> Result<&str, String> {
     let trimmed = rev.trim();
     if trimmed.is_empty() {
         return Err("revision must not be empty".to_owned());
     }
-    if let Some(oid) = parse_hex_oid(trimmed) {
-        return Ok(oid);
+    if trimmed.starts_with('-') || trimmed.contains('\0') {
+        return Err(format!("invalid revision '{trimmed}'"));
     }
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo_path)
-            .args(["rev-parse", "--verify", &format!("{trimmed}^{{commit}}")])
-            .output()
-            .map_err(|err| format!("failed to run git rev-parse: {err}"))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let detail = stderr.trim();
-            return Err(if detail.is_empty() {
-                format!("unknown revision '{trimmed}' in {}", repo_path.display())
-            } else {
-                format!("unknown revision '{trimmed}': {detail}")
-            });
+    Ok(trimmed)
+}
+
+impl AppShell {
+    /// Opens `work_dir` and reveals the commit denoted by `rev` (full 40-char
+    /// SHA, short SHA, branch, tag, or rev expression). Full SHAs reveal
+    /// immediately; symbolic/short revisions resolve asynchronously via the
+    /// active backend's `AsyncRepoReadService::resolve_ref_hex` so the UI
+    /// thread never blocks on a synchronous `git` subprocess and Remote/Web
+    /// origins work uniformly.
+    pub fn open_and_reveal_revision(
+        &mut self,
+        work_dir: PathBuf,
+        rev: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let trimmed = validate_revision_spec(&rev)?.to_owned();
+        if let Some(oid) = parse_hex_oid(&trimmed) {
+            self.open_and_reveal_commit(work_dir, oid, cx);
+            return Ok(());
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        parse_hex_oid(stdout.trim())
-            .ok_or_else(|| format!("unexpected git rev-parse output for '{trimmed}'"))
+
+        self.open_repository(work_dir.clone(), cx);
+        let tab = self.active_tab();
+        let existing_context = tab
+            .as_ref()
+            .and_then(|t| t.read(cx).snapshot.as_ref().map(|s| s.context.clone()));
+        let bundle = tab
+            .as_ref()
+            .and_then(|t| self.bundle_for_tab(t, cx))
+            .or_else(|| self.bundle_for_origin(&githunk_core::RepoOrigin::Local))
+            .ok_or_else(|| "no backend available to resolve revision".to_owned())?;
+        let target_tab_id = tab.as_ref().map(|t| t.read(cx).id);
+        let commit_spec = format!("{trimmed}^{{commit}}");
+
+        cx.spawn(async move |this, cx| {
+            let context = match existing_context {
+                Some(ctx) => Ok(ctx),
+                None => bundle
+                    .read
+                    .open_repo_context(work_dir.clone())
+                    .await
+                    .map_err(|err| err.to_string()),
+            };
+            let resolved = match context {
+                Ok(ctx) => match bundle.read.resolve_ref_hex(ctx.clone(), commit_spec).await {
+                    Ok(Some(hex)) => Ok(Some(hex)),
+                    Ok(None) => bundle
+                        .read
+                        .resolve_ref_hex(ctx, trimmed.clone())
+                        .await
+                        .map_err(|err| err.to_string()),
+                    Err(err) => Err(err.to_string()),
+                },
+                Err(err) => Err(err),
+            };
+
+            let _ = this.update(cx, |app, cx| match resolved {
+                Ok(Some(hex)) => {
+                    if let Some(oid) = parse_hex_oid(&hex) {
+                        app.open_and_reveal_commit(work_dir, oid, cx);
+                    } else {
+                        let msg = format!("unexpected revision output for '{trimmed}': {hex}");
+                        app_log::warn("nav", "resolve-rev", msg.clone());
+                        if let Some(id) = target_tab_id
+                            && let Some(tab) = app.repository_tab(id, cx)
+                        {
+                            tab.update(cx, |tab, cx| {
+                                tab.error = Some(msg);
+                                cx.notify();
+                            });
+                        }
+                    }
+                }
+                Ok(None) => {
+                    let msg = format!("unknown revision '{trimmed}' in {}", work_dir.display());
+                    app_log::warn("nav", "resolve-rev", msg.clone());
+                    if let Some(id) = target_tab_id
+                        && let Some(tab) = app.repository_tab(id, cx)
+                    {
+                        tab.update(cx, |tab, cx| {
+                            tab.error = Some(msg);
+                            cx.notify();
+                        });
+                    }
+                }
+                Err(err) => {
+                    let msg = format!("failed to resolve revision '{trimmed}': {err}");
+                    app_log::warn("nav", "resolve-rev", msg.clone());
+                    if let Some(id) = target_tab_id
+                        && let Some(tab) = app.repository_tab(id, cx)
+                    {
+                        tab.update(cx, |tab, cx| {
+                            tab.error = Some(msg);
+                            cx.notify();
+                        });
+                    }
+                }
+            });
+        })
+        .detach();
+
+        Ok(())
     }
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = repo_path;
-        Err("revision resolution requires a 40-character commit SHA on wasm".to_owned())
+}
+
+#[cfg(test)]
+mod nav_rev_tests {
+    use super::{parse_hex_oid, validate_revision_spec};
+
+    #[test]
+    fn validate_revision_spec_rejects_empty_flag_and_nul() {
+        assert!(validate_revision_spec("").is_err());
+        assert!(validate_revision_spec("   ").is_err());
+        assert!(validate_revision_spec("--all").is_err());
+        assert!(validate_revision_spec("HEAD\0bad").is_err());
+        assert_eq!(
+            validate_revision_spec("  HEAD~1  ").as_deref(),
+            Ok("HEAD~1")
+        );
+    }
+
+    #[test]
+    fn parse_hex_oid_accepts_40_hex_and_rejects_short_or_invalid() {
+        let hex = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        let parsed = parse_hex_oid(hex).expect("valid 40-char hex");
+        assert_eq!(parsed[0], 0xa1);
+        assert_eq!(parsed[19], 0x78);
+        assert!(parse_hex_oid("a1b2c3d").is_none());
+        assert!(parse_hex_oid("z1b2c3d4e5f60718293a4b5c6d7e8f9012345678").is_none());
     }
 }
