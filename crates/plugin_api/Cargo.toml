@@ -6,9 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-githunk-backend = { path = "../backend" }
-githunk-git-types = { path = "../git_types" }
-githunk-platform = { path = "../platform" }
+githunk-backend.workspace = true
+githunk-git-types.workspace = true
+githunk-platform.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 serde.workspace = true

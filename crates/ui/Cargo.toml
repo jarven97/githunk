@@ -8,15 +8,15 @@ description = "Shared cross-platform GitHunk UI components, state, themes, and i
 
 [dependencies]
 anyhow.workspace = true
-githunk-activity = { path = "../activity" }
-githunk-file-tree = { path = "../file_tree" }
-githunk-git-types = { path = "../git_types" }
-githunk-logger = { path = "../logger" }
-githunk-pet = { path = "../pet" }
-githunk-platform = { path = "../platform" }
-githunk-plugin-api = { path = "../plugin_api" }
-githunk-review-ledger = { path = "../review_ledger" }
-githunk-review-model = { path = "../review_model" }
+githunk-activity.workspace = true
+githunk-file-tree.workspace = true
+githunk-git-types.workspace = true
+githunk-logger.workspace = true
+githunk-pet.workspace = true
+githunk-platform.workspace = true
+githunk-plugin-api.workspace = true
+githunk-review-ledger.workspace = true
+githunk-review-model.workspace = true
 gpui-kit.workspace = true
 chrono.workspace = true
 image.workspace = true
@@ -40,5 +40,5 @@ web-sys = { version = "0.3", features = ["Navigator", "Window"] }
 workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-githunk-git-core = { path = "../git_core" }
+githunk-git-core.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }

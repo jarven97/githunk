@@ -7,7 +7,7 @@ license.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 futures.workspace = true
-githunk-logger = { path = "../logger" }
+githunk-logger.workspace = true
 parking_lot.workspace = true
 
 [lints]

@@ -6,13 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-githunk-backend = { path = "../../../crates/backend" }
-githunk-plugin-forge-api = { path = "../api" }
-githunk-plugin-forge-vfs = { path = "../vfs" }
-githunk-git-types = { path = "../../../crates/git_types" }
-githunk-platform = { path = "../../../crates/platform" }
-githunk-plugin-api = { path = "../../../crates/plugin_api" }
-githunk-review-ledger = { path = "../../../crates/review_ledger" }
+githunk-backend.workspace = true
+githunk-plugin-forge-api.workspace = true
+githunk-plugin-forge-vfs.workspace = true
+githunk-git-types.workspace = true
+githunk-platform.workspace = true
+githunk-plugin-api.workspace = true
+githunk-review-ledger.workspace = true
 gpui-kit.workspace = true
 serde_json.workspace = true
 

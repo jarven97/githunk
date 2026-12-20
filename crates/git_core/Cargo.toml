@@ -9,11 +9,11 @@ license.workspace = true
 chrono.workspace = true
 futures.workspace = true
 gix.workspace = true
-githunk-backend = { path = "../backend" }
-githunk-executor = { path = "../executor" }
-githunk-git-types = { path = "../git_types" }
-githunk-logger = { path = "../logger" }
-githunk-review-model = { path = "../review_model" }
+githunk-backend.workspace = true
+githunk-executor.workspace = true
+githunk-git-types.workspace = true
+githunk-logger.workspace = true
+githunk-review-model.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
 regex.workspace = true

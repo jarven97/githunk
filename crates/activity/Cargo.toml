@@ -8,11 +8,11 @@ license.workspace = true
 [dependencies]
 chrono.workspace = true
 futures.workspace = true
-githunk-backend = { path = "../backend" }
-githunk-git-types = { path = "../git_types" }
-githunk-pet = { path = "../pet" }
-githunk-plugin-api = { path = "../plugin_api" }
-githunk-review-ledger = { path = "../review_ledger" }
+githunk-backend.workspace = true
+githunk-git-types.workspace = true
+githunk-pet.workspace = true
+githunk-plugin-api.workspace = true
+githunk-review-ledger.workspace = true
 gpui-kit.workspace = true
 jiff.workspace = true
 log.workspace = true

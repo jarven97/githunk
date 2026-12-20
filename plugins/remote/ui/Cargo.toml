@@ -7,18 +7,18 @@ license.workspace = true
 
 [dependencies]
 futures.workspace = true
-githunk-backend = { path = "../../../crates/backend" }
-githunk-executor = { path = "../../../crates/executor" }
-githunk-git-types = { path = "../../../crates/git_types" }
-githunk-logger = { path = "../../../crates/logger" }
-githunk-plugin-api = { path = "../../../crates/plugin_api" }
-githunk-plugin-remote-api = { path = "../api" }
-githunk-plugin-remote-client = { path = "../client" }
+githunk-backend.workspace = true
+githunk-executor.workspace = true
+githunk-git-types.workspace = true
+githunk-logger.workspace = true
+githunk-plugin-api.workspace = true
+githunk-plugin-remote-api.workspace = true
+githunk-plugin-remote-client.workspace = true
 gpui-kit.workspace = true
 rust-i18n.workspace = true
 
 [dev-dependencies]
-githunk-platform = { path = "../../../crates/platform" }
+githunk-platform.workspace = true
 
 [lints]
 workspace = true

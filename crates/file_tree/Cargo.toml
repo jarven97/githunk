@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-githunk-git-types = { path = "../git_types" }
-githunk-plugin-api = { path = "../plugin_api" }
+githunk-git-types.workspace = true
+githunk-plugin-api.workspace = true
 gpui-kit.workspace = true
 rust-i18n.workspace = true
 

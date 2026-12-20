@@ -10,18 +10,18 @@ default = []
 test-support = []
 
 [dependencies]
-githunk-activity = { path = "../activity" }
-githunk-backend = { path = "../backend" }
-githunk-executor = { path = "../executor" }
-githunk-file-tree = { path = "../file_tree" }
-githunk-git-types = { path = "../git_types" }
-githunk-logger = { path = "../logger" }
-githunk-pet = { path = "../pet" }
-githunk-platform = { path = "../platform" }
-githunk-plugin-api = { path = "../plugin_api" }
-githunk-review-ledger = { path = "../review_ledger" }
-githunk-review-model = { path = "../review_model" }
-githunk-ui = { path = "../ui" }
+githunk-activity.workspace = true
+githunk-backend.workspace = true
+githunk-executor.workspace = true
+githunk-file-tree.workspace = true
+githunk-git-types.workspace = true
+githunk-logger.workspace = true
+githunk-pet.workspace = true
+githunk-platform.workspace = true
+githunk-plugin-api.workspace = true
+githunk-review-ledger.workspace = true
+githunk-review-model.workspace = true
+githunk-ui.workspace = true
 chrono.workspace = true
 futures.workspace = true
 log.workspace = true
@@ -32,7 +32,7 @@ serde_json.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-githunk-terminal = { path = "../terminal" }
+githunk-terminal.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 tree-sitter.workspace = true
 arborium-vue.workspace = true
@@ -42,8 +42,8 @@ arborium-scss.workspace = true
 gpui-kit = { workspace = true, features = ["syntect"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-githunk-git-core = { path = "../git_core" }
-githunk-terminal = { path = "../terminal", features = ["test-support"] }
+githunk-git-core.workspace = true
+githunk-terminal = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
 
 [lints]

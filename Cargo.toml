@@ -1,35 +1,8 @@
 [workspace]
 members = [
-    "crates/logger",
-    "crates/executor",
-    "crates/terminal",
-    "crates/updater",
-    "crates/external_apps",
-    "crates/git_types",
-    "crates/backend",
-    "crates/platform",
-    "crates/plugin_api",
-    "plugins/remote/proto",
-    "plugins/remote/api",
-    "plugins/remote/client",
-    "plugins/remote/ui",
-    "plugins/forge/api",
-    "plugins/forge/github",
-    "plugins/forge/gitlab",
-    "plugins/forge/ui",
-    "plugins/forge/vfs",
-    "crates/git_core",
-    "crates/review_model",
-    "crates/review_ledger",
-    "crates/file_tree",
-    "crates/pet",
-    "crates/activity",
-    "crates/ui",
-    "crates/workbench",
-    "crates/xtask",
-    "apps/desktop",
-    "apps/server",
-    "apps/web",
+    "apps/*",
+    "crates/*",
+    "plugins/*/*",
 ]
 resolver = "2"
 
@@ -40,6 +13,34 @@ rust-version = "1.100.0"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+# Internal workspace crates
+githunk-activity = { path = "crates/activity" }
+githunk-backend = { path = "crates/backend" }
+githunk-executor = { path = "crates/executor" }
+githunk-external-apps = { path = "crates/external_apps" }
+githunk-file-tree = { path = "crates/file_tree" }
+githunk-git-core = { path = "crates/git_core" }
+githunk-git-types = { path = "crates/git_types" }
+githunk-logger = { path = "crates/logger" }
+githunk-pet = { path = "crates/pet" }
+githunk-platform = { path = "crates/platform" }
+githunk-plugin-api = { path = "crates/plugin_api" }
+githunk-plugin-forge-api = { path = "plugins/forge/api" }
+githunk-plugin-forge-github = { path = "plugins/forge/github" }
+githunk-plugin-forge-gitlab = { path = "plugins/forge/gitlab" }
+githunk-plugin-forge-ui = { path = "plugins/forge/ui" }
+githunk-plugin-forge-vfs = { path = "plugins/forge/vfs" }
+githunk-plugin-remote-api = { path = "plugins/remote/api" }
+githunk-plugin-remote-client = { path = "plugins/remote/client" }
+githunk-plugin-remote-proto = { path = "plugins/remote/proto" }
+githunk-plugin-remote-ui = { path = "plugins/remote/ui" }
+githunk-review-ledger = { path = "crates/review_ledger" }
+githunk-review-model = { path = "crates/review_model" }
+githunk-terminal = { path = "crates/terminal" }
+githunk-ui = { path = "crates/ui" }
+githunk-updater = { path = "crates/updater" }
+githunk-workbench = { path = "crates/workbench" }
+
 alacritty_terminal = "0.26.0"
 gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 gix = { version = "=0.91.0", default-features = false, features = ["revision", "max-performance", "sha1", "status", "worktree-mutation", "blob-diff"] }

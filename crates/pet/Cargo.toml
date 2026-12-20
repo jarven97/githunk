@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
-githunk-plugin-api = { path = "../plugin_api" }
+githunk-plugin-api.workspace = true
 gpui-kit.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true

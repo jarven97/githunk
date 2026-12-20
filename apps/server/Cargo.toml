@@ -16,11 +16,11 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
 getrandom = "0.3"
-githunk-backend = { path = "../../crates/backend" }
-githunk-git-core = { path = "../../crates/git_core" }
-githunk-git-types = { path = "../../crates/git_types" }
-githunk-plugin-remote-proto = { path = "../../plugins/remote/proto", features = ["compression", "deflate", "git-types"] }
-githunk-review-ledger = { path = "../../crates/review_ledger" }
+githunk-backend.workspace = true
+githunk-git-core.workspace = true
+githunk-git-types.workspace = true
+githunk-plugin-remote-proto = { workspace = true, features = ["compression", "deflate", "git-types"] }
+githunk-review-ledger.workspace = true
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 log.workspace = true

@@ -10,14 +10,14 @@ description = "WebAssembly frontend shell for GitHunk powered by gpui-kit and gi
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-githunk-activity = { path = "../../crates/activity" }
-githunk-backend = { path = "../../crates/backend" }
-githunk-git-types = { path = "../../crates/git_types" }
-githunk-pet = { path = "../../crates/pet" }
-githunk-platform = { path = "../../crates/platform" }
-githunk-plugin-remote-client = { path = "../../plugins/remote/client" }
-githunk-ui = { path = "../../crates/ui" }
-githunk-workbench = { path = "../../crates/workbench" }
+githunk-activity.workspace = true
+githunk-backend.workspace = true
+githunk-git-types.workspace = true
+githunk-pet.workspace = true
+githunk-platform.workspace = true
+githunk-plugin-remote-client.workspace = true
+githunk-ui.workspace = true
+githunk-workbench.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 log.workspace = true

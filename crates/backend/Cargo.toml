@@ -7,9 +7,9 @@ license.workspace = true
 
 [dependencies]
 futures.workspace = true
-githunk-executor = { path = "../executor" }
-githunk-git-types = { path = "../git_types" }
-githunk-review-ledger = { path = "../review_ledger" }
+githunk-executor.workspace = true
+githunk-git-types.workspace = true
+githunk-review-ledger.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

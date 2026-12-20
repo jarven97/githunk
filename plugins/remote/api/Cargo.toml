@@ -8,9 +8,9 @@ description = "Transport-agnostic remote provider traits, registry, and ServiceK
 
 [dependencies]
 futures.workspace = true
-githunk-backend = { path = "../../../crates/backend" }
-githunk-git-types = { path = "../../../crates/git_types" }
-githunk-plugin-api = { path = "../../../crates/plugin_api" }
+githunk-backend.workspace = true
+githunk-git-types.workspace = true
+githunk-plugin-api.workspace = true
 
 [lints]
 workspace = true
