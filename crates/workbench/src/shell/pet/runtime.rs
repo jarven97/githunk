@@ -393,15 +393,6 @@ impl AppShell {
         }
     }
 
-    pub fn set_pet_reduced_motion(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.reduced_motion != enabled {
-            self.settings_form.settings.pet.reduced_motion = enabled;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
     pub fn set_pet_quiet_mode(&mut self, quiet: bool, cx: &mut Context<Self>) {
         if self.settings_form.settings.pet.quiet_mode != quiet {
             self.settings_form.settings.pet.quiet_mode = quiet;

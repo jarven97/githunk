@@ -157,7 +157,7 @@ pub fn paint_back_stage_fx(
     }
 
     // Soft pastel rainbow arc easter egg (push success / storm cleared)
-    if params.show_rainbow && !params.reduced_motion {
+    if params.show_rainbow {
         let pulse = 0.44 + 0.12 * (params.elapsed_secs * 2.4).sin();
         let bands: [(f32, u32); 4] = [
             (0.00, 0xFDA4AF),
@@ -263,7 +263,7 @@ pub fn paint_front_fx_and_weather(
     );
 
     // 1. Weather particles & cozy pastel yellow umbrella (roam & preview stages)
-    if params.show_weather_fx && !rig.lod_mini && !params.reduced_motion {
+    if params.show_weather_fx && !rig.lod_mini {
         match params.weather {
             PetWeather::Sunny => {
                 let tw = 0.028 + 0.010 * (params.elapsed_secs * 3.5).sin();
@@ -530,7 +530,7 @@ pub fn paint_front_fx_and_weather(
                 ctx.col(0xF97316, 0.96),
             );
         }
-        PetMotion::Typing if !rig.lod_mini && !params.reduced_motion => {
+        PetMotion::Typing if !rig.lod_mini => {
             let p = (params.elapsed_secs * 6.0) % 1.0;
             paint_sparkle(
                 ctx,
@@ -550,11 +550,7 @@ pub fn paint_front_fx_and_weather(
             );
         }
         PetMotion::Alert if !rig.lod_mini => {
-            let bob = if params.reduced_motion {
-                0.0
-            } else {
-                (params.elapsed_secs * 10.0).sin() * 0.015
-            };
+            let bob = (params.elapsed_secs * 10.0).sin() * 0.015;
             ctx.poly(
                 target,
                 &[
@@ -606,21 +602,19 @@ pub fn paint_front_fx_and_weather(
                     0.014,
                     ctx.col(0x533423, 0.84),
                 );
-                if !params.reduced_motion {
-                    let sp = (params.elapsed_secs * 1.1) % 1.0;
-                    let steam_col = ctx.col(0xF8FAFC, (1.0 - sp) * 0.78);
-                    ctx.stroke_cubic(
-                        target,
-                        (cx - 0.014, cy - 0.075 - sp * 0.06),
-                        &[(
-                            (cx - 0.028, cy - 0.105 - sp * 0.06),
-                            (cx + 0.004, cy - 0.125 - sp * 0.06),
-                            (cx - 0.010, cy - 0.155 - sp * 0.06),
-                        )],
-                        0.012,
-                        steam_col,
-                    );
-                }
+                let sp = (params.elapsed_secs * 1.1) % 1.0;
+                let steam_col = ctx.col(0xF8FAFC, (1.0 - sp) * 0.78);
+                ctx.stroke_cubic(
+                    target,
+                    (cx - 0.014, cy - 0.075 - sp * 0.06),
+                    &[(
+                        (cx - 0.028, cy - 0.105 - sp * 0.06),
+                        (cx + 0.004, cy - 0.125 - sp * 0.06),
+                        (cx - 0.010, cy - 0.155 - sp * 0.06),
+                    )],
+                    0.012,
+                    steam_col,
+                );
             }
             PetRoutineActivity::FocusedPatrol => {
                 let gx = 0.79;
@@ -769,11 +763,7 @@ pub fn paint_front_fx_and_weather(
             Some(PetAccessory::Glasses | PetAccessory::Goggles)
         )
     {
-        let alpha = if params.reduced_motion {
-            0.55
-        } else {
-            0.48 + 0.22 * (params.elapsed_secs * 2.2).sin()
-        };
+        let alpha = 0.48 + 0.22 * (params.elapsed_secs * 2.2).sin();
         ctx.ellipse_path(
             target,
             0.50,

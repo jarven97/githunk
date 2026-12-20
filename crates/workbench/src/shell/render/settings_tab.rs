@@ -260,13 +260,6 @@ impl AppShell {
                             .ok();
                     }
                 }),
-                on_set_pet_reduced_motion: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |enabled, cx| {
-                        app.update(cx, |app, cx| app.set_pet_reduced_motion(enabled, cx))
-                            .ok();
-                    }
-                }),
                 on_set_language: std::rc::Rc::new({
                     let app = app_entity.clone();
                     move |pref, window, cx| {

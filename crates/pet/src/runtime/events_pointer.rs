@@ -117,7 +117,7 @@ impl PetRuntimeState {
                         self.weather = PetWeather::Sunny;
                         self.auto_weather_override = false;
                     }
-                    if !self.quiet_mode && !self.reduced_motion && self.next_f32() < 0.20 {
+                    if !self.quiet_mode && self.next_f32() < 0.20 {
                         self.rainbow_until = Some(now + RAINBOW_DURATION);
                     }
                 }
@@ -570,7 +570,7 @@ impl PetRuntimeState {
     }
 
     pub fn is_visually_animating(&self) -> bool {
-        let ambient_fx_allowed = !self.quiet_mode && !self.reduced_motion;
+        let ambient_fx_allowed = !self.quiet_mode;
         self.is_busy
             || self.dragging
             || self.physics.is_animating_actively()
@@ -630,7 +630,7 @@ impl PetRuntimeState {
             PetMotion::Walk | PetMotion::Mischief => Some(CALM_ANIM_TICK_INTERVAL),
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
             PetMotion::Routine(_) => {
-                if self.reduced_motion || self.quiet_mode {
+                if self.quiet_mode {
                     Some(IDLE_TICK_INTERVAL)
                 } else {
                     Some(AMBIENT_FX_TICK_INTERVAL)
@@ -649,7 +649,6 @@ impl PetRuntimeState {
                 if self.cursor_chase
                     || (self.habitat == PetHabitatMode::FreeRoam
                         && !self.quiet_mode
-                        && !self.reduced_motion
                         && (self.weather != PetWeather::Sunny || self.rainbow_until.is_some()))
                 {
                     Some(AMBIENT_FX_TICK_INTERVAL)

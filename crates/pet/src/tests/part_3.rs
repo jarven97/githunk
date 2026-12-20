@@ -567,20 +567,17 @@ fn floating_pet_view_skips_notifications_when_hidden_or_docked(cx: &mut gpui_kit
 }
 
 #[test]
-fn is_visually_animating_respects_quiet_reduced_motion_and_stationary_chase() {
+fn is_visually_animating_respects_quiet_and_stationary_chase() {
     let now = Instant::now();
     let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
     rt.sync_weather_mode(crate::PetWeatherMode::Rainy, now);
     assert!(rt.is_visually_animating());
 
-    // Quiet mode and reduced motion suppress ambient weather and rainbow redraws.
+    // Quiet mode suppresses ambient weather and rainbow redraws.
     rt.quiet_mode = true;
     rt.rainbow_until = Some(now + Duration::from_secs(10));
     assert!(!rt.is_visually_animating());
     rt.quiet_mode = false;
-    rt.reduced_motion = true;
-    assert!(!rt.is_visually_animating());
-    rt.reduced_motion = false;
     rt.rainbow_until = None;
     rt.sync_weather_mode(crate::PetWeatherMode::Sunny, now);
     assert!(!rt.is_visually_animating());

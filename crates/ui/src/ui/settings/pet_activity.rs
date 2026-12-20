@@ -234,7 +234,6 @@ pub(super) fn build_pet_and_activity_pages(
         let on_set_typing_accompaniment = callbacks.on_set_pet_typing_accompaniment.clone();
         let on_set_workspace_awareness = callbacks.on_set_pet_workspace_awareness.clone();
         let on_set_daily_routine = callbacks.on_set_pet_daily_routine.clone();
-        let on_set_reduced_motion = callbacks.on_set_pet_reduced_motion.clone();
         SettingGroup::new()
             .title(crate::t!("settings.pet.group_interactions").to_string())
             .pb_12()
@@ -258,7 +257,6 @@ pub(super) fn build_pet_and_activity_pages(
                     let on_set_typing_accompaniment = on_set_typing_accompaniment.clone();
                     let on_set_workspace_awareness = on_set_workspace_awareness.clone();
                     let on_set_daily_routine = on_set_daily_routine.clone();
-                    let on_set_reduced_motion = on_set_reduced_motion.clone();
 
                     v_flex()
                         .id("settings-pet-interactions")
@@ -320,23 +318,12 @@ pub(super) fn build_pet_and_activity_pages(
                                 .on_click(move |next, _, cx| on_set_daily_routine(*next, cx)),
                             colors,
                         ))
-                        .child(setting_row(
-                            "settings-pet-reduced-motion-row",
-                            crate::t!("settings.pet.reduced_motion").to_string(),
-                            None,
-                            Switch::new("settings-pet-reduced-motion")
-                                .checked(pet_settings.reduced_motion)
-                                .on_click(move |next, _, cx| on_set_reduced_motion(*next, cx)),
-                            colors,
-                        ))
                 })
                 .keywords([
                     crate::t!("settings.pet.daily_routine").to_string(),
-                    crate::t!("settings.pet.reduced_motion").to_string(),
                     "routine".to_owned(),
                     "streak".to_owned(),
                     "作息".to_owned(),
-                    "动效".to_owned(),
                 ]),
             )
     });

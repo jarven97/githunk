@@ -617,7 +617,6 @@ fn legacy_v1_pet_settings_json_deserializes_with_v3_defaults() {
     assert!(parsed.typing_accompaniment);
     assert!(parsed.workspace_awareness);
     assert!(!parsed.quiet_mode);
-    assert!(!parsed.reduced_motion);
     assert_eq!(parsed.bond, PetBondState::default());
     assert_eq!(parsed.journal, PetDailyJournal::default());
 }

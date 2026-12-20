@@ -100,7 +100,6 @@ settings.pet.weekend_freeze_desc: 周末未提交不中断连击
 settings.pet.typing_accompaniment: 输入敲键陪伴
 settings.pet.workspace_awareness: 工作区状态感知
 settings.pet.daily_routine: 每日作息
-settings.pet.reduced_motion: 减弱动效
 settings.language: 语言
 settings.language.description: 选择 GitHunk 使用的语言。
 settings.language.auto: 自动

@@ -55,9 +55,7 @@ impl PetGrowthCardSnapshotKey {
             focus_remaining_secs: ctrl.runtime.focus.remaining_secs.ceil() as u32,
             motion: ctrl.runtime.motion,
             micro_action: ctrl.runtime.micro_action,
-            show_rainbow: ctrl.runtime.is_rainbow_active(now)
-                && !ctrl.settings.quiet_mode
-                && !ctrl.settings.reduced_motion,
+            show_rainbow: ctrl.runtime.is_rainbow_active(now) && !ctrl.settings.quiet_mode,
             has_treat: ctrl.runtime.active_treat.is_some(),
             has_trick: ctrl.runtime.trick_progress > 0.0,
         }
@@ -172,9 +170,7 @@ impl Render for PetGrowthCardView {
         } else {
             Vec::new()
         };
-        let show_rainbow = ctrl.runtime.is_rainbow_active(now)
-            && !ctrl.settings.quiet_mode
-            && !ctrl.settings.reduced_motion;
+        let show_rainbow = ctrl.runtime.is_rainbow_active(now) && !ctrl.settings.quiet_mode;
 
         let callbacks = PetGrowthCardCallbacks {
             on_pet_click: Rc::new({

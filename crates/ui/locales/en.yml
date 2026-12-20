@@ -100,7 +100,6 @@ settings.pet.weekend_freeze_desc: Skipping weekend commits won't break streaks
 settings.pet.typing_accompaniment: Typing accompaniment
 settings.pet.workspace_awareness: Workspace awareness
 settings.pet.daily_routine: Daily routine
-settings.pet.reduced_motion: Reduced motion
 settings.language: Language
 settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto

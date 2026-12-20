@@ -308,7 +308,6 @@ pub struct PetRuntimeState {
     pub pending_focus_completed_minutes: Option<u32>,
     pub edge_perch: Option<PetFacing>,
     pub bond_tier: PetBondTier,
-    pub reduced_motion: bool,
     pub quiet_mode: bool,
     pub dock_offset_norm: f32,
     pub dock_target_norm: Option<f32>,
@@ -400,7 +399,6 @@ impl PetRuntimeState {
             pending_focus_completed_minutes: None,
             edge_perch: None,
             bond_tier: PetBondTier::Acquaintance,
-            reduced_motion: false,
             quiet_mode: false,
             dock_offset_norm: 0.5,
             dock_target_norm: None,
@@ -420,7 +418,6 @@ impl PetRuntimeState {
         if let Some(fixed) = settings.weather_mode.fixed_weather() {
             state.weather = fixed;
         }
-        state.reduced_motion = settings.reduced_motion;
         state.quiet_mode = settings.quiet_mode;
         state.daily_routine_enabled = settings.daily_routine_enabled;
         state.bond_tier = settings.bond.tier();
@@ -550,7 +547,7 @@ impl PetRuntimeState {
     }
 
     pub fn trigger_rainbow(&mut self, duration: Duration, now: Instant) {
-        if !self.quiet_mode && !self.reduced_motion {
+        if !self.quiet_mode {
             self.rainbow_until = Some(now + duration);
         }
     }

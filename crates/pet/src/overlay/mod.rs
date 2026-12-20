@@ -135,7 +135,7 @@ pub fn capture_roam_frame(
         routine: runtime.active_routine,
         lightning_flash: runtime.is_lightning_flashing(now),
         thunder_cowering: runtime.is_thunder_cowering(now),
-        show_weather_fx: !settings.quiet_mode && !settings.reduced_motion,
+        show_weather_fx: !settings.quiet_mode,
         is_dark_theme: is_dark,
         physics: runtime.physics.clone(),
         elapsed_secs: runtime.elapsed_secs,
@@ -147,10 +147,7 @@ pub fn capture_roam_frame(
         trick_progress: runtime.trick_progress,
         alert_state: runtime.workspace.alert_state,
         show_lgtm_stamp: runtime.show_lgtm_stamp(now),
-        show_rainbow: runtime.is_rainbow_active(now)
-            && !settings.quiet_mode
-            && !settings.reduced_motion,
-        reduced_motion: settings.reduced_motion,
+        show_rainbow: runtime.is_rainbow_active(now) && !settings.quiet_mode,
     };
     PetRoamFrameSnapshot {
         params,

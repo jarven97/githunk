@@ -307,7 +307,7 @@ impl Render for PetFloatingWindowView {
             routine: ctrl.runtime.active_routine,
             lightning_flash: ctrl.runtime.is_lightning_flashing(now),
             thunder_cowering: ctrl.runtime.is_thunder_cowering(now),
-            show_weather_fx: !ctrl.settings.quiet_mode && !ctrl.settings.reduced_motion,
+            show_weather_fx: !ctrl.settings.quiet_mode,
             is_dark_theme: is_dark,
             physics: ctrl.runtime.physics.clone(),
             elapsed_secs: ctrl.runtime.elapsed_secs,
@@ -319,10 +319,7 @@ impl Render for PetFloatingWindowView {
             trick_progress: ctrl.runtime.trick_progress,
             alert_state: ctrl.runtime.workspace.alert_state,
             show_lgtm_stamp: ctrl.runtime.show_lgtm_stamp(now),
-            show_rainbow: ctrl.runtime.is_rainbow_active(now)
-                && !ctrl.settings.quiet_mode
-                && !ctrl.settings.reduced_motion,
-            reduced_motion: ctrl.settings.reduced_motion,
+            show_rainbow: ctrl.runtime.is_rainbow_active(now) && !ctrl.settings.quiet_mode,
         });
 
         let controller_weak = self.controller.downgrade();
@@ -669,7 +666,7 @@ pub(super) fn render_pet_roam_overlay_for_controller(
         routine: runtime.active_routine,
         lightning_flash: runtime.is_lightning_flashing(now),
         thunder_cowering: runtime.is_thunder_cowering(now),
-        show_weather_fx: !settings.quiet_mode && !settings.reduced_motion,
+        show_weather_fx: !settings.quiet_mode,
         is_dark_theme: is_dark,
         physics: runtime.physics.clone(),
         elapsed_secs: runtime.elapsed_secs,
@@ -681,10 +678,7 @@ pub(super) fn render_pet_roam_overlay_for_controller(
         trick_progress: runtime.trick_progress,
         alert_state: runtime.workspace.alert_state,
         show_lgtm_stamp: runtime.show_lgtm_stamp(now),
-        show_rainbow: runtime.is_rainbow_active(now)
-            && !settings.quiet_mode
-            && !settings.reduced_motion,
-        reduced_motion: settings.reduced_motion,
+        show_rainbow: runtime.is_rainbow_active(now) && !settings.quiet_mode,
     });
 
     let toy_element = runtime

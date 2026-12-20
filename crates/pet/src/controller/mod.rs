@@ -343,7 +343,6 @@ impl PetController {
         let species_changed = self.settings.species != next.species;
         let changed = self.settings != next;
         self.settings = next.clone();
-        self.runtime.reduced_motion = next.reduced_motion;
         self.runtime.quiet_mode = next.quiet_mode;
         self.runtime.daily_routine_enabled = next.daily_routine_enabled;
         if !next.daily_routine_enabled

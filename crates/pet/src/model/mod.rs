@@ -704,8 +704,6 @@ pub struct PetSettings {
     #[serde(default = "default_true")]
     pub daily_routine_enabled: bool,
     #[serde(default)]
-    pub reduced_motion: bool,
-    #[serde(default)]
     pub bond: PetBondState,
     #[serde(default)]
     pub journal: PetDailyJournal,
@@ -732,7 +730,6 @@ impl Default for PetSettings {
             typing_accompaniment: true,
             workspace_awareness: true,
             daily_routine_enabled: true,
-            reduced_motion: false,
             bond: PetBondState::default(),
             journal: PetDailyJournal::default(),
             unlocked_accessories: Vec::new(),

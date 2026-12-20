@@ -155,7 +155,6 @@ pub struct SettingsCallbacks {
     pub on_set_pet_typing_accompaniment: SetBoolCallback,
     pub on_set_pet_workspace_awareness: SetBoolCallback,
     pub on_set_pet_daily_routine: SetBoolCallback,
-    pub on_set_pet_reduced_motion: SetBoolCallback,
     pub on_set_language: SetLanguageCallback,
     pub branch_grouping: Option<BranchGroupingCallbacks>,
     pub on_set_activity_branch_scope: SetActivityBranchScopeCallback,

@@ -386,7 +386,6 @@ fn render_status_bar_pet_slot_for_controller(
         trick_progress: runtime.trick_progress,
         alert_state: runtime.workspace.alert_state,
         show_lgtm_stamp: runtime.show_lgtm_stamp(now),
-        reduced_motion: settings.reduced_motion,
         ..PetSpriteParams::default()
     });
 

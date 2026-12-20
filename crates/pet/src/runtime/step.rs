@@ -111,7 +111,6 @@ impl PetRuntimeState {
         if self.weather == PetWeather::Thunder
             && self.habitat == PetHabitatMode::FreeRoam
             && !self.quiet_mode
-            && !self.reduced_motion
         {
             if let Some(due) = self.next_lightning_at
                 && now >= due
@@ -329,7 +328,7 @@ impl PetRuntimeState {
         }
 
         // Active movement while busy (Git ops) so the pet patrols instead of running in place.
-        if self.is_busy && !self.dragging && !settings.reduced_motion {
+        if self.is_busy && !self.dragging {
             if self.habitat == PetHabitatMode::Docked {
                 let speed_norm = 0.72 * dt;
                 let next = self.dock_offset_norm + self.busy_patrol_dir * speed_norm;
@@ -501,7 +500,7 @@ impl PetRuntimeState {
                     }
                     Some(due) if now >= due => {
                         let roll = self.next_f32();
-                        if !settings.reduced_motion && roll < 0.08 {
+                        if roll < 0.08 {
                             self.trigger_perimeter_lap(mood, now);
                         } else {
                             let mut candidate = 0.08 + self.next_f32() * 0.84;

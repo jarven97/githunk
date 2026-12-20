@@ -196,13 +196,7 @@ fn routine_preview_trigger_toggle_busy_clear_and_tick_interval() {
         Some(AMBIENT_FX_TICK_INTERVAL)
     );
 
-    // Reduced motion or quiet mode downgrades routine tick rate to IDLE_TICK_INTERVAL
-    rt.reduced_motion = true;
-    assert_eq!(
-        rt.desired_tick_interval(PetSpecies::Cat),
-        Some(IDLE_TICK_INTERVAL)
-    );
-    rt.reduced_motion = false;
+    // Quiet mode downgrades routine tick rate to IDLE_TICK_INTERVAL
     rt.quiet_mode = true;
     assert_eq!(
         rt.desired_tick_interval(PetSpecies::Cat),
