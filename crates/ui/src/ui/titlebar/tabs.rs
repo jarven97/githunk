@@ -165,6 +165,8 @@ pub(super) fn build_tab_groups(
             let pill = div()
                 .id(SharedString::from(format!("tabbar-ws-group:{ws_id}")))
                 .debug_selector(|| "tabbar-ws-group-pill".into())
+                .aria_label(pill_label.clone())
+                .aria_expanded(!collapsed)
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -172,11 +174,14 @@ pub(super) fn build_tab_groups(
                 .h_6()
                 .px_2()
                 .rounded_md()
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
                 .bg(accent)
                 .text_color(pill_fg)
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
+                .focus_visible(|s| s.border_color(colors.ring))
                 .child(pill_label.clone())
                 .on_scroll(move |event, window, cx| {
                     let Some(delta) =
@@ -636,6 +641,7 @@ pub(super) fn build_tab_groups(
                         .when(!only_hub_tab, |button| button.pl_3().pr_1())
                         .flex_1()
                         .min_w_0()
+                        .aria_selected(selected)
                         .when_some(tooltip_path, |button, tip| {
                             button
                                 .tooltip(tip.clone())
@@ -706,11 +712,6 @@ pub(super) fn build_tab_groups(
                             .when(id == AppTabId::Hub, |close| {
                                 close.debug_selector(|| "close-hub-tab".into())
                             })
-                            .when(!selected, |close| {
-                                close
-                                    .opacity(0.)
-                                    .group_hover(hover_group, |close| close.opacity(1.))
-                            })
                             .child(
                                 Button::new(("close-app-tab", key))
                                     .icon(Icon::new(AssetIconName::X))
@@ -718,6 +719,12 @@ pub(super) fn build_tab_groups(
                                     .small()
                                     .mr_1p5()
                                     .flex_shrink_0()
+                                    .when(!selected, |close| {
+                                        close
+                                            .opacity(0.)
+                                            .group_hover(hover_group, |close| close.opacity(1.))
+                                            .focus_visible(|close| close.opacity(1.))
+                                    })
                                     .accessibility_label(
                                         t!("titlebar.close_tab", name = name).to_string(),
                                     )

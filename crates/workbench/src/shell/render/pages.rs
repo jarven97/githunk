@@ -643,4 +643,66 @@ mod tests {
             "TitlebarView::set_active must not call cx.notify() during parent render"
         );
     }
+
+    #[test]
+    pub(crate) fn desktop_and_web_hosts_use_cached_unless_a11y() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("resolve workspace root");
+        for rel in ["apps/desktop/src/drag_drop.rs", "apps/web/src/shell_host.rs"] {
+            let path = workspace_root.join(rel);
+            let content = std::fs::read_to_string(&path).expect("read host source");
+            let prod_part = content.split("mod tests {").next().unwrap_or(&content);
+            assert!(
+                prod_part.contains("cached_unless_a11y("),
+                "{rel} must use gpui_kit::base::cached_unless_a11y so screen readers do not lose the main view subtree"
+            );
+            let raw_cached: Vec<usize> = prod_part
+                .lines()
+                .enumerate()
+                .filter_map(|(idx, line)| {
+                    let trimmed = line.trim_start();
+                    (!trimmed.starts_with("//") && trimmed.contains(".cached(")).then_some(idx + 1)
+                })
+                .collect();
+            assert!(
+                raw_cached.is_empty(),
+                "{rel} contains raw `.cached(` at lines {raw_cached:?}; use `cached_unless_a11y` instead"
+            );
+        }
+    }
+
+    #[test]
+    pub(crate) fn icon_only_plugin_and_forge_buttons_carry_accessibility_labels() {
+        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("resolve workspace root");
+        let status_bar = std::fs::read_to_string(
+            workspace_root.join("crates/workbench/src/shell/render/status_bar.rs"),
+        )
+        .expect("read status_bar.rs");
+        assert!(
+            status_bar.contains(".tooltip(tooltip.clone())")
+                && status_bar.contains(".accessibility_label(tooltip)"),
+            "status_bar plugin items must set accessibility_label"
+        );
+
+        let forge_sidebar = std::fs::read_to_string(
+            workspace_root.join("plugins/forge/ui/src/sidebar/render.rs"),
+        )
+        .expect("read forge sidebar render.rs");
+        for expected in [
+            ".accessibility_label(auth_tooltip)",
+            ".accessibility_label(create_label)",
+            ".aria_expanded(self.creating)",
+            ".accessibility_label(refresh_label)",
+        ] {
+            assert!(
+                forge_sidebar.contains(expected),
+                "Forge sidebar render.rs is missing `{expected}`"
+            );
+        }
+    }
 }
