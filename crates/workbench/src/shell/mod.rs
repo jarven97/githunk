@@ -2,6 +2,7 @@ pub mod code_context_menu;
 pub mod command_palette;
 pub mod diff_trees;
 pub use diff_trees::{normalize_diff_line_range, register_extra_languages};
+pub mod forge;
 pub mod git_ops;
 pub mod history;
 pub mod pet;

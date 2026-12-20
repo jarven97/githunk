@@ -2993,6 +2993,7 @@ dependencies = [
  "githunk-executor",
  "githunk-file-tree",
  "githunk-forge-api",
+ "githunk-forge-vfs",
  "githunk-git-core",
  "githunk-git-types",
  "githunk-logger",

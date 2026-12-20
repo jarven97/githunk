@@ -276,6 +276,26 @@ impl AppShell {
             focus_running: pet_ctrl.runtime.focus.is_active(),
         };
 
+        let forge = if self.forge_registry.is_empty() {
+            None
+        } else {
+            let active_target = self.active_forge_target(cx);
+            Some(ui::CommandPaletteForgeSnapshot {
+                provider_names: self
+                    .forge_registry
+                    .providers()
+                    .iter()
+                    .map(|p| p.display_name().to_owned())
+                    .collect(),
+                active_target_label: active_target
+                    .as_ref()
+                    .map(|(_, repo)| repo.full_name()),
+                active_provider_name: active_target
+                    .as_ref()
+                    .map(|(p, _)| p.display_name().to_owned()),
+            })
+        };
+
         ui::CommandPaletteSnapshot {
             repo,
             tab_count,
@@ -293,6 +313,7 @@ impl AppShell {
                         .collect(),
                 })
                 .collect(),
+            forge,
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,
@@ -509,6 +530,11 @@ impl AppShell {
             CommandPaletteAction::OpenRepoSource(id) => {
                 self.open_repo_source_dialog(&id, window, cx)
             }
+            CommandPaletteAction::OpenForgeAuth => self.open_forge_auth_dialog(window, cx),
+            CommandPaletteAction::OpenForgePullRequests => {
+                self.open_forge_pull_requests_dialog(window, cx)
+            }
+            CommandPaletteAction::OpenForgeIssues => self.open_forge_issues_dialog(window, cx),
             CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
             CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
             CommandPaletteAction::OpenWorkspace => self.open_picker(window, cx),

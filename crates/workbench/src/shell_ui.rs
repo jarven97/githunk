@@ -7,9 +7,9 @@ pub use githunk_ui::ui::{
 pub use crate::terminal_shim::{TerminalView, TerminalViewEvent};
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteRepoSource,
-    CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteView, CommandPaletteWorktree,
-    create_inline_command_palette, open_command_palette,
+    CommandPaletteForgeSnapshot, CommandPalettePetSnapshot, CommandPaletteRepoSnapshot,
+    CommandPaletteRepoSource, CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteView,
+    CommandPaletteWorktree, create_inline_command_palette, open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
