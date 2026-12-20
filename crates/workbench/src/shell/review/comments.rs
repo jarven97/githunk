@@ -430,6 +430,17 @@ impl AppShell {
         end_line: Option<u32>,
         cx: &App,
     ) -> Option<String> {
+        if let Some(diff_state) = self.peek_active_diff_state(cx)
+            && let Some(excerpt) = extract_code_excerpt_from_diff_files(
+                diff_state.read(cx).files(),
+                path,
+                side,
+                start_line,
+                end_line,
+            )
+        {
+            return Some(excerpt);
+        }
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
         let diff = tab_ref

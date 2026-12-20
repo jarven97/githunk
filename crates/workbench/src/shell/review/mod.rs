@@ -4,8 +4,9 @@ mod comments;
 mod multi_repo_export;
 pub(crate) use builder::*;
 pub use builder::{
-    BranchReviewMode, export_markdown_bytes_to_downloads, extract_code_excerpt_from_rows,
-    extract_excerpts_async, open_markdown_preview_dialog, smart_default_verdict,
+    BranchReviewMode, export_markdown_bytes_to_downloads, extract_code_excerpt_from_diff_files,
+    extract_code_excerpt_from_rows, extract_excerpts_async, open_markdown_preview_dialog,
+    smart_default_verdict,
 };
 #[cfg(test)]
 mod tests;

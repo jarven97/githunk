@@ -385,6 +385,84 @@ pub async fn extract_excerpts_async(
     excerpts
 }
 
+pub fn extract_code_excerpt_from_diff_files(
+    files: &[gpui_kit::component::diff::DiffFile],
+    path: &str,
+    side: Option<&str>,
+    start_line: Option<u32>,
+    end_line: Option<u32>,
+) -> Option<String> {
+    const CONTEXT_PADDING: usize = 2;
+    const MAX_EXCERPT_LINES: usize = 24;
+
+    let start = start_line?;
+    let end = end_line.unwrap_or(start).max(start);
+    let start = start as usize;
+    let end = end as usize;
+
+    let file = files.iter().find(|f| f.path().as_str() == path)?;
+    let source_lines: Vec<(DiffSide, usize, String)> = file
+        .source_lines()
+        .map(|(pos, text)| {
+            (
+                pos.side(),
+                pos.line(),
+                text.trim_end_matches(['\r', '\n']).to_owned(),
+            )
+        })
+        .collect();
+    if source_lines.is_empty() {
+        return None;
+    }
+
+    let target_side = match side {
+        Some("original") => Some(DiffSide::Original),
+        Some("modified") => Some(DiffSide::Modified),
+        _ => None,
+    };
+
+    let find_bounds = |filter_side: Option<DiffSide>| -> Option<(usize, usize)> {
+        let mut first = None;
+        let mut last = None;
+        for (idx, (line_side, line_no, _)) in source_lines.iter().enumerate() {
+            if filter_side.is_some_and(|expected| *line_side != expected) {
+                continue;
+            }
+            if *line_no >= start && *line_no <= end {
+                first.get_or_insert(idx);
+                last = Some(idx);
+            }
+        }
+        Some((first?, last?))
+    };
+
+    // `DiffFile::source_lines()` tags unchanged context lines as `Modified`
+    // and removed lines as `Original`. If an `Original` selection lands on
+    // unchanged lines, match by line number across `source_lines()`.
+    let (first, last) = find_bounds(target_side).or_else(|| {
+        (target_side == Some(DiffSide::Original))
+            .then(|| find_bounds(None))
+            .flatten()
+    })?;
+
+    let window_start = first.saturating_sub(CONTEXT_PADDING);
+    let mut window_end = (last + CONTEXT_PADDING + 1).min(source_lines.len());
+    if window_end.saturating_sub(window_start) > MAX_EXCERPT_LINES {
+        window_end = (window_start + MAX_EXCERPT_LINES).min(source_lines.len());
+    }
+
+    let lines: Vec<&str> = source_lines[window_start..window_end]
+        .iter()
+        .map(|(_, _, content)| content.as_str())
+        .collect();
+
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
 pub fn extract_code_excerpt_from_rows(
     rows: &[DiffRow],
     side: Option<&str>,

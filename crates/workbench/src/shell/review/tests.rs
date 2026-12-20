@@ -8,9 +8,9 @@ use githunk_plugin_review_api::{
 };
 
 use super::{
-    MultiRepoReviewCandidate, branch_ref_for, extract_code_excerpt_from_rows,
-    extract_excerpts_async, finalize_multi_repo_review_candidates, format_review_repo_breadcrumb,
-    smart_default_verdict, submodule_relative_path,
+    MultiRepoReviewCandidate, branch_ref_for, extract_code_excerpt_from_diff_files,
+    extract_code_excerpt_from_rows, extract_excerpts_async, finalize_multi_repo_review_candidates,
+    format_review_repo_breadcrumb, smart_default_verdict, submodule_relative_path,
 };
 
 fn code_line(old_line: Option<u32>, new_line: Option<u32>, kind: LineKind, text: &str) -> DiffRow {
@@ -62,6 +62,83 @@ fn extracts_diff_excerpt_with_context_and_prefixes() {
     assert!(excerpt.contains("    charge_idempotent(key);"));
     assert!(!excerpt.starts_with('+'));
     assert!(!excerpt.starts_with('-'));
+}
+
+#[test]
+fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
+    use gpui_kit::component::diff::DiffFile;
+
+    let before: String = (1..=30).map(|i| format!("let line_{i} = {i};\n")).collect();
+    let after: String = (1..=30)
+        .map(|i| {
+            if i == 25 {
+                "let line_25 = 250;\n".to_string()
+            } else {
+                format!("let line_{i} = {i};\n")
+            }
+        })
+        .collect();
+    let diff = githunk_core::diff_blobs(
+        Path::new("src/demo.rs"),
+        before.as_bytes(),
+        after.as_bytes(),
+    )
+    .expect("diff blobs");
+    let files = DiffFile::parse(&diff.full_patch).expect("parse full patch");
+
+    // Lines 5..=8 are far outside the ±3-line hunk around line 25, so
+    // `diff.rows` does not contain them, whereas the diff viewer's `DiffFile`
+    // (`source_lines()`) has the full file.
+    assert_eq!(
+        extract_code_excerpt_from_rows(&diff.rows, Some("modified"), Some(5), Some(8)),
+        None
+    );
+    let excerpt =
+        extract_code_excerpt_from_diff_files(&files, "src/demo.rs", Some("modified"), Some(5), Some(8))
+            .expect("excerpt from diff viewer source_lines");
+    assert!(excerpt.contains("let line_3 = 3;"));
+    assert!(excerpt.contains("let line_5 = 5;"));
+    assert!(excerpt.contains("let line_8 = 8;"));
+    assert!(excerpt.contains("let line_10 = 10;"));
+
+    // Removed line on the original side and unchanged lines on the original side.
+    let removed = extract_code_excerpt_from_diff_files(
+        &files,
+        "src/demo.rs",
+        Some("original"),
+        Some(25),
+        Some(25),
+    )
+    .expect("removed line excerpt");
+    assert!(removed.contains("let line_25 = 25;"));
+
+    let unchanged_orig = extract_code_excerpt_from_diff_files(
+        &files,
+        "src/demo.rs",
+        Some("original"),
+        Some(6),
+        Some(7),
+    )
+    .expect("unchanged original line excerpt");
+    assert!(unchanged_orig.contains("let line_6 = 6;"));
+    assert!(unchanged_orig.contains("let line_7 = 7;"));
+
+    // Non-matching path returns None.
+    assert_eq!(
+        extract_code_excerpt_from_diff_files(&files, "src/other.rs", Some("modified"), Some(5), Some(8)),
+        None
+    );
+
+    // Caps excerpt length at 24 lines.
+    let capped = extract_code_excerpt_from_diff_files(
+        &files,
+        "src/demo.rs",
+        Some("modified"),
+        Some(1),
+        Some(30),
+    )
+    .expect("capped excerpt");
+    assert_eq!(capped.lines().count(), 24);
 }
 
 #[test]
