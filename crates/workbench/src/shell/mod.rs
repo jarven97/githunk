@@ -2011,6 +2011,11 @@ impl AppShell {
             notify: Rc::new(move |cx| {
                 app_notify
                     .update(cx, |app, cx| {
+                        let plugin_snapshot = app.plugins.settings_store().snapshot();
+                        if app.settings_form.settings.plugins != plugin_snapshot {
+                            app.settings_form.settings.plugins = plugin_snapshot;
+                            app.save_settings();
+                        }
                         app.sync_remote_connection_badge(cx);
                         cx.notify();
                     })

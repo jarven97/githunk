@@ -1,18 +1,23 @@
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_plugin_api::{
     ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext,
-    PluginRegistrar, TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewSlot,
-    WorkbenchPlugin,
+    PluginRegistrar, PluginSettingsStore, TextDecoration, UiItemContribution, UiSlot,
+    ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 use githunk_plugin_forge_api::{
-    AutolinkSpan, CiState, CreateIssueRequest, CreatePrRequest, DeviceCodeChallenge,
-    DevicePollOutcome, ForgeAuthMethod, ForgeContextProvider, ForgeError, ForgeItemState,
-    ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeStateFilter, InlineReviewComment,
-    IssueSummary, ListIssueQuery, ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision,
-    SubmitReviewRequest, branch_name_for_issue, parse_autolinks, secret_key_for_host,
+    AccountMatchReason, AutolinkSpan, CiState, CreateIssueRequest, CreatePrRequest,
+    DeviceCodeChallenge, DevicePollOutcome, ForgeAccountRecord, ForgeAuthMethod,
+    ForgeContextProvider, ForgeError, ForgeItemState, ForgePluginConfig, ForgeProvider,
+    ForgeRegistry, ForgeRepoRef, ForgeStateFilter, InlineReviewComment, IssueSummary,
+    ListIssueQuery, ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision,
+    SubmitReviewRequest, branch_name_for_issue, load_user_ssh_config_aliases,
+    parse_autolinks, read_git_user_email, resolve_account_for_repo, secret_key_for_account,
+    secret_key_for_host,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -37,6 +42,7 @@ pub use githunk_plugin_forge_vfs as vfs;
 pub struct ForgePlugin {
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
+    ssh_aliases: Rc<BTreeMap<String, String>>,
     pr_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
     issues_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
 }
@@ -70,10 +76,15 @@ impl ForgePlugin {
     pub const VIEW_PULL_REQUESTS: &'static str = "forge.sidebar.pull_requests";
     pub const VIEW_ISSUES: &'static str = "forge.sidebar.issues";
 
+    pub const CONFIG_KEY: &'static str = "config";
+
     pub fn new() -> Self {
         Self {
             registry: Rc::new(ForgeRegistry::new()),
             auth_revision: Rc::new(Cell::new(0)),
+            ssh_aliases: Rc::new(load_user_ssh_config_aliases(
+                std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+            )),
             pr_sidebar_view: Rc::new(RefCell::new(None)),
             issues_sidebar_view: Rc::new(RefCell::new(None)),
         }
@@ -99,7 +110,25 @@ impl ForgePlugin {
     ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
         let repo = active_repo?;
         self.registry
-            .resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
+            .resolve_remotes_with_ssh_aliases(
+                repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+                &self.ssh_aliases,
+            )
+            .map(|(provider, repo, _)| (provider, repo))
+    }
+
+    pub fn resolve_active_target_with_alias(
+        &self,
+        active_repo: Option<&ActiveRepoInfo>,
+        settings: &PluginSettingsStore,
+    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> {
+        let config = load_forge_config(settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let repo = active_repo?;
+        self.registry.resolve_remotes_with_ssh_aliases(
+            repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+            &self.ssh_aliases,
+        )
     }
 
     pub fn resolve_autolinks(
@@ -169,6 +198,7 @@ impl WorkbenchPlugin for ForgePlugin {
         if !self.registry.is_empty() {
             let pr_registry = Rc::clone(&self.registry);
             let pr_auth_rev = Rc::clone(&self.auth_revision);
+            let pr_ssh_aliases = Rc::clone(&self.ssh_aliases);
             let pr_slot = Rc::clone(&self.pr_sidebar_view);
             registrar.register_view(ViewContribution {
                 id: Self::VIEW_PULL_REQUESTS,
@@ -183,6 +213,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         ForgeSidebarMode::PullRequests,
                         &pr_registry,
                         &pr_auth_rev,
+                        &pr_ssh_aliases,
                         ctx,
                         window,
                         cx,
@@ -192,6 +223,7 @@ impl WorkbenchPlugin for ForgePlugin {
 
             let issues_registry = Rc::clone(&self.registry);
             let issues_auth_rev = Rc::clone(&self.auth_revision);
+            let issues_ssh_aliases = Rc::clone(&self.ssh_aliases);
             let issues_slot = Rc::clone(&self.issues_sidebar_view);
             registrar.register_view(ViewContribution {
                 id: Self::VIEW_ISSUES,
@@ -206,6 +238,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         ForgeSidebarMode::Issues,
                         &issues_registry,
                         &issues_auth_rev,
+                        &issues_ssh_aliases,
                         ctx,
                         window,
                         cx,
@@ -232,9 +265,21 @@ impl WorkbenchPlugin for ForgePlugin {
                 vec![item]
             }
             UiSlot::RepoToolbar => {
-                let label = match self.resolve_active_target(ctx.active_repo.as_ref()) {
-                    Some((provider, repo)) => {
-                        if provider.has_token(&repo.host) {
+                let config = load_forge_config(ctx.settings);
+                let label = match self
+                    .resolve_active_target_with_alias(ctx.active_repo.as_ref(), ctx.settings)
+                {
+                    Some((provider, repo, ssh_alias)) => {
+                        let binding_key = repo_binding_key(&repo);
+                        if let Some(resolved) = resolve_account_for_repo(
+                            &config,
+                            &repo,
+                            &[binding_key.as_str()],
+                            ssh_alias.as_deref(),
+                            None,
+                        ) {
+                            format!("{} @{}", provider.display_name(), resolved.account.login)
+                        } else if provider.has_token(&repo.host) {
                             format!("{} 已连接", provider.display_name())
                         } else {
                             format!("连接 {}", provider.display_name())
@@ -244,7 +289,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 };
                 let mut item =
                     UiItemContribution::new(Self::CMD_AUTH, label, AssetIconName::Globe);
-                item.tooltip = Some("连接或管理 GitHub / GitLab 账号".to_owned());
+                item.tooltip = Some("连接或管理 GitHub / GitLab 多账号".to_owned());
                 vec![item]
             }
             _ => Vec::new(),
@@ -338,6 +383,8 @@ impl WorkbenchPlugin for ForgePlugin {
                 open_forge_auth_dialog(
                     &self.registry,
                     &ctx.host,
+                    Rc::clone(&ctx.settings),
+                    &self.ssh_aliases,
                     ctx.active_repo.as_ref(),
                     Rc::clone(&self.auth_revision),
                     Some(Rc::clone(&ctx.notify)),
@@ -440,6 +487,53 @@ fn is_auth_recoverable_error(err: &ForgeError) -> bool {
     )
 }
 
+fn is_access_denied_error(err: &ForgeError) -> bool {
+    matches!(err, ForgeError::NotFound(_) | ForgeError::Forbidden(_))
+}
+
+fn repo_binding_key(repo: &ForgeRepoRef) -> String {
+    format!("{}:{}/{}", repo.provider_id, repo.host, repo.full_name())
+}
+
+fn match_reason_label(reason: AccountMatchReason) -> &'static str {
+    reason.label_zh()
+}
+
+fn parse_ssh_aliases_input(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in raw.split([',', ';', ' ', '\t', '\n']) {
+        let trimmed = part.trim().to_ascii_lowercase();
+        if !trimmed.is_empty() && !out.contains(&trimmed) {
+            out.push(trimmed);
+        }
+    }
+    out
+}
+
+/// Loads persisted multi-account Forge configuration from `PluginSettingsStore`.
+pub fn load_forge_config(settings: &PluginSettingsStore) -> ForgePluginConfig {
+    settings
+        .get(ForgePlugin::ID, ForgePlugin::CONFIG_KEY)
+        .and_then(|val| serde_json::from_value::<ForgePluginConfig>(val).ok())
+        .unwrap_or_default()
+}
+
+/// Persists multi-account Forge configuration into `PluginSettingsStore`.
+pub fn save_forge_config(settings: &PluginSettingsStore, config: &ForgePluginConfig) {
+    if let Ok(val) = serde_json::to_value(config) {
+        settings.set(ForgePlugin::ID, ForgePlugin::CONFIG_KEY, val);
+    }
+}
+
+/// Auto-registers any saved self-hosted / enterprise hosts from `config` into `registry`.
+pub fn sync_custom_hosts_from_config(registry: &ForgeRegistry, config: &ForgePluginConfig) {
+    for acc in &config.accounts {
+        if let Some(provider) = registry.provider(&acc.provider) {
+            provider.register_custom_host(&acc.host);
+        }
+    }
+}
+
 /// Pure helper converting `review_ledger` comments into Forge inline review comments.
 pub fn build_submit_review_request_from_comments(
     summary_body: String,
@@ -471,7 +565,15 @@ pub fn build_submit_review_request_from_comments(
     }
 }
 
-/// Restores a saved token from `host` into `provider` for `host_name`.
+fn extract_access_token(raw: String) -> Option<String> {
+    let access_token = serde_json::from_str::<OAuthTokenSet>(&raw)
+        .map(|set| set.access_token)
+        .unwrap_or(raw);
+    let trimmed = access_token.trim().to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+/// Restores a saved token from `host` into `provider` for `host_name` (legacy host key).
 pub fn restore_token_from_host(
     host: &dyn githunk_platform::AppHost,
     provider: &dyn ForgeProvider,
@@ -481,17 +583,39 @@ pub fn restore_token_from_host(
     let Ok(Some(raw)) = host.get_secret(&key) else {
         return provider.has_token(host_name);
     };
-    let access_token = serde_json::from_str::<OAuthTokenSet>(&raw)
-        .map(|set| set.access_token)
-        .unwrap_or(raw);
-    if access_token.trim().is_empty() {
+    let Some(access_token) = extract_access_token(raw) else {
         return false;
-    }
+    };
     provider.set_token(host_name, Some(access_token));
     true
 }
 
-/// Persists an `OAuthTokenSet` to `host` and updates `provider`'s in-memory token.
+/// Restores a specific account's token from `host` into `provider`, with optional
+/// fallback to the legacy per-host Keychain entry.
+pub fn restore_account_token_from_host(
+    host: &dyn githunk_platform::AppHost,
+    provider: &dyn ForgeProvider,
+    host_name: &str,
+    account_id: Option<&str>,
+    fallback_legacy: bool,
+) -> bool {
+    if let Some(acc_id) = account_id {
+        let key = secret_key_for_account(provider.id(), host_name, acc_id);
+        if let Ok(Some(raw)) = host.get_secret(&key)
+            && let Some(token) = extract_access_token(raw)
+        {
+            provider.set_token(host_name, Some(token));
+            return true;
+        }
+        if !fallback_legacy {
+            provider.set_token(host_name, None);
+            return false;
+        }
+    }
+    restore_token_from_host(host, provider, host_name)
+}
+
+/// Persists an `OAuthTokenSet` to `host` and updates `provider`'s in-memory token (legacy host key).
 pub fn persist_token_set_to_host(
     host: &dyn githunk_platform::AppHost,
     provider: &dyn ForgeProvider,
@@ -507,13 +631,43 @@ pub fn persist_token_set_to_host(
     Ok(())
 }
 
-/// Deletes a persisted token from `host` and clears `provider`'s in-memory token.
+/// Persists a per-account `OAuthTokenSet` to `host` and updates `provider`'s in-memory token.
+pub fn persist_account_token_to_host(
+    host: &dyn githunk_platform::AppHost,
+    provider: &dyn ForgeProvider,
+    host_name: &str,
+    account_id: &str,
+    token_set: &OAuthTokenSet,
+) -> Result<(), String> {
+    let key = secret_key_for_account(provider.id(), host_name, account_id);
+    let serialized = serde_json::to_string(token_set)
+        .map_err(|err| format!("failed to serialize token: {err}"))?;
+    host.set_secret(&key, &serialized)
+        .map_err(|err| err.to_string())?;
+    provider.set_token(host_name, Some(token_set.access_token.clone()));
+    Ok(())
+}
+
+/// Deletes a persisted token from `host` and clears `provider`'s in-memory token (legacy host key).
 pub fn clear_token_from_host(
     host: &dyn githunk_platform::AppHost,
     provider: &dyn ForgeProvider,
     host_name: &str,
 ) -> Result<(), String> {
     let key = secret_key_for_host(provider.id(), host_name);
+    host.delete_secret(&key).map_err(|err| err.to_string())?;
+    provider.set_token(host_name, None);
+    Ok(())
+}
+
+/// Deletes a per-account persisted token from `host` and clears `provider`'s in-memory token.
+pub fn clear_account_token_from_host(
+    host: &dyn githunk_platform::AppHost,
+    provider: &dyn ForgeProvider,
+    host_name: &str,
+    account_id: &str,
+) -> Result<(), String> {
+    let key = secret_key_for_account(provider.id(), host_name, account_id);
     host.delete_secret(&key).map_err(|err| err.to_string())?;
     provider.set_token(host_name, None);
     Ok(())
@@ -545,10 +699,15 @@ struct ForgeSidebarPanelView {
     mode: ForgeSidebarMode,
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
+    ssh_aliases: Rc<BTreeMap<String, String>>,
     last_auth_revision: u64,
     active_repo: Option<ActiveRepoInfo>,
     host: Option<Arc<dyn githunk_platform::AppHost>>,
+    settings: Option<Rc<PluginSettingsStore>>,
     target: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)>,
+    matched_ssh_alias: Option<String>,
+    resolved_account: Option<(ForgeAccountRecord, AccountMatchReason)>,
+    host_accounts: Vec<ForgeAccountRecord>,
     repo_key: Option<String>,
     authenticated: bool,
     filter: ForgeStateFilter,
@@ -559,6 +718,7 @@ struct ForgeSidebarPanelView {
     status: Option<String>,
     error: Option<String>,
     error_needs_auth: bool,
+    error_is_access_denied: bool,
     load_gen: u64,
     title_input: Entity<InputState>,
     source_input: Entity<InputState>,
@@ -566,11 +726,13 @@ struct ForgeSidebarPanelView {
     body_input: Entity<TextareaState>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_or_create_sidebar_view(
     slot: &Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
     mode: ForgeSidebarMode,
     registry: &Rc<ForgeRegistry>,
     auth_revision: &Rc<Cell<u64>>,
+    ssh_aliases: &Rc<BTreeMap<String, String>>,
     ctx: &PluginReadContext<'_>,
     window: &mut Window,
     cx: &mut App,
@@ -585,6 +747,7 @@ fn render_or_create_sidebar_view(
                     mode,
                     Rc::clone(registry),
                     Rc::clone(auth_revision),
+                    Rc::clone(ssh_aliases),
                     window,
                     cx,
                 )
@@ -595,8 +758,9 @@ fn render_or_create_sidebar_view(
     };
     let active_repo = ctx.active_repo.clone();
     let host = Arc::clone(ctx.host);
+    let settings = Rc::clone(ctx.settings);
     entity.update(cx, |view, cx| {
-        view.sync(active_repo, host, window, cx);
+        view.sync(active_repo, host, settings, window, cx);
     });
     entity.into_any_element()
 }
@@ -606,6 +770,7 @@ impl ForgeSidebarPanelView {
         mode: ForgeSidebarMode,
         registry: Rc<ForgeRegistry>,
         auth_revision: Rc<Cell<u64>>,
+        ssh_aliases: Rc<BTreeMap<String, String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -631,10 +796,15 @@ impl ForgeSidebarPanelView {
             mode,
             registry,
             auth_revision,
+            ssh_aliases,
             last_auth_revision: initial_rev,
             active_repo: None,
             host: None,
+            settings: None,
             target: None,
+            matched_ssh_alias: None,
+            resolved_account: None,
+            host_accounts: Vec::new(),
             repo_key: None,
             authenticated: false,
             filter: ForgeStateFilter::Open,
@@ -645,6 +815,7 @@ impl ForgeSidebarPanelView {
             status: None,
             error: None,
             error_needs_auth: false,
+            error_is_access_denied: false,
             load_gen: 0,
             title_input,
             source_input,
@@ -653,21 +824,107 @@ impl ForgeSidebarPanelView {
         }
     }
 
+    fn resolve_and_restore_active_account(&mut self) {
+        let Some((provider, repo)) = self.target.as_ref() else {
+            self.resolved_account = None;
+            self.host_accounts.clear();
+            self.authenticated = false;
+            return;
+        };
+        let config = self
+            .settings
+            .as_deref()
+            .map(load_forge_config)
+            .unwrap_or_default();
+        sync_custom_hosts_from_config(&self.registry, &config);
+        self.host_accounts = config
+            .accounts_for_host(provider.id(), &repo.host)
+            .into_iter()
+            .cloned()
+            .collect();
+        let local_email = self.active_repo.as_ref().and_then(|active| {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            read_git_user_email(&active.worktree_path, home.as_deref())
+        });
+        let binding_key = repo_binding_key(repo);
+        self.resolved_account = resolve_account_for_repo(
+            &config,
+            repo,
+            &[binding_key.as_str()],
+            self.matched_ssh_alias.as_deref(),
+            local_email.as_deref(),
+        )
+        .map(|r| (r.account.clone(), r.reason));
+        let fallback_legacy = self.host_accounts.len() <= 1;
+        if let Some(host) = self.host.as_ref() {
+            self.authenticated = restore_account_token_from_host(
+                host.as_ref(),
+                provider.as_ref(),
+                &repo.host,
+                self.resolved_account
+                    .as_ref()
+                    .map(|(acc, _)| acc.id.as_str()),
+                fallback_legacy,
+            );
+        }
+    }
+
+    fn switch_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
+        let Some((_, repo)) = self.target.clone() else {
+            return;
+        };
+        let Some(settings) = self.settings.clone() else {
+            return;
+        };
+        let mut config = load_forge_config(&settings);
+        let login = config
+            .find_account(account_id)
+            .map(|a| a.login.clone())
+            .unwrap_or_else(|| account_id.to_owned());
+        config.bind_repo(repo_binding_key(&repo), account_id);
+        save_forge_config(&settings, &config);
+        let next_rev = self.auth_revision.get().wrapping_add(1);
+        self.auth_revision.set(next_rev);
+        self.last_auth_revision = next_rev;
+        self.status = Some(format!("已切换到账号 @{login} 并绑定当前仓库"));
+        self.error = None;
+        self.error_needs_auth = false;
+        self.error_is_access_denied = false;
+        self.resolve_and_restore_active_account();
+        self.load_items(cx);
+    }
+
     fn sync(
         &mut self,
         active_repo: Option<ActiveRepoInfo>,
         host: Arc<dyn githunk_platform::AppHost>,
+        settings: Rc<PluginSettingsStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.host = Some(Arc::clone(&host));
-        let target = active_repo.as_ref().and_then(|repo| {
-            self.registry
-                .resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
+        self.settings = Some(Rc::clone(&settings));
+        let config = load_forge_config(&settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let resolved = active_repo.as_ref().and_then(|repo| {
+            self.registry.resolve_remotes_with_ssh_aliases(
+                repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+                &self.ssh_aliases,
+            )
         });
-        let next_key = target
-            .as_ref()
-            .map(|(provider, repo)| format!("{}:{}/{}", provider.id(), repo.host, repo.full_name()));
+        let (target, ssh_alias) = match resolved {
+            Some((provider, repo, alias)) => (Some((provider, repo)), alias),
+            None => (None, None),
+        };
+        let next_key = target.as_ref().map(|(provider, repo)| {
+            format!(
+                "{}:{}/{}@{}",
+                provider.id(),
+                repo.host,
+                repo.full_name(),
+                ssh_alias.as_deref().unwrap_or("")
+            )
+        });
         let auth_rev = self.auth_revision.get();
         let repo_changed = next_key != self.repo_key;
         let auth_changed = auth_rev != self.last_auth_revision;
@@ -686,6 +943,7 @@ impl ForgeSidebarPanelView {
 
         self.active_repo = active_repo;
         self.target = target;
+        self.matched_ssh_alias = ssh_alias;
         self.repo_key = next_key;
         self.last_auth_revision = auth_rev;
 
@@ -693,12 +951,11 @@ impl ForgeSidebarPanelView {
             self.status = None;
             self.error = None;
             self.error_needs_auth = false;
-            if let Some((provider, repo)) = self.target.as_ref() {
-                self.authenticated =
-                    restore_token_from_host(host.as_ref(), provider.as_ref(), &repo.host);
+            self.error_is_access_denied = false;
+            self.resolve_and_restore_active_account();
+            if self.target.is_some() {
                 self.load_items(cx);
             } else {
-                self.authenticated = false;
                 self.prs.clear();
                 self.issues.clear();
                 self.loading = false;
@@ -710,10 +967,7 @@ impl ForgeSidebarPanelView {
         let Some((provider, repo)) = self.target.clone() else {
             return;
         };
-        if let Some(host) = self.host.as_ref() {
-            self.authenticated =
-                restore_token_from_host(host.as_ref(), provider.as_ref(), &repo.host);
-        }
+        self.resolve_and_restore_active_account();
         self.load_gen = self.load_gen.wrapping_add(1);
         let load_gen = self.load_gen;
         let filter = self.filter;
@@ -721,6 +975,7 @@ impl ForgeSidebarPanelView {
         self.loading = true;
         self.error = None;
         self.error_needs_auth = false;
+        self.error_is_access_denied = false;
         cx.notify();
 
         cx.spawn(async move |this, cx| match mode {
@@ -745,9 +1000,11 @@ impl ForgeSidebarPanelView {
                             view.prs = items;
                             view.error = None;
                             view.error_needs_auth = false;
+                            view.error_is_access_denied = false;
                         }
                         Err(err) => {
                             view.error_needs_auth = is_auth_recoverable_error(&err);
+                            view.error_is_access_denied = is_access_denied_error(&err);
                             view.error = Some(err.to_string());
                         }
                     }
@@ -775,9 +1032,11 @@ impl ForgeSidebarPanelView {
                             view.issues = items;
                             view.error = None;
                             view.error_needs_auth = false;
+                            view.error_is_access_denied = false;
                         }
                         Err(err) => {
                             view.error_needs_auth = is_auth_recoverable_error(&err);
+                            view.error_is_access_denied = is_access_denied_error(&err);
                             view.error = Some(err.to_string());
                         }
                     }
@@ -792,10 +1051,15 @@ impl ForgeSidebarPanelView {
         let Some(host) = self.host.as_ref() else {
             return;
         };
+        let settings = self
+            .settings
+            .clone()
+            .unwrap_or_else(|| Rc::new(PluginSettingsStore::default()));
         let this = cx.weak_entity();
         let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
             this.update(cx, |view, cx| {
                 view.last_auth_revision = view.auth_revision.get();
+                view.resolve_and_restore_active_account();
                 view.load_items(cx);
             })
             .ok();
@@ -803,6 +1067,8 @@ impl ForgeSidebarPanelView {
         open_forge_auth_dialog(
             &self.registry,
             host,
+            settings,
+            &self.ssh_aliases,
             self.active_repo.as_ref(),
             Rc::clone(&self.auth_revision),
             Some(on_changed),
@@ -1112,7 +1378,122 @@ impl Render for ForgeSidebarPanelView {
                     .child(format!("{item_count}")),
             );
 
-        let auth_banner = if self.error_needs_auth {
+        let active_account_id = self
+            .resolved_account
+            .as_ref()
+            .map(|(acc, _)| acc.id.clone());
+        let account_bar = if !self.host_accounts.is_empty() {
+            let mut switcher = div().flex().flex_wrap().items_center().gap_1();
+            if self.host_accounts.len() >= 2 {
+                for (idx, acc) in self.host_accounts.iter().enumerate() {
+                    let is_active = active_account_id.as_deref() == Some(acc.id.as_str());
+                    let acc_id = acc.id.clone();
+                    let btn = Button::new(SharedString::from(format!(
+                        "{prefix}-switch-account-{idx}"
+                    )))
+                    .xsmall()
+                    .label(format!("@{}", acc.login));
+                    let btn = if is_active { btn.primary() } else { btn.ghost() };
+                    switcher = switcher.child(btn.on_click(cx.listener(move |view, _, _, cx| {
+                        view.switch_account(&acc_id, cx);
+                    })));
+                }
+            } else if let Some((acc, _)) = self.resolved_account.as_ref() {
+                switcher = switcher.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(format!("@{}", acc.login)),
+                );
+            }
+            let reason_text = self
+                .resolved_account
+                .as_ref()
+                .map(|(_, reason)| match_reason_label(*reason))
+                .unwrap_or("");
+            Some(
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(colors.sidebar_border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(switcher)
+                    .when(!reason_text.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(reason_text),
+                        )
+                    }),
+            )
+        } else {
+            None
+        };
+
+        let other_host_accounts: Vec<(usize, ForgeAccountRecord)> = self
+            .host_accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, acc)| active_account_id.as_deref() != Some(acc.id.as_str()))
+            .map(|(idx, acc)| (idx, acc.clone()))
+            .collect();
+
+        let auth_banner = if self.error_is_access_denied && !other_host_accounts.is_empty() {
+            let switch_buttons: Vec<_> = other_host_accounts
+                .into_iter()
+                .map(|(idx, acc)| {
+                    let acc_id = acc.id.clone();
+                    Button::new(SharedString::from(format!(
+                        "{prefix}-quick-switch-{idx}"
+                    )))
+                    .primary()
+                    .xsmall()
+                    .label(format!("切换到 @{}", acc.login))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.switch_account(&acc_id, cx);
+                    }))
+                })
+                .collect();
+            Some(
+                div()
+                    .flex_none()
+                    .mx_2()
+                    .mt_2()
+                    .p_2()
+                    .rounded_md()
+                    .bg(colors.warning.opacity(0.12))
+                    .border_1()
+                    .border_color(colors.warning.opacity(0.35))
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child("当前账号无权访问此仓库"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child("检测到该主机存在其他已连接账号，点击一键切换并绑定当前仓库："),
+                    )
+                    .when_some(self.error.clone(), |box_el, detail| {
+                        box_el.child(div().text_xs().text_color(colors.danger).child(detail))
+                    })
+                    .child(div().flex().flex_wrap().gap_1().children(switch_buttons)),
+            )
+        } else if self.error_needs_auth {
             Some(
                 div()
                     .flex_none()
@@ -1499,6 +1880,7 @@ impl Render for ForgeSidebarPanelView {
             .bg(colors.sidebar)
             .child(header)
             .child(filter_bar)
+            .when_some(account_bar, |panel, bar| panel.child(bar))
             .when_some(auth_banner, |panel, banner| panel.child(banner))
             .child(body)
             .when_some(self.status.clone(), |panel, msg| {
@@ -1532,9 +1914,70 @@ impl Render for ForgeSidebarPanelView {
     }
 }
 
+async fn finalize_account_authentication(
+    host_api: Arc<dyn githunk_platform::AppHost>,
+    provider: Rc<dyn ForgeProvider>,
+    host: String,
+    token_set: OAuthTokenSet,
+    ssh_hosts: Vec<String>,
+    settings: Rc<PluginSettingsStore>,
+) -> Result<ForgeAccountRecord, String> {
+    let normalized_host = host.trim().to_ascii_lowercase();
+    provider.register_custom_host(&normalized_host);
+    provider.set_token(&normalized_host, Some(token_set.access_token.clone()));
+
+    let identity = provider.get_current_user(&normalized_host).await.ok();
+    let login = identity
+        .as_ref()
+        .map(|i| i.login.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "account".to_owned());
+
+    let account_id = ForgeAccountRecord::make_id(provider.id(), &normalized_host, &login);
+    persist_account_token_to_host(
+        host_api.as_ref(),
+        provider.as_ref(),
+        &normalized_host,
+        &account_id,
+        &token_set,
+    )?;
+
+    let mut config = load_forge_config(&settings);
+    let existing_default = config
+        .find_account(&account_id)
+        .map(|a| a.is_default)
+        .unwrap_or(false);
+    let mut merged_ssh_hosts = config
+        .find_account(&account_id)
+        .map(|a| a.ssh_hosts.clone())
+        .unwrap_or_default();
+    for alias in ssh_hosts {
+        if !merged_ssh_hosts.contains(&alias) {
+            merged_ssh_hosts.push(alias);
+        }
+    }
+    let record = ForgeAccountRecord {
+        id: account_id,
+        provider: provider.id().to_owned(),
+        host: normalized_host,
+        login,
+        display_name: identity.as_ref().and_then(|i| i.display_name.clone()),
+        emails: identity.as_ref().map(|i| i.emails.clone()).unwrap_or_default(),
+        orgs: identity.as_ref().map(|i| i.orgs.clone()).unwrap_or_default(),
+        ssh_hosts: merged_ssh_hosts,
+        is_default: existing_default,
+    };
+    config.upsert_account(record.clone());
+    save_forge_config(&settings, &config);
+    Ok(record)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn open_forge_auth_dialog(
     registry: &ForgeRegistry,
     host: &Arc<dyn githunk_platform::AppHost>,
+    settings: Rc<PluginSettingsStore>,
+    ssh_aliases: &BTreeMap<String, String>,
     active_repo: Option<&ActiveRepoInfo>,
     auth_revision: Rc<Cell<u64>>,
     on_changed: Option<Rc<dyn Fn(&mut App)>>,
@@ -1545,17 +1988,27 @@ fn open_forge_auth_dialog(
     if providers.is_empty() {
         return;
     }
+    let initial_config = load_forge_config(&settings);
+    sync_custom_hosts_from_config(registry, &initial_config);
+
     let active_target = active_repo.and_then(|repo| {
-        registry.resolve_remotes(repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
+        registry.resolve_remotes_with_ssh_aliases(
+            repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+            ssh_aliases,
+        )
     });
     let initial_provider_idx = active_target
         .as_ref()
-        .and_then(|(p, _)| providers.iter().position(|cand| cand.id() == p.id()))
+        .and_then(|(p, _, _)| providers.iter().position(|cand| cand.id() == p.id()))
         .unwrap_or(0);
     let initial_host = active_target
         .as_ref()
-        .map(|(_, repo)| repo.host.clone())
+        .map(|(_, repo, _)| repo.host.clone())
         .unwrap_or_else(|| default_host_for_provider(providers[initial_provider_idx].id()));
+    let initial_ssh_alias = active_target
+        .as_ref()
+        .and_then(|(_, _, alias)| alias.clone())
+        .unwrap_or_default();
     restore_token_from_host(
         host.as_ref(),
         providers[initial_provider_idx].as_ref(),
@@ -1565,6 +2018,14 @@ fn open_forge_auth_dialog(
     let host_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx).placeholder("github.com / gitlab.com");
         input.set_value(initial_host.clone(), window, cx);
+        input
+    });
+    let ssh_aliases_input = cx.new(|cx| {
+        let mut input =
+            InputState::new(window, cx).placeholder("SSH Host 别名，如 github-work（可选，逗号分隔）");
+        if !initial_ssh_alias.is_empty() {
+            input.set_value(initial_ssh_alias, window, cx);
+        }
         input
     });
     let pat_input = cx.new(|cx| {
@@ -1608,7 +2069,9 @@ fn open_forge_auth_dialog(
                     raw
                 }
             };
-            let is_connected = provider.has_token(&current_host);
+            let config = load_forge_config(&settings);
+            let host_account_count = config.accounts_for_host(provider.id(), &current_host).len();
+            let is_connected = host_account_count > 0 || provider.has_token(&current_host);
             let auth_method = provider.auth_method(&current_host);
 
             let provider_buttons: Vec<_> = providers_rc
@@ -1670,12 +2133,167 @@ fn open_forge_auth_dialog(
                                 } else {
                                     colors.muted_foreground
                                 })
-                                .child(if is_connected {
-                                    format!("Connected ({current_host})")
+                                .child(if host_account_count > 0 {
+                                    format!("{host_account_count} 个账号已连接 ({current_host})")
+                                } else if is_connected {
+                                    format!("已连接 ({current_host})")
                                 } else {
-                                    "Not connected".to_owned()
+                                    "未连接".to_owned()
                                 }),
                         ),
+                );
+
+            if !config.accounts.is_empty() {
+                let mut accounts_list = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.muted.opacity(0.35))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.muted_foreground)
+                            .child(format!("已连接账号 ({})", config.accounts.len())),
+                    );
+
+                for (idx, acc) in config.accounts.iter().enumerate() {
+                    let acc_id_default = acc.id.clone();
+                    let acc_id_remove = acc.id.clone();
+                    let acc_provider = acc.provider.clone();
+                    let acc_host = acc.host.clone();
+                    let acc_login = acc.login.clone();
+                    let settings_default = Rc::clone(&settings);
+                    let settings_remove = Rc::clone(&settings);
+                    let notify_default = Rc::clone(&notify_auth_changed);
+                    let notify_remove = Rc::clone(&notify_auth_changed);
+                    let state_default = state.clone();
+                    let state_remove = state.clone();
+                    let providers_remove = Rc::clone(&providers_rc);
+                    let host_api_remove = Arc::clone(&host_api);
+
+                    let mut subtitle = format!("{} · {}", acc.provider, acc.host);
+                    if acc.is_default {
+                        subtitle.push_str(" · 默认");
+                    }
+                    if !acc.ssh_hosts.is_empty() {
+                        subtitle.push_str(&format!(" · SSH: {}", acc.ssh_hosts.join(", ")));
+                    }
+
+                    accounts_list = accounts_list.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .py_0p5()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(colors.foreground)
+                                            .child(format!("@{}", acc.login)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .truncate()
+                                            .text_color(colors.muted_foreground)
+                                            .child(subtitle),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .when(!acc.is_default, |row| {
+                                        row.child(
+                                            Button::new(SharedString::from(format!(
+                                                "forge-account-default-{idx}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("设为默认")
+                                            .on_click(move |_, window, cx| {
+                                                let mut next = load_forge_config(&settings_default);
+                                                next.set_default_account(&acc_id_default);
+                                                save_forge_config(&settings_default, &next);
+                                                state_default.update(cx, |s, cx| {
+                                                    s.error = None;
+                                                    s.status = Some(format!(
+                                                        "已将 @{acc_login} 设为默认账号"
+                                                    ));
+                                                    cx.notify();
+                                                });
+                                                notify_default(cx);
+                                                window.refresh();
+                                            }),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "forge-account-remove-{idx}"
+                                        )))
+                                        .danger()
+                                        .xsmall()
+                                        .label("断开")
+                                        .on_click(move |_, window, cx| {
+                                            if let Some(p) = providers_remove
+                                                .iter()
+                                                .find(|p| p.id() == acc_provider)
+                                            {
+                                                let _ = clear_account_token_from_host(
+                                                    host_api_remove.as_ref(),
+                                                    p.as_ref(),
+                                                    &acc_host,
+                                                    &acc_id_remove,
+                                                );
+                                            }
+                                            let mut next = load_forge_config(&settings_remove);
+                                            next.remove_account(&acc_id_remove);
+                                            save_forge_config(&settings_remove, &next);
+                                            state_remove.update(cx, |s, cx| {
+                                                s.error = None;
+                                                s.status = Some("已断开账号".into());
+                                                cx.notify();
+                                            });
+                                            notify_remove(cx);
+                                            window.refresh();
+                                        }),
+                                    ),
+                            ),
+                    );
+                }
+
+                body = body.child(accounts_list);
+            }
+
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child("Host (支持自建 GitHub Enterprise / GitLab 域名)"),
+                        )
+                        .child(Input::new(&host_input).small()),
                 )
                 .child(
                     div()
@@ -1686,9 +2304,9 @@ fn open_forge_auth_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Host"),
+                                .child("SSH Host 别名（可选，匹配 ~/.ssh/config Host）"),
                         )
-                        .child(Input::new(&host_input).small()),
+                        .child(Input::new(&ssh_aliases_input).small()),
                 );
 
             match &auth_method {
@@ -1760,6 +2378,8 @@ fn open_forge_auth_dialog(
                         let dev_code = challenge.device_code.clone();
                         let state_poll = state.clone();
                         let host_api_poll = Arc::clone(&host_api);
+                        let settings_poll = Rc::clone(&settings);
+                        let ssh_input_poll = ssh_aliases_input.clone();
                         let notify_poll = Rc::clone(&notify_auth_changed);
                         oauth_row = oauth_row.child(
                             Button::new("forge-device-poll")
@@ -1773,6 +2393,10 @@ fn open_forge_auth_dialog(
                                     let dev_code = dev_code.clone();
                                     let state = state_poll.clone();
                                     let host_api = Arc::clone(&host_api_poll);
+                                    let settings = Rc::clone(&settings_poll);
+                                    let ssh_hosts = parse_ssh_aliases_input(
+                                        ssh_input_poll.read(cx).value().as_ref(),
+                                    );
                                     let notify_poll = Rc::clone(&notify_poll);
                                     state.update(cx, |s, cx| {
                                         s.busy = true;
@@ -1781,63 +2405,83 @@ fn open_forge_auth_dialog(
                                     });
                                     cx.spawn(async move |cx| {
                                         let res = prov.poll_device_flow(&host, &dev_code).await;
-                                        let _ = cx.update(|cx| {
-                                            let mut authed = false;
-                                            state.update(cx, |s, cx| {
-                                                s.busy = false;
-                                                match res {
-                                                    Ok(DevicePollOutcome::Authorized(set)) => {
-                                                        match persist_token_set_to_host(
-                                                            host_api.as_ref(),
-                                                            prov.as_ref(),
-                                                            &host,
-                                                            &set,
-                                                        ) {
-                                                            Ok(()) => {
+                                        match res {
+                                            Ok(DevicePollOutcome::Authorized(set)) => {
+                                                let saved = finalize_account_authentication(
+                                                    host_api,
+                                                    prov,
+                                                    host,
+                                                    set,
+                                                    ssh_hosts,
+                                                    settings,
+                                                )
+                                                .await;
+                                                let _ = cx.update(|cx| {
+                                                    let mut authed = false;
+                                                    state.update(cx, |s, cx| {
+                                                        s.busy = false;
+                                                        match saved {
+                                                            Ok(acc) => {
                                                                 authed = true;
                                                                 s.device_challenge = None;
-                                                                s.status = Some(
-                                                                    "Authorized and saved to Keychain."
-                                                                        .into(),
-                                                                );
+                                                                s.status = Some(format!(
+                                                                    "已连接账号 @{} ({})",
+                                                                    acc.login, acc.host
+                                                                ));
                                                             }
                                                             Err(err) => s.error = Some(err),
                                                         }
+                                                        cx.notify();
+                                                    });
+                                                    if authed {
+                                                        notify_poll(cx);
                                                     }
-                                                    Ok(DevicePollOutcome::Pending) => {
-                                                        s.status = Some(
-                                                            "Waiting for browser authorization..."
-                                                                .into(),
-                                                        );
-                                                    }
-                                                    Ok(DevicePollOutcome::SlowDown {
-                                                        next_interval_secs,
-                                                    }) => {
-                                                        s.status = Some(format!(
-                                                            "Please wait {next_interval_secs}s and retry."
-                                                        ));
-                                                    }
-                                                    Ok(DevicePollOutcome::Denied) => {
-                                                        s.device_challenge = None;
-                                                        s.error = Some(
-                                                            "Authorization was denied.".into(),
-                                                        );
-                                                    }
-                                                    Ok(DevicePollOutcome::Expired) => {
-                                                        s.device_challenge = None;
-                                                        s.error = Some(
-                                                            "Device code expired. Start again."
-                                                                .into(),
-                                                        );
-                                                    }
-                                                    Err(err) => s.error = Some(err.to_string()),
-                                                }
-                                                cx.notify();
-                                            });
-                                            if authed {
-                                                notify_poll(cx);
+                                                });
                                             }
-                                        });
+                                            other => {
+                                                let _ = cx.update(|cx| {
+                                                    state.update(cx, |s, cx| {
+                                                        s.busy = false;
+                                                        match other {
+                                                            Ok(DevicePollOutcome::Pending) => {
+                                                                s.status = Some(
+                                                                    "Waiting for browser authorization..."
+                                                                        .into(),
+                                                                );
+                                                            }
+                                                            Ok(DevicePollOutcome::SlowDown {
+                                                                next_interval_secs,
+                                                            }) => {
+                                                                s.status = Some(format!(
+                                                                    "Please wait {next_interval_secs}s and retry."
+                                                                ));
+                                                            }
+                                                            Ok(DevicePollOutcome::Denied) => {
+                                                                s.device_challenge = None;
+                                                                s.error = Some(
+                                                                    "Authorization was denied."
+                                                                        .into(),
+                                                                );
+                                                            }
+                                                            Ok(DevicePollOutcome::Expired) => {
+                                                                s.device_challenge = None;
+                                                                s.error = Some(
+                                                                    "Device code expired. Start again."
+                                                                        .into(),
+                                                                );
+                                                            }
+                                                            Err(err) => {
+                                                                s.error = Some(err.to_string())
+                                                            }
+                                                            Ok(DevicePollOutcome::Authorized(_)) => {
+                                                                unreachable!()
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                });
+                                            }
+                                        }
                                     })
                                     .detach();
                                 }),
@@ -1852,6 +2496,8 @@ fn open_forge_auth_dialog(
                         let host_pkce = current_host.clone();
                         let state_pkce = state.clone();
                         let host_api_pkce = Arc::clone(&host_api);
+                        let settings_pkce = Rc::clone(&settings);
+                        let ssh_input_pkce = ssh_aliases_input.clone();
                         let notify_pkce = Rc::clone(&notify_auth_changed);
                         body = body.child(
                             Button::new("forge-pkce-start")
@@ -1867,6 +2513,10 @@ fn open_forge_auth_dialog(
                                     let host = host_pkce.clone();
                                     let state = state_pkce.clone();
                                     let host_api = Arc::clone(&host_api_pkce);
+                                    let settings = Rc::clone(&settings_pkce);
+                                    let ssh_hosts = parse_ssh_aliases_input(
+                                        ssh_input_pkce.read(cx).value().as_ref(),
+                                    );
                                     let notify_pkce = Rc::clone(&notify_pkce);
                                     let pkce = githunk_plugin_forge_api::PkceChallenge::generate();
                                     let listener = match githunk_plugin_forge_api::auth::LoopbackOAuthListener::bind() {
@@ -1933,30 +2583,34 @@ fn open_forge_auth_dialog(
                                             }
                                             Err(err) => Err(err),
                                         };
+                                        let saved = match token_res {
+                                            Ok(set) => {
+                                                finalize_account_authentication(
+                                                    host_api,
+                                                    prov,
+                                                    host,
+                                                    set,
+                                                    ssh_hosts,
+                                                    settings,
+                                                )
+                                                .await
+                                            }
+                                            Err(err) => Err(err.to_string()),
+                                        };
                                         let _ = cx.update(|cx| {
                                             let mut authed = false;
                                             state.update(cx, |s, cx| {
                                                 s.busy = false;
-                                                match token_res {
-                                                    Ok(set) => {
-                                                        match persist_token_set_to_host(
-                                                            host_api.as_ref(),
-                                                            prov.as_ref(),
-                                                            &host,
-                                                            &set,
-                                                        ) {
-                                                            Ok(()) => {
-                                                                authed = true;
-                                                                s.status = Some(
-                                                                    "Authorized and saved to Keychain."
-                                                                        .into(),
-                                                                );
-                                                            }
-                                                            Err(err) => s.error = Some(err),
-                                                        }
+                                                match saved {
+                                                    Ok(acc) => {
+                                                        authed = true;
+                                                        s.status = Some(format!(
+                                                            "已连接账号 @{} ({})",
+                                                            acc.login, acc.host
+                                                        ));
                                                     }
                                                     Err(err) => {
-                                                        s.error = Some(err.to_string());
+                                                        s.error = Some(err);
                                                         s.status = None;
                                                     }
                                                 }
@@ -1999,8 +2653,10 @@ fn open_forge_auth_dialog(
             let prov_save = Rc::clone(&provider);
             let host_save = current_host.clone();
             let pat_save = pat_input.clone();
+            let ssh_save = ssh_aliases_input.clone();
             let state_save = state.clone();
             let host_api_save = Arc::clone(&host_api);
+            let settings_save = Rc::clone(&settings);
             let notify_save = Rc::clone(&notify_auth_changed);
 
             let prov_clear = Rc::clone(&provider);
@@ -2019,7 +2675,7 @@ fn open_forge_auth_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Personal Access Token (Self-Hosted / Fallback)"),
+                                .child("Personal Access Token (Self-Hosted / Multi-Account)"),
                         )
                         .child(
                             div()
@@ -2031,7 +2687,8 @@ fn open_forge_auth_dialog(
                                     Button::new("forge-pat-save")
                                         .secondary()
                                         .small()
-                                        .label("Save Token")
+                                        .disabled(st.busy)
+                                        .label("添加 / 保存账号")
                                         .on_click(move |_, window, cx| {
                                             let token =
                                                 pat_save.read(cx).value().trim().to_owned();
@@ -2043,6 +2700,9 @@ fn open_forge_auth_dialog(
                                                 });
                                                 return;
                                             }
+                                            let ssh_hosts = parse_ssh_aliases_input(
+                                                ssh_save.read(cx).value().as_ref(),
+                                            );
                                             let set = OAuthTokenSet {
                                                 access_token: token,
                                                 refresh_token: None,
@@ -2050,37 +2710,62 @@ fn open_forge_auth_dialog(
                                                 scope: None,
                                                 expires_at_unix: None,
                                             };
-                                            let res = persist_token_set_to_host(
-                                                host_api_save.as_ref(),
-                                                prov_save.as_ref(),
-                                                &host_save,
-                                                &set,
-                                            );
                                             pat_save.update(cx, |input, cx| {
                                                 input.set_value("", window, cx);
                                             });
-                                            let ok = res.is_ok();
                                             state_save.update(cx, |s, cx| {
-                                                match res {
-                                                    Ok(()) => {
-                                                        s.error = None;
-                                                        s.status = Some(
-                                                            "Token saved to Keychain.".into(),
-                                                        );
-                                                    }
-                                                    Err(err) => s.error = Some(err),
-                                                }
+                                                s.busy = true;
+                                                s.error = None;
+                                                s.status = Some("正在验证账号信息...".into());
                                                 cx.notify();
                                             });
-                                            if ok {
-                                                notify_save(cx);
-                                            }
-                                            window.refresh();
+                                            let prov = Rc::clone(&prov_save);
+                                            let host = host_save.clone();
+                                            let host_api = Arc::clone(&host_api_save);
+                                            let settings = Rc::clone(&settings_save);
+                                            let state = state_save.clone();
+                                            let notify = Rc::clone(&notify_save);
+                                            cx.spawn(async move |cx| {
+                                                let saved = finalize_account_authentication(
+                                                    host_api,
+                                                    prov,
+                                                    host,
+                                                    set,
+                                                    ssh_hosts,
+                                                    settings,
+                                                )
+                                                .await;
+                                                let _ = cx.update(|cx| {
+                                                    let mut ok = false;
+                                                    state.update(cx, |s, cx| {
+                                                        s.busy = false;
+                                                        match saved {
+                                                            Ok(acc) => {
+                                                                ok = true;
+                                                                s.error = None;
+                                                                s.status = Some(format!(
+                                                                    "已保存账号 @{} ({})",
+                                                                    acc.login, acc.host
+                                                                ));
+                                                            }
+                                                            Err(err) => {
+                                                                s.error = Some(err);
+                                                                s.status = None;
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                    if ok {
+                                                        notify(cx);
+                                                    }
+                                                });
+                                            })
+                                            .detach();
                                         }),
                                 ),
                         ),
                 )
-                .when(is_connected, |el| {
+                .when(is_connected && host_account_count == 0, |el| {
                     el.child(
                         Button::new("forge-disconnect")
                             .danger()
@@ -2118,8 +2803,8 @@ fn open_forge_auth_dialog(
                 });
 
             dialog
-                .width(px(540.0))
-                .title("Connect GitHub / GitLab Account")
+                .width(px(580.0))
+                .title("管理 GitHub / GitLab 多账号")
                 .child(body)
                 .footer(
                     DialogFooter::new().child(DialogClose::new().trigger(|b| b.label("Close"))),
@@ -2661,6 +3346,8 @@ mod tests {
         registry.register(Rc::clone(&provider));
         let registry = Rc::new(registry);
         let auth_revision = Rc::new(Cell::new(0u64));
+        let ssh_aliases = Rc::new(BTreeMap::new());
+        let settings = Rc::new(PluginSettingsStore::default());
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
         let active_repo = Some(ActiveRepoInfo {
             origin: githunk_git_types::RepoOrigin::Local,
@@ -2672,12 +3359,14 @@ mod tests {
         let mut built_view = None;
         let registry_for_view = Rc::clone(&registry);
         let auth_rev_for_view = Rc::clone(&auth_revision);
+        let ssh_for_view = Rc::clone(&ssh_aliases);
         let (_root, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| {
                 ForgeSidebarPanelView::new(
                     ForgeSidebarMode::Issues,
                     registry_for_view,
                     auth_rev_for_view,
+                    ssh_for_view,
                     window,
                     cx,
                 )
@@ -2690,8 +3379,11 @@ mod tests {
         // Initial unauthenticated sync triggers RateLimited -> shows rate-limit banner.
         let repo_initial = active_repo.clone();
         let host_initial = Arc::clone(&host);
+        let settings_initial = Rc::clone(&settings);
         cx.update(|window, cx| {
-            view.update(cx, |v, cx| v.sync(repo_initial, host_initial, window, cx));
+            view.update(cx, |v, cx| {
+                v.sync(repo_initial, host_initial, settings_initial, window, cx)
+            });
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -2729,7 +3421,7 @@ mod tests {
         auth_revision.set(auth_revision.get().wrapping_add(1));
 
         cx.update(|window, cx| {
-            view.update(cx, |v, cx| v.sync(active_repo, host, window, cx));
+            view.update(cx, |v, cx| v.sync(active_repo, host, settings, window, cx));
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -2748,6 +3440,422 @@ mod tests {
         assert!(
             cx.update(|window, _| window.try_find("forge-sidebar-issue-open-42").is_some()),
             "authenticated sidebar must auto-refresh and render Issue #42"
+        );
+    }
+
+    #[test]
+    fn multi_account_per_account_keychain_and_config_roundtrip() {
+        let host = MemorySecretHost::new();
+        let provider = DummyForgeProvider::new();
+        let settings = PluginSettingsStore::default();
+
+        let personal_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "personal");
+        let work_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "work");
+
+        persist_account_token_to_host(
+            &host,
+            &provider,
+            "dummy.example",
+            &personal_id,
+            &OAuthTokenSet {
+                access_token: "tok_personal".into(),
+                refresh_token: None,
+                token_type: "bearer".into(),
+                scope: None,
+                expires_at_unix: None,
+            },
+        )
+        .expect("persist personal");
+        persist_account_token_to_host(
+            &host,
+            &provider,
+            "dummy.example",
+            &work_id,
+            &OAuthTokenSet {
+                access_token: "tok_work".into(),
+                refresh_token: None,
+                token_type: "bearer".into(),
+                scope: None,
+                expires_at_unix: None,
+            },
+        )
+        .expect("persist work");
+
+        let mut cfg = ForgePluginConfig::default();
+        cfg.upsert_account(ForgeAccountRecord {
+            id: personal_id.clone(),
+            provider: "dummy".into(),
+            host: "dummy.example".into(),
+            login: "personal".into(),
+            display_name: None,
+            emails: vec!["me@personal.dev".into()],
+            orgs: Vec::new(),
+            ssh_hosts: Vec::new(),
+            is_default: true,
+        });
+        cfg.upsert_account(ForgeAccountRecord {
+            id: work_id.clone(),
+            provider: "dummy".into(),
+            host: "dummy.example".into(),
+            login: "work".into(),
+            display_name: None,
+            emails: vec!["me@acme.io".into()],
+            orgs: vec!["acme-corp".into()],
+            ssh_hosts: vec!["dummy-work".into()],
+            is_default: false,
+        });
+        save_forge_config(&settings, &cfg);
+
+        let reloaded = load_forge_config(&settings);
+        assert_eq!(reloaded.accounts.len(), 2);
+
+        assert!(restore_account_token_from_host(
+            &host,
+            &provider,
+            "dummy.example",
+            Some(&personal_id),
+            false
+        ));
+        assert_eq!(
+            provider
+                .tokens
+                .lock()
+                .expect("lock")
+                .get("dummy.example")
+                .map(String::as_str),
+            Some("tok_personal")
+        );
+
+        assert!(restore_account_token_from_host(
+            &host,
+            &provider,
+            "dummy.example",
+            Some(&work_id),
+            false
+        ));
+        assert_eq!(
+            provider
+                .tokens
+                .lock()
+                .expect("lock")
+                .get("dummy.example")
+                .map(String::as_str),
+            Some("tok_work")
+        );
+
+        clear_account_token_from_host(&host, &provider, "dummy.example", &work_id)
+            .expect("clear work");
+        assert!(!restore_account_token_from_host(
+            &host,
+            &provider,
+            "dummy.example",
+            Some(&work_id),
+            false
+        ));
+    }
+
+    struct MultiAccountTokenGatedProvider {
+        tokens: Mutex<std::collections::HashMap<String, String>>,
+    }
+
+    impl MultiAccountTokenGatedProvider {
+        fn new() -> Self {
+            Self {
+                tokens: Mutex::new(std::collections::HashMap::new()),
+            }
+        }
+    }
+
+    impl ForgeProvider for MultiAccountTokenGatedProvider {
+        fn id(&self) -> &'static str {
+            "dummy"
+        }
+
+        fn display_name(&self) -> &'static str {
+            "DummyForge"
+        }
+
+        fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
+            githunk_plugin_forge_api::ForgeCapabilities::default()
+        }
+
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+
+        fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef> {
+            remote_url.strip_prefix("git@dummy.example:").map(|rest| {
+                let clean = rest.trim_end_matches(".git");
+                let (ns, name) = clean.split_once('/').unwrap_or(("org", clean));
+                ForgeRepoRef {
+                    provider_id: "dummy".into(),
+                    host: "dummy.example".into(),
+                    namespace: ns.to_owned(),
+                    name: name.to_owned(),
+                }
+            })
+        }
+
+        fn set_token(&self, host: &str, token: Option<String>) {
+            let mut guard = self.tokens.lock().expect("lock");
+            match token {
+                Some(tok) => {
+                    guard.insert(host.to_owned(), tok);
+                }
+                None => {
+                    guard.remove(host);
+                }
+            }
+        }
+
+        fn has_token(&self, host: &str) -> bool {
+            self.tokens.lock().expect("lock").contains_key(host)
+        }
+
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::PullRequestDetail>
+        {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreatePrRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+            _request: SubmitReviewRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn list_issues(
+            &self,
+            repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<IssueSummary>> {
+            let token = self.tokens.lock().expect("lock").get(&repo.host).cloned();
+            Box::pin(async move {
+                if token.as_deref() != Some("tok_work_secret") {
+                    return Err(ForgeError::NotFound(
+                        "private repository not accessible with this account".into(),
+                    ));
+                }
+                Ok(vec![IssueSummary {
+                    number: 99,
+                    title: "Private corp roadmap".into(),
+                    state: ForgeItemState::Open,
+                    author: githunk_plugin_forge_api::ForgeUser {
+                        login: "work".into(),
+                        display_name: None,
+                        avatar_url: None,
+                    },
+                    labels: Vec::new(),
+                    assignees: Vec::new(),
+                    comments_count: 0,
+                    url: "issue-99".into(),
+                    created_at: "2026-12-20T00:00:00Z".into(),
+                    updated_at: "2026-12-20T00:00:00Z".into(),
+                }])
+            })
+        }
+
+        fn get_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreateIssueRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+
+        let provider: Rc<dyn ForgeProvider> = Rc::new(MultiAccountTokenGatedProvider::new());
+        let mut registry = ForgeRegistry::new();
+        registry.register(Rc::clone(&provider));
+        let registry = Rc::new(registry);
+        let auth_revision = Rc::new(Cell::new(0u64));
+        let ssh_aliases = Rc::new(BTreeMap::new());
+        let settings = Rc::new(PluginSettingsStore::default());
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+
+        let personal_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "personal");
+        let work_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "work");
+
+        persist_account_token_to_host(
+            host.as_ref(),
+            provider.as_ref(),
+            "dummy.example",
+            &personal_id,
+            &OAuthTokenSet {
+                access_token: "tok_personal".into(),
+                refresh_token: None,
+                token_type: "bearer".into(),
+                scope: None,
+                expires_at_unix: None,
+            },
+        )
+        .expect("persist personal");
+        persist_account_token_to_host(
+            host.as_ref(),
+            provider.as_ref(),
+            "dummy.example",
+            &work_id,
+            &OAuthTokenSet {
+                access_token: "tok_work_secret".into(),
+                refresh_token: None,
+                token_type: "bearer".into(),
+                scope: None,
+                expires_at_unix: None,
+            },
+        )
+        .expect("persist work");
+
+        let mut cfg = ForgePluginConfig::default();
+        cfg.upsert_account(ForgeAccountRecord {
+            id: personal_id.clone(),
+            provider: "dummy".into(),
+            host: "dummy.example".into(),
+            login: "personal".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            ssh_hosts: Vec::new(),
+            is_default: true,
+        });
+        cfg.upsert_account(ForgeAccountRecord {
+            id: work_id.clone(),
+            provider: "dummy".into(),
+            host: "dummy.example".into(),
+            login: "work".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            ssh_hosts: Vec::new(),
+            is_default: false,
+        });
+        save_forge_config(&settings, &cfg);
+
+        // Private repo whose org isn't in `work.orgs` yet -> defaults to `@personal` (default),
+        // which hits 404 and offers a 1-click quick-switch button to `@work`.
+        let active_repo = Some(ActiveRepoInfo {
+            origin: githunk_git_types::RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/private-repo"),
+            remotes: vec![("origin".into(), "git@dummy.example:secret-org/app.git".into())],
+            head_branch: Some("main".into()),
+        });
+
+        let mut built_view = None;
+        let registry_for_view = Rc::clone(&registry);
+        let auth_rev_for_view = Rc::clone(&auth_revision);
+        let ssh_for_view = Rc::clone(&ssh_aliases);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                ForgeSidebarPanelView::new(
+                    ForgeSidebarMode::Issues,
+                    registry_for_view,
+                    auth_rev_for_view,
+                    ssh_for_view,
+                    window,
+                    cx,
+                )
+            });
+            built_view = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let view = built_view.expect("ForgeSidebarPanelView mounted");
+
+        let settings_sync = Rc::clone(&settings);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| {
+                v.sync(active_repo, host, settings_sync, window, cx)
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        // Inline switcher pills for both accounts AND 404 quick-switch button for `@work` (idx 1) must exist.
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-switch-account-0").is_some()),
+            "inline switcher pill for @personal must render"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-switch-account-1").is_some()),
+            "inline switcher pill for @work must render"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-quick-switch-1").is_some()),
+            "404 quick-switch button for @work must render"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-open-99").is_none()),
+            "private issue #99 should not load under @personal"
+        );
+
+        // Click the 404 quick-switch button -> switches to `@work`, persists Tier-1 binding, and loads #99.
+        let quick_switch_bounds = cx
+            .update(|window, _| window.try_find("forge-sidebar-issue-quick-switch-1"))
+            .expect("quick-switch button bounds");
+        cx.simulate_click(
+            quick_switch_bounds.bounds().center(),
+            gpui_kit::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-open-99").is_some()),
+            "switching to @work must reload and display private issue #99"
+        );
+        let persisted = load_forge_config(&settings);
+        assert_eq!(
+            persisted
+                .repo_account_bindings
+                .get("dummy:dummy.example/secret-org/app")
+                .map(String::as_str),
+            Some(work_id.as_str()),
+            "switching account must persist Tier-1 repo binding"
         );
     }
 }

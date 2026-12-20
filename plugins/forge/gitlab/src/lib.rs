@@ -180,6 +180,10 @@ impl ForgeProvider for GitLabForgeProvider {
         })
     }
 
+    fn register_custom_host(&self, host: &str) {
+        self.add_self_hosted_host(host);
+    }
+
     fn set_token(&self, host: &str, token: Option<String>) {
         let key = host.trim().to_ascii_lowercase();
         let mut map = self.tokens.write();
@@ -197,6 +201,64 @@ impl ForgeProvider for GitLabForgeProvider {
         self.tokens
             .read()
             .contains_key(&host.trim().to_ascii_lowercase())
+    }
+
+    fn get_current_user(&self, host: &str) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
+        let base = Self::api_v4_base(host);
+        let headers = self.build_headers(host, false);
+        let user_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{base}/user"),
+            headers: headers.clone(),
+            body: None,
+        };
+        let groups_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{base}/groups?min_access_level=10&per_page=100"),
+            headers,
+            body: None,
+        };
+        let host_owned = host.to_owned();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let user_resp = transport.send(user_req).await?;
+            let user: GlAuthenticatedUser = Self::parse_json(&host_owned, &user_resp)?;
+
+            let mut emails = Vec::new();
+            if let Some(email) = user.email.filter(|e| !e.trim().is_empty()) {
+                emails.push(email.trim().to_ascii_lowercase());
+            }
+            if let Some(pub_email) = user.public_email.filter(|e| !e.trim().is_empty()) {
+                let lower = pub_email.trim().to_ascii_lowercase();
+                if !emails.contains(&lower) {
+                    emails.push(lower);
+                }
+            }
+
+            let mut orgs = Vec::new();
+            if let Ok(groups_resp) = transport.send(groups_req).await
+                && (200..300).contains(&groups_resp.status)
+                && let Ok(list) = serde_json::from_str::<Vec<GlGroup>>(&groups_resp.body)
+            {
+                for g in list {
+                    let full = g.full_path.trim().to_ascii_lowercase();
+                    if !full.is_empty() && !orgs.contains(&full) {
+                        orgs.push(full);
+                    }
+                    let path = g.path.trim().to_ascii_lowercase();
+                    if !path.is_empty() && !orgs.contains(&path) {
+                        orgs.push(path);
+                    }
+                }
+            }
+
+            Ok(githunk_plugin_forge_api::ForgeUserIdentity {
+                login: user.username,
+                display_name: user.name,
+                emails,
+                orgs,
+            })
+        })
     }
 
     fn pr_fetch_refspec(&self, number: u64) -> String {
@@ -907,6 +969,24 @@ impl GlOAuthTokenResponse {
 }
 
 #[derive(Deserialize)]
+struct GlAuthenticatedUser {
+    username: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    public_email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GlGroup {
+    path: String,
+    #[serde(default)]
+    full_path: String,
+}
+
+#[derive(Deserialize)]
 struct GlUser {
     username: String,
     #[serde(default)]
@@ -1430,5 +1510,28 @@ mod tests {
         ))
         .expect_err("expected conflict");
         assert!(matches!(err, ForgeError::Conflict(_)));
+    }
+
+    #[test]
+    fn fetches_authenticated_user_emails_and_groups() {
+        let transport = Arc::new(MockTransport::new(vec![
+            ForgeHttpResponse {
+                status: 200,
+                body: r#"{"username":"jarven","name":"Jarven","email":"jarven@corp.io","public_email":"pub@corp.io"}"#.into(),
+            },
+            ForgeHttpResponse {
+                status: 200,
+                body: r#"[{"path":"platform","full_path":"corp/platform"}]"#.into(),
+            },
+        ]));
+        let provider = GitLabForgeProvider::with_transport(transport);
+        provider.set_token("gitlab.com", Some("glpat_tok".into()));
+
+        let identity = futures::executor::block_on(provider.get_current_user("gitlab.com"))
+            .expect("get_current_user");
+        assert_eq!(identity.login, "jarven");
+        assert_eq!(identity.display_name.as_deref(), Some("Jarven"));
+        assert_eq!(identity.emails, vec!["jarven@corp.io", "pub@corp.io"]);
+        assert_eq!(identity.orgs, vec!["corp/platform", "platform"]);
     }
 }

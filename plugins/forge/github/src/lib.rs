@@ -174,6 +174,10 @@ impl ForgeProvider for GitHubForgeProvider {
         })
     }
 
+    fn register_custom_host(&self, host: &str) {
+        self.add_enterprise_host(host);
+    }
+
     fn set_token(&self, host: &str, token: Option<String>) {
         let key = host.trim().to_ascii_lowercase();
         let mut map = self.tokens.write();
@@ -191,6 +195,71 @@ impl ForgeProvider for GitHubForgeProvider {
         self.tokens
             .read()
             .contains_key(&host.trim().to_ascii_lowercase())
+    }
+
+    fn get_current_user(&self, host: &str) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
+        let base = Self::api_base_url(host);
+        let headers = self.build_headers(host, false);
+        let user_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{base}/user"),
+            headers: headers.clone(),
+            body: None,
+        };
+        let emails_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{base}/user/emails"),
+            headers: headers.clone(),
+            body: None,
+        };
+        let orgs_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url: format!("{base}/user/orgs?per_page=100"),
+            headers,
+            body: None,
+        };
+        let host_owned = host.to_owned();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let user_resp = transport.send(user_req).await?;
+            let user: GhAuthenticatedUser = Self::parse_json(&host_owned, &user_resp)?;
+
+            let mut emails = Vec::new();
+            if let Some(primary) = user.email.filter(|e| !e.trim().is_empty()) {
+                emails.push(primary.trim().to_ascii_lowercase());
+            }
+            if let Ok(emails_resp) = transport.send(emails_req).await
+                && (200..300).contains(&emails_resp.status)
+                && let Ok(list) = serde_json::from_str::<Vec<GhUserEmail>>(&emails_resp.body)
+            {
+                for entry in list {
+                    let e = entry.email.trim().to_ascii_lowercase();
+                    if !e.is_empty() && !emails.contains(&e) {
+                        emails.push(e);
+                    }
+                }
+            }
+
+            let mut orgs = Vec::new();
+            if let Ok(orgs_resp) = transport.send(orgs_req).await
+                && (200..300).contains(&orgs_resp.status)
+                && let Ok(list) = serde_json::from_str::<Vec<GhOrg>>(&orgs_resp.body)
+            {
+                for org in list {
+                    let login = org.login.trim().to_ascii_lowercase();
+                    if !login.is_empty() && !orgs.contains(&login) {
+                        orgs.push(login);
+                    }
+                }
+            }
+
+            Ok(githunk_plugin_forge_api::ForgeUserIdentity {
+                login: user.login,
+                display_name: user.name,
+                emails,
+                orgs,
+            })
+        })
     }
 
     fn pr_fetch_refspec(&self, number: u64) -> String {
@@ -1003,6 +1072,25 @@ struct GhDevicePollResponse {
 }
 
 #[derive(Deserialize)]
+struct GhAuthenticatedUser {
+    login: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhUserEmail {
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct GhOrg {
+    login: String,
+}
+
+#[derive(Deserialize)]
 struct GhUser {
     login: String,
     #[serde(default)]
@@ -1585,5 +1673,32 @@ mod tests {
         ))
         .expect_err("422 should map to Conflict");
         assert!(matches!(err, ForgeError::Conflict(_)));
+    }
+
+    #[test]
+    fn fetches_authenticated_user_emails_and_orgs() {
+        let transport = Arc::new(MockTransport::new(vec![
+            ForgeHttpResponse {
+                status: 200,
+                body: r#"{"login":"jarven97","name":"Jarven","email":"me@personal.dev"}"#.into(),
+            },
+            ForgeHttpResponse {
+                status: 200,
+                body: r#"[{"email":"work@acme.io"},{"email":"me@personal.dev"}]"#.into(),
+            },
+            ForgeHttpResponse {
+                status: 200,
+                body: r#"[{"login":"AcmeCorp"},{"login":"githunk-org"}]"#.into(),
+            },
+        ]));
+        let provider = GitHubForgeProvider::with_transport(transport);
+        provider.set_token("github.com", Some("gho_tok".into()));
+
+        let identity = futures::executor::block_on(provider.get_current_user("github.com"))
+            .expect("get_current_user");
+        assert_eq!(identity.login, "jarven97");
+        assert_eq!(identity.display_name.as_deref(), Some("Jarven"));
+        assert_eq!(identity.emails, vec!["me@personal.dev", "work@acme.io"]);
+        assert_eq!(identity.orgs, vec!["acmecorp", "githunk-org"]);
     }
 }

@@ -102,12 +102,34 @@ pub fn percent_encode_query(input: &str) -> String {
     out
 }
 
-/// Builds a canonical secret-store key for a `(provider_id, host)` pair.
+/// Builds a canonical secret-store key for a `(provider_id, host)` pair (legacy single-account key).
 pub fn secret_key_for_host(provider_id: &str, host: &str) -> String {
     format!(
         "githunk.forge.{}.{}",
         provider_id.trim().to_ascii_lowercase(),
         host.trim().to_ascii_lowercase()
+    )
+}
+
+/// Builds a canonical secret-store key for a specific `(provider_id, host, account_id)` account.
+pub fn secret_key_for_account(provider_id: &str, host: &str, account_id: &str) -> String {
+    let safe_id: String = account_id
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!(
+        "githunk.forge.{}.{}.{}",
+        provider_id.trim().to_ascii_lowercase(),
+        host.trim().to_ascii_lowercase(),
+        safe_id
     )
 }
 

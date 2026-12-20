@@ -1,14 +1,22 @@
+pub mod accounts;
 pub mod auth;
 pub mod autolink;
 pub mod http;
 pub mod remote_url;
 pub mod types;
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
+pub use accounts::{
+    AccountMatchReason, ForgeAccountRecord, ForgePluginConfig, ForgeUserIdentity,
+    ResolvedForgeAccount, load_user_ssh_config_aliases, parse_git_config_user_email,
+    parse_ssh_config_aliases, read_git_user_email, resolve_account_for_repo,
+    rewrite_remote_with_ssh_aliases,
+};
 pub use auth::{
     DeviceCodeChallenge, DevicePollOutcome, ForgeAuthMethod, ForgeOAuthConfig, OAuthTokenSet,
-    PkceChallenge, percent_encode_query, secret_key_for_host,
+    PkceChallenge, percent_encode_query, secret_key_for_account, secret_key_for_host,
 };
 pub use autolink::{
     AutolinkRule, AutolinkSpan, AutolinkTarget, branch_name_for_issue, find_pr_template_path,
@@ -37,11 +45,24 @@ pub trait ForgeProvider: 'static {
     /// Returns `Some(ForgeRepoRef)` if this provider handles `remote_url`.
     fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef>;
 
+    /// Registers a self-hosted / enterprise domain so `match_remote` recognizes it.
+    fn register_custom_host(&self, _host: &str) {}
+
     /// Configures or clears the API access token for `host` in memory.
     fn set_token(&self, host: &str, token: Option<String>);
 
     /// Returns whether an access token is currently configured for `host`.
     fn has_token(&self, host: &str) -> bool;
+
+    /// Fetches the authenticated user's identity (login, emails, orgs/groups) for `host`.
+    fn get_current_user(&self, host: &str) -> ForgeFuture<ForgeUserIdentity> {
+        let host = host.to_owned();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "get_current_user not supported for {host}"
+            )))
+        })
+    }
 
     /// Returns the Git refspec used to fetch PR/MR `number` locally.
     fn pr_fetch_refspec(&self, number: u64) -> String {
@@ -302,6 +323,25 @@ impl ForgeRegistry {
         None
     }
 
+    /// Matches a single remote URL, rewriting any `~/.ssh/config` `Host` alias to its
+    /// underlying `HostName` when needed and returning `(provider, repo_ref, ssh_host_alias)`.
+    pub fn resolve_remote_with_ssh_aliases(
+        &self,
+        remote_url: &str,
+        ssh_aliases: &BTreeMap<String, String>,
+    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> {
+        let (rewritten, alias) = rewrite_remote_with_ssh_aliases(remote_url, ssh_aliases);
+        if let Some((provider, repo_ref)) = self.resolve_remote(&rewritten) {
+            return Some((provider, repo_ref, alias));
+        }
+        if alias.is_some()
+            && let Some((provider, repo_ref)) = self.resolve_remote(remote_url)
+        {
+            return Some((provider, repo_ref, alias));
+        }
+        None
+    }
+
     /// Resolves the first matching remote from a repository's remote list,
     /// preferring `"origin"` when present.
     pub fn resolve_remotes<'a, I>(
@@ -314,6 +354,30 @@ impl ForgeRegistry {
         let mut fallback: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> = None;
         for (name, url) in remotes {
             if let Some(found) = self.resolve_remote(url) {
+                if name == "origin" {
+                    return Some(found);
+                }
+                if fallback.is_none() {
+                    fallback = Some(found);
+                }
+            }
+        }
+        fallback
+    }
+
+    /// Resolves the first matching remote from a repository's remote list while
+    /// expanding `~/.ssh/config` `Host` aliases, preferring `"origin"` when present.
+    pub fn resolve_remotes_with_ssh_aliases<'a, I>(
+        &self,
+        remotes: I,
+        ssh_aliases: &BTreeMap<String, String>,
+    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        let mut fallback: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> = None;
+        for (name, url) in remotes {
+            if let Some(found) = self.resolve_remote_with_ssh_aliases(url, ssh_aliases) {
                 if name == "origin" {
                     return Some(found);
                 }
