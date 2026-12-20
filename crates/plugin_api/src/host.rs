@@ -23,6 +23,7 @@ pub struct PluginHost {
     settings_store: Rc<PluginSettingsStore>,
     services: Rc<ServiceRegistry>,
     event_bus: EventBus,
+    current_locale: String,
 }
 
 impl Default for PluginHost {
@@ -43,7 +44,20 @@ impl PluginHost {
             settings_store: Rc::new(PluginSettingsStore::default()),
             services: Rc::new(ServiceRegistry::new()),
             event_bus: EventBus::new(128),
+            current_locale: "en".to_owned(),
         }
+    }
+
+    /// Updates the host locale and broadcasts it to every registered plugin.
+    pub fn set_locale(&mut self, locale: &str) {
+        self.current_locale = locale.to_owned();
+        for entry in &self.entries {
+            entry.plugin.set_locale(locale);
+        }
+    }
+
+    pub fn current_locale(&self) -> &str {
+        &self.current_locale
     }
 
     /// Registers a plugin (replacing any existing plugin with the same ID).
@@ -205,6 +219,7 @@ impl PluginHost {
             }
 
             let plugin = Rc::clone(&self.entries[idx].plugin);
+            plugin.set_locale(&self.current_locale);
             let activation = self.entries[idx].manifest.activation;
             if let Some(provider) = plugin.origin_backend() {
                 new_backends.push(provider);
@@ -255,6 +270,7 @@ impl PluginHost {
             return new_backends;
         }
         let plugin = Rc::clone(&self.entries[idx].plugin);
+        plugin.set_locale(&self.current_locale);
         let activation = self.entries[idx].manifest.activation;
         if let Some(provider) = plugin.origin_backend() {
             new_backends.push(provider);

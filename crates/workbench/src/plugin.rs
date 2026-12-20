@@ -10,12 +10,13 @@ pub use githunk_plugin_api::{
     DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
     FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
     JsonFileIconThemeOverrides, JsonFileIconThemeProvider, JsonIconDefinition, KeybindingContext,
-    KeybindingSpec, MenuTarget, NoopShellNavigator, PluginContext, PluginError, PluginHost,
-    PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsStore, PluginStatus,
-    ResolvedFileIcon, ReviewVerdictKind, ServiceKey, ServiceRegistry, SettingFieldKind,
-    SettingFieldSpec, SettingKey, SettingOption, SettingsSectionSpec, ShellNavigator,
-    TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
-    WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary, plugin_secret_key,
+    KeybindingSpec, LocalizedText, MenuTarget, NoopShellNavigator, PluginContext, PluginError,
+    PluginHost, PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsStore,
+    PluginStatus, ResolvedFileIcon, ReviewVerdictKind, ServiceKey, ServiceRegistry,
+    SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement,
+    SettingsSectionSpec, ShellNavigator, TextDecoration, UiItemContribution, UiSlot,
+    ViewContribution, ViewRenderFn, ViewSlot, WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary,
+    plugin_secret_key,
 };
 
 use githunk_ui::ui::{PluginActionItem, PluginCommandItem};

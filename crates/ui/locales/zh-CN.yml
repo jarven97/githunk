@@ -100,6 +100,8 @@ settings.pet.weekend_freeze_desc: 周末未提交不中断连击
 settings.pet.typing_accompaniment: 输入敲键陪伴
 settings.pet.workspace_awareness: 工作区状态感知
 settings.pet.daily_routine: 每日作息
+settings.pet.quiet_mode: 安静模式
+settings.pet.quiet_mode_desc: 暂停宠物主动气泡与高频互动动画。
 settings.language: 语言
 settings.language.description: 选择 GitHunk 使用的语言。
 settings.language.auto: 自动
@@ -1019,8 +1021,6 @@ settings.keymap.hint: "点击输入框录制快捷键，Esc 取消，× 清除�
 settings.keymap.reset_all: "全部重置"
 settings.keymap.record: "录制"
 settings.keymap.recording: "请按下快捷键..."
-settings.plugins.title: "插件"
-settings.plugins.description: "配置已启用插件注册的设置项。"
 settings.keymap.unbind: "解绑"
 settings.keymap.unbound: "未绑定"
 settings.keymap.reset: "重置"

@@ -687,3 +687,50 @@ fn plugin_host_forwards_diff_popover_and_selection_action_hooks(cx: &mut gpui_ki
         )]
     );
 }
+
+#[gpui_kit::test]
+fn plugin_host_broadcasts_locale_and_syncs_newly_mounted_plugins(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    struct LocaleSpyPlugin {
+        id: &'static str,
+        seen: Rc<std::cell::RefCell<Vec<String>>>,
+    }
+    impl WorkbenchPlugin for LocaleSpyPlugin {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> String {
+            self.id.to_owned()
+        }
+        fn set_locale(&self, locale: &str) {
+            self.seen.borrow_mut().push(locale.to_owned());
+        }
+    }
+
+    let seen_a = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen_b = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut host = PluginHost::new();
+    host.register(Rc::new(LocaleSpyPlugin {
+        id: "spy.a",
+        seen: Rc::clone(&seen_a),
+    }));
+    host.set_locale("zh-CN");
+    assert_eq!(host.current_locale(), "zh-CN");
+    assert_eq!(*seen_a.borrow(), vec!["zh-CN"]);
+
+    // A plugin registered after set_locale receives the active locale on mount.
+    host.register(Rc::new(LocaleSpyPlugin {
+        id: "spy.b",
+        seen: Rc::clone(&seen_b),
+    }));
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+    });
+    assert_eq!(*seen_b.borrow(), vec!["zh-CN"]);
+
+    // Subsequent broadcasts update both plugins.
+    host.set_locale("en");
+    assert_eq!(seen_a.borrow().last().map(String::as_str), Some("en"));
+    assert_eq!(seen_b.borrow().last().map(String::as_str), Some("en"));
+}

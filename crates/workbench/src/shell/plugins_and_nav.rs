@@ -74,6 +74,7 @@ impl AppShell {
         self.plugins
             .settings_store()
             .replace_all(self.settings_form.settings.plugins.clone());
+        self.plugins.set_locale(&i18n::current());
         self.sync_review_settings_from_plugin_store();
         match self.plugins.mount_all(cx) {
             Ok(extra_backends) => {

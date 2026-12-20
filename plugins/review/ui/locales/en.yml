@@ -1,0 +1,20 @@
+page:
+  title: Code Review
+  description: Configure local review ledger annotations, branch bookmarks, and export preferences.
+
+settings:
+  section_title: Annotations & Bookmarks
+  section_description: Configure local review ledger annotations and branch bookmarks.
+  show_gutter_annotations: Show review gutter annotations
+  show_gutter_annotations_desc: Display comment badges next to annotated lines in the diff viewer.
+  auto_update_bookmark: Update branch review bookmark on submit
+  auto_update_bookmark_desc: Automatically advance the branch review bookmark after saving a range review.
+
+command:
+  category: Review
+  add_comment: Add Review Comment
+  start_branch_incremental: Review Unreviewed Branch Changes
+  start_branch_base: Review Branch Against Base
+  clear_bookmark: Clear Branch Review Bookmark
+  export_multi_repo: Export Multi-Repo Review Markdown
+  toggle_annotations: Toggle Review Gutter Annotations

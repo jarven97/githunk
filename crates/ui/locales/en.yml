@@ -100,6 +100,8 @@ settings.pet.weekend_freeze_desc: Skipping weekend commits won't break streaks
 settings.pet.typing_accompaniment: Typing accompaniment
 settings.pet.workspace_awareness: Workspace awareness
 settings.pet.daily_routine: Daily routine
+settings.pet.quiet_mode: Quiet mode
+settings.pet.quiet_mode_desc: Pause spontaneous pet speech bubbles and animations.
 settings.language: Language
 settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto
@@ -1019,8 +1021,6 @@ settings.keymap.hint: "Click an input to record; Esc to cancel, × to clear."
 settings.keymap.reset_all: "Reset All"
 settings.keymap.record: "Record"
 settings.keymap.recording: "Press keys..."
-settings.plugins.title: "Plugins"
-settings.plugins.description: "Configure settings registered by enabled plugins."
 settings.keymap.unbind: "Unbind"
 settings.keymap.unbound: "Unbound"
 settings.keymap.reset: "Reset"

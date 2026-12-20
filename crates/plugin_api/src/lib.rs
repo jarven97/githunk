@@ -40,8 +40,8 @@ pub use file_icon::{
 };
 pub use services::{ServiceKey, ServiceRegistry};
 pub use settings::{
-    PluginSettingsStore, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
-    SettingsSectionSpec, plugin_secret_key,
+    LocalizedText, PluginSettingsStore, SettingFieldKind, SettingFieldSpec, SettingKey,
+    SettingOption, SettingsPlacement, SettingsSectionSpec, plugin_secret_key,
 };
 
 /// Determines when a plugin becomes active after being mounted.
@@ -287,6 +287,11 @@ pub trait WorkbenchPlugin: 'static {
 
     /// Cleanup hook invoked when the host unmounts plugins.
     fn on_unmount(&self, _cx: &mut App) {}
+
+    /// Synchronizes the plugin's active locale (e.g. `"en"`, `"zh-CN"`).
+    /// Called by [`PluginHost::set_locale`] at startup, whenever the user
+    /// switches language, and automatically right before mounting a plugin.
+    fn set_locale(&self, _locale: &str) {}
 
     /// React to read-only microkernel events (only invoked while active).
     fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {}

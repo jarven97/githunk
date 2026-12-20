@@ -3,8 +3,7 @@
 
 use githunk_plugin_api::{
     ActivationPolicy, CommandMarker, CommandSpec, PluginError, PluginManifest, PluginReadContext,
-    PluginRegistrar, SettingFieldKind, SettingFieldSpec, SettingKey, SettingsSectionSpec,
-    WorkbenchPlugin,
+    PluginRegistrar, WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -24,15 +23,8 @@ impl CommandMarker for LogOpenReflogCommand {
     const ID: &'static str = "log_panel.open_reflog";
 }
 
-pub struct LogPanelAutoScrollSetting;
-impl SettingKey for LogPanelAutoScrollSetting {
-    const PLUGIN_ID: &'static str = LogPanelPlugin::ID;
-    const KEY: &'static str = "auto_scroll";
-    type Value = bool;
-}
-
 /// Built-in [`WorkbenchPlugin`] unifying AppLog, RepoLog, and Reflog bottom
-/// panel tab commands and settings.
+/// panel tab commands.
 #[derive(Default)]
 pub struct LogPanelPlugin;
 
@@ -41,24 +33,6 @@ impl LogPanelPlugin {
 
     pub fn new() -> Self {
         Self
-    }
-
-    pub fn settings_section() -> SettingsSectionSpec {
-        SettingsSectionSpec {
-            plugin_id: Self::ID,
-            title: "Log Panel".to_owned(),
-            description: Some(
-                "Application log, repository Git output, and Reflog panel preferences.".to_owned(),
-            ),
-            fields: vec![SettingFieldSpec {
-                key: LogPanelAutoScrollSetting::KEY.to_owned(),
-                label: "Auto-scroll to latest entry".to_owned(),
-                description: Some(
-                    "Keep the log stream scrolled to the newest Git command output.".to_owned(),
-                ),
-                kind: SettingFieldKind::Bool { default: true },
-            }],
-        }
     }
 }
 
@@ -83,10 +57,9 @@ impl WorkbenchPlugin for LogPanelPlugin {
 
     fn on_mount(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        _registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        registrar.register_settings_section(Self::settings_section());
         Ok(())
     }
 
@@ -149,13 +122,12 @@ mod tests {
     }
 
     #[test]
-    fn log_panel_plugin_declares_schema_and_command_markers() {
+    fn log_panel_plugin_declares_command_markers() {
         let plugin = LogPanelPlugin::new();
         assert_eq!(plugin.id(), LogPanelPlugin::ID);
         assert_eq!(LogOpenAppCommand::ID, "log_panel.open_app_log");
         assert_eq!(LogOpenRepoCommand::ID, "log_panel.open_repo_log");
         assert_eq!(LogOpenReflogCommand::ID, "log_panel.open_reflog");
-        assert_eq!(LogPanelPlugin::settings_section().fields.len(), 1);
     }
 
     #[test]

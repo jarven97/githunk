@@ -9,6 +9,7 @@ license.workspace = true
 githunk-plugin-api.workspace = true
 githunk-plugin-review-api.workspace = true
 gpui-kit.workspace = true
+rust-i18n.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

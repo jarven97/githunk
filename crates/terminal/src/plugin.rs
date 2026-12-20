@@ -10,8 +10,7 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, PluginError,
-    PluginManifest, PluginReadContext, PluginRegistrar, SettingFieldKind, SettingFieldSpec,
-    SettingKey, SettingsSectionSpec, WorkbenchPlugin,
+    PluginManifest, PluginReadContext, PluginRegistrar, WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -26,13 +25,6 @@ impl CommandMarker for TerminalToggleCommand {
 pub struct TerminalNewSessionCommand;
 impl CommandMarker for TerminalNewSessionCommand {
     const ID: &'static str = "terminal.new_session";
-}
-
-pub struct TerminalFontSizeSetting;
-impl SettingKey for TerminalFontSizeSetting {
-    const PLUGIN_ID: &'static str = TerminalPlugin::ID;
-    const KEY: &'static str = "font_size";
-    type Value = f64;
 }
 
 /// Built-in [`WorkbenchPlugin`] for the integrated terminal panel.
@@ -56,26 +48,6 @@ impl TerminalPlugin {
         self.backend_factory = Some(factory);
         self
     }
-
-    pub fn settings_section() -> SettingsSectionSpec {
-        SettingsSectionSpec {
-            plugin_id: Self::ID,
-            title: "Integrated Terminal".to_owned(),
-            description: Some("Shell session defaults and terminal typography.".to_owned()),
-            fields: vec![SettingFieldSpec {
-                key: TerminalFontSizeSetting::KEY.to_owned(),
-                label: "Terminal Font Size".to_owned(),
-                description: Some(
-                    "Font size in points for integrated terminal sessions.".to_owned(),
-                ),
-                kind: SettingFieldKind::Number {
-                    default: 13.0,
-                    min: Some(9.0),
-                    max: Some(24.0),
-                },
-            }],
-        }
-    }
 }
 
 impl WorkbenchPlugin for TerminalPlugin {
@@ -97,6 +69,10 @@ impl WorkbenchPlugin for TerminalPlugin {
         }
     }
 
+    fn set_locale(&self, locale: &str) {
+        crate::set_locale(locale);
+    }
+
     fn on_mount(
         &self,
         registrar: &mut PluginRegistrar<'_>,
@@ -105,7 +81,6 @@ impl WorkbenchPlugin for TerminalPlugin {
         if let Some(factory) = &self.backend_factory {
             registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
         }
-        registrar.register_settings_section(Self::settings_section());
         registrar.register_command(
             CommandSpec::for_marker::<TerminalToggleCommand>(
                 "Terminal",
@@ -145,15 +120,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_plugin_declares_lazy_view_activation_and_settings() {
+    fn terminal_plugin_declares_lazy_view_activation() {
         let plugin = TerminalPlugin::new();
         assert_eq!(plugin.id(), TerminalPlugin::ID);
         assert_eq!(
             plugin.manifest().activation,
             ActivationPolicy::OnViewOpen("terminal")
         );
-        let schema = TerminalPlugin::settings_section();
-        assert_eq!(schema.fields.len(), 1);
-        assert_eq!(schema.fields[0].key, TerminalFontSizeSetting::KEY);
     }
 }

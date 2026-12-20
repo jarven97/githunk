@@ -1,0 +1,414 @@
+use std::collections::HashMap;
+
+use githunk_plugin_api::{SettingFieldKind, SettingsPlacement, SettingsSectionSpec};
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{ElementId, FontWeight, div, px};
+
+use super::{SettingsCallbacks, SettingsProps};
+
+pub(super) fn append_plugin_groups(
+    mut page: SettingPage,
+    placement: SettingsPlacement,
+    props: &SettingsProps<'_>,
+    callbacks: &SettingsCallbacks,
+) -> SettingPage {
+    let mut matching: Vec<(usize, &SettingsSectionSpec)> = props
+        .plugin_settings_sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| section.placement == placement)
+        .collect();
+    matching.sort_by_key(|(idx, section)| (section.order, *idx));
+
+    let locale = rust_i18n::locale().to_string();
+    for (_, section) in matching {
+        page = page.group(build_plugin_group(section, &locale, props, callbacks));
+    }
+    page
+}
+
+/// Builds native top-level sidebar pages contributed by plugins via
+/// [`SettingsPlacement::Page`], grouping sections with the same `page.id` into
+/// one page ordered by `section.order`.
+pub(super) fn build_plugin_pages(
+    props: &SettingsProps<'_>,
+    callbacks: &SettingsCallbacks,
+) -> Vec<SettingPage> {
+    let locale = rust_i18n::locale().to_string();
+    let mut page_order: Vec<String> = Vec::new();
+    let mut page_meta: HashMap<
+        String,
+        (
+            String,
+            Option<String>,
+            Option<AssetIconName>,
+            Vec<(usize, &SettingsSectionSpec)>,
+        ),
+    > = HashMap::new();
+
+    for (idx, section) in props.plugin_settings_sections.iter().enumerate() {
+        let SettingsPlacement::Page {
+            id,
+            title,
+            description,
+            icon,
+        } = &section.placement
+        else {
+            continue;
+        };
+        if !page_meta.contains_key(id) {
+            page_order.push(id.clone());
+            page_meta.insert(
+                id.clone(),
+                (
+                    title.resolve(&locale).to_owned(),
+                    description.as_ref().map(|d| d.resolve(&locale).to_owned()),
+                    *icon,
+                    Vec::new(),
+                ),
+            );
+        }
+        if let Some(entry) = page_meta.get_mut(id) {
+            entry.3.push((idx, section));
+        }
+    }
+
+    let mut pages = Vec::with_capacity(page_order.len());
+    for id in page_order {
+        let Some((title, description, icon, mut sections)) = page_meta.remove(&id) else {
+            continue;
+        };
+        sections.sort_by_key(|(idx, section)| (section.order, *idx));
+        let mut page = SettingPage::new(title).default_open(true).resettable(false);
+        if let Some(desc) = description {
+            page = page.description(desc);
+        }
+        if let Some(icon_name) = icon {
+            page = page.icon(Icon::new(icon_name));
+        }
+        let last_ix = sections.len().saturating_sub(1);
+        for (pos, (_, section)) in sections.into_iter().enumerate() {
+            let mut group = build_plugin_group(section, &locale, props, callbacks);
+            if pos == last_ix {
+                group = group.pb_12();
+            }
+            page = page.group(group);
+        }
+        pages.push(page);
+    }
+    pages
+}
+
+fn build_plugin_group(
+    section: &SettingsSectionSpec,
+    locale: &str,
+    props: &SettingsProps<'_>,
+    callbacks: &SettingsCallbacks,
+) -> SettingGroup {
+    let mut group = SettingGroup::new().title(section.title.resolve(locale).to_owned());
+    if let Some(desc) = &section.description {
+        group = group.description(desc.resolve(locale).to_owned());
+    }
+    let plugin_values = props
+        .plugin_settings_values
+        .get(section.plugin_id)
+        .and_then(|v| v.as_object());
+
+    for field in &section.fields {
+        let plugin_id = section.plugin_id.to_owned();
+        let key = field.key.clone();
+        let label = field.label.resolve(locale).to_owned();
+        let description = field
+            .description
+            .as_ref()
+            .map(|d| d.resolve(locale).to_owned())
+            .unwrap_or_default();
+        let current_val = plugin_values.and_then(|map| map.get(&field.key)).cloned();
+        let kind = field.kind.clone();
+        let locale_owned = locale.to_owned();
+        let on_set = callbacks.on_set_plugin_setting.clone();
+        let text_input = props
+            .plugin_text_inputs
+            .get(&(plugin_id.clone(), key.clone()))
+            .cloned();
+        let textarea_input = props
+            .plugin_textarea_inputs
+            .get(&(plugin_id.clone(), key.clone()))
+            .cloned();
+
+        let mut keywords = section.title.all_texts();
+        keywords.extend(field.label.all_texts());
+        if let Some(desc) = &field.description {
+            keywords.extend(desc.all_texts());
+        }
+        if let SettingFieldKind::Select { options, .. } = &field.kind {
+            for opt in options {
+                keywords.extend(opt.label.all_texts());
+            }
+        }
+        keywords.push(plugin_id.clone());
+        keywords.push(key.clone());
+
+        let is_stacked_field = matches!(field.kind, SettingFieldKind::TextArea { .. });
+
+        group = group.item(
+            SettingItem::render(move |_, _, cx| {
+                let colors = cx.theme();
+                let control: gpui_kit::AnyElement = match &kind {
+                    SettingFieldKind::Bool { default } => {
+                        let checked = current_val
+                            .as_ref()
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(*default);
+                        let on_set = on_set.clone();
+                        let pid = plugin_id.clone();
+                        let k = key.clone();
+                        Switch::new(ElementId::Name(
+                            format!("plugin-setting-bool-{pid}-{k}").into(),
+                        ))
+                        .checked(checked)
+                        .on_click(move |next, _, cx| {
+                            if let Some(cb) = &on_set {
+                                cb(pid.clone(), k.clone(), serde_json::Value::Bool(*next), cx);
+                            }
+                        })
+                        .into_any_element()
+                    }
+                    SettingFieldKind::Select { default, options } => {
+                        let selected = current_val
+                            .as_ref()
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(default.as_str())
+                            .to_owned();
+                        let mut row = h_flex().gap_1().flex_wrap();
+                        for opt in options {
+                            let is_active = opt.value == selected;
+                            let on_set = on_set.clone();
+                            let pid = plugin_id.clone();
+                            let k = key.clone();
+                            let val = opt.value.clone();
+                            let mut btn = Button::new(ElementId::Name(
+                                format!("plugin-setting-select-{pid}-{k}-{}", opt.value).into(),
+                            ))
+                            .small()
+                            .label(opt.label.resolve(&locale_owned).to_owned());
+                            btn = if is_active {
+                                btn.secondary()
+                            } else {
+                                btn.ghost()
+                            };
+                            row = row.child(btn.on_click(move |_, _, cx| {
+                                if let Some(cb) = &on_set {
+                                    cb(
+                                        pid.clone(),
+                                        k.clone(),
+                                        serde_json::Value::String(val.clone()),
+                                        cx,
+                                    );
+                                }
+                            }));
+                        }
+                        row.into_any_element()
+                    }
+                    SettingFieldKind::Number { default, min, max } => {
+                        let val = current_val
+                            .as_ref()
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(*default);
+                        let min_v = *min;
+                        let max_v = *max;
+                        let dec_val = (val - 1.0).max(min_v.unwrap_or(f64::NEG_INFINITY));
+                        let inc_val = (val + 1.0).min(max_v.unwrap_or(f64::INFINITY));
+                        let can_dec = min_v.is_none_or(|m| val > m);
+                        let can_inc = max_v.is_none_or(|m| val < m);
+                        let on_set_dec = on_set.clone();
+                        let pid_dec = plugin_id.clone();
+                        let k_dec = key.clone();
+                        let on_set_inc = on_set.clone();
+                        let pid_inc = plugin_id.clone();
+                        let k_inc = key.clone();
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new(ElementId::Name(
+                                    format!("plugin-setting-num-dec-{plugin_id}-{key}").into(),
+                                ))
+                                .xsmall()
+                                .ghost()
+                                .label("-")
+                                .disabled(!can_dec)
+                                .on_click(move |_, _, cx| {
+                                    if let Some(cb) = &on_set_dec
+                                        && let Some(num) = serde_json::Number::from_f64(dec_val)
+                                    {
+                                        cb(
+                                            pid_dec.clone(),
+                                            k_dec.clone(),
+                                            serde_json::Value::Number(num),
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(36.0))
+                                    .text_center()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(if (val - val.round()).abs() < 1e-6 {
+                                        format!("{:.0}", val)
+                                    } else {
+                                        format!("{val:.1}")
+                                    }),
+                            )
+                            .child(
+                                Button::new(ElementId::Name(
+                                    format!("plugin-setting-num-inc-{plugin_id}-{key}").into(),
+                                ))
+                                .xsmall()
+                                .ghost()
+                                .label("+")
+                                .disabled(!can_inc)
+                                .on_click(move |_, _, cx| {
+                                    if let Some(cb) = &on_set_inc
+                                        && let Some(num) = serde_json::Number::from_f64(inc_val)
+                                    {
+                                        cb(
+                                            pid_inc.clone(),
+                                            k_inc.clone(),
+                                            serde_json::Value::Number(num),
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )
+                            .into_any_element()
+                    }
+                    SettingFieldKind::String { default, .. } => {
+                        if let Some(input_state) = &text_input {
+                            Input::new(input_state)
+                                .id(ElementId::Name(
+                                    format!("plugin-setting-str-{plugin_id}-{key}").into(),
+                                ))
+                                .aria_label(label.clone())
+                                .w(px(260.0))
+                                .into_any_element()
+                        } else {
+                            let text = current_val
+                                .as_ref()
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(default.as_str())
+                                .to_owned();
+                            Tag::secondary().child(text).into_any_element()
+                        }
+                    }
+                    SettingFieldKind::TextArea { default, rows, .. } => {
+                        if let Some(ta_state) = &textarea_input {
+                            let height = px((*rows).clamp(2, 16) as f32 * 20.0 + 16.0);
+                            div()
+                                .id(ElementId::Name(
+                                    format!("plugin-setting-textarea-{plugin_id}-{key}").into(),
+                                ))
+                                .w_full()
+                                .child(
+                                    Textarea::new(ta_state)
+                                        .w_full()
+                                        .h(height)
+                                        .font_family(colors.mono_font_family.clone())
+                                        .text_xs(),
+                                )
+                                .into_any_element()
+                        } else {
+                            let text = current_val
+                                .as_ref()
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(default.as_str())
+                                .to_owned();
+                            div()
+                                .w_full()
+                                .p_2()
+                                .rounded_md()
+                                .bg(colors.secondary)
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(text)
+                                .into_any_element()
+                        }
+                    }
+                    SettingFieldKind::Secret { .. } => {
+                        Tag::secondary().child("••••••").into_any_element()
+                    }
+                };
+
+                if is_stacked_field {
+                    v_flex()
+                        .w_full()
+                        .gap_2()
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(label.clone()),
+                                )
+                                .when(!description.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(description.clone()),
+                                    )
+                                }),
+                        )
+                        .child(control)
+                        .into_any_element()
+                } else {
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(label.clone()),
+                                )
+                                .when(!description.is_empty(), |col| {
+                                    col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(description.clone()),
+                                    )
+                                }),
+                        )
+                        .child(div().flex_shrink_0().child(control))
+                        .into_any_element()
+                }
+            })
+            .keywords(keywords),
+        );
+    }
+    group
+}

@@ -234,6 +234,7 @@ pub(super) fn build_pet_and_activity_pages(
         let on_set_typing_accompaniment = callbacks.on_set_pet_typing_accompaniment.clone();
         let on_set_workspace_awareness = callbacks.on_set_pet_workspace_awareness.clone();
         let on_set_daily_routine = callbacks.on_set_pet_daily_routine.clone();
+        let on_set_quiet_mode = callbacks.on_set_pet_quiet_mode.clone();
         SettingGroup::new()
             .title(crate::t!("settings.pet.group_interactions").to_string())
             .pb_12()
@@ -257,6 +258,7 @@ pub(super) fn build_pet_and_activity_pages(
                     let on_set_typing_accompaniment = on_set_typing_accompaniment.clone();
                     let on_set_workspace_awareness = on_set_workspace_awareness.clone();
                     let on_set_daily_routine = on_set_daily_routine.clone();
+                    let on_set_quiet_mode = on_set_quiet_mode.clone();
 
                     v_flex()
                         .id("settings-pet-interactions")
@@ -318,12 +320,25 @@ pub(super) fn build_pet_and_activity_pages(
                                 .on_click(move |next, _, cx| on_set_daily_routine(*next, cx)),
                             colors,
                         ))
+                        .child(setting_row(
+                            "settings-pet-quiet-mode-row",
+                            crate::t!("settings.pet.quiet_mode").to_string(),
+                            Some(crate::t!("settings.pet.quiet_mode_desc").to_string()),
+                            Switch::new("settings-pet-quiet-mode")
+                                .checked(pet_settings.quiet_mode)
+                                .on_click(move |next, _, cx| on_set_quiet_mode(*next, cx)),
+                            colors,
+                        ))
                 })
                 .keywords([
                     crate::t!("settings.pet.daily_routine").to_string(),
+                    crate::t!("settings.pet.quiet_mode").to_string(),
                     "routine".to_owned(),
                     "streak".to_owned(),
+                    "quiet".to_owned(),
+                    "silent".to_owned(),
                     "作息".to_owned(),
+                    "安静".to_owned(),
                 ]),
             )
     });
@@ -339,6 +354,12 @@ pub(super) fn build_pet_and_activity_pages(
     if let Some(group) = pet_interactions_group {
         pet_page = pet_page.group(group);
     }
+    pet_page = super::plugin_sections::append_plugin_groups(
+        pet_page,
+        githunk_plugin_api::SettingsPlacement::Pet,
+        props,
+        callbacks,
+    );
 
     // ── Page 3: Activity ──
     let act = props.activity_settings.clone();
@@ -630,6 +651,12 @@ pub(super) fn build_pet_and_activity_pages(
     if let Some(group) = activity_cache_group {
         activity_page = activity_page.group(group);
     }
+    activity_page = super::plugin_sections::append_plugin_groups(
+        activity_page,
+        githunk_plugin_api::SettingsPlacement::Activity,
+        props,
+        callbacks,
+    );
 
     (pet_page, activity_page)
 }

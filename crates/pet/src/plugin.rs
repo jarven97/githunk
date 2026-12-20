@@ -4,8 +4,7 @@ use std::cell::RefCell;
 
 use githunk_plugin_api::{
     ActivationPolicy, CommandMarker, CommandSpec, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar, SettingFieldKind, SettingFieldSpec, SettingKey,
-    SettingOption, SettingsSectionSpec, WorkbenchEvent, WorkbenchPlugin,
+    PluginReadContext, PluginRegistrar, SettingKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -57,44 +56,6 @@ impl PetPlugin {
     pub fn observed_events(&self) -> Vec<String> {
         self.observed_events.borrow().clone()
     }
-
-    pub fn settings_section() -> SettingsSectionSpec {
-        SettingsSectionSpec {
-            plugin_id: Self::ID,
-            title: "Desktop Pet".to_owned(),
-            description: Some("Companion habitat, quiet mode, and Git event reactions.".to_owned()),
-            fields: vec![
-                SettingFieldSpec {
-                    key: PetQuietModeSetting::KEY.to_owned(),
-                    label: "Quiet Mode".to_owned(),
-                    description: Some(
-                        "Suppress speech bubbles and terminal finish alerts.".to_owned(),
-                    ),
-                    kind: SettingFieldKind::Bool { default: false },
-                },
-                SettingFieldSpec {
-                    key: PetHabitatSetting::KEY.to_owned(),
-                    label: "Habitat Mode".to_owned(),
-                    description: Some(
-                        "Dock in the status bar or roam freely across the window.".to_owned(),
-                    ),
-                    kind: SettingFieldKind::Select {
-                        default: "docked".to_owned(),
-                        options: vec![
-                            SettingOption {
-                                value: "docked".to_owned(),
-                                label: "Docked (Status Bar)".to_owned(),
-                            },
-                            SettingOption {
-                                value: "free_roam".to_owned(),
-                                label: "Free Roam (Window Overlay)".to_owned(),
-                            },
-                        ],
-                    },
-                },
-            ],
-        }
-    }
 }
 
 impl WorkbenchPlugin for PetPlugin {
@@ -118,11 +79,14 @@ impl WorkbenchPlugin for PetPlugin {
 
     fn on_mount(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        _registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        registrar.register_settings_section(Self::settings_section());
         Ok(())
+    }
+
+    fn set_locale(&self, locale: &str) {
+        crate::set_locale(locale);
     }
 
     fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
@@ -181,15 +145,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pet_plugin_exposes_typed_settings_schema_and_manifest() {
+    fn pet_plugin_exposes_manifest_and_commands() {
         let plugin = PetPlugin::new();
         assert_eq!(plugin.id(), PetPlugin::ID);
         assert_eq!(plugin.manifest().activation, ActivationPolicy::Startup);
-
-        let schema = PetPlugin::settings_section();
-        assert_eq!(schema.plugin_id, PetPlugin::ID);
-        assert_eq!(schema.fields.len(), 2);
-        assert_eq!(schema.fields[0].key, PetQuietModeSetting::KEY);
-        assert_eq!(schema.fields[1].key, PetHabitatSetting::KEY);
     }
 }

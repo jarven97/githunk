@@ -59,6 +59,10 @@ impl WorkbenchPlugin for ActivityPlugin {
         }
     }
 
+    fn set_locale(&self, locale: &str) {
+        crate::set_locale(locale);
+    }
+
     fn on_mount(
         &self,
         registrar: &mut PluginRegistrar<'_>,

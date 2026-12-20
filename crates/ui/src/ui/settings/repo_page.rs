@@ -349,5 +349,10 @@ pub(super) fn build_repository_page(
         repository_page = repository_page.group(group);
     }
     repository_page = repository_page.group(reset_group);
-    repository_page
+    super::plugin_sections::append_plugin_groups(
+        repository_page,
+        githunk_plugin_api::SettingsPlacement::Repository,
+        props,
+        callbacks,
+    )
 }

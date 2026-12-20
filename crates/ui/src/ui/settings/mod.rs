@@ -1,10 +1,12 @@
 mod general_page;
 mod keymap_plugins;
 mod pet_activity;
+mod plugin_sections;
 mod repo_page;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::settings::{
@@ -93,6 +95,9 @@ pub struct SettingsProps<'a> {
     pub recording_keymap_action: Option<&'a str>,
     pub plugin_settings_sections: &'a [githunk_plugin_api::SettingsSectionSpec],
     pub plugin_settings_values: &'a std::collections::BTreeMap<String, serde_json::Value>,
+    pub plugin_text_inputs: &'a HashMap<(String, String), Entity<InputState>>,
+    pub plugin_textarea_inputs:
+        &'a HashMap<(String, String), Entity<gpui_kit::component::input::TextareaState>>,
 }
 
 pub type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut Window, &mut App)>;
@@ -155,6 +160,7 @@ pub struct SettingsCallbacks {
     pub on_set_pet_typing_accompaniment: SetBoolCallback,
     pub on_set_pet_workspace_awareness: SetBoolCallback,
     pub on_set_pet_daily_routine: SetBoolCallback,
+    pub on_set_pet_quiet_mode: SetBoolCallback,
     pub on_set_language: SetLanguageCallback,
     pub branch_grouping: Option<BranchGroupingCallbacks>,
     pub on_set_activity_branch_scope: SetActivityBranchScopeCallback,

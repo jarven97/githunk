@@ -1,0 +1,20 @@
+page:
+  title: 代码审查
+  description: 配置本地代码审查批注、分支书签与导出选项。
+
+settings:
+  section_title: 批注与书签
+  section_description: 配置本地代码审查批注与分支增量审查书签行为。
+  show_gutter_annotations: 显示差异行审查批注
+  show_gutter_annotations_desc: 在差异视图中被批注代码行旁显示评论标记。
+  auto_update_bookmark: 提交后自动更新分支审查书签
+  auto_update_bookmark_desc: 保存分支范围审查后自动将书签推进到最新提交。
+
+command:
+  category: 代码审查
+  add_comment: 添加审查批注
+  start_branch_incremental: 审查分支未审变更
+  start_branch_base: 对比基准分支进行审查
+  clear_bookmark: 清除分支审查书签
+  export_multi_repo: 导出多仓库审查 Markdown
+  toggle_annotations: 切换审查行内批注显示

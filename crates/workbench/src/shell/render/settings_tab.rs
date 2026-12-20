@@ -153,6 +153,8 @@ impl AppShell {
                 recording_keymap_action: self.settings_form.recording_keymap_action.as_deref(),
                 plugin_settings_sections: self.plugin_settings_sections(),
                 plugin_settings_values: &self.settings_form.settings.plugins,
+                plugin_text_inputs: &self.settings_form.plugin_text_inputs,
+                plugin_textarea_inputs: &self.settings_form.plugin_textarea_inputs,
             },
             ui::SettingsCallbacks {
                 on_set_theme: std::rc::Rc::new({
@@ -257,6 +259,13 @@ impl AppShell {
                     let app = app_entity.clone();
                     move |enabled, cx| {
                         app.update(cx, |app, cx| app.set_pet_daily_routine(enabled, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_quiet_mode: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |quiet, cx| {
+                        app.update(cx, |app, cx| app.set_pet_quiet_mode(quiet, cx))
                             .ok();
                     }
                 }),

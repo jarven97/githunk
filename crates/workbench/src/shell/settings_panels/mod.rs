@@ -96,6 +96,107 @@ impl AppShell {
         });
         self.settings_form.pet_nickname_input = Some(pet_nickname_input);
         self.settings_form._pet_nickname_subscription = Some(pet_nickname_sub);
+        self.ensure_plugin_setting_inputs_initialized(window, cx);
+    }
+
+    fn ensure_plugin_setting_inputs_initialized(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let locale = i18n::current();
+        let sections = self.plugins.settings_sections().to_vec();
+        for section in &sections {
+            let plugin_id = section.plugin_id.to_owned();
+            for field in &section.fields {
+                let map_key = (plugin_id.clone(), field.key.clone());
+                let current_val = self
+                    .plugins
+                    .settings_store()
+                    .get(&plugin_id, &field.key)
+                    .and_then(|v| v.as_str().map(str::to_owned));
+                match &field.kind {
+                    crate::plugin::SettingFieldKind::String {
+                        default,
+                        placeholder,
+                    } => {
+                        if self.settings_form.plugin_text_inputs.contains_key(&map_key) {
+                            continue;
+                        }
+                        let initial = current_val.unwrap_or_else(|| default.clone());
+                        let ph = placeholder
+                            .as_ref()
+                            .map(|p| p.resolve(&locale).to_owned())
+                            .unwrap_or_default();
+                        let input = cx.new(|cx| {
+                            let mut state = InputState::new(window, cx).placeholder(ph);
+                            if !initial.is_empty() {
+                                state.set_value(initial, window, cx);
+                            }
+                            state
+                        });
+                        let pid = plugin_id.clone();
+                        let fkey = field.key.clone();
+                        let sub = cx.subscribe(&input, move |app, state, event, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                let val = state.read(cx).value().to_string();
+                                app.set_plugin_setting(
+                                    &pid,
+                                    &fkey,
+                                    serde_json::Value::String(val),
+                                    cx,
+                                );
+                            }
+                        });
+                        self.settings_form.plugin_text_inputs.insert(map_key, input);
+                        self.settings_form._plugin_input_subscriptions.push(sub);
+                    }
+                    crate::plugin::SettingFieldKind::TextArea {
+                        default,
+                        placeholder,
+                        ..
+                    } => {
+                        if self
+                            .settings_form
+                            .plugin_textarea_inputs
+                            .contains_key(&map_key)
+                        {
+                            continue;
+                        }
+                        let initial = current_val.unwrap_or_else(|| default.clone());
+                        let ph = placeholder
+                            .as_ref()
+                            .map(|p| p.resolve(&locale).to_owned())
+                            .unwrap_or_default();
+                        let input = cx.new(|cx| {
+                            let mut state = TextareaState::new(window, cx).placeholder(ph);
+                            if !initial.is_empty() {
+                                state.set_value(initial, window, cx);
+                            }
+                            state
+                        });
+                        let pid = plugin_id.clone();
+                        let fkey = field.key.clone();
+                        let sub = cx.subscribe(&input, move |app, state, event, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                let val = state.read(cx).value().to_string();
+                                app.set_plugin_setting(
+                                    &pid,
+                                    &fkey,
+                                    serde_json::Value::String(val),
+                                    cx,
+                                );
+                            }
+                        });
+                        self.settings_form
+                            .plugin_textarea_inputs
+                            .insert(map_key, input);
+                        self.settings_form._plugin_input_subscriptions.push(sub);
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     pub fn add_branch_grouping_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,6 +328,35 @@ impl AppShell {
                 );
             });
         }
+        let locale = i18n::current();
+        for section in self.plugins.settings_sections() {
+            for field in &section.fields {
+                let map_key = (section.plugin_id.to_owned(), field.key.clone());
+                match &field.kind {
+                    crate::plugin::SettingFieldKind::String { placeholder, .. } => {
+                        if let Some(input) = self.settings_form.plugin_text_inputs.get(&map_key) {
+                            let ph = placeholder
+                                .as_ref()
+                                .map(|p| p.resolve(&locale).to_owned())
+                                .unwrap_or_default();
+                            input.update(cx, |input, cx| input.set_placeholder(ph, window, cx));
+                        }
+                    }
+                    crate::plugin::SettingFieldKind::TextArea { placeholder, .. } => {
+                        if let Some(input) =
+                            self.settings_form.plugin_textarea_inputs.get(&map_key)
+                        {
+                            let ph = placeholder
+                                .as_ref()
+                                .map(|p| p.resolve(&locale).to_owned())
+                                .unwrap_or_default();
+                            input.update(cx, |input, cx| input.set_placeholder(ph, window, cx));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.refresh_locale(window, cx));
         }
@@ -245,12 +375,15 @@ impl AppShell {
             let locale = i18n::resolve(language);
             let saved = i18n::current();
             i18n::apply_locale(locale);
+            self.plugins.set_locale(locale);
             self.refresh_locale_input_placeholders(window, cx);
             i18n::apply_locale(&saved);
+            self.plugins.set_locale(&saved);
             callback(locale, cx);
             return;
         }
         i18n::apply(language);
+        self.plugins.set_locale(&i18n::current());
         self.refresh_locale_inputs(window, cx);
     }
 

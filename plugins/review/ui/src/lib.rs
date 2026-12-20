@@ -1,8 +1,10 @@
+rust_i18n::i18n!("locales", fallback = "en");
+
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandSpec, PluginError, PluginManifest, PluginRegistrar, SettingFieldKind,
-    SettingFieldSpec, SettingsSectionSpec, WorkbenchPlugin,
+    ActivationPolicy, CommandSpec, LocalizedText, PluginError, PluginManifest, PluginRegistrar,
+    SettingFieldKind, SettingFieldSpec, SettingsPlacement, SettingsSectionSpec, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_PLUGIN_ID, ReviewAddCommentCommand,
@@ -17,6 +19,17 @@ pub const SETTING_SHOW_GUTTER_ANNOTATIONS: &str = "show_gutter_annotations";
 /// Settings key controlling whether submitting a branch range review updates
 /// the incremental branch bookmark automatically.
 pub const SETTING_AUTO_UPDATE_BOOKMARK: &str = "auto_update_bookmark";
+
+pub fn set_locale(locale: &str) {
+    rust_i18n::set_locale(locale);
+}
+
+fn localized(key: &str) -> LocalizedText {
+    LocalizedText::bilingual(
+        rust_i18n::t!(key, locale = "en"),
+        rust_i18n::t!(key, locale = "zh-CN"),
+    )
+}
 
 /// Built-in Code Review workbench plugin.
 ///
@@ -47,7 +60,7 @@ impl WorkbenchPlugin for ReviewPlugin {
     }
 
     fn display_name(&self) -> String {
-        "Code Review".to_owned()
+        rust_i18n::t!("page.title").into_owned()
     }
 
     fn manifest(&self) -> PluginManifest {
@@ -58,6 +71,10 @@ impl WorkbenchPlugin for ReviewPlugin {
             dependencies: &[],
             activation: ActivationPolicy::Startup,
         }
+    }
+
+    fn set_locale(&self, locale: &str) {
+        set_locale(locale);
     }
 
     fn on_mount(
@@ -131,25 +148,26 @@ impl WorkbenchPlugin for ReviewPlugin {
 
         registrar.register_settings_section(SettingsSectionSpec {
             plugin_id: REVIEW_PLUGIN_ID,
-            title: "Code Review".to_owned(),
-            description: Some("Configure local review ledger annotations and branch bookmarks.".to_owned()),
+            placement: SettingsPlacement::Page {
+                id: REVIEW_PLUGIN_ID.to_owned(),
+                title: localized("page.title"),
+                description: Some(localized("page.description")),
+                icon: Some(IconName::FileText),
+            },
+            order: 0,
+            title: localized("settings.section_title"),
+            description: Some(localized("settings.section_description")),
             fields: vec![
                 SettingFieldSpec {
                     key: SETTING_SHOW_GUTTER_ANNOTATIONS.to_owned(),
-                    label: "Show review gutter annotations".to_owned(),
-                    description: Some(
-                        "Display comment badges next to annotated lines in the diff viewer."
-                            .to_owned(),
-                    ),
+                    label: localized("settings.show_gutter_annotations"),
+                    description: Some(localized("settings.show_gutter_annotations_desc")),
                     kind: SettingFieldKind::Bool { default: true },
                 },
                 SettingFieldSpec {
                     key: SETTING_AUTO_UPDATE_BOOKMARK.to_owned(),
-                    label: "Update branch review bookmark on submit".to_owned(),
-                    description: Some(
-                        "Automatically advance the branch review bookmark after saving a range review."
-                            .to_owned(),
-                    ),
+                    label: localized("settings.auto_update_bookmark"),
+                    description: Some(localized("settings.auto_update_bookmark_desc")),
                     kind: SettingFieldKind::Bool { default: true },
                 },
             ],
@@ -233,14 +251,13 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn review_plugin_registers_all_commands_and_default_settings(
+    fn review_plugin_registers_native_page_and_localized_settings(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let plugin = Rc::new(ReviewPlugin::in_memory());
         let manifest = plugin.manifest();
         assert_eq!(manifest.id, REVIEW_PLUGIN_ID);
         assert_eq!(manifest.display_name, "Code Review");
-        assert_eq!(plugin.display_name(), "Code Review");
         assert!(manifest.dependencies.is_empty());
 
         let mut host = PluginHost::new();
@@ -248,6 +265,17 @@ mod tests {
         cx.update(|cx| {
             host.mount_all(cx).expect("mount review plugin");
         });
+
+        host.set_locale("zh-CN");
+        assert_eq!(
+            host.get(REVIEW_PLUGIN_ID).unwrap().display_name(),
+            "代码审查"
+        );
+        host.set_locale("en");
+        assert_eq!(
+            host.get(REVIEW_PLUGIN_ID).unwrap().display_name(),
+            "Code Review"
+        );
 
         for cmd_id in [
             ReviewAddCommentCommand::ID,
@@ -264,6 +292,13 @@ mod tests {
         }
 
         let section = &host.settings_sections()[0];
+        assert!(matches!(
+            &section.placement,
+            SettingsPlacement::Page { id, title, .. }
+                if id == REVIEW_PLUGIN_ID
+                    && title.resolve("en") == "Code Review"
+                    && title.resolve("zh-CN") == "代码审查"
+        ));
         assert_eq!(section.fields.len(), 2);
         assert_eq!(section.fields[0].key, SETTING_SHOW_GUTTER_ANNOTATIONS);
         assert_eq!(section.fields[1].key, SETTING_AUTO_UPDATE_BOOKMARK);

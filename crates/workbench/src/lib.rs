@@ -15,8 +15,7 @@ pub mod shell;
 mod shell_ui;
 
 pub use builtin_plugins::{
-    LogOpenAppCommand, LogOpenReflogCommand, LogOpenRepoCommand, LogPanelAutoScrollSetting,
-    LogPanelPlugin,
+    LogOpenAppCommand, LogOpenReflogCommand, LogOpenRepoCommand, LogPanelPlugin,
 };
 pub use cli_plugin::{GIT_CLI_COMMANDS, GitCliPlugin};
 pub use plugin::{

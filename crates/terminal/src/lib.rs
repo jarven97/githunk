@@ -10,9 +10,7 @@ pub use backend::{
     TerminalCursorShape, TerminalPidInspector, TerminalRenderSnapshot, TerminalScrollCommand,
     TerminalSelectionMode,
 };
-pub use plugin::{
-    TerminalFontSizeSetting, TerminalNewSessionCommand, TerminalPlugin, TerminalToggleCommand,
-};
+pub use plugin::{TerminalNewSessionCommand, TerminalPlugin, TerminalToggleCommand};
 
 rust_i18n::i18n!("locales", fallback = "en");
 

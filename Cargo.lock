@@ -2944,6 +2944,7 @@ dependencies = [
  "githunk-plugin-api",
  "githunk-plugin-review-api",
  "gpui-kit",
+ "rust-i18n",
  "serde_json",
 ]
 

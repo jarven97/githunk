@@ -602,6 +602,9 @@ pub struct SettingsFormState {
     pub global_hotkey_error: Option<String>,
     pub pet_nickname_input: Option<Entity<InputState>>,
     pub _pet_nickname_subscription: Option<Subscription>,
+    pub plugin_text_inputs: HashMap<(String, String), Entity<InputState>>,
+    pub plugin_textarea_inputs: HashMap<(String, String), Entity<TextareaState>>,
+    pub _plugin_input_subscriptions: Vec<Subscription>,
 }
 
 impl SettingsFormState {
@@ -634,6 +637,9 @@ impl SettingsFormState {
             global_hotkey_error: None,
             pet_nickname_input: None,
             _pet_nickname_subscription: None,
+            plugin_text_inputs: HashMap::new(),
+            plugin_textarea_inputs: HashMap::new(),
+            _plugin_input_subscriptions: Vec::new(),
         }
     }
 }
