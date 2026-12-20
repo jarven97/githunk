@@ -113,8 +113,8 @@ impl ForgePlugin {
 
 /// Re-export of [`githunk_forge_api::ForgeContextKey`] for callers already
 /// importing from `githunk-forge-ui`. Downstream plugins should prefer
-/// importing directly from `githunk-forge-api` (with `features = ["plugin-api"]`)
-/// to avoid depending on `githunk-forge-ui`.
+/// importing directly from `githunk-forge-api` to avoid depending on
+/// `githunk-forge-ui`.
 pub use githunk_forge_api::ForgeContextKey;
 
 /// Concrete implementation of [`ForgeContextProvider`] backed by [`ForgeRegistry`].

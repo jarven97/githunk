@@ -342,18 +342,16 @@ pub trait ForgeContextProvider: 'static {
 /// [`ForgeContextProvider`] in [`githunk_plugin_api::ServiceRegistry`].
 ///
 /// Downstream plugins (e.g. an AI Review or Issue Tracker plugin) only need to
-/// depend on `githunk-forge-api` with `features = ["plugin-api"]` and look up
-/// `ctx.service::<ForgeContextKey>()` — no dependency on `githunk-forge-ui`
-/// and no manual wiring in `apps/desktop` or `apps/web`.
-#[cfg(feature = "plugin-api")]
+/// depend on `githunk-forge-api` and look up `ctx.service::<ForgeContextKey>()`
+/// — no dependency on `githunk-forge-ui` and no manual wiring in `apps/desktop`
+/// or `apps/web`.
 pub struct ForgeContextKey;
 
-#[cfg(feature = "plugin-api")]
 impl githunk_plugin_api::ServiceKey for ForgeContextKey {
     type Service = dyn ForgeContextProvider;
 }
 
-#[cfg(all(test, feature = "plugin-api"))]
+#[cfg(test)]
 mod service_key_tests {
     use super::*;
     use std::rc::Rc;
