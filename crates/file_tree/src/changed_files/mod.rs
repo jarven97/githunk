@@ -779,18 +779,16 @@ fn status_color(status: ChangeStatus, colors: ThemeColor) -> gpui_kit::Hsla {
 fn section_title(section: ChangeSection, in_conflict: bool) -> String {
     match (section, in_conflict) {
         (ChangeSection::Unstaged, true) => rust_i18n::t!("files.conflicted").to_string(),
-        (ChangeSection::Staged, true) => rust_i18n::t!("files.resolved").to_string(),
+        (ChangeSection::Staged, _) => rust_i18n::t!("files.staged").to_string(),
         (ChangeSection::Unstaged, false) => rust_i18n::t!("files.unstaged").to_string(),
-        (ChangeSection::Staged, false) => rust_i18n::t!("files.staged").to_string(),
     }
 }
 
 fn section_empty_title(section: ChangeSection, in_conflict: bool) -> String {
     match (section, in_conflict) {
         (ChangeSection::Unstaged, true) => rust_i18n::t!("files.empty_conflicted").to_string(),
-        (ChangeSection::Staged, true) => rust_i18n::t!("files.empty_resolved").to_string(),
+        (ChangeSection::Staged, _) => rust_i18n::t!("files.empty_staged").to_string(),
         (ChangeSection::Unstaged, false) => rust_i18n::t!("files.empty_unstaged").to_string(),
-        (ChangeSection::Staged, false) => rust_i18n::t!("files.empty_staged").to_string(),
     }
 }
 

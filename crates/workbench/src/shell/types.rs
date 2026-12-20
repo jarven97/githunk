@@ -14,7 +14,7 @@ pub type CommitFileTreeRevision = (
     u64,
     ui::FileTreeView,
 );
-pub type FileTreeRevision = (u64, u64, PathBuf, u64, ui::FileTreeView);
+pub type FileTreeRevision = (u64, u64, PathBuf, u64, ui::FileTreeView, bool);
 
 pub struct AppTab {
     pub id: AppTabId,

@@ -53,12 +53,21 @@ impl AppShell {
     }
 
     pub fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
-        let Some((id, generation, worktree, changes, selected, selected_staged)) =
+        let Some((id, generation, worktree, changes, selected, selected_staged, in_conflict)) =
             self.active_tab().map(|tab| {
                 let tab = tab.read(cx);
                 let staged = tab.selected_change_is_staged();
+                let changes = tab.changes();
+                let in_conflict = tab.merge_head().is_some()
+                    || tab.cherry_pick_head().is_some()
+                    || tab.revert_head().is_some()
+                    || tab
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.rebase_in_progress)
+                    || changes.iter().any(|c| c.is_conflict());
                 let selected = tab.selected_path().map(|path| {
-                    let is_folder = !tab.changes().iter().any(|change| change.path == path);
+                    let is_folder = !changes.iter().any(|change| change.path == path);
                     if is_folder {
                         ui::selected_item_id_for_section(path, staged, true)
                     } else {
@@ -69,9 +78,10 @@ impl AppShell {
                     tab.id,
                     tab.generation,
                     tab.active_worktree.clone(),
-                    tab.changes(),
+                    changes,
                     selected,
                     staged,
+                    in_conflict,
                 )
             })
         else {
@@ -97,25 +107,29 @@ impl AppShell {
             worktree,
             self.file_tree_diff.tree_expansion_generation,
             self.file_tree_diff.file_tree_view,
+            in_conflict,
         );
         let changed = self.file_tree_diff.file_tree_revision.as_ref() != Some(&revision);
         let (unstaged_items, staged_items, new_index) = if changed {
-            let index = Arc::new(ui::ChangedFilesIndex::build(
+            let index = Arc::new(ui::ChangedFilesIndex::build_in_mode(
                 changes,
                 &self.file_tree_diff.expanded_tree_items,
                 self.file_tree_diff.file_tree_view,
+                in_conflict,
             ));
-            let unstaged = ui::build_section_change_items(
+            let unstaged = ui::build_section_change_items_in_mode(
                 changes,
                 &self.file_tree_diff.expanded_tree_items,
                 self.file_tree_diff.file_tree_view,
                 ui::ChangeSection::Unstaged,
+                in_conflict,
             );
-            let staged = ui::build_section_change_items(
+            let staged = ui::build_section_change_items_in_mode(
                 changes,
                 &self.file_tree_diff.expanded_tree_items,
                 self.file_tree_diff.file_tree_view,
                 ui::ChangeSection::Staged,
+                in_conflict,
             );
             (Some(unstaged), Some(staged), Some(index))
         } else {

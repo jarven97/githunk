@@ -59,6 +59,18 @@ impl ChangeSection {
             Self::Staged => change.staged.is_some(),
         }
     }
+
+    pub fn contains_in_mode(self, change: &FileChange, in_conflict: bool) -> bool {
+        if !in_conflict {
+            return self.contains(change);
+        }
+        match self {
+            Self::Unstaged => {
+                change.is_conflict() || (change.unstaged.is_some() && change.staged.is_none())
+            }
+            Self::Staged => change.staged.is_some(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -668,6 +680,15 @@ impl ChangedFilesIndex {
         expanded: &HashSet<SharedString>,
         view: FileTreeView,
     ) -> Self {
+        Self::build_in_mode(changes, expanded, view, false)
+    }
+
+    pub fn build_in_mode(
+        changes: &[FileChange],
+        expanded: &HashSet<SharedString>,
+        view: FileTreeView,
+        in_conflict: bool,
+    ) -> Self {
         let mut unstaged_count = 0usize;
         let mut staged_count = 0usize;
         let mut unstaged_folder_counts: HashMap<SharedString, usize> = HashMap::new();
@@ -675,7 +696,7 @@ impl ChangedFilesIndex {
         let mut id_buf = String::with_capacity(80);
 
         for change in changes {
-            if change.unstaged.is_some() {
+            if ChangeSection::Unstaged.contains_in_mode(change, in_conflict) {
                 unstaged_count += 1;
                 if view == FileTreeView::Tree {
                     for parent in change.path.ancestors().skip(1) {
@@ -693,7 +714,7 @@ impl ChangedFilesIndex {
                     }
                 }
             }
-            if change.staged.is_some() {
+            if ChangeSection::Staged.contains_in_mode(change, in_conflict) {
                 staged_count += 1;
                 if view == FileTreeView::Tree {
                     for parent in change.path.ancestors().skip(1) {
@@ -753,6 +774,16 @@ pub fn build_section_change_items(
     view: FileTreeView,
     section: ChangeSection,
 ) -> Vec<TreeItem> {
+    build_section_change_items_in_mode(changes, expanded, view, section, false)
+}
+
+pub fn build_section_change_items_in_mode(
+    changes: &[FileChange],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    section: ChangeSection,
+    in_conflict: bool,
+) -> Vec<TreeItem> {
     match view {
         FileTreeView::Tree => {
             let namespace = match section {
@@ -762,7 +793,7 @@ pub fn build_section_change_items(
             build_tree_items_for_paths(
                 changes
                     .iter()
-                    .filter(|change| section.contains(change))
+                    .filter(|change| section.contains_in_mode(change, in_conflict))
                     .map(|c| c.path.as_path()),
                 expanded,
                 namespace,
@@ -771,7 +802,7 @@ pub fn build_section_change_items(
         FileTreeView::List => {
             let mut section_changes = changes
                 .iter()
-                .filter(|change| section.contains(change))
+                .filter(|change| section.contains_in_mode(change, in_conflict))
                 .collect::<Vec<_>>();
             section_changes.sort_by(|left, right| compare_paths(&left.path, &right.path));
             let prefix = match section {

@@ -98,3 +98,87 @@ fn deeply_nested_file_tree_builds_iteratively_without_stack_overflow() {
     assert_eq!(cursor.label, "leaf.rs");
     assert!(cursor.children.is_empty());
 }
+
+#[test]
+fn conflict_mode_excludes_staged_non_conflicted_submodule_from_conflicted_section() {
+    use githunk_core::{ChangeKind, FileChange};
+
+    let changes = vec![
+        // `UU main/src/components/item/ItemBatchOperatorBar/index.vue`
+        FileChange {
+            path: PathBuf::from("main/src/components/item/ItemBatchOperatorBar/index.vue"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Conflict),
+        },
+        // `MM earth-web`: gitlink auto-merged in index, worktree HEAD still stale
+        FileChange {
+            path: PathBuf::from("earth-web"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: Some(ChangeKind::Modified),
+        },
+        // `M  auto_merged.ts`
+        FileChange {
+            path: PathBuf::from("auto_merged.ts"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        },
+        // ` M local_only.txt`: purely unstaged non-conflict file stays visible
+        FileChange {
+            path: PathBuf::from("local_only.txt"),
+            old_path: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Modified),
+        },
+    ];
+
+    let conflict_index = super::ChangedFilesIndex::build_in_mode(
+        &changes,
+        &HashSet::new(),
+        FileTreeView::List,
+        true,
+    );
+    assert_eq!(conflict_index.unstaged_count, 2);
+    assert_eq!(conflict_index.staged_count, 2);
+
+    let conflicted_items = super::build_section_change_items_in_mode(
+        &changes,
+        &HashSet::new(),
+        FileTreeView::List,
+        ChangeSection::Unstaged,
+        true,
+    );
+    let conflicted_ids: Vec<&str> = conflicted_items.iter().map(|item| item.id.as_ref()).collect();
+    assert_eq!(
+        conflicted_ids,
+        vec![
+            "file:unstaged:local_only.txt",
+            "file:unstaged:main/src/components/item/ItemBatchOperatorBar/index.vue",
+        ]
+    );
+
+    let staged_items = super::build_section_change_items_in_mode(
+        &changes,
+        &HashSet::new(),
+        FileTreeView::List,
+        ChangeSection::Staged,
+        true,
+    );
+    let staged_ids: Vec<&str> = staged_items.iter().map(|item| item.id.as_ref()).collect();
+    assert_eq!(
+        staged_ids,
+        vec!["file:staged:auto_merged.ts", "file:staged:earth-web"]
+    );
+
+    // Outside conflict mode, `MM earth-web` still appears in both sections.
+    let normal_index = super::ChangedFilesIndex::build_in_mode(
+        &changes,
+        &HashSet::new(),
+        FileTreeView::List,
+        false,
+    );
+    assert_eq!(normal_index.unstaged_count, 3);
+    assert_eq!(normal_index.staged_count, 2);
+}

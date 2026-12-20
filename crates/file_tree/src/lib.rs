@@ -32,7 +32,8 @@ pub use repo_files::{
 pub use tree_builder::{
     ChangeSection, ChangedFilesIndex, FileTreeView, PreparedRepoTree, all_file_items_expanded,
     build_change_items, build_commit_items, build_repo_file_items,
-    build_repo_file_items_with_options, build_section_change_items, change_expansion_ids,
+    build_repo_file_items_with_options, build_section_change_items,
+    build_section_change_items_in_mode, change_expansion_ids,
     commit_expansion_ids, commit_items_all_expanded, file_action_id, file_path_from_tree_id,
     file_selection_from_item_id, path_from_file_tree_id, path_from_item_id, prepare_repo_file_tree,
     prepare_repo_file_tree_with_options, repo_file_expansion_ids, repo_items_all_expanded,
