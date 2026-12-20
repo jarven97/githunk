@@ -18,7 +18,7 @@ use githunk_git_types::workspace::WorkspaceStore;
 use std::path::Path;
 
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
-use githunk_remote_client::DemoAsyncGitService;
+use githunk_plugin_remote_client::DemoAsyncGitService;
 pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowChromeOptions};
 use githunk_ui::keymap::KeymapStore;
 pub use githunk_ui::settings::ThemePreference;
@@ -1002,7 +1002,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                     let updated = window_handle.update(cx, |_, window, cx| {
                                         shell_weak.update(cx, |app, cx| {
                                             let bundle = Rc::new(
-                                                githunk_remote_client::WebSocketAsyncGitService::new(
+                                                githunk_plugin_remote_client::WebSocketAsyncGitService::new(
                                                     origin_for_connect.clone(),
                                                     Rc::clone(&session.client),
                                                     GitBackendCapabilities::remote_full(
@@ -1017,25 +1017,25 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                 session.read_only,
                                             );
                                             app.services.activity = Some(Rc::new(
-                                                githunk_remote_client::WebSocketAsyncActivityBackend::new(
+                                                githunk_plugin_remote_client::WebSocketAsyncActivityBackend::new(
                                                     Rc::clone(&session.client),
                                                 ),
                                             ));
                                             app.services.review_store = Rc::new(
-                                                githunk_remote_client::WebSocketAsyncReviewStore::new(
+                                                githunk_plugin_remote_client::WebSocketAsyncReviewStore::new(
                                                     Rc::clone(&session.client),
                                                     session.read_only,
                                                 ),
                                             );
                                             app.services.persistence = Rc::new(
-                                                githunk_remote_client::WebSocketAsyncPersistenceStore::new(
+                                                githunk_plugin_remote_client::WebSocketAsyncPersistenceStore::new(
                                                     Rc::clone(&session.client),
                                                     session.read_only,
                                                 ),
                                             );
                                             app.set_terminal_executor(
                                                 Some(Rc::new(
-                                                    githunk_remote_client::WebSocketAsyncTerminalExecutor::new(
+                                                    githunk_plugin_remote_client::WebSocketAsyncTerminalExecutor::new(
                                                         Rc::clone(&session.client),
                                                         session.read_only,
                                                     ),
@@ -1185,7 +1185,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
 
 #[cfg(target_family = "wasm")]
 struct WebConnectedSession {
-    client: Rc<githunk_remote_client::WebSocketRpcClient>,
+    client: Rc<githunk_plugin_remote_client::WebSocketRpcClient>,
     discovered_repos: Vec<githunk_git_types::RepoSummary>,
     settings_json: Option<String>,
     keymap_json: Option<String>,
@@ -1200,7 +1200,7 @@ async fn connect_web_session(
     auth_token: Option<String>,
 ) -> Result<WebConnectedSession, String> {
     let client = Rc::new(
-        githunk_remote_client::WebSocketRpcClient::connect(ws_url)
+        githunk_plugin_remote_client::WebSocketRpcClient::connect(ws_url)
             .await
             .map_err(|e| e.to_string())?,
     );

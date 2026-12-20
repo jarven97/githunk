@@ -1,5 +1,5 @@
 [package]
-name = "githunk-remote-ui"
+name = "githunk-plugin-remote-ui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,8 +12,8 @@ githunk-executor = { path = "../../../crates/executor" }
 githunk-git-types = { path = "../../../crates/git_types" }
 githunk-logger = { path = "../../../crates/logger" }
 githunk-plugin-api = { path = "../../../crates/plugin_api" }
-githunk-remote-api = { path = "../api" }
-githunk-remote-client = { path = "../client" }
+githunk-plugin-remote-api = { path = "../api" }
+githunk-plugin-remote-client = { path = "../client" }
 gpui-kit.workspace = true
 rust-i18n.workspace = true
 

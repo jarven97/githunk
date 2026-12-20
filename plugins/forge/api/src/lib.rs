@@ -329,7 +329,7 @@ impl ForgeRegistry {
 /// Pure, zero-UI cross-plugin contract trait enabling other plugins (for
 /// example an AI Review or Issue Tracker plugin) to query active Forge
 /// repository metadata via [`ForgeContextKey`] self-registration/discovery
-/// without depending on `githunk-forge-ui` or `githunk-workbench`.
+/// without depending on `githunk-plugin-forge-ui` or `githunk-workbench`.
 pub trait ForgeContextProvider: 'static {
     /// Resolves the active repository's remotes to a matched [`ForgeRepoRef`].
     fn resolve_repo_for_remotes(&self, remotes: &[(String, String)]) -> Option<ForgeRepoRef>;
@@ -342,8 +342,8 @@ pub trait ForgeContextProvider: 'static {
 /// [`ForgeContextProvider`] in [`githunk_plugin_api::ServiceRegistry`].
 ///
 /// Downstream plugins (e.g. an AI Review or Issue Tracker plugin) only need to
-/// depend on `githunk-forge-api` and look up `ctx.service::<ForgeContextKey>()`
-/// — no dependency on `githunk-forge-ui` and no manual wiring in `apps/desktop`
+/// depend on `githunk-plugin-forge-api` and look up `ctx.service::<ForgeContextKey>()`
+/// — no dependency on `githunk-plugin-forge-ui` and no manual wiring in `apps/desktop`
 /// or `apps/web`.
 pub struct ForgeContextKey;
 

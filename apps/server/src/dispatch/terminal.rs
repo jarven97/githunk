@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use githunk_remote_proto::{RpcError, RpcErrorCode, WireTerminalOutput, canonicalize_within_root};
+use githunk_plugin_remote_proto::{RpcError, RpcErrorCode, WireTerminalOutput, canonicalize_within_root};
 
 const MAX_COMMAND_BYTES: usize = 16 * 1024;
 const MAX_OUTPUT_BYTES: usize = 256 * 1024;

@@ -25,7 +25,7 @@ pub struct RemoteSessionInfo {
 /// Transport-agnostic contract implemented by each remote access backend
 /// (SSH, WebSocket, WSL, Docker, DevBox, etc.).
 ///
-/// Mirrors [`githunk_forge_api::ForgeProvider`]: each concrete remote transport
+/// Mirrors [`githunk_plugin_forge_api::ForgeProvider`]: each concrete remote transport
 /// implements this trait and registers into [`RemoteRegistry`], while
 /// `plugins/remote/ui` exposes a single unified [`OriginBackendProvider`] and
 /// [`RemoteSessionKey`] service to the rest of GitHunk.
@@ -165,7 +165,7 @@ impl OriginBackendProvider for RemoteRegistry {
 
 /// Pure cross-plugin contract trait enabling downstream plugins (such as
 /// `TerminalPlugin` or `AiReviewPlugin`) to inspect active remote sessions
-/// through [`RemoteSessionKey`] without depending on `githunk-remote-ui` or
+/// through [`RemoteSessionKey`] without depending on `githunk-plugin-remote-ui` or
 /// `githunk-workbench`.
 pub trait RemoteSessionProvider: 'static {
     /// Lists human-readable names of registered remote transports.
@@ -182,8 +182,8 @@ pub trait RemoteSessionProvider: 'static {
 /// Strongly-typed [`ServiceKey`] binding [`RemoteSessionProvider`] in
 /// [`githunk_plugin_api::ServiceRegistry`].
 ///
-/// Downstream plugins only need to depend on `githunk-remote-api` and look up
-/// `ctx.service::<RemoteSessionKey>()` — no dependency on `githunk-remote-ui`
+/// Downstream plugins only need to depend on `githunk-plugin-remote-api` and look up
+/// `ctx.service::<RemoteSessionKey>()` — no dependency on `githunk-plugin-remote-ui`
 /// and no manual wiring in `apps/desktop` or `apps/web`.
 pub struct RemoteSessionKey;
 

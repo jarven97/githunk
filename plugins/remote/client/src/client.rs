@@ -9,12 +9,12 @@ use githunk_git_types::{
     FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
     RepoContext, RepoSummary, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
-use githunk_remote_proto::{
+use githunk_plugin_remote_proto::{
     PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError, RpcErrorCode, RpcRequest,
     RpcResponse, ServerCapabilities,
 };
 
-use githunk_remote_proto::convert::{
+use githunk_plugin_remote_proto::convert::{
     activity_repo_entry_from_wire, branch_scope_to_wire, commit_detail_from_wire,
     commit_summary_from_wire, file_change_from_wire, file_diff_data_from_wire,
     header_scan_outcome_from_wire, line_stats_from_wire, ref_info_from_wire,

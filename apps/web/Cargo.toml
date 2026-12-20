@@ -15,7 +15,7 @@ githunk-backend = { path = "../../crates/backend" }
 githunk-git-types = { path = "../../crates/git_types" }
 githunk-pet = { path = "../../crates/pet" }
 githunk-platform = { path = "../../crates/platform" }
-githunk-remote-client = { path = "../../plugins/remote/client" }
+githunk-plugin-remote-client = { path = "../../plugins/remote/client" }
 githunk-ui = { path = "../../crates/ui" }
 githunk-workbench = { path = "../../crates/workbench" }
 futures.workspace = true

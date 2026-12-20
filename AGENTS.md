@@ -42,8 +42,8 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 | `crates/platform` | `githunk-platform` | 宿主与存储抽象（`AppHost`、`HostCapabilities`、`NoopAppHost` 及本地/内存 store） |
 | `crates/ui` | `githunk-ui` | 跨平台（含 WASM）共享 UI 组件、主题、状态、设置、快捷键与国际化（`locales`） |
 | `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享完整工作台 `AppShell`、工作区/标签编排、命令面板、实时刷新与共享集成测试 |
-| `crates/remote_proto` | `githunk-remote-proto` | 二进制帧协议、`FrameDecoder` 增量解码、`zstd`/`deflate` 压缩、RPC v1 消息、共享类型转换与 `path_safety` 边界校验 |
-| `crates/remote_client` | `githunk-remote-client` | `RemoteClient` / `RemoteAsyncGitService` / `RemoteRepoBackend`，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 `oplog`） |
+| `crates/remote_proto` | `githunk-plugin-remote-proto` | 二进制帧协议、`FrameDecoder` 增量解码、`zstd`/`deflate` 压缩、RPC v1 消息、共享类型转换与 `path_safety` 边界校验 |
+| `crates/remote_client` | `githunk-plugin-remote-client` | `RemoteClient` / `RemoteAsyncGitService` / `RemoteRepoBackend`，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 `oplog`） |
 | `crates/git_core` | `githunk-git-core` | 仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、受限/常规 `GitCli`、事件驱动文件监听与进程级 `resource_limits` |
 | `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 diff 行模型（基于 `gix-imara-diff`）、提交图布局和审阅会话 |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件状态、评论存储与 Markdown 导出 |
@@ -59,9 +59,9 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 
 保持清晰的依赖边界：
 
-- **GPUI 解耦边界**：`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-remote-proto`、`githunk-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
+- **GPUI 解耦边界**：`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`、`githunk-plugin-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
 - **GPUI 封装边界**：应用及 UI/更新 crate（`githunk`、`githunk-web`、`githunk-ui`、`githunk-workbench`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`、`githunk-updater`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
-- **WASM32 兼容边界**：`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-remote-proto`（含 `deflate` feature）、`githunk-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
+- **WASM32 兼容边界**：`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`（含 `deflate` feature）、`githunk-plugin-remote-client`、`githunk-review-model`、`githunk-review-ledger`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
 - **Workspace 依赖管理**：共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
 
 ## 常用命令
@@ -101,8 +101,8 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 # 按 crate 快速迭代
 cargo test --locked -p githunk-git-types
 cargo test --locked -p githunk-backend
-cargo test --locked -p githunk-remote-proto
-cargo test --locked -p githunk-remote-client
+cargo test --locked -p githunk-plugin-remote-proto
+cargo test --locked -p githunk-plugin-remote-client
 cargo test --locked -p githunk-server
 cargo test --locked -p githunk-workbench
 cargo test --locked -p githunk-git-core
@@ -158,7 +158,7 @@ scripts/bundle.sh web
 - **Web 模式（VS Code 对齐）**：`githunk-server web` 默认仅监听 `127.0.0.1:4173`，并由操作系统 CSPRNG 自动生成 256-bit 连接令牌。绑定非 loopback 地址时，禁止使用 `--without-connection-token`（启动即拒绝）；生产环境应使用 `--auth-token-file` 避免命令行参数暴露给进程列表。
 - **Web 鉴权与防滥用**：`POST /api/auth` 校验令牌并具备滑动窗口限流（60 秒内 10 次失败返回 `429`），成功后签发 `HttpOnly; SameSite=Strict` 会话 Cookie（HTTPS 下附加 `Secure`）；`POST /api/logout` 清除会话。
 - **WebSocket、响应头与帧限制**：`/ws` 握手强制校验 `Origin` 与 `Host` 防止 CSWSH（非法 Origin 返回 `403`）；静态资源与 API 响应默认携带 `COOP: same-origin`、`COEP: require-corp` 与 `Cache-Control: no-store`。每条连接维护独立 `SessionAuth`（常量时间比对），未认证阶段强制 `MAX_UNAUTH_FRAME_SIZE = 64 KiB`；通信采用增量零拷贝 `FrameDecoder`（`MAX_FRAME_SIZE = 64 MiB`，`MAX_IN_FLIGHT = 128`）与单写者 `mpsc` 批量发送，原生端支持 `zstd`、Web 端支持 `deflate`。
-- **路径边界校验**：远端与 Web 端所有仓库及文件相对路径必须通过 `githunk-remote-proto::path_safety`（`validate_repo_relative_path`、`validate_root_path`、`canonicalize_within_root`）验证，防止路径穿越和越权访问。
+- **路径边界校验**：远端与 Web 端所有仓库及文件相对路径必须通过 `githunk-plugin-remote-proto::path_safety`（`validate_repo_relative_path`、`validate_root_path`、`canonicalize_within_root`）验证，防止路径穿越和越权访问。
 - **Web 演示仓库**：`DemoRepoBackend`（`crates/backend`）为纯内存实现，不读写服务端文件系统或发起远端 RPC。Web 端支持在登录弹窗或工作台内无需 URL 参数直接创建并重置演示仓库，完整支持 Stage / Unstage / Commit 交互。
 
 ### 性能与空闲资源约束

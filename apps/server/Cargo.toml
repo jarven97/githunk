@@ -19,7 +19,7 @@ getrandom = "0.3"
 githunk-backend = { path = "../../crates/backend" }
 githunk-git-core = { path = "../../crates/git_core" }
 githunk-git-types = { path = "../../crates/git_types" }
-githunk-remote-proto = { path = "../../plugins/remote/proto", features = ["compression", "deflate", "git-types"] }
+githunk-plugin-remote-proto = { path = "../../plugins/remote/proto", features = ["compression", "deflate", "git-types"] }
 githunk-review-ledger = { path = "../../crates/review_ledger" }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

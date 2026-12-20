@@ -1,5 +1,5 @@
 use githunk_backend::BackendError;
-use githunk_remote_proto::{RpcError, RpcErrorCode};
+use githunk_plugin_remote_proto::{RpcError, RpcErrorCode};
 use sha2::{Digest, Sha256};
 
 pub(super) fn map_backend_error(error: BackendError) -> RpcError {
@@ -14,7 +14,7 @@ pub(super) fn map_backend_error(error: BackendError) -> RpcError {
     }
 }
 
-pub(super) fn map_path_error(error: githunk_remote_proto::PathSafetyError) -> RpcError {
+pub(super) fn map_path_error(error: githunk_plugin_remote_proto::PathSafetyError) -> RpcError {
     RpcError::new(RpcErrorCode::InvalidPath, error.to_string())
 }
 

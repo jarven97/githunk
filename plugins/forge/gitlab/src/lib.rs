@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use githunk_forge_api::http::{
+use githunk_plugin_forge_api::http::{
     ForgeFuture, ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport, HttpMethod,
     map_http_error,
 };
-use githunk_forge_api::{
+use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, CiState, CiStatusSummary,
     CreateIssueRequest, CreatePrRequest, ForgeAuthMethod, ForgeBranch, ForgeCapabilities,
     ForgeComment, ForgeCommit, ForgeCompareFile, ForgeError, ForgeItemState, ForgeLabel,
@@ -36,7 +36,7 @@ impl GitLabForgeProvider {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn new() -> Self {
-        Self::with_transport(Arc::new(githunk_forge_api::http::CurlHttpTransport::new()))
+        Self::with_transport(Arc::new(githunk_plugin_forge_api::http::CurlHttpTransport::new()))
     }
 
     pub fn with_transport(transport: Arc<dyn ForgeHttpTransport>) -> Self {

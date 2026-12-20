@@ -379,16 +379,16 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
         RepoContext, RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
         SnapshotRefreshTimings, compute_snapshot_refs_fingerprint, sidebar_fingerprint,
     };
-    use githunk_remote_client::proto::messages::{
+    use githunk_plugin_remote_client::proto::messages::{
         WireCommitHistory, WireCommitInfo, WireCommitSummary, WireFileDiffData, WireRefInfo,
         WireRefKind, WireWorktreeInfo,
     };
-    use githunk_remote_client::proto::{
+    use githunk_plugin_remote_client::proto::{
         MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
         RpcRequest, RpcResponse, WireChangeKind, WireFileChange, WireRepoContext, decode_payload,
         encode_payload,
     };
-    use githunk_remote_client::{
+    use githunk_plugin_remote_client::{
         RemoteAsyncGitService, RemoteClient, RpcTransport, ServerCapabilities,
     };
     use githunk_ui::ui::status_bar::{RemoteConnectionBadge, RemoteStatusKind};
@@ -644,7 +644,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             GitCli::default(),
             Arc::clone(&runner),
         ));
-        let connector: githunk_remote_ui::SshConnectorFn = Rc::new({
+        let connector: githunk_plugin_remote_ui::SshConnectorFn = Rc::new({
             let runner = Arc::clone(&runner);
             let stage_calls = Arc::clone(&stage_calls);
             let commit_calls = Arc::clone(&commit_calls);
@@ -689,7 +689,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
                     githunk_backend::OriginConnectionState::Local,
                 )))
                 .with_provider(Rc::new(
-                    githunk_remote_ui::SshOriginBackendProvider::with_connector(connector),
+                    githunk_plugin_remote_ui::SshOriginBackendProvider::with_connector(connector),
                 )),
         );
         let temp_base =

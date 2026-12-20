@@ -62,15 +62,15 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
-| `plugins/remote/proto` | `githunk-remote-proto` | 纯 RPC 二进制帧协议、`FrameDecoder`、压缩、消息转换与路径安全校验（供 `apps/server` 与客户端共用，零 GUI 依赖） |
-| `plugins/remote/api` | `githunk-remote-api` | 传输无关远程契约层（`RemoteTransportProvider`、`RemoteRegistry`、`RemoteSessionProvider`、`RemoteSessionKey`） |
-| `plugins/remote/client` | `githunk-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 RepoLog 记录） |
-| `plugins/remote/ui` | `githunk-remote-ui` | 可插拔 Remote 工作台插件（`RemotePlugin` / `SshRemotePlugin` + `SshOriginBackendProvider`，自注册 `RemoteSessionKey`） |
-| `plugins/forge/api` | `githunk-forge-api` | 托管平台无关抽象（`ForgeProvider`、`ForgeRegistry`、`ForgeContextProvider`、`ForgeContextKey`、OAuth Device Flow / PKCE、Autolink 解析与 Git Data API） |
-| `plugins/forge/github` | `githunk-forge-github` | GitHub / GitHub Enterprise 适配器（REST + GraphQL、OAuth Device Flow、Git Data 原子提交） |
-| `plugins/forge/gitlab` | `githunk-forge-gitlab` | GitLab / 自托管 GitLab 适配器（REST v4、OAuth PKCE、Repository Commits 原子提交） |
-| `plugins/forge/vfs` | `githunk-forge-vfs` | 零 Clone 虚拟工作区（内存 Overlay、SHA 缓存、草稿持久化与冲突保留） |
-| `plugins/forge/ui` | `githunk-forge-ui` | 可插拔 Forge 工作台插件（`ForgePlugin`：OAuth 认证、PR/MR 与 Issues 弹窗、审阅账本推送、自动链接装饰与自注册 `ForgeContextKey`） |
+| `plugins/remote/proto` | `githunk-plugin-remote-proto` | 纯 RPC 二进制帧协议、`FrameDecoder`、压缩、消息转换与路径安全校验（供 `apps/server` 与客户端共用，零 GUI 依赖） |
+| `plugins/remote/api` | `githunk-plugin-remote-api` | 传输无关远程契约层（`RemoteTransportProvider`、`RemoteRegistry`、`RemoteSessionProvider`、`RemoteSessionKey`） |
+| `plugins/remote/client` | `githunk-plugin-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 RepoLog 记录） |
+| `plugins/remote/ui` | `githunk-plugin-remote-ui` | 可插拔 Remote 工作台插件（`RemotePlugin` / `SshRemotePlugin` + `SshOriginBackendProvider`，自注册 `RemoteSessionKey`） |
+| `plugins/forge/api` | `githunk-plugin-forge-api` | 托管平台无关抽象（`ForgeProvider`、`ForgeRegistry`、`ForgeContextProvider`、`ForgeContextKey`、OAuth Device Flow / PKCE、Autolink 解析与 Git Data API） |
+| `plugins/forge/github` | `githunk-plugin-forge-github` | GitHub / GitHub Enterprise 适配器（REST + GraphQL、OAuth Device Flow、Git Data 原子提交） |
+| `plugins/forge/gitlab` | `githunk-plugin-forge-gitlab` | GitLab / 自托管 GitLab 适配器（REST v4、OAuth PKCE、Repository Commits 原子提交） |
+| `plugins/forge/vfs` | `githunk-plugin-forge-vfs` | 零 Clone 虚拟工作区（内存 Overlay、SHA 缓存、草稿持久化与冲突保留） |
+| `plugins/forge/ui` | `githunk-plugin-forge-ui` | 可插拔 Forge 工作台插件（`ForgePlugin`：OAuth 认证、PR/MR 与 Issues 弹窗、审阅账本推送、自动链接装饰与自注册 `ForgeContextKey`） |
 | `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 Diff 行模型、提交图谱布局与审阅会话模型 |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件追踪、评论存储与 Markdown 导出 |
 | `crates/file_tree` | `githunk-file-tree` | 变更文件树与仓库文件树构建、排序与语言图标映射 |

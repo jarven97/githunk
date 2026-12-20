@@ -1,5 +1,5 @@
 [package]
-name = "githunk-forge-vfs"
+name = "githunk-plugin-forge-vfs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-githunk-forge-api = { path = "../api" }
+githunk-plugin-forge-api = { path = "../api" }
 gix-imara-diff.workspace = true
 lru.workspace = true
 parking_lot.workspace = true
@@ -18,5 +18,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 futures.workspace = true
-githunk-forge-github = { path = "../github" }
-githunk-forge-gitlab = { path = "../gitlab" }
+githunk-plugin-forge-github = { path = "../github" }
+githunk-plugin-forge-gitlab = { path = "../gitlab" }

@@ -23,12 +23,12 @@ use githunk_git_types::{
     WatchScope, WorkbenchWorktreeEntry, compute_snapshot_refs_fingerprint, oid_hex, parse_oid,
     sidebar_fingerprint,
 };
-use githunk_remote_proto::convert::{
+use githunk_plugin_remote_proto::convert::{
     commit_history_from_wire, conflict_stages_from_wire, file_change_from_wire,
     history_visibility_to_wire, line_stats_from_wire, pull_mode_to_wire, reflog_entry_from_wire,
     repo_context_from_wire, repo_context_to_wire, repo_summary_from_wire, reset_mode_to_wire,
 };
-use githunk_remote_proto::{RpcRequest, RpcResponse, decode_payload, encode_payload};
+use githunk_plugin_remote_proto::{RpcRequest, RpcResponse, decode_payload, encode_payload};
 use githunk_review_ledger::{
     BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewStoreStats, ReviewTarget,
 };
@@ -3008,7 +3008,7 @@ mod native_async {
             use_mailmap: bool,
             cached_fingerprint: Option<u64>,
         ) -> BoxFuture<'_, Result<IncrementalHeaderScanOutcome, BackendError>> {
-            use githunk_remote_proto::convert::{
+            use githunk_plugin_remote_proto::convert::{
                 branch_scope_to_wire, header_scan_outcome_from_wire, repo_context_to_wire,
             };
             self.spawn_activity(move |client| {

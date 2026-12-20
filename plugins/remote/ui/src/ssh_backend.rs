@@ -12,8 +12,8 @@ use githunk_backend::{
 };
 use githunk_executor::{GitExecutor, GitExecutorPool};
 use githunk_git_types::RepoOrigin;
-use githunk_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
-use githunk_remote_client::{
+use githunk_plugin_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
+use githunk_plugin_remote_client::{
     DEFAULT_REMOTE_SOCKET, RemoteAsyncGitService, RemoteClient, ServerCapabilities, SshProxyConfig,
     SshProxyTransport,
 };
@@ -309,8 +309,8 @@ mod tests {
 
     use super::*;
     use githunk_backend::{BackendRouter as _, CompositeBackendRouter};
-    use githunk_remote_client::RpcTransport;
-    use githunk_remote_client::proto::{
+    use githunk_plugin_remote_client::RpcTransport;
+    use githunk_plugin_remote_client::proto::{
         MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
         RpcResponse,
     };

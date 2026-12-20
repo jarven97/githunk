@@ -1,5 +1,5 @@
 [package]
-name = "githunk-forge-ui"
+name = "githunk-plugin-forge-ui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,8 +7,8 @@ license.workspace = true
 
 [dependencies]
 githunk-backend = { path = "../../../crates/backend" }
-githunk-forge-api = { path = "../api" }
-githunk-forge-vfs = { path = "../vfs" }
+githunk-plugin-forge-api = { path = "../api" }
+githunk-plugin-forge-vfs = { path = "../vfs" }
 githunk-git-types = { path = "../../../crates/git_types" }
 githunk-platform = { path = "../../../crates/platform" }
 githunk-plugin-api = { path = "../../../crates/plugin_api" }

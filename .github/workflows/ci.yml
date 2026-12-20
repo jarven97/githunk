@@ -78,8 +78,8 @@ jobs:
           -p githunk-pet
           -p githunk-activity
           -p githunk-platform
-          -p githunk-remote-proto
-          -p githunk-remote-client
+          -p githunk-plugin-remote-proto
+          -p githunk-plugin-remote-client
           -p githunk-workbench
           -p githunk-web
 

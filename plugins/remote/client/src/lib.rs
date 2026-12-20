@@ -23,8 +23,8 @@ pub use async_adapter::{
     WebSocketAsyncReviewStore, WebSocketAsyncTerminalExecutor,
 };
 pub use client::{RemoteActivityBackend, RemoteClient, RemoteRepoBackend, RpcTransport};
-pub use githunk_remote_proto as proto;
-pub use githunk_remote_proto::ServerCapabilities;
+pub use githunk_plugin_remote_proto as proto;
+pub use githunk_plugin_remote_proto::ServerCapabilities;
 
 #[cfg(not(target_family = "wasm"))]
 pub use native::{DEFAULT_REMOTE_SOCKET, SshProxyConfig, SshProxyTransport};
@@ -44,7 +44,7 @@ mod tests {
 
     use githunk_backend::{ActivityBackend, RepoBackend};
     use githunk_git_types::{ActivityBranchScope, RepoContext};
-    use githunk_remote_proto::{
+    use githunk_plugin_remote_proto::{
         MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
         RpcRequest, RpcResponse, ServerCapabilities, WireChangeKind, WireFileChange,
         WireHeaderScanOutcome, WireRepoContext,
@@ -162,8 +162,8 @@ mod tests {
             ChangeKind, FileChange, FileDiffData, HistoryVisibility, RefInfo, RefKind, RepoOrigin,
             RepoTargetKind, ResolvedRepoTarget, SnapshotRefreshTimings,
         };
-        use githunk_remote_proto::encode_payload;
-        use githunk_remote_proto::messages::{WireCommitHistory, WireCommitInfo};
+        use githunk_plugin_remote_proto::encode_payload;
+        use githunk_plugin_remote_proto::messages::{WireCommitHistory, WireCommitInfo};
 
         struct AsyncLoopback {
             staged: Mutex<Vec<String>>,
@@ -275,7 +275,7 @@ mod tests {
                     }
                     RpcRequest::LoadWorktreeFileDiffs { changes_bytes, .. } => {
                         let changes: Vec<FileChange> =
-                            githunk_remote_proto::decode_payload(&changes_bytes).unwrap();
+                            githunk_plugin_remote_proto::decode_payload(&changes_bytes).unwrap();
                         let diffs: Vec<githunk_git_types::FileDiff> = changes
                             .into_iter()
                             .map(|c| {

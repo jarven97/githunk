@@ -248,13 +248,13 @@ pub(crate) fn new_desktop_app(
     .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
     .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()))
     .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()))
-    .with_plugin(Rc::new(githunk_remote_ui::SshRemotePlugin::new(
+    .with_plugin(Rc::new(githunk_plugin_remote_ui::SshRemotePlugin::new(
         parts.delivery_runner,
     )))
     .with_plugin(Rc::new(
-        githunk_forge_ui::ForgePlugin::new()
-            .with_provider(Rc::new(githunk_forge_github::GitHubForgeProvider::new()))
-            .with_provider(Rc::new(githunk_forge_gitlab::GitLabForgeProvider::new())),
+        githunk_plugin_forge_ui::ForgePlugin::new()
+            .with_provider(Rc::new(githunk_plugin_forge_github::GitHubForgeProvider::new()))
+            .with_provider(Rc::new(githunk_plugin_forge_gitlab::GitLabForgeProvider::new())),
     ))
 }
 

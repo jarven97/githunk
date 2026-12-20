@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use githunk_backend::BackendError;
-use githunk_remote_proto::{RequestEnvelope, ResponseEnvelope, read_frame_from, write_frame_to};
+use githunk_plugin_remote_proto::{RequestEnvelope, ResponseEnvelope, read_frame_from, write_frame_to};
 
 use crate::client::RpcTransport;
 
@@ -502,11 +502,11 @@ mod tests {
         // to verify demultiplexing by request id.
         let r2 = ResponseEnvelope {
             id: 2,
-            result: Ok(githunk_remote_proto::RpcResponse::Pong),
+            result: Ok(githunk_plugin_remote_proto::RpcResponse::Pong),
         };
         let r1 = ResponseEnvelope {
             id: 1,
-            result: Ok(githunk_remote_proto::RpcResponse::HeadHex(Some(
+            result: Ok(githunk_plugin_remote_proto::RpcResponse::HeadHex(Some(
                 "abc".to_owned(),
             ))),
         };
@@ -528,11 +528,11 @@ mod tests {
         }
         assert!(matches!(
             rx2.recv().unwrap().unwrap().result.unwrap(),
-            githunk_remote_proto::RpcResponse::Pong
+            githunk_plugin_remote_proto::RpcResponse::Pong
         ));
         assert!(matches!(
             rx1.recv().unwrap().unwrap().result.unwrap(),
-            githunk_remote_proto::RpcResponse::HeadHex(Some(_))
+            githunk_plugin_remote_proto::RpcResponse::HeadHex(Some(_))
         ));
     }
 

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_forge_api::{
+use githunk_plugin_forge_api::{
     AutolinkSpan, CiState, CreateIssueRequest, CreatePrRequest, DeviceCodeChallenge,
     DevicePollOutcome, ForgeAuthMethod, ForgeContextProvider, ForgeItemState, ForgeProvider,
     ForgeRegistry, ForgeRepoRef, ForgeStateFilter, InlineReviewComment, IssueSummary,
@@ -24,8 +24,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, SharedString, Window, div, px};
 
-pub use githunk_forge_api as api;
-pub use githunk_forge_vfs as vfs;
+pub use githunk_plugin_forge_api as api;
+pub use githunk_plugin_forge_vfs as vfs;
 
 /// Unified Forge plugin (GitHub / GitLab OAuth, Pull Requests / Merge Requests,
 /// Issues, Keychain persistence, Review Ledger submission, and `#123` / `!45`
@@ -111,11 +111,11 @@ impl ForgePlugin {
     }
 }
 
-/// Re-export of [`githunk_forge_api::ForgeContextKey`] for callers already
-/// importing from `githunk-forge-ui`. Downstream plugins should prefer
-/// importing directly from `githunk-forge-api` to avoid depending on
-/// `githunk-forge-ui`.
-pub use githunk_forge_api::ForgeContextKey;
+/// Re-export of [`githunk_plugin_forge_api::ForgeContextKey`] for callers already
+/// importing from `githunk-plugin-forge-ui`. Downstream plugins should prefer
+/// importing directly from `githunk-plugin-forge-api` to avoid depending on
+/// `githunk-plugin-forge-ui`.
+pub use githunk_plugin_forge_api::ForgeContextKey;
 
 /// Concrete implementation of [`ForgeContextProvider`] backed by [`ForgeRegistry`].
 pub struct ForgeContextService {
@@ -266,14 +266,14 @@ impl WorkbenchPlugin for ForgePlugin {
             .into_iter()
             .map(|span| {
                 let url = match span.target {
-                    githunk_forge_api::AutolinkTarget::GitLabMr {
+                    githunk_plugin_forge_api::AutolinkTarget::GitLabMr {
                         number,
                         repo_override,
                     } => {
                         let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
                         format!("{scheme}://{}/{target_repo}/-/merge_requests/{number}", repo.host)
                     }
-                    githunk_forge_api::AutolinkTarget::IssueOrPr {
+                    githunk_plugin_forge_api::AutolinkTarget::IssueOrPr {
                         number,
                         repo_override,
                     } => {
@@ -284,7 +284,7 @@ impl WorkbenchPlugin for ForgePlugin {
                             format!("{scheme}://{}/{target_repo}/issues/{number}", repo.host)
                         }
                     }
-                    githunk_forge_api::AutolinkTarget::Custom { url, .. } => url,
+                    githunk_plugin_forge_api::AutolinkTarget::Custom { url, .. } => url,
                 };
                 TextDecoration {
                     range: span.start..span.end,
@@ -724,8 +724,8 @@ fn open_forge_auth_dialog(
                                     let host = host_pkce.clone();
                                     let state = state_pkce.clone();
                                     let host_api = Arc::clone(&host_api_pkce);
-                                    let pkce = githunk_forge_api::PkceChallenge::generate();
-                                    let listener = match githunk_forge_api::auth::LoopbackOAuthListener::bind() {
+                                    let pkce = githunk_plugin_forge_api::PkceChallenge::generate();
+                                    let listener = match githunk_plugin_forge_api::auth::LoopbackOAuthListener::bind() {
                                         Ok(l) => l,
                                         Err(err) => {
                                             state.update(cx, |s, cx| {
@@ -1812,8 +1812,8 @@ mod tests {
             "DummyForge"
         }
 
-        fn capabilities(&self) -> githunk_forge_api::ForgeCapabilities {
-            githunk_forge_api::ForgeCapabilities::default()
+        fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
+            githunk_plugin_forge_api::ForgeCapabilities::default()
         }
 
         fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
@@ -1851,7 +1851,7 @@ mod tests {
             &self,
             _repo: &ForgeRepoRef,
             _query: ListPrQuery,
-        ) -> githunk_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
             Box::pin(async { Ok(Vec::new()) })
         }
 
@@ -1859,16 +1859,16 @@ mod tests {
             &self,
             _repo: &ForgeRepoRef,
             _number: u64,
-        ) -> githunk_forge_api::ForgeFuture<githunk_forge_api::PullRequestDetail> {
-            Box::pin(async { Err(githunk_forge_api::ForgeError::Unsupported("stub".into())) })
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::PullRequestDetail> {
+            Box::pin(async { Err(githunk_plugin_forge_api::ForgeError::Unsupported("stub".into())) })
         }
 
         fn create_pull_request(
             &self,
             _repo: &ForgeRepoRef,
             _request: CreatePrRequest,
-        ) -> githunk_forge_api::ForgeFuture<PullRequestSummary> {
-            Box::pin(async { Err(githunk_forge_api::ForgeError::Unsupported("stub".into())) })
+        ) -> githunk_plugin_forge_api::ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(githunk_plugin_forge_api::ForgeError::Unsupported("stub".into())) })
         }
 
         fn submit_review(
@@ -1876,7 +1876,7 @@ mod tests {
             _repo: &ForgeRepoRef,
             _number: u64,
             _request: SubmitReviewRequest,
-        ) -> githunk_forge_api::ForgeFuture<()> {
+        ) -> githunk_plugin_forge_api::ForgeFuture<()> {
             Box::pin(async { Ok(()) })
         }
 
@@ -1884,7 +1884,7 @@ mod tests {
             &self,
             _repo: &ForgeRepoRef,
             _query: ListIssueQuery,
-        ) -> githunk_forge_api::ForgeFuture<Vec<IssueSummary>> {
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<IssueSummary>> {
             Box::pin(async { Ok(Vec::new()) })
         }
 
@@ -1892,16 +1892,16 @@ mod tests {
             &self,
             _repo: &ForgeRepoRef,
             _number: u64,
-        ) -> githunk_forge_api::ForgeFuture<githunk_forge_api::IssueDetail> {
-            Box::pin(async { Err(githunk_forge_api::ForgeError::Unsupported("stub".into())) })
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::IssueDetail> {
+            Box::pin(async { Err(githunk_plugin_forge_api::ForgeError::Unsupported("stub".into())) })
         }
 
         fn create_issue(
             &self,
             _repo: &ForgeRepoRef,
             _request: CreateIssueRequest,
-        ) -> githunk_forge_api::ForgeFuture<IssueSummary> {
-            Box::pin(async { Err(githunk_forge_api::ForgeError::Unsupported("stub".into())) })
+        ) -> githunk_plugin_forge_api::ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(githunk_plugin_forge_api::ForgeError::Unsupported("stub".into())) })
         }
     }
 

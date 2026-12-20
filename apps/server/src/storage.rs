@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_git_types::CommitLineStats;
-use githunk_remote_proto::canonicalize_within_root;
+use githunk_plugin_remote_proto::canonicalize_within_root;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -426,7 +426,7 @@ pub fn save_line_stats_cache(
 mod tests {
     use super::*;
     use crate::dispatch::{ServerConfig, ServerState};
-    use githunk_remote_proto::{RequestEnvelope, RpcErrorCode, RpcRequest, RpcResponse};
+    use githunk_plugin_remote_proto::{RequestEnvelope, RpcErrorCode, RpcRequest, RpcResponse};
 
     fn make_temp_dir(label: &str) -> PathBuf {
         let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);

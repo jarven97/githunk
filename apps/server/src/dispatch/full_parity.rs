@@ -4,8 +4,8 @@ use githunk_git_types::{
     BatchPullStrategy, BisectMark, CommitPair, CommitPatchKind, FileChange, RebasePlanItem,
     RepoContext, RepoSnapshot, Rewrite, SubmoduleConflictResolution, WatchScope,
 };
-use githunk_remote_proto::convert::pull_mode_from_wire;
-use githunk_remote_proto::{
+use githunk_plugin_remote_proto::convert::pull_mode_from_wire;
+use githunk_plugin_remote_proto::{
     RpcError, RpcErrorCode, RpcRequest, RpcResponse, decode_payload, encode_payload,
     validate_repo_relative_path,
 };
@@ -115,7 +115,7 @@ impl ServerState {
     /// `worktree add`) by verifying its nearest existing ancestor against
     /// `allowed_root` and rejecting `..` traversal components.
     fn validate_new_target_path(&self, raw: &str) -> Result<PathBuf, RpcError> {
-        githunk_remote_proto::validate_root_path(raw).map_err(map_path_error)?;
+        githunk_plugin_remote_proto::validate_root_path(raw).map_err(map_path_error)?;
         let path = PathBuf::from(raw);
         for comp in path.components() {
             if matches!(comp, std::path::Component::ParentDir) {
@@ -1322,7 +1322,7 @@ impl ServerState {
                 let mut bookmarks = self.review_store.load_bookmarks().map_err(io_err)?;
                 if let Some(root) = self.config.allowed_root.as_deref() {
                     bookmarks.retain(|b| {
-                        githunk_remote_proto::canonicalize_within_root(root, &b.repo_common_dir)
+                        githunk_plugin_remote_proto::canonicalize_within_root(root, &b.repo_common_dir)
                             .is_ok()
                     });
                 }

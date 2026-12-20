@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use githunk_remote_proto::{
+use githunk_plugin_remote_proto::{
     FrameDecoder, MAX_FRAME_SIZE, MAX_IN_FLIGHT, RequestEnvelope, ResponseEnvelope, encode_frame,
 };
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -32,8 +32,8 @@ pub async fn dispatch_blocking(
         .await
         .unwrap_or_else(|e| ResponseEnvelope {
             id: req_id,
-            result: Err(githunk_remote_proto::RpcError::new(
-                githunk_remote_proto::RpcErrorCode::Internal,
+            result: Err(githunk_plugin_remote_proto::RpcError::new(
+                githunk_plugin_remote_proto::RpcErrorCode::Internal,
                 format!("worker join error: {e}"),
             )),
         })

@@ -10,7 +10,7 @@ use githunk_plugin_api::{
     CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext, PluginRegistrar,
     UiItemContribution, UiSlot, WorkbenchPlugin,
 };
-use githunk_remote_api::{RemoteRegistry, RemoteSessionProvider, RemoteTransportProvider};
+use githunk_plugin_remote_api::{RemoteRegistry, RemoteSessionProvider, RemoteTransportProvider};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,7 +18,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Window, div, px};
 
-pub use githunk_remote_api::RemoteSessionKey;
+pub use githunk_plugin_remote_api::RemoteSessionKey;
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_backend::{SshConnectorFn, SshOnCloseFn, SshOriginBackendProvider};
 
@@ -195,7 +195,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
     let error_state: Entity<Option<String>> = cx.new(|_| None);
 
     #[cfg(not(target_family = "wasm"))]
-    let ssh_config_hosts_state: Entity<Option<Vec<githunk_remote_client::SshConfigHost>>> =
+    let ssh_config_hosts_state: Entity<Option<Vec<githunk_plugin_remote_client::SshConfigHost>>> =
         cx.new(|_| None);
     #[cfg(not(target_family = "wasm"))]
     {
@@ -204,7 +204,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
             .spawn(cx, async move |cx| {
                 let hosts = cx
                     .background_executor()
-                    .spawn(async { githunk_remote_client::load_ssh_config_hosts() })
+                    .spawn(async { githunk_plugin_remote_client::load_ssh_config_hosts() })
                     .await;
                 let _ = cx.update(|window, cx| {
                     hosts_entity.update(cx, |slot, cx| {
@@ -363,7 +363,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                                                         ),
                                                         None => (None, Some(destination.clone())),
                                                     };
-                                                let entry = githunk_remote_client::SshConfigHost {
+                                                let entry = githunk_plugin_remote_client::SshConfigHost {
                                                     alias: alias_text.clone(),
                                                     host_name,
                                                     user,
@@ -373,7 +373,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
                                                     source_file: None,
                                                 };
                                                 if let Err(err) =
-                                                    githunk_remote_client::append_ssh_config_host(
+                                                    githunk_plugin_remote_client::append_ssh_config_host(
                                                         &entry,
                                                     )
                                                 {

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use githunk_forge_api::AtomicFileAction;
+use githunk_plugin_forge_api::AtomicFileAction;
 use gix_imara_diff::{Algorithm, Diff, InternedInput};
 use serde::{Deserialize, Serialize};
 

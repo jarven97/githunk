@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use githunk_remote_proto::{RpcError, RpcErrorCode};
+use githunk_plugin_remote_proto::{RpcError, RpcErrorCode};
 
 pub(super) fn reveal_path_on_host(target: &Path) -> Result<(), RpcError> {
     #[cfg(target_os = "macos")]

@@ -1,4 +1,4 @@
-use githunk_remote_proto::*;
+use githunk_plugin_remote_proto::*;
 
 #[test]
 fn framing_round_trips_uncompressed_and_compressed() {

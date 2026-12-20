@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex};
 use githunk_backend::{ActivityBackend, LocalReviewStore, RepoBackend};
 use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
 use githunk_git_types::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
-use githunk_remote_proto::{
+use githunk_plugin_remote_proto::{
     MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError,
     RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireBatchFileDiffTarget,
     WireRepoContext, canonicalize_within_root, validate_repo_relative_path, validate_root_path,
 };
 
-use githunk_remote_proto::convert::{
+use githunk_plugin_remote_proto::convert::{
     activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
     commit_detail_to_wire, commit_history_to_wire, commit_summary_to_wire, conflict_stages_to_wire,
     file_change_to_wire, file_diff_data_to_wire, header_scan_outcome_to_wire,

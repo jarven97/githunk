@@ -9,7 +9,7 @@ use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
     IncrementalHeaderScanOutcome, RepoContext, RepoSummary, WatchEvent,
 };
-use githunk_remote_proto::{
+use githunk_plugin_remote_proto::{
     CompressionMode, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcRequest, RpcResponse,
     ServerCapabilities, decode_frame, encode_frame_with,
 };
@@ -18,7 +18,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{BinaryType, CloseEvent, ErrorEvent, MessageEvent, WebSocket};
 
 use crate::client::map_rpc_error;
-use githunk_remote_proto::convert::{
+use githunk_plugin_remote_proto::convert::{
     activity_repo_entry_from_wire, branch_scope_to_wire, commit_detail_from_wire,
     header_scan_outcome_from_wire, line_stats_from_wire, repo_context_to_wire,
     repo_summary_from_wire,
@@ -125,7 +125,7 @@ impl WebSocketRpcClient {
                             event_bytes,
                         }) = envelope.result
                             && let Ok(watch_event) =
-                                githunk_remote_proto::decode_payload::<WatchEvent>(&event_bytes)
+                                githunk_plugin_remote_proto::decode_payload::<WatchEvent>(&event_bytes)
                         {
                             let mut listeners = msg_watch_listeners.borrow_mut();
                             if let Some(tx) = listeners.get(&subscription_id)

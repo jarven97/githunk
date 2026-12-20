@@ -3,7 +3,7 @@ pub mod overlay;
 
 use std::rc::Rc;
 
-use githunk_forge_api::{
+use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, ForgeBranch, ForgeCommit, ForgeCompareFile,
     ForgeError, ForgeProvider, ForgeRepoRef, ForgeTag, ForgeTreeEntry,
 };
@@ -209,11 +209,11 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Arc;
 
-    use githunk_forge_api::http::{
+    use githunk_plugin_forge_api::http::{
         ForgeFuture, ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport,
     };
-    use githunk_forge_github::GitHubForgeProvider;
-    use githunk_forge_gitlab::GitLabForgeProvider;
+    use githunk_plugin_forge_github::GitHubForgeProvider;
+    use githunk_plugin_forge_gitlab::GitLabForgeProvider;
     use parking_lot::RwLock;
 
     struct MockTransport {
