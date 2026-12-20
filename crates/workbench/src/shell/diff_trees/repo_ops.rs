@@ -18,7 +18,8 @@ impl AppShell {
                 tab_ref.is_sidebar_collapsed(),
             )
         };
-        let next_collapsed = if was_collapsed {
+        let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
+        let next_collapsed = if was_collapsed || was_plugin_view {
             false
         } else {
             self.active_sidebar_panel == panel
@@ -60,6 +61,153 @@ impl AppShell {
                 );
             }
             self.sidebar_view.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    }
+
+    pub fn select_activity_bar_item(
+        &mut self,
+        target: ui::ActivityBarTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            ui::ActivityBarTarget::Builtin(panel) => self.select_sidebar_panel(panel, window, cx),
+            ui::ActivityBarTarget::PluginView(view_id) => {
+                self.toggle_plugin_sidebar_view(&view_id, window, cx);
+            }
+        }
+    }
+
+    pub fn open_plugin_sidebar_view(
+        &mut self,
+        view_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.notify_plugin_view_opened(view_id);
+        self.active_plugin_sidebar_view = Some(view_id.to_owned());
+        self.settings_form.settings.dock.left_collapsed = false;
+        self.save_settings();
+        tab.update(cx, |tab, cx| {
+            tab.set_sidebar_collapsed(false);
+            cx.notify();
+        });
+        let width = self.sidebar_expanded_width;
+        self.workspace_dock
+            .set_sidebar_width(false, width, window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_plugin_sidebar_view(
+        &mut self,
+        view_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let was_collapsed = tab.read(cx).is_sidebar_collapsed();
+        let same_view = self.active_plugin_sidebar_view.as_deref() == Some(view_id);
+        let next_collapsed = if was_collapsed { false } else { same_view };
+        self.notify_plugin_view_opened(view_id);
+        self.active_plugin_sidebar_view = Some(view_id.to_owned());
+        self.settings_form.settings.dock.left_collapsed = next_collapsed;
+        self.save_settings();
+        tab.update(cx, |tab, cx| {
+            tab.set_sidebar_collapsed(next_collapsed);
+            cx.notify();
+        });
+        let width = self.sidebar_expanded_width;
+        self.workspace_dock
+            .set_sidebar_width(next_collapsed, width, window, cx);
+        cx.notify();
+    }
+
+    pub fn build_activity_bar_items(&self) -> Vec<ui::ActivityBarItem> {
+        let builtin_tooltips = [
+            (settings::SidebarPanel::Local, t!("sidebar.branches").to_string()),
+            (settings::SidebarPanel::Stashes, t!("sidebar.stashes").to_string()),
+            (settings::SidebarPanel::Tags, t!("sidebar.tags").to_string()),
+            (settings::SidebarPanel::Worktrees, t!("sidebar.worktrees").to_string()),
+            (settings::SidebarPanel::Submodules, t!("sidebar.submodules").to_string()),
+            (
+                settings::SidebarPanel::FileTree,
+                t!("sidebar.activity_file_tree").to_string(),
+            ),
+        ];
+
+        let mut by_id: HashMap<String, ui::ActivityBarItem> = HashMap::new();
+        let mut available_ids: Vec<String> = Vec::new();
+        for (panel, tooltip) in builtin_tooltips {
+            let id = panel.activity_bar_id().to_owned();
+            let active =
+                self.active_plugin_sidebar_view.is_none() && self.active_sidebar_panel == panel;
+            available_ids.push(id.clone());
+            by_id.insert(
+                id.clone(),
+                ui::ActivityBarItem {
+                    id,
+                    icon: ui::builtin_activity_bar_icon(panel),
+                    tooltip,
+                    target: ui::ActivityBarTarget::Builtin(panel),
+                    active,
+                },
+            );
+        }
+
+        for view in self.plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection) {
+            let id = format!("plugin-sidebar:{}", view.id);
+            let active = self.active_plugin_sidebar_view.as_deref() == Some(view.id);
+            available_ids.push(id.clone());
+            by_id.insert(
+                id.clone(),
+                ui::ActivityBarItem {
+                    id,
+                    icon: view.icon,
+                    tooltip: view.title,
+                    target: ui::ActivityBarTarget::PluginView(view.id.to_owned()),
+                    active,
+                },
+            );
+        }
+
+        let ordered_ids = settings::merge_activity_bar_order(
+            &self.settings_form.settings.dock.activity_bar_order,
+            &available_ids,
+        );
+        ordered_ids
+            .into_iter()
+            .filter_map(|id| by_id.remove(&id))
+            .collect()
+    }
+
+    pub fn reorder_activity_bar_item(
+        &mut self,
+        dragged_id: String,
+        target_id: String,
+        edge: ui::ActivityBarDropEdge,
+        cx: &mut Context<Self>,
+    ) {
+        let current_ids: Vec<String> = self
+            .build_activity_bar_items()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        let next = settings::reorder_activity_bar_ids(
+            &current_ids,
+            &dragged_id,
+            &target_id,
+            edge == ui::ActivityBarDropEdge::After,
+        );
+        self.activity_bar_drag_indicator = None;
+        if next != current_ids {
+            self.settings_form.settings.dock.activity_bar_order = next;
+            self.save_settings();
         }
         cx.notify();
     }

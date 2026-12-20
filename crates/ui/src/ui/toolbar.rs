@@ -161,6 +161,7 @@ pub struct ToolbarProps {
     pub can_pop_stash: bool,
     pub pop_loading: bool,
     pub extra_center_actions: Vec<AnyElement>,
+    pub plugin_actions: Vec<AnyElement>,
     pub open_in: Option<ToolbarOpenInProps>,
 }
 
@@ -619,12 +620,15 @@ pub fn render(
             ),
     );
 
-    let mut right_group = div()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .flex_shrink_0()
-        .child(refresh_group);
+    let mut right_group = div().flex().items_center().gap_1p5().flex_shrink_0();
+    if !props.plugin_actions.is_empty() {
+        let mut plugin_group = pill_group();
+        for action in props.plugin_actions {
+            plugin_group = plugin_group.child(action);
+        }
+        right_group = right_group.child(plugin_group).child(pill_divider());
+    }
+    right_group = right_group.child(refresh_group);
 
     if let Some(open_in) = props.open_in {
         let on_open = open_in.on_click;

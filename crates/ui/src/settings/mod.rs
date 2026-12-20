@@ -431,6 +431,8 @@ pub struct DockSettings {
     pub commit_box_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_tree_expanded_items: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity_bar_order: Vec<String>,
 }
 
 impl DockSettings {
@@ -439,8 +441,66 @@ impl DockSettings {
         self.right_width = sanitize_positive_f32(self.right_width);
         self.bottom_height = sanitize_positive_f32(self.bottom_height);
         self.commit_box_height = sanitize_positive_f32(self.commit_box_height);
+        let mut deduped = Vec::with_capacity(self.activity_bar_order.len());
+        for id in self.activity_bar_order {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() && !deduped.iter().any(|existing| existing == trimmed) {
+                deduped.push(trimmed.to_owned());
+            }
+        }
+        self.activity_bar_order = deduped;
         self
     }
+}
+
+/// Merges persisted left activity-bar item IDs with currently available IDs.
+///
+/// Saved IDs that still exist keep their saved order; newly added IDs (such as
+/// newly mounted plugins) are appended in their default order.
+pub fn merge_activity_bar_order(saved: &[String], available: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(available.len());
+    for id in saved {
+        if available.iter().any(|cand| cand == id) && !out.iter().any(|existing| existing == id) {
+            out.push(id.clone());
+        }
+    }
+    for id in available {
+        if !out.iter().any(|existing| existing == id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// Reorders `current` by moving `dragged_id` directly before or after
+/// `target_id`. Returns `current` unchanged if either ID is missing or equal.
+pub fn reorder_activity_bar_ids(
+    current: &[String],
+    dragged_id: &str,
+    target_id: &str,
+    insert_after: bool,
+) -> Vec<String> {
+    if dragged_id == target_id {
+        return current.to_vec();
+    }
+    let Some(from_idx) = current.iter().position(|id| id == dragged_id) else {
+        return current.to_vec();
+    };
+    if !current.iter().any(|id| id == target_id) {
+        return current.to_vec();
+    }
+    let mut next = current.to_vec();
+    let item = next.remove(from_idx);
+    let Some(target_idx) = next.iter().position(|id| id == target_id) else {
+        return current.to_vec();
+    };
+    let insert_idx = if insert_after {
+        target_idx + 1
+    } else {
+        target_idx
+    };
+    next.insert(insert_idx, item);
+    next
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1373,4 +1433,61 @@ where
             BottomPanelTab::RepoLog
         }
     })
+}
+
+#[cfg(test)]
+mod activity_bar_tests {
+    use super::{merge_activity_bar_order, reorder_activity_bar_ids};
+
+    #[test]
+    fn merge_activity_bar_order_preserves_saved_drops_stale_and_appends_new() {
+        let saved = vec![
+            "forge.sidebar.pull_requests".to_owned(),
+            "stale.plugin.view".to_owned(),
+            "activity-bar-local".to_owned(),
+            "activity-bar-local".to_owned(),
+        ];
+        let available = vec![
+            "activity-bar-local".to_owned(),
+            "activity-bar-file-tree".to_owned(),
+            "forge.sidebar.pull_requests".to_owned(),
+            "forge.sidebar.issues".to_owned(),
+        ];
+        let merged = merge_activity_bar_order(&saved, &available);
+        assert_eq!(
+            merged,
+            vec![
+                "forge.sidebar.pull_requests",
+                "activity-bar-local",
+                "activity-bar-file-tree",
+                "forge.sidebar.issues",
+            ]
+        );
+    }
+
+    #[test]
+    fn reorder_activity_bar_ids_moves_before_and_after_target() {
+        let items: Vec<String> = ["a", "b", "c", "d"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+
+        assert_eq!(
+            reorder_activity_bar_ids(&items, "d", "b", false),
+            vec!["a", "d", "b", "c"]
+        );
+        assert_eq!(
+            reorder_activity_bar_ids(&items, "a", "c", true),
+            vec!["b", "c", "a", "d"]
+        );
+        assert_eq!(reorder_activity_bar_ids(&items, "b", "b", false), items);
+        assert_eq!(
+            reorder_activity_bar_ids(&items, "missing", "b", false),
+            items
+        );
+        assert_eq!(
+            reorder_activity_bar_ids(&items, "a", "missing", true),
+            items
+        );
+    }
 }

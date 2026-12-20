@@ -85,6 +85,7 @@ pub use settings::{
 };
 pub use workspace_dialog::open_workspace_dialog;
 pub use workspace_dock::{
-    DockLayoutSnapshot, INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock,
-    WorkspaceDockCallbacks, WorkspaceDockInitialLayout, WorkspaceDockRenderProps,
+    ActivityBarDropEdge, ActivityBarItem, ActivityBarTarget, DockLayoutSnapshot,
+    INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock, WorkspaceDockCallbacks,
+    WorkspaceDockInitialLayout, WorkspaceDockRenderProps, builtin_activity_bar_icon,
 };

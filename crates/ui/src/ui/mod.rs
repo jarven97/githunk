@@ -127,6 +127,7 @@ pub use repo_dialogs::{
 };
 pub use workspace_dialog::{WorkspaceDeleteCallback, WorkspaceSaveCallback, open_workspace_dialog};
 pub use workspace_dock::{
-    DockLayoutSnapshot, INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock,
-    WorkspaceDockCallbacks, WorkspaceDockInitialLayout, WorkspaceDockRenderProps,
+    ActivityBarDropEdge, ActivityBarItem, ActivityBarTarget, DockLayoutSnapshot,
+    INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock, WorkspaceDockCallbacks,
+    WorkspaceDockInitialLayout, WorkspaceDockRenderProps, builtin_activity_bar_icon,
 };

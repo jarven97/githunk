@@ -50,15 +50,40 @@ pub trait ForgeHttpTransport: Send + Sync + 'static {
     fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse>;
 }
 
+/// Extracts a concise human-readable error message from a GitHub/GitLab API
+/// response body (parsing JSON `message` / `error_description` / `error`
+/// fields before falling back to raw text) and truncates safely on char
+/// boundaries.
+fn extract_error_detail(body: &str) -> String {
+    let trimmed = body.trim();
+    let extracted = serde_json::from_str::<serde_json::Value>(trimmed)
+        .ok()
+        .and_then(|value| {
+            for key in ["message", "error_description", "error"] {
+                if let Some(text) = value.get(key).and_then(|v| v.as_str()) {
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        return Some(text.to_owned());
+                    }
+                }
+            }
+            None
+        })
+        .unwrap_or_else(|| trimmed.to_owned());
+
+    const MAX_CHARS: usize = 240;
+    if extracted.chars().count() > MAX_CHARS {
+        let prefix: String = extracted.chars().take(MAX_CHARS).collect();
+        format!("{prefix}...")
+    } else {
+        extracted
+    }
+}
+
 /// Maps common HTTP error status codes returned by GitHub/GitLab APIs into
 /// structured [`ForgeError`] variants.
 pub fn map_http_error(host: &str, response: &ForgeHttpResponse) -> ForgeError {
-    let detail = response.body.trim();
-    let snippet = if detail.len() > 240 {
-        format!("{}...", &detail[..240])
-    } else {
-        detail.to_owned()
-    };
+    let snippet = extract_error_detail(&response.body);
     match response.status {
         401 => ForgeError::Unauthenticated(host.to_owned()),
         403 => {
@@ -338,6 +363,38 @@ impl ForgeHttpTransport for CurlHttpTransport {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn map_http_error_extracts_clean_json_messages_and_detects_rate_limit() {
+        let github_rate_limit = ForgeHttpResponse {
+            status: 403,
+            body: r#"{"message":"API rate limit exceeded for 52.68.103.134. (But here's the good news: Authenticated requests get a higher rate limit.)","documentation_url":"https://docs.github.com/rest"}"#.into(),
+        };
+        let err = map_http_error("github.com", &github_rate_limit);
+        match err {
+            ForgeError::RateLimited(msg) => {
+                assert!(msg.starts_with("API rate limit exceeded"));
+                assert!(!msg.contains("documentation_url"));
+            }
+            other => panic!("expected RateLimited, got {other:?}"),
+        }
+
+        let gitlab_err = ForgeHttpResponse {
+            status: 404,
+            body: r#"{"message":"404 Project Not Found"}"#.into(),
+        };
+        assert_eq!(
+            map_http_error("gitlab.com", &gitlab_err).to_string(),
+            "resource not found: 404 Project Not Found"
+        );
+
+        let utf8_body = ForgeHttpResponse {
+            status: 500,
+            body: "错误".repeat(200),
+        };
+        let utf8_err = map_http_error("github.com", &utf8_body).to_string();
+        assert!(utf8_err.ends_with("..."));
+    }
 
     #[test]
     fn read_capped_reads_within_limit_and_flags_overflow() {

@@ -690,6 +690,38 @@ impl AppShell {
             None
         };
 
+        let plugin_actions: Vec<AnyElement> = self
+            .plugins
+            .collect_ui_items(
+                crate::plugin::UiSlot::RepoToolbar,
+                &self.plugin_read_context(cx),
+            )
+            .into_iter()
+            .map(|item| {
+                let app = app.clone();
+                let cmd_id = item.id.clone();
+                let btn_id = ElementId::Name(SharedString::from(format!(
+                    "toolbar-plugin-action:{}",
+                    item.id
+                )));
+                let tooltip = item.tooltip.unwrap_or_else(|| item.label.clone());
+                Button::new(btn_id)
+                    .ghost()
+                    .px_2()
+                    .rounded_sm()
+                    .icon(Icon::new(item.icon).size_3p5())
+                    .label(item.label)
+                    .tooltip(tooltip)
+                    .on_click(move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.execute_plugin_command(&cmd_id, window, cx);
+                        })
+                        .ok();
+                    })
+                    .into_any_element()
+            })
+            .collect();
+
         let props = ToolbarProps {
             has_active_tab,
             busy,
@@ -718,6 +750,7 @@ impl AppShell {
             can_pop_stash,
             pop_loading: active_op == Some(state::ActiveToolbarOperation::Pop),
             extra_center_actions: Vec::new(),
+            plugin_actions,
             open_in,
         };
 

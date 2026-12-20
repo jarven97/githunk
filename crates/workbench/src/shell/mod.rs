@@ -1267,6 +1267,8 @@ pub struct AppShell {
     pub workspace_dock: ui::WorkspaceDock,
     pub sidebar_expanded_width: Pixels,
     pub active_sidebar_panel: settings::SidebarPanel,
+    pub active_plugin_sidebar_view: Option<String>,
+    pub activity_bar_drag_indicator: Option<(String, ui::ActivityBarDropEdge)>,
     pub sidebar_panel_overrides: HashMap<(u64, PathBuf), settings::SidebarPanel>,
     pub focus_handle: FocusHandle,
     pub _appearance_subscription: Subscription,
@@ -1798,6 +1800,8 @@ impl AppShell {
             workspace_dock,
             sidebar_expanded_width,
             active_sidebar_panel: settings::SidebarPanel::Local,
+            active_plugin_sidebar_view: None,
+            activity_bar_drag_indicator: None,
             sidebar_panel_overrides: HashMap::new(),
             focus_handle,
             _appearance_subscription,
@@ -1979,6 +1983,7 @@ impl AppShell {
         let app_open = cx.weak_entity();
         let app_refresh = cx.weak_entity();
         let app_notify = cx.weak_entity();
+        let app_open_sidebar = cx.weak_entity();
         crate::plugin::PluginContext {
             active_repo: self.active_repo_info(cx),
             host: Arc::clone(&self.host),
@@ -2008,6 +2013,14 @@ impl AppShell {
                     .update(cx, |app, cx| {
                         app.sync_remote_connection_badge(cx);
                         cx.notify();
+                    })
+                    .ok();
+            }),
+            open_sidebar_view: Rc::new(move |view_id, window, cx| {
+                let view_id = view_id.to_owned();
+                app_open_sidebar
+                    .update(cx, |app, cx| {
+                        app.open_plugin_sidebar_view(&view_id, window, cx);
                     })
                     .ok();
             }),

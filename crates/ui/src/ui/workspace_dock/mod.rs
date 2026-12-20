@@ -66,21 +66,78 @@ pub struct WorkspaceDockCallbacks {
     pub on_layout_changed: DockLayoutChangedCallback,
 }
 
-pub type DockSidebarPanelCallback =
-    Rc<dyn Fn(crate::settings::SidebarPanel, &mut Window, &mut App)>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ActivityBarTarget {
+    Builtin(crate::settings::SidebarPanel),
+    PluginView(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct ActivityBarItem {
+    pub id: String,
+    pub icon: gpui_kit::assets::IconName,
+    pub tooltip: String,
+    pub target: ActivityBarTarget,
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityBarDropEdge {
+    Before,
+    After,
+}
+
+#[derive(Clone, Debug)]
+struct DraggedActivityBarItem {
+    id: String,
+    label: String,
+}
+
+struct DraggedActivityBarLabel(String);
+
+impl Render for DraggedActivityBarLabel {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded_sm()
+            .bg(colors.popover)
+            .border_1()
+            .border_color(colors.border)
+            .text_xs()
+            .text_color(colors.popover_foreground)
+            .child(self.0.clone())
+    }
+}
+
+pub type DockActivityBarSelectCallback =
+    Rc<dyn Fn(ActivityBarTarget, &mut Window, &mut App)>;
+pub type DockActivityBarHoverCallback =
+    Rc<dyn Fn(Option<(String, ActivityBarDropEdge)>, &mut App)>;
+pub type DockActivityBarReorderCallback =
+    Rc<dyn Fn(String, String, ActivityBarDropEdge, &mut App)>;
 pub type DockSidebarHoverCallback = Rc<dyn Fn(bool, &mut App)>;
 
 pub struct WorkspaceDockRenderProps {
     pub sidebar_collapsed: bool,
     pub sidebar_expanded_width: Pixels,
     pub sidebar_panel: crate::settings::SidebarPanel,
-    pub activity_tooltips: [String; 6],
+    pub activity_items: Vec<ActivityBarItem>,
+    pub activity_drag_indicator: Option<(String, ActivityBarDropEdge)>,
+    pub active_plugin_sidebar: Option<AnyElement>,
     pub log_panel_open: bool,
     pub log_panel_minimized: bool,
     pub inspector_collapsed: bool,
     pub on_notify: DockNotifyCallback,
     pub on_commit_sidebar_width: DockSidebarWidthCallback,
-    pub on_select_sidebar_panel: DockSidebarPanelCallback,
+    pub on_select_activity_item: DockActivityBarSelectCallback,
+    pub on_activity_drag_hover: DockActivityBarHoverCallback,
+    pub on_reorder_activity_items: DockActivityBarReorderCallback,
     pub on_sidebar_hover: DockSidebarHoverCallback,
 }
 
@@ -417,10 +474,12 @@ impl WorkspaceDock {
         let drag_prepaint = self.drag.clone();
         let drag_handle = self.drag.clone();
         let activity_bar = render_activity_bar(
-            props.sidebar_panel,
+            props.activity_items,
             sidebar_rail,
-            props.activity_tooltips,
-            props.on_select_sidebar_panel,
+            props.activity_drag_indicator,
+            props.on_select_activity_item,
+            props.on_activity_drag_hover,
+            props.on_reorder_activity_items,
             cx,
         );
         let sidebar_slot = if sidebar_rail {
@@ -439,13 +498,18 @@ impl WorkspaceDock {
                     drag_handle,
                 ))
         } else {
-            let panel_content: AnyElement = match props.sidebar_panel {
-                crate::settings::SidebarPanel::FileTree => render_collapsed_sidebar(window, cx),
-                _ => self
-                    .sidebar_view
-                    .clone()
-                    .cached(gpui_kit::StyleRefinement::default().size_full())
-                    .into_any_element(),
+            let panel_content: AnyElement = if let Some(plugin_sidebar) = props.active_plugin_sidebar
+            {
+                plugin_sidebar
+            } else {
+                match props.sidebar_panel {
+                    crate::settings::SidebarPanel::FileTree => render_collapsed_sidebar(window, cx),
+                    _ => self
+                        .sidebar_view
+                        .clone()
+                        .cached(gpui_kit::StyleRefinement::default().size_full())
+                        .into_any_element(),
+                }
             };
             let on_sidebar_hover = props.on_sidebar_hover;
             div()
@@ -493,7 +557,9 @@ impl WorkspaceDock {
     }
 }
 
-fn activity_bar_icon(panel: crate::settings::SidebarPanel) -> gpui_kit::assets::IconName {
+pub fn builtin_activity_bar_icon(
+    panel: crate::settings::SidebarPanel,
+) -> gpui_kit::assets::IconName {
     use crate::settings::SidebarPanel;
     use gpui_kit::assets::IconName as AssetIconName;
     match panel {
@@ -507,15 +573,18 @@ fn activity_bar_icon(panel: crate::settings::SidebarPanel) -> gpui_kit::assets::
 }
 
 fn render_activity_bar(
-    active_panel: crate::settings::SidebarPanel,
+    items: Vec<ActivityBarItem>,
     collapsed: bool,
-    tooltips: [String; 6],
-    on_select: DockSidebarPanelCallback,
+    drag_indicator: Option<(String, ActivityBarDropEdge)>,
+    on_select: DockActivityBarSelectCallback,
+    on_drag_hover: DockActivityBarHoverCallback,
+    on_reorder: DockActivityBarReorderCallback,
     cx: &App,
 ) -> AnyElement {
     use gpui_kit::component::Icon;
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::prelude::FluentBuilder as _;
+    use gpui_kit::{DragMoveEvent, ElementId, SharedString};
 
     let colors = cx.theme().colors;
     let mut bar = div()
@@ -533,19 +602,83 @@ fn render_activity_bar(
         .py_1()
         .gap_1();
 
-    for (panel, tooltip) in crate::settings::SidebarPanel::ALL.into_iter().zip(tooltips) {
-        let id = panel.activity_bar_id();
-        let icon = activity_bar_icon(panel);
-        let is_active = !collapsed && active_panel == panel;
+    for item in items {
+        let item_id = item.id.clone();
+        let item_id_for_selector = item.id.clone();
+        let item_id_for_drag = item.id.clone();
+        let item_id_for_move = item.id.clone();
+        let item_id_for_drop = item.id.clone();
+        let drag_label = item.tooltip.clone();
+        let target = item.target;
+        let is_active = !collapsed && item.active;
         let on_select = on_select.clone();
+        let on_drag_hover_move = on_drag_hover.clone();
+        let on_reorder_drop = on_reorder.clone();
+        let indicator_edge = drag_indicator
+            .as_ref()
+            .filter(|(id, _)| id == &item_id)
+            .map(|(_, edge)| *edge);
+        let current_indicator = drag_indicator.clone();
+        let drop_edge_for_drop = indicator_edge.unwrap_or(ActivityBarDropEdge::Before);
+        let slot_id = ElementId::Name(SharedString::from(format!("activity-slot:{item_id}")));
+        let btn_id = ElementId::Name(SharedString::from(item_id));
+
         bar = bar.child(
             div()
+                .id(slot_id)
                 .relative()
                 .w_full()
                 .h_9()
                 .flex()
                 .items_center()
                 .justify_center()
+                .on_drag(
+                    DraggedActivityBarItem {
+                        id: item_id_for_drag,
+                        label: drag_label.clone(),
+                    },
+                    move |drag, _, _, cx| cx.new(|_| DraggedActivityBarLabel(drag.label.clone())),
+                )
+                .on_drag_move::<DraggedActivityBarItem>(
+                    move |event: &DragMoveEvent<DraggedActivityBarItem>, _, cx| {
+                        let pos = event.event.position;
+                        let hit = pos.x >= event.bounds.left() - px(4.0)
+                            && pos.x <= event.bounds.right() + px(4.0)
+                            && pos.y >= event.bounds.top() - px(2.0)
+                            && pos.y <= event.bounds.bottom() + px(2.0);
+                        if !hit {
+                            if current_indicator
+                                .as_ref()
+                                .is_some_and(|(id, _)| id == &item_id_for_move)
+                            {
+                                on_drag_hover_move(None, cx);
+                            }
+                            return;
+                        }
+                        let dragged_id = &event.drag(cx).id;
+                        let next = if dragged_id == &item_id_for_move {
+                            None
+                        } else {
+                            let edge = if pos.y < event.bounds.center().y {
+                                ActivityBarDropEdge::Before
+                            } else {
+                                ActivityBarDropEdge::After
+                            };
+                            Some((item_id_for_move.clone(), edge))
+                        };
+                        if current_indicator != next {
+                            on_drag_hover_move(next, cx);
+                        }
+                    },
+                )
+                .on_drop::<DraggedActivityBarItem>(move |dragged, _, cx| {
+                    on_reorder_drop(
+                        dragged.id.clone(),
+                        item_id_for_drop.clone(),
+                        drop_edge_for_drop,
+                        cx,
+                    );
+                })
                 .when(is_active, |slot| {
                     slot.child(
                         div()
@@ -557,19 +690,33 @@ fn render_activity_bar(
                             .bg(colors.primary),
                     )
                 })
+                .when_some(indicator_edge, |slot, edge| {
+                    let bar = div()
+                        .absolute()
+                        .left_1()
+                        .right_1()
+                        .h(px(2.0))
+                        .rounded_full()
+                        .bg(colors.primary);
+                    let bar = match edge {
+                        ActivityBarDropEdge::Before => bar.top_0(),
+                        ActivityBarDropEdge::After => bar.bottom_0(),
+                    };
+                    slot.child(bar)
+                })
                 .child(
-                    Button::new(id)
-                        .debug_selector(move || id.into())
-                        .icon(Icon::new(icon).size_4())
+                    Button::new(btn_id)
+                        .debug_selector(move || item_id_for_selector.clone())
+                        .icon(Icon::new(item.icon).size_4())
                         .ghost()
-                        .tooltip(tooltip.clone())
-                        .accessibility_label(tooltip)
+                        .tooltip(item.tooltip.clone())
+                        .accessibility_label(item.tooltip)
                         .text_color(if is_active {
                             colors.foreground
                         } else {
                             colors.muted_foreground
                         })
-                        .on_click(move |_, window, cx| on_select(panel, window, cx)),
+                        .on_click(move |_, window, cx| on_select(target.clone(), window, cx)),
                 ),
         );
     }

@@ -133,6 +133,7 @@ pub struct PluginContext {
     pub open_repository: Rc<dyn Fn(RepoOrigin, PathBuf, &mut App)>,
     pub refresh_active_tab: Rc<dyn Fn(&mut App)>,
     pub notify: Rc<dyn Fn(&mut App)>,
+    pub open_sidebar_view: Rc<dyn Fn(&str, &mut Window, &mut App)>,
 }
 
 impl PluginContext {
@@ -1101,6 +1102,7 @@ mod tests {
             open_repository: Rc::new(|_, _, _| {}),
             refresh_active_tab: Rc::new(|_| {}),
             notify: Rc::new(|_| {}),
+            open_sidebar_view: Rc::new(|_, _, _| {}),
         }
     }
 

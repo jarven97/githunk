@@ -273,6 +273,7 @@ impl Render for AppShell {
             self.bottom_panel.terminal_tab_drag_cursor_x = None;
             self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
             self.graph_ui.commit_graph_column_drag_indicator = None;
+            self.activity_bar_drag_indicator = None;
         }
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
@@ -988,19 +989,28 @@ impl AppShell {
             t.busy.is_some() || t.repo_files_loading()
         });
         let repo_app = app_weak.clone();
+        let activity_items = self.build_activity_bar_items();
+        let activity_drag_indicator = self.activity_bar_drag_indicator.clone();
+        let active_plugin_sidebar = if !sidebar_collapsed {
+            self.active_plugin_sidebar_view.as_deref().and_then(|view_id| {
+                let contribution = self
+                    .plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection)
+                    .into_iter()
+                    .find(|v| v.id == view_id)?;
+                let read_ctx = self.plugin_read_context(cx);
+                Some((contribution.render)(&read_ctx, window, cx))
+            })
+        } else {
+            None
+        };
         dock.render(
             ui::WorkspaceDockRenderProps {
                 sidebar_collapsed,
                 sidebar_expanded_width: self.sidebar_expanded_width,
                 sidebar_panel: active_panel,
-                activity_tooltips: [
-                    t!("sidebar.branches").to_string(),
-                    t!("sidebar.stashes").to_string(),
-                    t!("sidebar.tags").to_string(),
-                    t!("sidebar.worktrees").to_string(),
-                    t!("sidebar.submodules").to_string(),
-                    t!("sidebar.activity_file_tree").to_string(),
-                ],
+                activity_items,
+                activity_drag_indicator,
+                active_plugin_sidebar,
                 log_panel_open: self.bottom_panel.log_panel_open,
                 log_panel_minimized: self.bottom_panel.log_panel_minimized,
                 inspector_collapsed: self.inspector_collapsed,
@@ -1019,11 +1029,32 @@ impl AppShell {
                         .ok();
                     }
                 }),
-                on_select_sidebar_panel: std::rc::Rc::new({
+                on_select_activity_item: std::rc::Rc::new({
                     let app = app_weak.clone();
-                    move |panel, window, cx| {
+                    move |target, window, cx| {
                         app.update(cx, |app, cx| {
-                            app.select_sidebar_panel(panel, window, cx);
+                            app.select_activity_bar_item(target, window, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_activity_drag_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |indicator, cx| {
+                        app.update(cx, |app, cx| {
+                            if app.activity_bar_drag_indicator != indicator {
+                                app.activity_bar_drag_indicator = indicator;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }
+                }),
+                on_reorder_activity_items: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |dragged, target, edge, cx| {
+                        app.update(cx, |app, cx| {
+                            app.reorder_activity_bar_item(dragged, target, edge, cx);
                         })
                         .ok();
                     }
