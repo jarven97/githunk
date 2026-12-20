@@ -4,7 +4,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 
 pub(super) struct CommitFilesSection<'a> {
     pub(super) tree: Entity<TreeState>,
-    pub(super) files: &'a [githunk_git_types::FileChange],
+    pub(super) files: &'a [githunk_core::FileChange],
     pub(super) statuses: std::sync::Arc<HashMap<PathBuf, ChangeKind>>,
     pub(super) loading: bool,
     pub(super) view: FileTreeView,
@@ -161,7 +161,7 @@ pub(super) fn file_tree_section(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn file_tree_section_body(
     tree: Entity<TreeState>,
-    files: &[githunk_git_types::FileChange],
+    files: &[githunk_core::FileChange],
     statuses: std::sync::Arc<HashMap<PathBuf, ChangeKind>>,
     loading: bool,
     on_append_open_with: CommitOpenWithMenuCallback,

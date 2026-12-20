@@ -10,8 +10,8 @@ use githunk_backend::{
     AsyncDeliveryRunner, BackendError, BoxFuture, GitBackendCapabilities, OriginBackendProvider,
     OriginConnectionState, RepoServiceBundle,
 };
+use githunk_core::RepoOrigin;
 use githunk_executor::{GitExecutor, GitExecutorPool};
-use githunk_git_types::RepoOrigin;
 use githunk_plugin_remote_api::{RemoteSessionInfo, RemoteTransportProvider};
 use githunk_plugin_remote_client::{
     RemoteAsyncGitService, RemoteClient, ServerCapabilities, WebSocketConnectConfig,

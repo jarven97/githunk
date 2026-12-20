@@ -47,7 +47,7 @@ impl GroupCache {
         &mut self,
         collapsed_folders: &HashSet<SidebarFolderId>,
         search_query: &str,
-        search_options: githunk_git_types::SearchOptions,
+        search_options: githunk_core::SearchOptions,
         rem_size: Pixels,
     ) {
         if !self.materialized {
@@ -96,7 +96,7 @@ impl Default for GroupCache {
 
 fn entry_matches_parsed_query(
     entry: &SidebarEntry,
-    parsed: &githunk_git_types::ParsedFuzzyQuery,
+    parsed: &githunk_core::ParsedFuzzyQuery,
 ) -> bool {
     parsed.matches(entry.search_text())
         || parsed.matches(&entry.label)
@@ -108,7 +108,7 @@ fn entry_matches_parsed_query(
 
 fn entry_matches_compiled_query(
     entry: &SidebarEntry,
-    compiled: &githunk_git_types::CompiledSearchQuery,
+    compiled: &githunk_core::CompiledSearchQuery,
 ) -> bool {
     compiled.matches(entry.search_text())
         || compiled.matches(&entry.label)
@@ -121,18 +121,18 @@ fn entry_matches_compiled_query(
 pub(super) fn filter_matching_entry_indices_with_options(
     entries: &[SidebarEntry],
     query: &str,
-    options: githunk_git_types::SearchOptions,
+    options: githunk_core::SearchOptions,
 ) -> (Vec<usize>, usize) {
     let compiled = if options.is_default() {
         None
     } else {
-        match githunk_git_types::CompiledSearchQuery::compile(query, options) {
+        match githunk_core::CompiledSearchQuery::compile(query, options) {
             Ok(Some(c)) => Some(c),
             Ok(None) | Err(_) => return (Vec::new(), 0),
         }
     };
     let parsed = if compiled.is_none() {
-        match githunk_git_types::ParsedFuzzyQuery::new(query) {
+        match githunk_core::ParsedFuzzyQuery::new(query) {
             Some(p) => Some(p),
             None => return (Vec::new(), 0),
         }
@@ -188,7 +188,7 @@ pub(super) struct SidebarCache {
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
-    pub(super) search_options: githunk_git_types::SearchOptions,
+    pub(super) search_options: githunk_core::SearchOptions,
     pub(super) rem_size: Pixels,
     pub(super) groups: [GroupCache; 6],
     pub(super) selected_id: Option<ElementId>,
@@ -307,7 +307,7 @@ impl SidebarCache {
             grouping_separator: String::new(),
             collapsed_folders: HashSet::new(),
             search_queries: std::array::from_fn(|_| String::new()),
-            search_options: githunk_git_types::SearchOptions::default(),
+            search_options: githunk_core::SearchOptions::default(),
             rem_size: px(0.),
             groups: std::array::from_fn(|_| GroupCache::default()),
             selected_id: None,
@@ -555,9 +555,7 @@ pub(super) fn branch_entries(
         .collect()
 }
 
-pub(super) fn worktree_tooltip_text(
-    worktree: &githunk_git_types::RepoWorktreeInfo,
-) -> SharedString {
+pub(super) fn worktree_tooltip_text(worktree: &githunk_core::RepoWorktreeInfo) -> SharedString {
     let kind = if worktree.is_main {
         crate::t!("worktree.main")
     } else {

@@ -1,10 +1,10 @@
 use super::*;
+use githunk_core::{ReviewCategory, ReviewComment, ReviewSeverity};
 use githunk_plugin_forge_api::{
     CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeAuthMethod, ForgeError,
     ForgeItemState, ForgePluginConfig, ForgeRepositorySummary, IssueSummary, ListIssueQuery,
     ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
-use githunk_review_model::{ReviewCategory, ReviewComment, ReviewSeverity};
 use gpui_kit::AppContext as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -272,7 +272,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         .with_provider(Rc::new(RateLimitedThenAuthedProvider::new()));
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
     let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-        githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
     );
 
     let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
@@ -314,7 +314,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
 
     let with_repo_ctx = PluginReadContext {
         active_repo: Some(ActiveRepoInfo {
-            origin: githunk_git_types::RepoOrigin::Local,
+            origin: githunk_core::RepoOrigin::Local,
             worktree_path: PathBuf::from("/tmp/repo"),
             remotes: vec![("origin".into(), "git@dummy.example:repo.git".into())],
             head_branch: Some("main".into()),
@@ -562,7 +562,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     let settings = Rc::new(PluginSettingsStore::default());
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
     let active_repo = Some(ActiveRepoInfo {
-        origin: githunk_git_types::RepoOrigin::Local,
+        origin: githunk_core::RepoOrigin::Local,
         worktree_path: PathBuf::from("/tmp/repo"),
         remotes: vec![(
             "origin".into(),
@@ -991,7 +991,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     // Private repo whose org isn't in `work.orgs` yet -> defaults to `@personal` (default),
     // which hits 404 and offers a 1-click quick-switch button to `@work`.
     let active_repo = Some(ActiveRepoInfo {
-        origin: githunk_git_types::RepoOrigin::Local,
+        origin: githunk_core::RepoOrigin::Local,
         worktree_path: PathBuf::from("/tmp/private-repo"),
         remotes: vec![(
             "origin".into(),
@@ -1092,7 +1092,7 @@ fn forge_commands_are_localized_in_zh_cn_and_en() {
     let plugin = ForgePlugin::new().with_provider(Rc::new(RateLimitedThenAuthedProvider::new()));
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
     let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-        githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
     );
     let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
     let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
@@ -1171,12 +1171,12 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
     );
     assert!(
         plugin
-            .origin_tab_icon(&githunk_git_types::RepoOrigin::Local)
+            .origin_tab_icon(&githunk_core::RepoOrigin::Local)
             .is_none()
     );
     assert!(
         plugin
-            .origin_default_workspace(&githunk_git_types::RepoOrigin::Local, &settings)
+            .origin_default_workspace(&githunk_core::RepoOrigin::Local, &settings)
             .is_none()
     );
 
@@ -1216,7 +1216,7 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
     // RepoToolbar emits Clone to Local for Forge VFS repos on desktop hosts.
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
     let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-        githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
     );
     let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
     let settings_rc = Rc::new(settings);
@@ -1354,7 +1354,7 @@ fn origin_display_path_returns_https_url_for_forge_virtual_repos() {
     );
     assert!(
         plugin
-            .origin_display_path(&githunk_git_types::RepoOrigin::Local)
+            .origin_display_path(&githunk_core::RepoOrigin::Local)
             .is_none()
     );
 }

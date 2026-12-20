@@ -45,7 +45,7 @@ fn format_commit_full_message(subject: &str, body: Option<&str>) -> String {
 
 fn cached_commit_body(
     tab_entity: &Entity<RepoTab>,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     oid: [u8; 20],
     cx: &App,
 ) -> Option<String> {
@@ -416,7 +416,7 @@ pub(super) fn commit_card(
     let oid_key = u64::from_le_bytes([
         oid[0], oid[1], oid[2], oid[3], oid[4], oid[5], oid[6], oid[7],
     ]);
-    let full_oid = githunk_git_types::oid_hex(&oid);
+    let full_oid = githunk_core::oid_hex(&oid);
     let copy_oid = full_oid.clone();
     let hash_tooltip = format!("{} ({})", crate::t!("commit_menu.copy_sha"), full_oid);
     let formatted_date = crate::ui::format_commit_date(&commit.authored_at);

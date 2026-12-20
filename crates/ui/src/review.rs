@@ -1,4 +1,4 @@
-use githunk_review_model::{ReviewCategory, ReviewSeverity, ReviewVerdict};
+use githunk_core::{ReviewCategory, ReviewSeverity, ReviewVerdict};
 use gpui_kit::component::diff::DiffLinePosition;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

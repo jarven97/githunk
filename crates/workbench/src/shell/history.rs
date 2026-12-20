@@ -174,7 +174,7 @@ impl AppShell {
                         origin: repo.origin,
                         worktree_path: repo.worktree_path,
                         target: crate::plugin::ActiveDiffTarget::Commit {
-                            oid: githunk_git_types::oid_hex(&oid),
+                            oid: githunk_core::oid_hex(&oid),
                         },
                     },
                     cx,
@@ -572,7 +572,7 @@ impl AppShell {
                         origin: repo.origin,
                         worktree_path: repo.worktree_path,
                         target: crate::plugin::ActiveDiffTarget::Commit {
-                            oid: githunk_git_types::oid_hex(&oid),
+                            oid: githunk_core::oid_hex(&oid),
                         },
                     },
                     cx,
@@ -599,8 +599,8 @@ impl AppShell {
                         origin: repo.origin,
                         worktree_path: repo.worktree_path,
                         target: crate::plugin::ActiveDiffTarget::CommitRange {
-                            base_oid: githunk_git_types::oid_hex(&pair.base),
-                            target_oid: githunk_git_types::oid_hex(&pair.target),
+                            base_oid: githunk_core::oid_hex(&pair.base),
+                            target_oid: githunk_core::oid_hex(&pair.target),
                             branch_name: None,
                         },
                     },
@@ -848,8 +848,8 @@ impl AppShell {
                     return;
                 }
                 let first_page_limit = target_limit
-                    .map_or(githunk_git_types::HISTORY_FIRST_PAGE_SIZE, |limit| {
-                        limit.min(githunk_git_types::HISTORY_FIRST_PAGE_SIZE)
+                    .map_or(githunk_core::HISTORY_FIRST_PAGE_SIZE, |limit| {
+                        limit.min(githunk_core::HISTORY_FIRST_PAGE_SIZE)
                     });
                 let history_res = match head {
                     Some(head) => {
@@ -1467,7 +1467,7 @@ impl AppShell {
                 let matches = cx
                     .background_executor()
                     .spawn(async move {
-                        githunk_git_types::matching_commit_indexes_with_options(
+                        githunk_core::matching_commit_indexes_with_options(
                             &history,
                             &query_for_task,
                             options,
@@ -1532,7 +1532,7 @@ impl AppShell {
 
     pub fn set_commit_search_options(
         &mut self,
-        options: githunk_git_types::SearchOptions,
+        options: githunk_core::SearchOptions,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.active_tab() else {

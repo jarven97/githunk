@@ -9,10 +9,10 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use githunk_git_types::{
+use githunk_core::GraphLayout;
+use githunk_core::{
     CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility, RepoOrigin, RepoSnapshot,
 };
-use githunk_review_model::GraphLayout;
 use lru::LruCache;
 
 use types::commit_author_identity;
@@ -174,12 +174,12 @@ struct WorktreeReview {
     comparison_files: LruCache<Comparison, Vec<FileChange>>,
     comparison_files_loading: HashSet<Comparison>,
     commit_search_query: String,
-    commit_search_options: githunk_git_types::SearchOptions,
+    commit_search_options: githunk_core::SearchOptions,
     commit_search_error: Option<String>,
     commit_search_matches: Vec<usize>,
     commit_search_match_index: usize,
     sidebar_search_queries: [String; 6],
-    sidebar_search_options: githunk_git_types::SearchOptions,
+    sidebar_search_options: githunk_core::SearchOptions,
     commit_author_filter: HashSet<String>,
     commit_author_matches: Arc<HashSet<[u8; 20]>>,
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
@@ -198,7 +198,7 @@ struct WorktreeReview {
     repo_files_loaded: bool,
     repo_files_loading: bool,
     file_preview_path: Option<PathBuf>,
-    file_preview: Option<githunk_git_types::RepoFilePreview>,
+    file_preview: Option<githunk_core::RepoFilePreview>,
     file_preview_generation: u64,
     undo_stack: Vec<RepoUndoEntry>,
     redo_stack: Vec<RepoUndoEntry>,
@@ -225,8 +225,8 @@ impl Default for WorktreeReview {
             history_loaded: false,
             history_loading: false,
             history_generation: 0,
-            history_target_limit: Some(githunk_git_types::HISTORY_INITIAL_WINDOW),
-            initial_history_window: githunk_git_types::HISTORY_INITIAL_WINDOW,
+            history_target_limit: Some(githunk_core::HISTORY_INITIAL_WINDOW),
+            initial_history_window: githunk_core::HISTORY_INITIAL_WINDOW,
             loaded_history_limit: None,
             history_head: None,
             history_refs: None,
@@ -246,12 +246,12 @@ impl Default for WorktreeReview {
             ),
             comparison_files_loading: HashSet::new(),
             commit_search_query: String::new(),
-            commit_search_options: githunk_git_types::SearchOptions::default(),
+            commit_search_options: githunk_core::SearchOptions::default(),
             commit_search_error: None,
             commit_search_matches: Vec::new(),
             commit_search_match_index: 0,
             sidebar_search_queries: std::array::from_fn(|_| String::new()),
-            sidebar_search_options: githunk_git_types::SearchOptions::default(),
+            sidebar_search_options: githunk_core::SearchOptions::default(),
             commit_author_filter: HashSet::new(),
             commit_author_matches: Arc::default(),
             commit_authors: OnceLock::new(),
@@ -274,7 +274,7 @@ impl Default for WorktreeReview {
 }
 
 impl WorktreeReview {
-    fn commit_index_map(&self) -> Option<(&[githunk_git_types::CommitInfo], &CompactOidIndex)> {
+    fn commit_index_map(&self) -> Option<(&[githunk_core::CommitInfo], &CompactOidIndex)> {
         let history = self.history.as_ref()?;
         let index = self
             .commit_index_by_oid
@@ -381,7 +381,7 @@ impl RepoTab {
     pub fn apply_file_preview(
         &mut self,
         generation: u64,
-        preview: githunk_git_types::RepoFilePreview,
+        preview: githunk_core::RepoFilePreview,
     ) -> bool {
         let review = self.review_mut();
         if review.file_preview_generation != generation
@@ -393,7 +393,7 @@ impl RepoTab {
         true
     }
 
-    pub fn file_preview(&self) -> Option<&githunk_git_types::RepoFilePreview> {
+    pub fn file_preview(&self) -> Option<&githunk_core::RepoFilePreview> {
         (self.center_view() == CenterView::FilePreview)
             .then(|| self.review().file_preview.as_ref())
             .flatten()
@@ -523,7 +523,7 @@ impl WorktreeReview {
 
     fn refresh_commit_search(&mut self, preferred_oid: Option<[u8; 20]>) {
         match self.history.as_ref() {
-            Some(history) => match githunk_git_types::matching_commit_indexes_with_options(
+            Some(history) => match githunk_core::matching_commit_indexes_with_options(
                 history,
                 &self.commit_search_query,
                 self.commit_search_options,
@@ -1085,10 +1085,10 @@ impl RepoTab {
         self.remote_refs_loading
     }
 
-    pub fn apply_local_refs(&mut self, local: githunk_git_types::LocalRefsSnapshot) {
+    pub fn apply_local_refs(&mut self, local: githunk_core::LocalRefsSnapshot) {
         let should_prune = !self.remote_refs_loading;
         if let Some(snapshot) = self.snapshot.as_mut() {
-            githunk_git_types::apply_local_refs(snapshot, local);
+            githunk_core::apply_local_refs(snapshot, local);
             let fingerprint = snapshot.refs_fingerprint;
             let prune_refs = should_prune.then(|| {
                 (
@@ -1118,11 +1118,11 @@ impl RepoTab {
 
     pub fn apply_remote_and_tag_refs(
         &mut self,
-        remote_tags: githunk_git_types::RemoteAndTagRefsSnapshot,
+        remote_tags: githunk_core::RemoteAndTagRefsSnapshot,
     ) {
         let should_prune = !self.local_refs_loading;
         if let Some(snapshot) = self.snapshot.as_mut() {
-            githunk_git_types::apply_remote_and_tag_refs(snapshot, remote_tags);
+            githunk_core::apply_remote_and_tag_refs(snapshot, remote_tags);
             let fingerprint = snapshot.refs_fingerprint;
             let prune_refs = should_prune.then(|| {
                 (
@@ -1154,7 +1154,7 @@ impl RepoTab {
     /// local/remote/tag refs loaded concurrently.
     pub fn merge_working_tree_snapshot(&mut self, working_tree: RepoSnapshot) {
         let merged = if let Some(mut existing) = self.snapshot.clone() {
-            githunk_git_types::merge_working_tree_into(&mut existing, working_tree);
+            githunk_core::merge_working_tree_into(&mut existing, working_tree);
             existing
         } else {
             working_tree
@@ -1444,7 +1444,7 @@ impl RepoTab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_git_types::RepoContext;
+    use githunk_core::RepoContext;
 
     fn sample_snapshot(path: &Path) -> RepoSnapshot {
         RepoSnapshot {

@@ -1,5 +1,5 @@
 pub use crate::error::ContextError;
-pub use githunk_git_types::{RepoContext, RepoTargetKind, ResolvedRepoTarget};
+pub use githunk_core::{RepoContext, RepoTargetKind, ResolvedRepoTarget};
 use std::path::{Path, PathBuf};
 
 pub trait RepoContextExt: Sized {

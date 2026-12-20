@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use githunk_git_types::FileChange;
+use githunk_core::FileChange;
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 
@@ -467,7 +467,7 @@ pub fn prepare_repo_file_tree(
         expanded,
         view,
         search_query,
-        githunk_git_types::SearchOptions::default(),
+        githunk_core::SearchOptions::default(),
     )
     .unwrap_or(PreparedRepoTree {
         nodes: Vec::new(),
@@ -482,11 +482,11 @@ pub fn prepare_repo_file_tree_with_options(
     expanded: &HashSet<SharedString>,
     view: FileTreeView,
     search_query: &str,
-    options: githunk_git_types::SearchOptions,
+    options: githunk_core::SearchOptions,
 ) -> Result<PreparedRepoTree, String> {
     let query = search_query.trim();
     let compiled = if !query.is_empty() && !options.is_default() {
-        githunk_git_types::CompiledSearchQuery::compile(query, options)?
+        githunk_core::CompiledSearchQuery::compile(query, options)?
     } else {
         None
     };
@@ -551,7 +551,7 @@ pub fn build_repo_file_items(
         expanded,
         view,
         search_query,
-        githunk_git_types::SearchOptions::default(),
+        githunk_core::SearchOptions::default(),
     )
     .unwrap_or_default()
 }
@@ -561,11 +561,11 @@ pub fn build_repo_file_items_with_options(
     expanded: &HashSet<SharedString>,
     view: FileTreeView,
     search_query: &str,
-    options: githunk_git_types::SearchOptions,
+    options: githunk_core::SearchOptions,
 ) -> Result<Vec<TreeItem>, String> {
     let query = search_query.trim();
     let compiled = if !query.is_empty() && !options.is_default() {
-        githunk_git_types::CompiledSearchQuery::compile(query, options)?
+        githunk_core::CompiledSearchQuery::compile(query, options)?
     } else {
         None
     };
@@ -962,7 +962,7 @@ mod status_tests {
 
     #[test]
     fn list_view_formats_renamed_files_while_keeping_new_path_ids() {
-        use githunk_git_types::{ChangeKind, FileChange};
+        use githunk_core::{ChangeKind, FileChange};
 
         let renamed = FileChange {
             path: PathBuf::from("src/new_name.rs"),

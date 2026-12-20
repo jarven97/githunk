@@ -18,7 +18,7 @@ use web_time::Instant;
 
 use lru::LruCache;
 
-use githunk_review_model::{GraphLayout, GraphRow, LaneIndex};
+use githunk_core::{GraphLayout, GraphRow, LaneIndex};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{
@@ -63,7 +63,7 @@ pub type GraphColumnFn = Rc<dyn Fn(CommitGraphColumn, &mut App)>;
 pub type GraphColumnDragMoveFn = Rc<dyn Fn(Option<(CommitGraphColumn, DragInsertSide)>, &mut App)>;
 pub type GraphColumnDropFn = Rc<dyn Fn(CommitGraphColumn, CommitGraphColumn, &mut App)>;
 pub type GraphBoolActionFn = Rc<dyn Fn(bool, &mut App)>;
-pub type GraphSearchOptionsFn = Rc<dyn Fn(githunk_git_types::SearchOptions, &mut App)>;
+pub type GraphSearchOptionsFn = Rc<dyn Fn(githunk_core::SearchOptions, &mut App)>;
 pub type GraphWindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct CommitGraphProps<'a> {
@@ -207,7 +207,7 @@ fn pick_unoccupied_wip_lane(
 }
 
 pub fn wip_row_for(
-    history: &githunk_git_types::CommitHistory,
+    history: &githunk_core::CommitHistory,
     layout: &GraphLayout,
     working_tree_change_count: usize,
     merge_head: Option<[u8; 20]>,
@@ -884,7 +884,7 @@ pub fn render(
         .when(props.commit_search_open, |this| this.child(search_overlay))
 }
 
-fn format_visibility_names(targets: &[githunk_git_types::VisibilityTarget]) -> String {
+fn format_visibility_names(targets: &[githunk_core::VisibilityTarget]) -> String {
     let names = targets.iter().take(2).map(|target| target.label());
     let head = names.collect::<Vec<_>>().join(", ");
     let extra = targets.len().saturating_sub(2);
@@ -896,7 +896,7 @@ fn format_visibility_names(targets: &[githunk_git_types::VisibilityTarget]) -> S
 }
 
 fn visibility_banner_content(
-    visibility: &githunk_git_types::HistoryVisibility,
+    visibility: &githunk_core::HistoryVisibility,
 ) -> Option<(AssetIconName, String)> {
     if !visibility.solo.is_empty() {
         let names = format_visibility_names(&visibility.solo);
@@ -915,10 +915,7 @@ fn visibility_banner_content(
     }
 }
 
-fn stash_reference_for_commit(
-    commit: &githunk_git_types::CommitInfo,
-    tab: &RepoTab,
-) -> Option<String> {
+fn stash_reference_for_commit(commit: &githunk_core::CommitInfo, tab: &RepoTab) -> Option<String> {
     if let Some(snapshot) = tab.snapshot.as_ref()
         && let Some(stash) = snapshot
             .stashes

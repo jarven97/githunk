@@ -75,7 +75,7 @@ impl AppShell {
             ActiveDiff::Commit { oid, path } => {
                 format!(
                     "commit:{} path={}",
-                    githunk_git_types::oid_hex(oid),
+                    githunk_core::oid_hex(oid),
                     path.display()
                 )
             }
@@ -303,7 +303,7 @@ impl AppShell {
         worktree: PathBuf,
         target: Comparison,
         generation: u64,
-        result: Result<Vec<githunk_git_types::FileChange>, githunk_backend::BackendError>,
+        result: Result<Vec<githunk_core::FileChange>, githunk_backend::BackendError>,
         cx: &mut Context<Self>,
     ) {
         let worktree_refresh = matches!(target, Comparison::Worktree { .. }) && result.is_ok();
@@ -551,7 +551,7 @@ impl AppShell {
         let started = Instant::now();
         let diff_kind = format!(
             "commit:{} path={}",
-            githunk_git_types::oid_hex(&oid),
+            githunk_core::oid_hex(&oid),
             target.path().display()
         );
         let cancel = self.tab_cancel_token(id);
@@ -1005,14 +1005,14 @@ impl AppShell {
                             .and_then(|oid| tab.commit_files(oid))
                             .unwrap_or_default(),
                     };
-                    let statuses: HashMap<PathBuf, githunk_git_types::ChangeKind> = files
+                    let statuses: HashMap<PathBuf, githunk_core::ChangeKind> = files
                         .iter()
                         .map(|file| {
                             (
                                 file.path.clone(),
                                 file.staged
                                     .or(file.unstaged)
-                                    .unwrap_or(githunk_git_types::ChangeKind::Modified),
+                                    .unwrap_or(githunk_core::ChangeKind::Modified),
                             )
                         })
                         .collect();

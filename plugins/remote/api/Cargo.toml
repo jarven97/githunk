@@ -9,7 +9,7 @@ description = "Transport-agnostic remote provider traits, registry, and ServiceK
 [dependencies]
 futures.workspace = true
 githunk-backend.workspace = true
-githunk-git-types.workspace = true
+githunk-core.workspace = true
 githunk-plugin-api.workspace = true
 
 [lints]

@@ -7,8 +7,8 @@ use githunk_backend::{
     AppServices, AsyncDeliveryRunner, AsyncPersistenceStore, BackendError, BackendRouter,
     BoxFuture, OriginConnectionState, RepoServiceBundle,
 };
+use githunk_core::RepoOrigin;
 use githunk_git_core::{GitCli, LocalAsyncGitService};
-use githunk_git_types::RepoOrigin;
 use githunk_platform::{
     AppHost, CliInstallSummary, ExternalAppCategory, ExternalAppDescriptor, ExternalAppsSnapshot,
     HostCapabilities, PlatformError,

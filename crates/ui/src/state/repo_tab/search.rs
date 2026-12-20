@@ -8,7 +8,7 @@ impl RepoTab {
         &self.review().commit_search_query
     }
 
-    pub fn commit_search_options(&self) -> githunk_git_types::SearchOptions {
+    pub fn commit_search_options(&self) -> githunk_core::SearchOptions {
         self.review().commit_search_options
     }
 
@@ -18,7 +18,7 @@ impl RepoTab {
 
     pub fn set_commit_search_options(
         &mut self,
-        options: githunk_git_types::SearchOptions,
+        options: githunk_core::SearchOptions,
     ) -> Option<[u8; 20]> {
         let preferred_oid = self.commit_search_match_oid();
         let review = self.review_mut();
@@ -39,11 +39,11 @@ impl RepoTab {
         self.review_mut().sidebar_search_queries[group.index()] = query;
     }
 
-    pub fn sidebar_search_options(&self) -> githunk_git_types::SearchOptions {
+    pub fn sidebar_search_options(&self) -> githunk_core::SearchOptions {
         self.review().sidebar_search_options
     }
 
-    pub fn set_sidebar_search_options(&mut self, options: githunk_git_types::SearchOptions) {
+    pub fn set_sidebar_search_options(&mut self, options: githunk_core::SearchOptions) {
         self.review_mut().sidebar_search_options = options;
     }
 
@@ -76,7 +76,7 @@ impl RepoTab {
             history
                 .commits
                 .get(row)
-                .is_some_and(|commit| githunk_git_types::oid_hex(&commit.oid).starts_with(&lower))
+                .is_some_and(|commit| githunk_core::oid_hex(&commit.oid).starts_with(&lower))
         })
     }
 

@@ -204,18 +204,18 @@ fn open_connect_dialog(
     cx: &mut App,
 ) {
     let connect_ctx = Rc::new(ctx);
-    let connected_ssh_origins: Vec<githunk_git_types::RepoOrigin> = connect_ctx
+    let connected_ssh_origins: Vec<githunk_core::RepoOrigin> = connect_ctx
         .router
         .connected_origins()
         .into_iter()
         .filter(|origin| origin.is_ssh())
         .collect();
     #[cfg(not(target_family = "wasm"))]
-    let connected_web_origins: Vec<githunk_git_types::RepoOrigin> = connect_ctx
+    let connected_web_origins: Vec<githunk_core::RepoOrigin> = connect_ctx
         .router
         .connected_origins()
         .into_iter()
-        .filter(|origin| matches!(origin, githunk_git_types::RepoOrigin::RemoteWeb { .. }))
+        .filter(|origin| matches!(origin, githunk_core::RepoOrigin::RemoteWeb { .. }))
         .collect();
 
     let mode_state: Entity<ConnectMode> = cx.new(|_| ConnectMode::Ssh);
@@ -381,7 +381,7 @@ fn open_connect_dialog(
                                 if let Some(ref provider) = ws_provider_for_ok {
                                     provider.set_token(&endpoint, token);
                                 }
-                                let origin = githunk_git_types::RepoOrigin::RemoteWeb { endpoint };
+                                let origin = githunk_core::RepoOrigin::RemoteWeb { endpoint };
 
                                 connecting_for_ok.update(cx, |busy, cx| {
                                     *busy = true;
@@ -483,7 +483,7 @@ fn open_connect_dialog(
                                 return;
                             }
 
-                            let origin = githunk_git_types::RepoOrigin::RemoteSsh {
+                            let origin = githunk_core::RepoOrigin::RemoteSsh {
                                 destination: destination.clone(),
                                 port,
                                 remote_binary: None,
@@ -634,7 +634,7 @@ fn open_connect_dialog(
         let connected_section = (!is_ws_mode && !connected_ssh_origins.is_empty()).then(|| {
             let mut chips = h_flex().flex_wrap().gap_1p5();
             for (idx, origin) in connected_ssh_origins.iter().enumerate() {
-                let githunk_git_types::RepoOrigin::RemoteSsh {
+                let githunk_core::RepoOrigin::RemoteSsh {
                     destination,
                     port,
                     remote_socket,
@@ -696,7 +696,7 @@ fn open_connect_dialog(
         let connected_ws_section = (is_ws_mode && !connected_web_origins.is_empty()).then(|| {
             let mut chips = h_flex().flex_wrap().gap_1p5();
             for (idx, origin) in connected_web_origins.iter().enumerate() {
-                let githunk_git_types::RepoOrigin::RemoteWeb { endpoint } = origin else {
+                let githunk_core::RepoOrigin::RemoteWeb { endpoint } = origin else {
                     continue;
                 };
                 let label = origin
@@ -1024,13 +1024,13 @@ mod tests {
         assert_eq!(plugin.id(), SshRemotePlugin::ID);
         assert!(!plugin.display_name().trim().is_empty());
         let backend = plugin.origin_backend().expect("origin backend registered");
-        assert!(backend.supports(&githunk_git_types::RepoOrigin::RemoteWeb {
+        assert!(backend.supports(&githunk_core::RepoOrigin::RemoteWeb {
             endpoint: format!("{}://localhost:7878/ws", "ws"),
         }));
 
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(TestHost);
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-            githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+            githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
         );
         let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
         let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
@@ -1076,7 +1076,7 @@ mod tests {
 
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(TestHost);
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-            githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+            githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
         );
         let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
         let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());

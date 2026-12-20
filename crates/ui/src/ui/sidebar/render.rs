@@ -97,11 +97,9 @@ pub(super) fn render_sidebar<V: Render>(
     let on_clear_search = host.on_clear_search.clone();
     let on_set_search_options = host.on_set_search_options.clone();
     let search_options = data.key.search_options;
-    let search_error = githunk_git_types::CompiledSearchQuery::compile(
-        data.key.search_query(group),
-        search_options,
-    )
-    .err();
+    let search_error =
+        githunk_core::CompiledSearchQuery::compile(data.key.search_query(group), search_options)
+            .err();
     let search_input = data.search_input;
     let selection_view = view_entity.clone();
     let (tab_loading, local_loading, remote_loading) = {
@@ -1200,7 +1198,7 @@ pub(super) fn highlighted_sidebar_text(
     full_search_text: Option<&str>,
     is_folder: bool,
     query: &str,
-    options: githunk_git_types::SearchOptions,
+    options: githunk_core::SearchOptions,
     selected_or_active: bool,
     colors: ThemeColor,
 ) -> gpui_kit::AnyElement {
@@ -1212,7 +1210,7 @@ pub(super) fn highlighted_sidebar_text(
     let ranges = if options.is_default() {
         sidebar_highlight_ranges(text.as_ref(), full_search_text, is_folder, query)
     } else {
-        githunk_git_types::search_match_ranges(text.as_ref(), query, options).unwrap_or_default()
+        githunk_core::search_match_ranges(text.as_ref(), query, options).unwrap_or_default()
     };
     if ranges.is_empty() {
         return text.clone().into_any_element();
@@ -1243,7 +1241,7 @@ pub(super) fn sidebar_highlight_ranges(
     is_folder: bool,
     query: &str,
 ) -> Vec<std::ops::Range<usize>> {
-    if !is_folder && let Some(ranges) = githunk_git_types::fuzzy_match_ranges(text, query) {
+    if !is_folder && let Some(ranges) = githunk_core::fuzzy_match_ranges(text, query) {
         return ranges;
     }
 
@@ -1252,7 +1250,7 @@ pub(super) fn sidebar_highlight_ranges(
         && let Some(prefix_len) = full.len().checked_sub(text.len())
         && full.is_char_boundary(prefix_len)
         && &full[prefix_len..] == text
-        && let Some(full_ranges) = githunk_git_types::fuzzy_match_ranges(full, query)
+        && let Some(full_ranges) = githunk_core::fuzzy_match_ranges(full, query)
     {
         let projected: Vec<std::ops::Range<usize>> = full_ranges
             .into_iter()
@@ -1273,7 +1271,7 @@ pub(super) fn sidebar_highlight_ranges(
 
     let mut token_ranges = Vec::new();
     for token in query.split_whitespace() {
-        if let Some(ranges) = githunk_git_types::fuzzy_match_ranges(text, token) {
+        if let Some(ranges) = githunk_core::fuzzy_match_ranges(text, token) {
             token_ranges.extend(ranges);
         }
     }
@@ -1514,7 +1512,7 @@ pub(super) fn render_entry<V: Render>(
     selected: bool,
     compact: bool,
     search_query: &str,
-    search_options: githunk_git_types::SearchOptions,
+    search_options: githunk_core::SearchOptions,
     visibility: &HistoryVisibility,
     tab: Entity<RepoTab>,
     host: SidebarHost,

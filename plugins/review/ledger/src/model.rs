@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use githunk_review_model::{
+pub use githunk_core::{
     ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict,
 };
 use serde::{Deserialize, Serialize};

@@ -268,7 +268,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
     ssh_aliases: &Rc<BTreeMap<String, String>>,
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
-    open_repository: Rc<dyn Fn(githunk_git_types::RepoOrigin, PathBuf, &mut App)>,
+    open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
     window: &mut Window,
     cx: &mut App,
 ) {

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_types::{
+use githunk_core::{
     CloneOptions, ShallowHistoryLimit, infer_repo_name_from_url, parse_clone_custom_flags,
     parse_sparse_checkout_paths,
 };

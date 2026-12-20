@@ -11,10 +11,7 @@ use githunk_backend::{
     GitUserIdentity, RefreshSnapshotRequest, RefreshSnapshotSmartOutcome, RepoServiceBundle,
     WatchSubscription,
 };
-use githunk_executor::{
-    CancellationToken, GitExecutor, GitExecutorPool, LatestTaskSlot, MutationGate,
-};
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BatchPullOutcome,
     BatchPullStrategy, BisectMark, BisectStatus, CommitHistory, CommitLineStats, CommitPair,
     CommitPatchKind, ConflictStages, FileBlame, FileChange, FileDiff, FileHistoryEntry,
@@ -23,6 +20,9 @@ use githunk_git_types::{
     RepoBadgeStatus, RepoContext, RepoFilePreview, RepoOrigin, RepoSnapshot, RepoTargetKind,
     ResetMode, ResolvedRepoTarget, Rewrite, SnapshotRefreshTimings, SubmoduleConflictResolution,
     WatchScope,
+};
+use githunk_executor::{
+    CancellationToken, GitExecutor, GitExecutorPool, LatestTaskSlot, MutationGate,
 };
 use parking_lot::{Mutex, RwLock};
 
@@ -215,7 +215,7 @@ impl LocalAsyncGitService {
 }
 
 fn history_page_pool(limit: usize) -> GitExecutorPool {
-    if limit > githunk_git_types::HISTORY_FIRST_PAGE_SIZE {
+    if limit > githunk_core::HISTORY_FIRST_PAGE_SIZE {
         GitExecutorPool::BackgroundHistory
     } else {
         GitExecutorPool::RepoLoad
@@ -2271,7 +2271,7 @@ impl AsyncRepoAdvancedService for LocalAsyncGitService {
         &self,
         url: String,
         destination: PathBuf,
-        options: githunk_git_types::CloneOptions,
+        options: githunk_core::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::Interactive, move || {
@@ -2652,7 +2652,7 @@ mod tests {
             let entries = activity.resolve_repositories(vec![repo.0.clone()]).await;
             assert_eq!(entries.len(), 1);
             let ctx = match &entries[0].status {
-                githunk_git_types::ActivityRepoStatus::Ready { context, .. } => context.clone(),
+                githunk_core::ActivityRepoStatus::Ready { context, .. } => context.clone(),
                 other => panic!("expected Ready entry, got {other:?}"),
             };
             let first = activity
@@ -2750,15 +2750,15 @@ mod tests {
     #[test]
     fn history_page_pool_isolates_large_windows_to_background_pool() {
         assert_eq!(
-            history_page_pool(githunk_git_types::HISTORY_FIRST_PAGE_SIZE),
+            history_page_pool(githunk_core::HISTORY_FIRST_PAGE_SIZE),
             GitExecutorPool::RepoLoad
         );
         assert_eq!(
-            history_page_pool(githunk_git_types::HISTORY_FIRST_PAGE_SIZE + 1),
+            history_page_pool(githunk_core::HISTORY_FIRST_PAGE_SIZE + 1),
             GitExecutorPool::BackgroundHistory
         );
         assert_eq!(
-            history_page_pool(githunk_git_types::HISTORY_INITIAL_WINDOW),
+            history_page_pool(githunk_core::HISTORY_INITIAL_WINDOW),
             GitExecutorPool::BackgroundHistory
         );
     }
@@ -2867,7 +2867,7 @@ mod tests {
         let fut = service.load_history_first_page_fast(
             ctx,
             head,
-            githunk_git_types::HISTORY_FIRST_PAGE_SIZE,
+            githunk_core::HISTORY_FIRST_PAGE_SIZE,
             HistoryVisibility::default(),
         );
         std::thread::sleep(Duration::from_millis(40));

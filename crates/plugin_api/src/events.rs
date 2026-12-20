@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use githunk_git_types::RepoOrigin;
+use githunk_core::RepoOrigin;
 use serde::{Deserialize, Serialize};
 
 /// Side of a diff hunk referenced by a line anchor or gutter annotation.

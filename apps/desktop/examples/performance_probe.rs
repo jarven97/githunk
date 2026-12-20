@@ -2,11 +2,11 @@ use githunk_git_core::RepoContextExt;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use githunk_core::{layout_graph, layout_graph_partial};
 use githunk_git_core::{
     ChangeKind, FileChange, GitCli, RepoContext, commit_store, load_file_diff, load_history,
     load_history_page, load_snapshot,
 };
-use githunk_review_model::{layout_graph, layout_graph_partial};
 use gpui_kit::component::diff::DiffFile;
 
 fn timed<T>(label: &str, operation: impl FnOnce() -> T) -> T {

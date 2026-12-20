@@ -1,5 +1,5 @@
 pub use crate::error::StatusError;
-pub use githunk_git_types::{ChangeKind, FileChange};
+pub use githunk_core::{ChangeKind, FileChange};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

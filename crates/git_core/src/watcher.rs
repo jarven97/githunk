@@ -13,7 +13,7 @@ fn watcher_config() -> notify::Config {
         .with_follow_symlinks(false)
 }
 
-pub use githunk_git_types::{WatchEvent, WatchScope};
+pub use githunk_core::{WatchEvent, WatchScope};
 
 /// High-churn build, dependency, and cache directories whose recursive file
 /// writes should not trigger repository refreshes.

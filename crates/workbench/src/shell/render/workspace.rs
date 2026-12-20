@@ -146,7 +146,7 @@ impl AppShell {
                 let Some(tab) = self.active_tab() else {
                     return div().into_any_element();
                 };
-                if let Some(githunk_git_types::RepoFilePreviewContent::Image(side)) =
+                if let Some(githunk_core::RepoFilePreviewContent::Image(side)) =
                     tab.read(cx).file_preview().map(|p| &p.content)
                 {
                     self.file_tree_diff
@@ -194,12 +194,12 @@ impl AppShell {
         let showing_text_source = preview.as_ref().is_some_and(|p| {
             matches!(
                 p.content,
-                githunk_git_types::RepoFilePreviewContent::Text { is_markdown, .. }
+                githunk_core::RepoFilePreviewContent::Text { is_markdown, .. }
                     if !(is_markdown && markdown_rendered)
             )
         });
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
-        if let Some(githunk_git_types::RepoFilePreviewContent::Image(side)) =
+        if let Some(githunk_core::RepoFilePreviewContent::Image(side)) =
             preview.as_ref().map(|p| &p.content)
         {
             self.file_tree_diff

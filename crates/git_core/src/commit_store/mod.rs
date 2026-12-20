@@ -2,15 +2,15 @@ mod gix_walk;
 mod parser;
 
 pub use crate::error::HistoryError;
-pub use githunk_git_types::commit::{
+pub use githunk_core::commit::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HISTORY_INITIAL_WINDOW,
     HistoryLoadTimings, matching_commit_indexes, matching_commit_indexes_with_options,
     next_history_window,
 };
-pub use githunk_git_types::compact::{
+pub use githunk_core::compact::{
     CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp,
 };
-pub use githunk_git_types::visibility::{HistoryVisibility, VisibilityTarget};
+pub use githunk_core::visibility::{HistoryVisibility, VisibilityTarget};
 pub use parser::oid_hex;
 
 #[cfg(test)]

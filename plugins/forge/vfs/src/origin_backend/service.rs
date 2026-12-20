@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService, BackendError, BoxFuture};
-use githunk_git_types::{
+use githunk_core::{
     ChangeKind, CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility,
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoFilePreview,
     RepoFilePreviewContent, RepoSnapshot, ResolvedRepoTarget, SnapshotRefreshTimings, WatchScope,

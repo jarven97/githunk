@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use githunk_git_types::{
+use githunk_core::{
     ChangeKind, CommitSummary, FileChange, FileDiffData, RefInfo, RefKind, RepoContext, ResetMode,
     StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };

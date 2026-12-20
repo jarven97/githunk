@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 githunk-backend.workspace = true
-githunk-git-types.workspace = true
+githunk-core.workspace = true
 githunk-platform.workspace = true
 gpui-kit.workspace = true
 log.workspace = true

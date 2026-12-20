@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use githunk_git_core::RepoContextExt;
-use githunk_git_types::{
+use githunk_core::{
     BatchPullStrategy, BisectMark, CommitPair, CommitPatchKind, FileChange, RebasePlanItem,
     RepoContext, RepoSnapshot, Rewrite, SubmoduleConflictResolution, WatchScope,
 };
+use githunk_git_core::RepoContextExt;
 use githunk_plugin_remote_proto::convert::pull_mode_from_wire;
 use githunk_plugin_remote_proto::{
     RpcError, RpcErrorCode, RpcRequest, RpcResponse, decode_payload, encode_payload,
@@ -1251,10 +1251,10 @@ impl ServerState {
             } => {
                 self.ensure_writable()?;
                 validate_server_remote_url(&url, self.config.allowed_root.is_some())?;
-                let opts = options.unwrap_or_else(|| githunk_git_types::CloneOptions {
+                let opts = options.unwrap_or_else(|| githunk_core::CloneOptions {
                     branch: branch.clone(),
                     recursive,
-                    ..githunk_git_types::CloneOptions::default()
+                    ..githunk_core::CloneOptions::default()
                 });
                 if let Some(b) = opts.branch.as_deref() {
                     validate_ref_arg(b, "branch")?;

@@ -16,7 +16,7 @@ const DETAIL_FORMAT_RAW: &str = "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e";
 const DETAIL_FORMAT_MAILMAP: &str = "--format=%H%x1f%aN%x1f%aE%x1f%at%x1f%s%x1e";
 const OID_BATCH_SIZE: usize = 512;
 
-pub use githunk_git_types::{
+pub use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
     RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
@@ -1023,7 +1023,7 @@ pub fn is_ancestor_oid(
     Ok(output.status.success())
 }
 
-pub use githunk_git_types::default_review_base_branch;
+pub use githunk_core::default_review_base_branch;
 
 pub fn load_range_author_summary(
     context: &RepoContext,

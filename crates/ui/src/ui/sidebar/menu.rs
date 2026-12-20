@@ -382,7 +382,7 @@ pub(super) fn build_sidebar_context_menu(
                 .as_ref()
                 .and_then(|snapshot| snapshot.remotes.iter().find(|remote| &remote.name == name))
                 .cloned()
-                .unwrap_or_else(|| githunk_git_types::RemoteInfo {
+                .unwrap_or_else(|| githunk_core::RemoteInfo {
                     name: name.clone(),
                     fetch_url: String::new(),
                     push_url: None,
@@ -510,7 +510,7 @@ pub(super) fn build_sidebar_context_menu(
                         if !copy_target.is_active(cx) {
                             return;
                         }
-                        let link = githunk_git_types::remote_web_url(&copy_url)
+                        let link = githunk_core::remote_web_url(&copy_url)
                             .unwrap_or_else(|| copy_url.clone());
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
                     }),
@@ -596,17 +596,17 @@ pub(super) fn build_sidebar_context_menu(
                     (
                         crate::t!("conflict.accept_current").to_string(),
                         AssetIconName::GitBranch,
-                        githunk_git_types::SubmoduleConflictResolution::Current,
+                        githunk_core::SubmoduleConflictResolution::Current,
                     ),
                     (
                         crate::t!("conflict.accept_incoming").to_string(),
                         AssetIconName::Download,
-                        githunk_git_types::SubmoduleConflictResolution::Incoming,
+                        githunk_core::SubmoduleConflictResolution::Incoming,
                     ),
                     (
                         crate::t!("conflict.submodule_use_worktree").to_string(),
                         AssetIconName::FolderCheck,
-                        githunk_git_types::SubmoduleConflictResolution::WorkingTree,
+                        githunk_core::SubmoduleConflictResolution::WorkingTree,
                     ),
                 ] {
                     let resolve = SidebarGitAction::ResolveSubmoduleConflict {

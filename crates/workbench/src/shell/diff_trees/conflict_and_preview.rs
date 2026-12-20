@@ -118,7 +118,7 @@ impl AppShell {
             }
             let preview = tab_ref.file_preview()?;
             match &preview.content {
-                githunk_git_types::RepoFilePreviewContent::Text {
+                githunk_core::RepoFilePreviewContent::Text {
                     text, is_markdown, ..
                 } if !(*is_markdown && self.file_tree_diff.diff_markdown_preview) => {
                     use std::hash::{Hash as _, Hasher as _};
@@ -171,7 +171,7 @@ impl AppShell {
         tab_ref.file_preview().is_some_and(|preview| {
             matches!(
                 preview.content,
-                githunk_git_types::RepoFilePreviewContent::Text { is_markdown, .. }
+                githunk_core::RepoFilePreviewContent::Text { is_markdown, .. }
                     if !(is_markdown && self.file_tree_diff.diff_markdown_preview)
             )
         })
@@ -685,7 +685,7 @@ impl AppShell {
         let Some(diff) = active_diff.as_ref() else {
             return false;
         };
-        let Some(parsed) = githunk_git_types::parse_single_file_patch(&diff.patch) else {
+        let Some(parsed) = githunk_core::parse_single_file_patch(&diff.patch) else {
             return false;
         };
         let Some(next_ix) = step_hunk_index(
@@ -754,7 +754,7 @@ impl AppShell {
         if !valid_for_stage_state {
             return false;
         }
-        let Some(parsed) = githunk_git_types::parse_single_file_patch(&patch_str) else {
+        let Some(parsed) = githunk_core::parse_single_file_patch(&patch_str) else {
             return false;
         };
         if parsed.hunks.is_empty() {
@@ -764,7 +764,7 @@ impl AppShell {
             .file_tree_diff
             .active_hunk_index
             .min(parsed.hunks.len() - 1);
-        let Some(hunk_patch) = githunk_git_types::build_hunk_patch(&parsed, hunk_idx) else {
+        let Some(hunk_patch) = githunk_core::build_hunk_patch(&parsed, hunk_idx) else {
             return false;
         };
         match kind {
@@ -898,7 +898,7 @@ pub fn step_hunk_index(current: usize, total: usize, delta: isize) -> Option<usi
     Some(next)
 }
 
-pub fn hunk_scroll_position(path: &str, hunk: &githunk_git_types::PatchHunk) -> DiffLinePosition {
+pub fn hunk_scroll_position(path: &str, hunk: &githunk_core::PatchHunk) -> DiffLinePosition {
     let (side, line) = if let Some(l) = hunk.first_new_change {
         (DiffSide::Modified, l)
     } else if let Some(l) = hunk.first_old_change {
@@ -929,7 +929,7 @@ mod diff_hunk_navigation_tests {
     #[test]
     fn hunk_scroll_position_prefers_new_then_old_then_new_start() {
         let patch = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,4 @@\n fn a() {}\n+fn added() {}\n fn b() {}\n@@ -10,3 +11,2 @@\n fn c() {}\n-fn removed() {}\n fn d() {}\n";
-        let parsed = githunk_git_types::parse_single_file_patch(patch).expect("valid patch");
+        let parsed = githunk_core::parse_single_file_patch(patch).expect("valid patch");
         assert_eq!(parsed.hunks.len(), 2);
 
         let pos0 = hunk_scroll_position("src/lib.rs", &parsed.hunks[0]);

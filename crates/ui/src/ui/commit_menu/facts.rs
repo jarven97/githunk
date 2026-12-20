@@ -12,14 +12,14 @@ pub type CommitDeleteRemoteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, String, &m
 pub type CommitCopyPatchMenuFn = Rc<
     dyn Fn(
         &Entity<RepoTab>,
-        githunk_git_types::CommitInfo,
+        githunk_core::CommitInfo,
         Option<String>,
         PopupMenu,
         &mut App,
     ) -> PopupMenu,
 >;
 pub type CommitCompareMenuFn =
-    Rc<dyn Fn(&Entity<RepoTab>, githunk_git_types::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
+    Rc<dyn Fn(&Entity<RepoTab>, githunk_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
 pub type CommitOpenAuthorActivityFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 pub type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
 pub type CommitClearVisFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
@@ -417,7 +417,7 @@ pub(super) fn facts(
 }
 
 pub(super) fn branch_tip_is(
-    snapshot: &githunk_git_types::RepoSnapshot,
+    snapshot: &githunk_core::RepoSnapshot,
     branch: &str,
     oid: [u8; 20],
 ) -> bool {

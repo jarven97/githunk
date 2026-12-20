@@ -425,5 +425,5 @@ pub(super) fn parse_commit_with_interner(
     })
 }
 
-pub use githunk_git_types::oid::oid_hex;
-pub(crate) use githunk_git_types::oid::parse_oid;
+pub use githunk_core::oid::oid_hex;
+pub(crate) use githunk_core::oid::parse_oid;

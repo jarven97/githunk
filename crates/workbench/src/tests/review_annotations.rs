@@ -1237,7 +1237,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                 );
 
                 let bundle = app
-                    .bundle_for_origin(&githunk_git_types::RepoOrigin::Local)
+                    .bundle_for_origin(&githunk_core::RepoOrigin::Local)
                     .expect("local bundle");
                 (record.id.clone(), record.created_at, record, bundle)
             });

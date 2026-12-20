@@ -11,7 +11,7 @@ pub(super) struct RelatedCommitChain {
 
 impl RelatedCommitChain {
     pub(super) fn compute(
-        commits: &githunk_git_types::CommitHistory,
+        commits: &githunk_core::CommitHistory,
         layout: &GraphLayout,
         selected_oid: [u8; 20],
     ) -> Self {
@@ -368,17 +368,17 @@ pub(super) fn paint_wip_merge_parent_connector(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_history(
     bounds: Bounds<gpui_kit::Pixels>,
-    commits: &Arc<githunk_git_types::CommitHistory>,
+    commits: &Arc<githunk_core::CommitHistory>,
     layout: &Arc<GraphLayout>,
     wip_row: Option<WipRowState>,
     working_tree_selected: bool,
     selected: &SelectedCommits,
     hovered_wip: bool,
     hovered: Option<HoveredCommit>,
-    comparison_pair: Option<githunk_git_types::CommitPair>,
+    comparison_pair: Option<githunk_core::CommitPair>,
     search_match: Option<[u8; 20]>,
     search_query: &SharedString,
-    search_options: githunk_git_types::SearchOptions,
+    search_options: githunk_core::SearchOptions,
     author_filter_active: bool,
     author_filter_matches: &HashSet<[u8; 20]>,
     highlight_commit_chain: bool,
@@ -1655,8 +1655,8 @@ pub(super) fn paint_graph_node(
 #[cfg(test)]
 mod related_chain_tests {
     use super::*;
-    use githunk_git_types::{CommitHistory, CommitInfo};
-    use githunk_review_model::layout_graph;
+    use githunk_core::layout_graph;
+    use githunk_core::{CommitHistory, CommitInfo};
 
     fn oid(byte: u8) -> [u8; 20] {
         [byte; 20]
@@ -1666,7 +1666,7 @@ mod related_chain_tests {
         CommitInfo {
             oid: oid(id),
             parents: parents.iter().copied().map(oid).collect(),
-            author: githunk_git_types::CompactAuthor::new("Alice", "alice@example.com"),
+            author: githunk_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-12T00:00:00Z".into(),
             subject: format!("commit {id}").into(),
             body: Default::default(),

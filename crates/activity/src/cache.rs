@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_git_types::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
+use githunk_core::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
 
 const MAX_CACHED_REPOS: usize = 16;
 
@@ -133,7 +133,7 @@ impl ActivityMemoryCache {
 #[cfg(not(target_family = "wasm"))]
 mod disk {
     use super::*;
-    use githunk_git_types::{ActivityCommitRecord, RawActivityAuthor};
+    use githunk_core::{ActivityCommitRecord, RawActivityAuthor};
     use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, ErrorKind, Read, Write};

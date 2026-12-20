@@ -5,7 +5,7 @@ use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
 use crate::error::CliError;
 
-pub use githunk_git_types::ops::{BlameLine, FileBlame};
+pub use githunk_core::ops::{BlameLine, FileBlame};
 
 /// Runs `git blame --line-porcelain` for `path` at `rev` (or the working tree when `rev` is `None`).
 pub fn load_file_blame(

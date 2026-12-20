@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use githunk_git_types::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
-use githunk_review_model::GraphLayout;
+use githunk_core::GraphLayout;
+use githunk_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
 
 use super::*;
 
@@ -41,8 +41,7 @@ impl RepoTab {
         review.history_loading = false;
         review.history_generation += 1;
         review.loaded_history_limit = None;
-        review.history_target_limit =
-            (!keep_full).then_some(githunk_git_types::HISTORY_INITIAL_WINDOW);
+        review.history_target_limit = (!keep_full).then_some(githunk_core::HISTORY_INITIAL_WINDOW);
     }
 
     fn ensure_base_commit_colors_captured(&mut self) {
@@ -271,7 +270,7 @@ impl RepoTab {
         let Some(current_limit) = self.review().history_target_limit else {
             return false;
         };
-        let next_limit = githunk_git_types::next_history_window(current_limit);
+        let next_limit = githunk_core::next_history_window(current_limit);
         let review = self.review_mut();
         review.history_target_limit = next_limit;
         if review.history_loading {

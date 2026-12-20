@@ -5,7 +5,7 @@ use futures::future::select_all;
 use githunk_backend::{
     BackendError, BoxFuture, OriginBackendProvider, OriginConnectionState, RepoServiceBundle,
 };
-use githunk_git_types::RepoOrigin;
+use githunk_core::RepoOrigin;
 use githunk_plugin_api::ServiceKey;
 
 /// Snapshot of a single remote transport session managed by a

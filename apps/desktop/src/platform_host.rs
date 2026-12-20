@@ -226,7 +226,7 @@ pub(crate) fn new_desktop_app(
         Some(parts.local_git_service.activity_backend());
     let platform_callbacks = desktop_platform_callbacks(Rc::clone(&parts.local_git_service));
     let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-        githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local)
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local)
             .with_provider(Rc::new(githunk_backend::StaticOriginBackendProvider::new(
                 "local",
                 Rc::clone(&parts.local_git_service).into_bundle(),

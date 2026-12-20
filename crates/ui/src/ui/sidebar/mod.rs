@@ -9,7 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use githunk_git_types::{HistoryVisibility, VisibilityTarget};
+use githunk_core::{HistoryVisibility, VisibilityTarget};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{LogicalStyledExt as _, Selectable};
 use gpui_kit::component::WindowExt as _;

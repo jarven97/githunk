@@ -4,9 +4,9 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-pub(crate) use githunk_git_types::workspace::WorkspaceStore;
+pub(crate) use githunk_core::workspace::WorkspaceStore;
 #[cfg(test)]
-pub(crate) use githunk_git_types::workspace::{HUB_TAB_ID, WorkspaceColor};
+pub(crate) use githunk_core::workspace::{HUB_TAB_ID, WorkspaceColor};
 
 const FILE_NAME: &str = "workspaces.json";
 

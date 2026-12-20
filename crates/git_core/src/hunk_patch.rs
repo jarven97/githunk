@@ -1,4 +1,4 @@
-pub use githunk_git_types::hunk_patch::*;
+pub use githunk_core::hunk_patch::*;
 
 #[cfg(test)]
 mod tests {

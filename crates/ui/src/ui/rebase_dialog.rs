@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use githunk_git_types::{RebaseAction, RebasePlanItem};
+use githunk_core::{RebaseAction, RebasePlanItem};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

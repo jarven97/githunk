@@ -1,7 +1,7 @@
 use githunk_backend::{
     BackendError, RefreshSnapshotProbe, RefreshSnapshotRequest, RefreshSnapshotSmartOutcome,
 };
-use githunk_git_types::{RepoContext, WatchScope};
+use githunk_core::{RepoContext, WatchScope};
 use githunk_logger::oplog;
 
 use super::*;
@@ -1067,7 +1067,7 @@ impl AppShell {
             .saturating_sub(AUTO_FETCH_JITTER_TOLERANCE_SECS)
             .max(1);
         let now_unix = sync_registry::now_unix_secs();
-        let candidates: Vec<(githunk_git_types::RepoOrigin, PathBuf, PathBuf)> = self
+        let candidates: Vec<(githunk_core::RepoOrigin, PathBuf, PathBuf)> = self
             .repository_tabs()
             .filter_map(|tab| {
                 let t = tab.read(cx);

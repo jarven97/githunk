@@ -99,7 +99,7 @@ pub fn build_submit_review_request_from_comments(
     summary_body: String,
     decision: ReviewDecision,
     commit_id: Option<String>,
-    comments: &[githunk_review_model::ReviewComment],
+    comments: &[githunk_core::ReviewComment],
 ) -> SubmitReviewRequest {
     let inline_comments = comments
         .iter()

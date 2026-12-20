@@ -17,7 +17,7 @@ use gpui_kit::{
     Render, ScrollHandle, UniformListScrollHandle, Window, div, px,
 };
 
-use githunk_git_types::{ReflogEntry, oid_hex};
+use githunk_core::{ReflogEntry, oid_hex};
 use githunk_logger::app_log::{self, AppLogEntry, AppLogLevel};
 use githunk_logger::oplog::{
     OpLogEntry, OpLogKind, cancel_command, clear_for_directories, entries_for_directories,

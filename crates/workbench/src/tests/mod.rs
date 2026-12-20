@@ -1,4 +1,4 @@
-use githunk_review_model::layout_graph;
+use githunk_core::layout_graph;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use githunk_review_model::DiffRow;
+use githunk_core::DiffRow;
 use gpui_kit::component::Theme;
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
@@ -41,7 +41,7 @@ struct TestRepo {
     path: PathBuf,
     snapshot: RepoSnapshot,
     history: CommitHistory,
-    graph: githunk_review_model::GraphLayout,
+    graph: githunk_core::GraphLayout,
     commit_files: Vec<FileChange>,
     extra_paths: Vec<PathBuf>,
 }

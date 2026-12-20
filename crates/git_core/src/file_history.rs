@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-pub use githunk_git_types::ops::FileHistoryEntry;
+pub use githunk_core::ops::FileHistoryEntry;
 
 const RECORD_SEP: char = '\x1e';
 const FIELD_SEP: char = '\x1f';
 
 fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    githunk_git_types::oid::parse_oid(hex)
+    githunk_core::oid::parse_oid(hex)
 }
 
 /// Loads commit history for a single file, following renames (`git log --follow`).

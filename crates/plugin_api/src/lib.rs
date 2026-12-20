@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_backend::{BackendRouter, OriginBackendProvider};
-use githunk_git_types::RepoOrigin;
+use githunk_core::RepoOrigin;
 use githunk_platform::AppHost;
 use gpui_kit::{App, Window};
 use thiserror::Error;
@@ -293,28 +293,28 @@ pub trait WorkbenchPlugin: 'static {
     }
 
     /// Optional SVG icon asset path and tooltip rendered in repository tabs for
-    /// a plugin-provided [`githunk_git_types::RepoOrigin`] (replacing the
+    /// a plugin-provided [`githunk_core::RepoOrigin`] (replacing the
     /// generic origin text badge).
     fn origin_tab_icon(
         &self,
-        _origin: &githunk_git_types::RepoOrigin,
+        _origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, Option<String>)> {
         None
     }
 
     /// Optional default workspace group `(name, color)` for repositories opened
-    /// with a plugin-provided [`githunk_git_types::RepoOrigin`].
+    /// with a plugin-provided [`githunk_core::RepoOrigin`].
     fn origin_default_workspace(
         &self,
-        _origin: &githunk_git_types::RepoOrigin,
+        _origin: &githunk_core::RepoOrigin,
         _settings: &PluginSettingsStore,
-    ) -> Option<(String, githunk_git_types::workspace::WorkspaceColor)> {
+    ) -> Option<(String, githunk_core::workspace::WorkspaceColor)> {
         None
     }
 
     /// Optional human-readable display path (for example a canonical HTTPS URL)
-    /// rendered in the Hub for a plugin-provided [`githunk_git_types::RepoOrigin`].
-    fn origin_display_path(&self, _origin: &githunk_git_types::RepoOrigin) -> Option<String> {
+    /// rendered in the Hub for a plugin-provided [`githunk_core::RepoOrigin`].
+    fn origin_display_path(&self, _origin: &githunk_core::RepoOrigin) -> Option<String> {
         None
     }
 
@@ -898,10 +898,10 @@ impl PluginHost {
     }
 
     /// Queries active plugins for a repository tab SVG icon `(asset_path, tooltip)`
-    /// for the given [`githunk_git_types::RepoOrigin`].
+    /// for the given [`githunk_core::RepoOrigin`].
     pub fn origin_tab_icon(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, Option<String>)> {
         for entry in &self.entries {
             if matches!(
@@ -918,11 +918,11 @@ impl PluginHost {
     }
 
     /// Queries active plugins for a default workspace group `(name, color)` for
-    /// a newly opened [`githunk_git_types::RepoOrigin`].
+    /// a newly opened [`githunk_core::RepoOrigin`].
     pub fn origin_default_workspace(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
-    ) -> Option<(String, githunk_git_types::workspace::WorkspaceColor)> {
+        origin: &githunk_core::RepoOrigin,
+    ) -> Option<(String, githunk_core::workspace::WorkspaceColor)> {
         for entry in &self.entries {
             if matches!(
                 entry.status,
@@ -941,8 +941,8 @@ impl PluginHost {
     }
 
     /// Queries active plugins for a display path (e.g. HTTPS URL) for
-    /// [`githunk_git_types::RepoOrigin`].
-    pub fn origin_display_path(&self, origin: &githunk_git_types::RepoOrigin) -> Option<String> {
+    /// [`githunk_core::RepoOrigin`].
+    pub fn origin_display_path(&self, origin: &githunk_core::RepoOrigin) -> Option<String> {
         for entry in &self.entries {
             if matches!(
                 entry.status,

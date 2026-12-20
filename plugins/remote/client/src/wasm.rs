@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use futures::channel::{mpsc, oneshot};
 use githunk_backend::{BackendError, WatchSubscription};
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
     IncrementalHeaderScanOutcome, RepoContext, RepoSummary, WatchEvent,
 };

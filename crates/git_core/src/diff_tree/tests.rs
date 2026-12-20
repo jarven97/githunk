@@ -1,6 +1,6 @@
 use super::*;
 use crate::context::RepoContextExt;
-use githunk_review_model::DiffRow;
+use githunk_core::DiffRow;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -541,7 +541,7 @@ fn handles_oversized_untracked_staged_and_committed_files() {
     );
     std::fs::File::create(dir.join("large.bin"))
         .unwrap()
-        .set_len(githunk_review_model::diff_engine::MAX_DIFF_BYTES as u64 + 1)
+        .set_len(githunk_core::diff_engine::MAX_DIFF_BYTES as u64 + 1)
         .unwrap();
     let context = RepoContext::open(&dir).unwrap();
     let change = FileChange {

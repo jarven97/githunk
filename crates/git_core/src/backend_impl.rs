@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use githunk_backend::{ActivityBackend, BackendError, RepoBackend};
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, ChangeKind, CommitLineStats,
     CommitSummary, FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RefKind,
     RepoActivityHeaderScan, RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
@@ -462,7 +462,7 @@ impl RepoBackend for LocalRepoBackend {
         if trimmed.is_empty() || trimmed.starts_with('-') {
             return Err(BackendError::InvalidInput(format!("invalid oid: {oid}")));
         }
-        let parsed = if let Some(parsed) = githunk_git_types::parse_oid(trimmed) {
+        let parsed = if let Some(parsed) = githunk_core::parse_oid(trimmed) {
             parsed
         } else {
             let out = self
@@ -474,7 +474,7 @@ impl RepoBackend for LocalRepoBackend {
                 )
                 .map_err(|e| BackendError::Git(e.to_string()))?;
             let resolved = String::from_utf8_lossy(&out.stdout);
-            githunk_git_types::parse_oid(resolved.trim())
+            githunk_core::parse_oid(resolved.trim())
                 .ok_or_else(|| BackendError::InvalidInput(format!("invalid oid: {oid}")))?
         };
         crate::load_commit_files(&self.context, &self.cli, parsed)

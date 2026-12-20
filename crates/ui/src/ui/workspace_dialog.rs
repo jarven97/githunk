@@ -17,7 +17,7 @@ use gpui_kit::{App, Entity, Focusable, SharedString, Window, div, rems};
 
 use crate::types::WorkspaceColorExt as _;
 
-use githunk_git_types::workspace::{Workspace, WorkspaceColor};
+use githunk_core::workspace::{Workspace, WorkspaceColor};
 
 pub type WorkspaceSaveCallback = Rc<dyn Fn(String, WorkspaceColor, Vec<PathBuf>, &mut App)>;
 pub type WorkspaceDeleteCallback = Rc<dyn Fn(&mut App)>;

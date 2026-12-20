@@ -9,7 +9,7 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use futures::stream::{self, StreamExt};
 #[cfg(test)]
 use githunk_backend::ActivityBackend;
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityRepoEntry, ActivityRepoStatus, RepoActivityHeaderScan,
     RepoContext, SearchOptions, oid_hex,
 };
@@ -3470,7 +3470,7 @@ mod tests {
             _scope: &ActivityBranchScope,
             _use_mailmap: bool,
             _cached: Option<&RepoActivityHeaderScan>,
-        ) -> Result<githunk_git_types::IncrementalHeaderScanOutcome, githunk_backend::BackendError>
+        ) -> Result<githunk_core::IncrementalHeaderScanOutcome, githunk_backend::BackendError>
         {
             Err(githunk_backend::BackendError::Unsupported("test".into()))
         }
@@ -3479,10 +3479,8 @@ mod tests {
             &self,
             _context: &RepoContext,
             _oids: &[[u8; 20]],
-        ) -> Result<
-            HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
-            githunk_backend::BackendError,
-        > {
+        ) -> Result<HashMap<[u8; 20], githunk_core::CommitLineStats>, githunk_backend::BackendError>
+        {
             Ok(HashMap::new())
         }
 
@@ -3491,10 +3489,8 @@ mod tests {
             _context: &RepoContext,
             _scope: &ActivityBranchScope,
             _since_ts: Option<i64>,
-        ) -> Result<
-            HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
-            githunk_backend::BackendError,
-        > {
+        ) -> Result<HashMap<[u8; 20], githunk_core::CommitLineStats>, githunk_backend::BackendError>
+        {
             Ok(HashMap::new())
         }
 
@@ -3503,7 +3499,7 @@ mod tests {
             _context: &RepoContext,
             _oids: &[[u8; 20]],
             _use_mailmap: bool,
-        ) -> Result<Vec<githunk_git_types::ActivityCommitDetail>, githunk_backend::BackendError>
+        ) -> Result<Vec<githunk_core::ActivityCommitDetail>, githunk_backend::BackendError>
         {
             Ok(Vec::new())
         }

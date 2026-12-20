@@ -50,7 +50,7 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
-| `crates/git_types` | `githunk-git-types` | 与 `git_core` 解耦的纯 Git 领域类型（WASM 兼容） |
+| `crates/core` | `githunk-core` | 与 `git_core`/UI 解耦的共享领域模型、Diff 引擎、提交图谱布局、审阅类型与纯算法（WASM 兼容） |
 | `crates/backend` | `githunk-backend` | `BackendRouter`、`CompositeBackendRouter`、`OriginBackendProvider`、`AppServices`、异步抽象与纯内存 `DemoRepoBackend` |
 | `crates/platform` | `githunk-platform` | 跨平台宿主抽象（`AppHost`、`HostCapabilities`、`NoopAppHost`、系统 Keychain）与本地/内存存储 |
 | `crates/plugin_api` | `githunk-plugin-api` | 零具体业务实现依赖的微内核插件契约层（`WorkbenchPlugin`、`PluginHost`、`CommandBus`、`EventBus`、`FileIconRegistry`、强类型 `CommandMarker` / `SettingKey` / `ServiceKey`） |
@@ -71,7 +71,6 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 | `plugins/forge/gitlab` | `githunk-plugin-forge-gitlab` | GitLab / 自托管 GitLab 适配器（REST v4、OAuth PKCE、Repository Commits 原子提交） |
 | `plugins/forge/vfs` | `githunk-plugin-forge-vfs` | 零 Clone 虚拟工作区（内存 Overlay、SHA 缓存、草稿持久化与冲突保留） |
 | `plugins/forge/ui` | `githunk-plugin-forge-ui` | 可插拔 Forge 工作台插件（`ForgePlugin`：OAuth 认证、PR/MR 与 Issues 弹窗、审阅账本推送、自动链接装饰与自注册 `ForgeContextKey`） |
-| `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 Diff 行模型、提交图谱布局与审阅会话模型 |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件追踪、评论存储与 Markdown 导出 |
 | `crates/file_tree` | `githunk-file-tree` | 变更文件树与仓库文件树构建、排序与语言图标映射 |
 | `crates/activity` | `githunk-activity` | 跨仓库提交扫描、磁盘缓存、热力图、统计图表与月度报告视图 |

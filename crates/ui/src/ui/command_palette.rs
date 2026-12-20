@@ -2979,8 +2979,7 @@ fn fuzzy_match_with_ranges(haystack: &str, needle_lower: &str) -> Option<(i32, V
     if needle_lower.chars().count() < 2 {
         return None;
     }
-    let (raw_score, ranges) =
-        githunk_git_types::fuzzy_match_score_and_ranges(haystack, needle_lower)?;
+    let (raw_score, ranges) = githunk_core::fuzzy_match_score_and_ranges(haystack, needle_lower)?;
     let normalized_score = (20 + raw_score / 4).clamp(18, 75);
     Some((normalized_score, ranges))
 }

@@ -10,8 +10,9 @@ use githunk_backend::{
     BackendError, BoxFuture, DemoRepoBackend, GitBackendCapabilities, GitUserIdentity,
     NoopRepoWatchService, RepoBackend, RepoServiceBundle, WatchSubscription,
 };
-use githunk_executor::CancellationToken;
-use githunk_git_types::{
+use githunk_core::diff_blobs_with_presence;
+use githunk_core::diff_engine::skipped_file_diff;
+use githunk_core::{
     BatchPullOutcome, BatchPullStrategy, BisectMark, BisectStatus, CommitHistory, CommitInfo,
     CommitLineStats, CommitPair, CommitPatchKind, CommitRefs, CompactAuthor, CompactBody,
     CompactSubject, CompactTimestamp, ConflictStages, FileBlame, FileChange, FileDiff,
@@ -23,6 +24,7 @@ use githunk_git_types::{
     WatchScope, WorkbenchWorktreeEntry, compute_snapshot_refs_fingerprint, oid_hex, parse_oid,
     sidebar_fingerprint,
 };
+use githunk_executor::CancellationToken;
 use githunk_plugin_remote_proto::convert::{
     commit_history_from_wire, conflict_stages_from_wire, file_change_from_wire,
     history_visibility_to_wire, line_stats_from_wire, pull_mode_to_wire, reflog_entry_from_wire,
@@ -33,17 +35,15 @@ use githunk_plugin_review_ledger::{
     AsyncReviewStore, BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewStoreStats,
     ReviewTarget,
 };
-use githunk_review_model::diff_blobs_with_presence;
-use githunk_review_model::diff_engine::skipped_file_diff;
 
 #[cfg(not(target_family = "wasm"))]
 use {
     crate::RemoteClient,
     githunk_backend::{AsyncActivityBackend, AsyncDeliveryRunner},
-    githunk_executor::{GitExecutor, GitExecutorPool},
-    githunk_git_types::{
+    githunk_core::{
         ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, IncrementalHeaderScanOutcome,
     },
+    githunk_executor::{GitExecutor, GitExecutorPool},
 };
 
 pub fn parse_oid_hex_str(hex: &str) -> Option<[u8; 20]> {
@@ -216,7 +216,7 @@ pub fn build_remote_snapshot(
 
 pub fn build_commit_history(
     head: Option<[u8; 20]>,
-    summaries: Vec<githunk_git_types::CommitSummary>,
+    summaries: Vec<githunk_core::CommitSummary>,
     refs: &[RefInfo],
     limit: usize,
 ) -> CommitHistory {
@@ -2620,7 +2620,7 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         &self,
         url: String,
         destination: PathBuf,
-        options: githunk_git_types::CloneOptions,
+        options: githunk_core::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::CloneRepository {
             url,
@@ -3292,7 +3292,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
     fn refresh_snapshot_scoped(
         &self,
         _previous: RepoSnapshot,
-        _scope: githunk_git_types::WatchScope,
+        _scope: githunk_core::WatchScope,
         _scan_other_worktrees: bool,
     ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
         let res = self.build_full_snapshot().map(|snapshot| {
@@ -3367,7 +3367,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
         self.load_history_page_with_visibility(
             context,
-            githunk_git_types::HISTORY_INITIAL_WINDOW,
+            githunk_core::HISTORY_INITIAL_WINDOW,
             visibility,
         )
     }
@@ -3381,7 +3381,7 @@ impl AsyncRepoReadService for DemoAsyncGitService {
         self.load_history_first_page_fast(
             context,
             head,
-            githunk_git_types::HISTORY_INITIAL_WINDOW,
+            githunk_core::HISTORY_INITIAL_WINDOW,
             visibility,
         )
     }
@@ -3567,7 +3567,7 @@ mod wasm_async {
     use std::collections::{HashMap, HashSet};
 
     use githunk_backend::{AsyncActivityBackend, AsyncPersistenceStore};
-    use githunk_git_types::{
+    use githunk_core::{
         ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats,
         IncrementalHeaderScanOutcome,
     };

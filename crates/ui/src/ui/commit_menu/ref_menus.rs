@@ -61,7 +61,7 @@ fn reset_submenu(
     )
 }
 
-fn remote_info_list(tab: &RepoTab) -> Vec<githunk_git_types::RemoteInfo> {
+fn remote_info_list(tab: &RepoTab) -> Vec<githunk_core::RemoteInfo> {
     tab.snapshot
         .as_ref()
         .map(|s| s.remotes.clone())
@@ -243,7 +243,7 @@ fn build_tag_menu(
     // 3. Checkout this commit & Create worktree from this commit
     let worktree_target = target.clone();
     let worktree_start = oid
-        .map(|id| githunk_git_types::oid_hex(&id))
+        .map(|id| githunk_core::oid_hex(&id))
         .unwrap_or_else(|| tag.clone());
     menu = menu
         .separator()
@@ -404,7 +404,7 @@ fn build_tag_menu(
     let copy_links: Vec<(String, String)> = remotes
         .iter()
         .filter_map(|remote| {
-            githunk_git_types::tag_url_from_remote(&remote.fetch_url, &tag)
+            githunk_core::tag_url_from_remote(&remote.fetch_url, &tag)
                 .map(|url| (remote.name.clone(), url))
         })
         .collect();

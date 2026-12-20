@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use githunk_backend::{ActivityBackend, RepoBackend};
+use githunk_core::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
 use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
-use githunk_git_types::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
 use githunk_plugin_remote_proto::{
     MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope, RpcError,
     RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireBatchFileDiffTarget,

@@ -8,7 +8,7 @@ pub struct ActivityHostState {
     pub services: githunk_backend::AppServices,
     pub(super) review_store: Option<std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>>,
     pub host: Arc<dyn githunk_platform::AppHost>,
-    pub open_repo_tabs: Vec<(String, githunk_git_types::RepoOrigin, PathBuf)>,
+    pub open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)>,
     pub workspaces: workspaces::WorkspaceStore,
 }
 
@@ -56,7 +56,7 @@ impl ActivityHostState {
         })
     }
 
-    fn resolve_review_origin(&self, repo_id: &str) -> githunk_git_types::RepoOrigin {
+    fn resolve_review_origin(&self, repo_id: &str) -> githunk_core::RepoOrigin {
         if let Some(entry) = self.workspaces.repo_entry(repo_id) {
             return entry.origin.clone();
         }
@@ -166,7 +166,7 @@ impl AppShell {
 
     pub fn capabilities_for_origin(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
     ) -> githunk_backend::GitBackendCapabilities {
         if let Some(bundle) = self.bundle_for_origin(origin) {
             bundle.capabilities
@@ -426,7 +426,7 @@ impl AppShell {
 
     fn report_invalid_repository_open(
         &mut self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
         path: &Path,
         error: &str,
         report_error: bool,
@@ -473,13 +473,13 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn default_origin(&self) -> githunk_git_types::RepoOrigin {
+    pub fn default_origin(&self) -> githunk_core::RepoOrigin {
         self.services.router.default_origin()
     }
 
     pub fn normalize_path_for_origin(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
         path: &Path,
     ) -> PathBuf {
         if origin.is_local() {
@@ -560,7 +560,7 @@ impl AppShell {
 
     pub fn open_repository_for_origin(
         &mut self,
-        origin: githunk_git_types::RepoOrigin,
+        origin: githunk_core::RepoOrigin,
         path: PathBuf,
         activate: bool,
         cx: &mut Context<Self>,
@@ -791,7 +791,7 @@ impl AppShell {
     /// Origin-aware variant of [`Self::open_repository_lazy`].
     pub fn open_repository_lazy_for_origin(
         &mut self,
-        origin: githunk_git_types::RepoOrigin,
+        origin: githunk_core::RepoOrigin,
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
@@ -925,7 +925,7 @@ impl AppShell {
     ///     the first repository active and the rest lazily.
     pub fn open_folder_for_origin(
         &mut self,
-        origin: githunk_git_types::RepoOrigin,
+        origin: githunk_core::RepoOrigin,
         folder: PathBuf,
         cx: &mut Context<Self>,
     ) {
@@ -1150,7 +1150,7 @@ impl AppShell {
             let host = &self.host;
             for path in &missing_paths {
                 self.tab_state.workspaces.remove_repository_with_origin(
-                    &githunk_git_types::RepoOrigin::Local,
+                    &githunk_core::RepoOrigin::Local,
                     path,
                     |p| host.normalize_path(p),
                 );
@@ -1340,7 +1340,7 @@ impl AppShell {
     }
 
     pub fn sync_activity_host_state(&self, cx: &mut App) {
-        let open_repo_tabs: Vec<(String, githunk_git_types::RepoOrigin, PathBuf)> = self
+        let open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)> = self
             .repository_tabs()
             .map(|tab| {
                 let t = tab.read(cx);
@@ -2413,7 +2413,7 @@ impl AppShell {
 
     pub fn resolve_submodule_entry_path(
         host: &dyn githunk_platform::AppHost,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
         active_worktree: &std::path::Path,
         path: &std::path::Path,
     ) -> Option<PathBuf> {
@@ -2614,7 +2614,7 @@ impl AppShell {
         &mut self,
         url: String,
         destination: PathBuf,
-        options: githunk_git_types::CloneOptions,
+        options: githunk_core::CloneOptions,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
         self.tab_state.open_error = None;
@@ -2696,10 +2696,10 @@ impl AppShell {
         self.start_clone_repository(
             url,
             destination,
-            githunk_git_types::CloneOptions {
+            githunk_core::CloneOptions {
                 branch,
                 recursive,
-                ..githunk_git_types::CloneOptions::default()
+                ..githunk_core::CloneOptions::default()
             },
             cx,
         )
@@ -2788,14 +2788,11 @@ impl AppShell {
         let snapshot = self.tab_state.workspaces.clone();
         let persisted = if self.tab_state.workspaces_path.is_none() {
             let default_origin = self.default_origin();
-            if matches!(
-                default_origin,
-                githunk_git_types::RepoOrigin::RemoteWeb { .. }
-            ) {
+            if matches!(default_origin, githunk_core::RepoOrigin::RemoteWeb { .. }) {
                 let mut normalized = snapshot.clone();
                 for entry in normalized.repositories_mut() {
                     if entry.origin == default_origin {
-                        entry.origin = githunk_git_types::RepoOrigin::Local;
+                        entry.origin = githunk_core::RepoOrigin::Local;
                     }
                 }
                 normalized
@@ -2853,7 +2850,7 @@ impl AppShell {
 
     pub fn all_known_repositories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
         let mut paths = Vec::new();
-        let mut push_unique = |origin: &githunk_git_types::RepoOrigin, path: &Path| {
+        let mut push_unique = |origin: &githunk_core::RepoOrigin, path: &Path| {
             let canonical = self.normalize_path_for_origin(origin, path);
             if !paths.contains(&canonical) {
                 paths.push(canonical);
@@ -3687,7 +3684,7 @@ impl AppShell {
     pub fn batch_pull_workspace(
         &mut self,
         workspace_id: &str,
-        strategy: githunk_git_types::BatchPullStrategy,
+        strategy: githunk_core::BatchPullStrategy,
         cx: &mut Context<Self>,
     ) {
         const BATCH_PULL_CONCURRENCY: usize = 3;
@@ -3905,7 +3902,7 @@ impl AppShell {
 
     pub fn open_workspace_repositories(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
         let default_origin = self.default_origin();
-        let Some(repos): Option<Vec<(githunk_git_types::RepoOrigin, PathBuf)>> =
+        let Some(repos): Option<Vec<(githunk_core::RepoOrigin, PathBuf)>> =
             self.tab_state.workspaces.get(workspace_id).map(|ws| {
                 ws.repositories
                     .iter()
@@ -4302,7 +4299,7 @@ mod drag_scroll_tests {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod submodule_path_tests {
     use super::AppShell;
-    use githunk_git_types::RepoOrigin;
+    use githunk_core::RepoOrigin;
     use githunk_platform::{AppHost, HostCapabilities};
     use std::path::{Path, PathBuf};
 

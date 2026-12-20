@@ -16,7 +16,7 @@ pub struct RefSlotMetadata {
 }
 
 impl RefSlotMetadata {
-    pub fn from_snapshot(snapshot: Option<&githunk_git_types::RepoSnapshot>) -> Self {
+    pub fn from_snapshot(snapshot: Option<&githunk_core::RepoSnapshot>) -> Self {
         let Some(snapshot) = snapshot else {
             return Self::default();
         };
@@ -93,7 +93,7 @@ impl RefSlotMetadata {
 }
 
 pub fn compute_commit_branch_owners(
-    commits: &githunk_git_types::CommitHistory,
+    commits: &githunk_core::CommitHistory,
     layout: &GraphLayout,
     ref_metadata: &RefSlotMetadata,
 ) -> Vec<Option<usize>> {
@@ -688,7 +688,7 @@ pub(super) fn prepare_ref_slot(
     ref_color: gpui_kit::Hsla,
     warning_color: gpui_kit::Hsla,
     search_query: &str,
-    search_options: githunk_git_types::SearchOptions,
+    search_options: githunk_core::SearchOptions,
     ref_highlight: Option<SearchHighlightStyle>,
     window: &mut gpui_kit::Window,
 ) -> Option<PreparedRefSlot> {
@@ -714,7 +714,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     ref_color: gpui_kit::Hsla,
     warning_color: gpui_kit::Hsla,
     search_query: &str,
-    search_options: githunk_git_types::SearchOptions,
+    search_options: githunk_core::SearchOptions,
     ref_highlight: Option<SearchHighlightStyle>,
     ghost: bool,
     window: &mut gpui_kit::Window,
@@ -837,7 +837,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     );
     let text_budget = (max_width - used_decor).max(px(0.0));
     let ref_ranges = if !search_query.is_empty() {
-        githunk_git_types::search_match_ranges(&primary.label, search_query, search_options)
+        githunk_core::search_match_ranges(&primary.label, search_query, search_options)
             .unwrap_or_default()
     } else {
         Vec::new()

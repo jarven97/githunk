@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_types::{FileChange, SubmoduleConflictResolution, ignore_patterns_for_path};
+use githunk_core::{FileChange, SubmoduleConflictResolution, ignore_patterns_for_path};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;

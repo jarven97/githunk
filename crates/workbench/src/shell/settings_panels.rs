@@ -738,11 +738,11 @@ impl AppShell {
     #[allow(clippy::too_many_arguments)]
     pub fn apply_remote_bootstrap_state(
         &mut self,
-        origin: githunk_git_types::RepoOrigin,
+        origin: githunk_core::RepoOrigin,
         settings_json: Option<&str>,
         keymap_json: Option<&str>,
         workspaces_json: Option<&str>,
-        discovered_repos: &[githunk_git_types::RepoSummary],
+        discovered_repos: &[githunk_core::RepoSummary],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

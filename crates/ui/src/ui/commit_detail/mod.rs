@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_git_types::{ChangeKind, CommitInfo, CommitPair};
+use githunk_core::{ChangeKind, CommitInfo, CommitPair};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;

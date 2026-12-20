@@ -280,7 +280,7 @@ impl RepoSyncRegistry {
         entry.started_at = None;
         if let Some(ref err_text) = error {
             entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
-            if githunk_git_types::is_git_auth_error_stderr(err_text) {
+            if githunk_core::is_git_auth_error_stderr(err_text) {
                 entry.auth_paused = true;
             }
             let shift = entry.consecutive_failures.saturating_sub(1).min(4);

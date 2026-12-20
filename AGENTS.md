@@ -37,7 +37,7 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 
 | 路径 | 包名 | 职责 |
 | --- | --- | --- |
-| `crates/git_types` | `githunk-git-types` | 与 `git_core` 解耦的纯 Git 领域数据类型（WASM 兼容） |
+| `crates/core` | `githunk-core` | 与 `git_core`/UI 解耦的共享领域模型、Diff 引擎（`gix-imara-diff`）、提交图布局、审阅类型与纯算法（WASM 兼容） |
 | `crates/backend` | `githunk-backend` | `BackendRouter`、`AppServices`、异步/同步仓库与活动抽象、`ReviewLedgerStore` 及纯内存 `DemoRepoBackend` |
 | `crates/platform` | `githunk-platform` | 宿主与存储抽象（`AppHost`、`HostCapabilities`、`NoopAppHost` 及本地/内存 store） |
 | `crates/ui` | `githunk-ui` | 跨平台（含 WASM）共享 UI 组件、主题、状态、设置、快捷键与国际化（`locales`） |
@@ -45,7 +45,6 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 | `crates/remote_proto` | `githunk-plugin-remote-proto` | 二进制帧协议、`FrameDecoder` 增量解码、`zstd`/`deflate` 压缩、RPC v1 消息、共享类型转换与 `path_safety` 边界校验 |
 | `crates/remote_client` | `githunk-plugin-remote-client` | `RemoteClient` / `RemoteAsyncGitService` / `RemoteRepoBackend`，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 `oplog`） |
 | `crates/git_core` | `githunk-git-core` | 仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、受限/常规 `GitCli`、事件驱动文件监听与进程级 `resource_limits` |
-| `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 diff 行模型（基于 `gix-imara-diff`）、提交图布局和审阅会话 |
 | `plugins/review/ledger` | `githunk-plugin-review-ledger` | 持久化审阅账本、异步存储抽象、本地分片存储与 Markdown 导出 |
 | `plugins/review/api` | `githunk-plugin-review-api` | Review 插件契约层（`ReviewStoreServiceKey`、`ReviewFacade`、命令 Marker 与账本类型再导出） |
 | `plugins/review/ui` | `githunk-plugin-review-ui` | 内置 Code Review 插件（注入 `AsyncReviewStore`、注册命令与设置段） |
@@ -61,9 +60,9 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台 Git 客户端
 
 保持清晰的依赖边界：
 
-- **GPUI 解耦边界**：`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`、`githunk-plugin-remote-client`、`githunk-review-model`、`githunk-plugin-review-ledger`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
+- **GPUI 解耦边界**：`githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-core`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`、`githunk-plugin-remote-client`、`githunk-plugin-review-ledger`、`githunk-git-core`、`githunk-xtask`、`githunk-server` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
 - **GPUI 封装边界**：应用及 UI/更新 crate（`githunk`、`githunk-web`、`githunk-ui`、`githunk-workbench`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`、`githunk-updater`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
-- **WASM32 兼容边界**：`githunk-git-types`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`（含 `deflate` feature）、`githunk-plugin-remote-client`、`githunk-review-model`、`githunk-plugin-review-ledger`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
+- **WASM32 兼容边界**：`githunk-core`、`githunk-backend`、`githunk-platform`、`githunk-plugin-remote-proto`（含 `deflate` feature）、`githunk-plugin-remote-client`、`githunk-plugin-review-ledger`、`githunk-file-tree`、`githunk-activity`、`githunk-pet`、`githunk-ui`、`githunk-workbench` 与 `githunk-web` 必须保持 `wasm32-unknown-unknown` 编译通过。不要向这些 crate 引入 `gix`、原生 `tokio` 运行时、`notify`、`alacritty_terminal` 或直接的本地文件系统/子进程依赖。
 - **Workspace 依赖管理**：共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
 
 ## 常用命令
@@ -101,14 +100,13 @@ cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 
 # 按 crate 快速迭代
-cargo test --locked -p githunk-git-types
+cargo test --locked -p githunk-core
 cargo test --locked -p githunk-backend
 cargo test --locked -p githunk-plugin-remote-proto
 cargo test --locked -p githunk-plugin-remote-client
 cargo test --locked -p githunk-server
 cargo test --locked -p githunk-workbench
 cargo test --locked -p githunk-git-core
-cargo test --locked -p githunk-review-model
 cargo test --locked -p githunk-plugin-review-ledger -p githunk-plugin-review-api -p githunk-plugin-review-ui
 cargo test --locked -p githunk-file-tree
 cargo test --locked -p githunk-activity
@@ -152,7 +150,7 @@ scripts/bundle.sh web
 - 复用 `GitCli` 执行外部 Git 命令。它负责清理可能污染仓库上下文的环境变量、检查退出码并保留 stderr；不要在应用层直接用 shell 拼接命令或绕过它。
 - 服务端与不受信任仓库上下文默认使用 `GitCli::restricted()`，禁用 `core.fsmonitor`、`core.hooksPath`、`core.sshCommand` 与 `protocol.ext.allow=never`；仅在用户显式启用 `--trust-repo-hooks` 时才放开仓库 hooks。
 - 提交历史优先走进程内 `gix` `rev_walk`，减少子进程启动开销。
-- 优先复用 `git_core`、`git_types`、`backend`、`review_model` 和 `review_ledger` 的现有能力，新增跨 crate 能力时保持错误类型和公共 API 边界清晰。
+- 优先复用 `git_core`、`core`、`backend` 和 `review_ledger` 的现有能力，新增跨 crate 能力时保持错误类型和公共 API 边界清晰。
 
 ### 远程连接、Web 与安全约束
 

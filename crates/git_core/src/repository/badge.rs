@@ -6,7 +6,7 @@ use crate::cli_runner::GitCli;
 use crate::context::{RepoContext, RepoContextExt};
 use crate::status::list_changes_smart;
 
-pub use githunk_git_types::repo::{RepoBadgeStatus, RepoOperationBadge};
+pub use githunk_core::repo::{RepoBadgeStatus, RepoOperationBadge};
 
 /// Inspects a repository's current branch, operation state, upstream ahead/behind
 /// counts, and working-tree change counts purely in-process via `gix`.

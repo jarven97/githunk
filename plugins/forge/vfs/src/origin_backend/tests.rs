@@ -1,6 +1,6 @@
 use super::diff::normalize_unified_patch;
 use super::*;
-use githunk_git_types::{HistoryVisibility, RepoFilePreviewContent};
+use githunk_core::{HistoryVisibility, RepoFilePreviewContent};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;

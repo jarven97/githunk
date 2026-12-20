@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, ChangeKind, CommitHistory, CommitInfo, CommitLineStats, CommitRefs,
     CommitSummary, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp, ConflictStages,

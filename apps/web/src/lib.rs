@@ -14,8 +14,8 @@ use githunk_backend::{
     MemoryAsyncPersistenceStore, OriginConnectionState, RepoBackend, RepoServiceBundle,
     StaticBackendRouter,
 };
-use githunk_git_types::RepoOrigin;
-use githunk_git_types::workspace::WorkspaceStore;
+use githunk_core::RepoOrigin;
+use githunk_core::workspace::WorkspaceStore;
 use std::path::Path;
 
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
@@ -549,8 +549,8 @@ impl githunk_backend::AsyncTerminalExecutor for DemoTerminalExecutor {
                         .filter(|r| {
                             matches!(
                                 r.kind,
-                                githunk_git_types::RefKind::LocalBranch
-                                    | githunk_git_types::RefKind::RemoteBranch
+                                githunk_core::RefKind::LocalBranch
+                                    | githunk_core::RefKind::RemoteBranch
                             )
                         })
                         .map(|r| {
@@ -568,7 +568,7 @@ impl githunk_backend::AsyncTerminalExecutor for DemoTerminalExecutor {
                     let refs = backend.list_refs().unwrap_or_default();
                     let out = refs
                         .into_iter()
-                        .filter(|r| matches!(r.kind, githunk_git_types::RefKind::Tag))
+                        .filter(|r| matches!(r.kind, githunk_core::RefKind::Tag))
                         .map(|r| r.name)
                         .collect::<Vec<_>>()
                         .join("\n");
@@ -1214,7 +1214,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
 #[cfg(target_family = "wasm")]
 struct WebConnectedSession {
     client: Rc<githunk_plugin_remote_client::WebSocketRpcClient>,
-    discovered_repos: Vec<githunk_git_types::RepoSummary>,
+    discovered_repos: Vec<githunk_core::RepoSummary>,
     settings_json: Option<String>,
     keymap_json: Option<String>,
     workspaces_json: Option<String>,

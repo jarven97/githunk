@@ -66,7 +66,7 @@ impl AppShell {
             CenterView::FilePreview => {
                 tab.file_preview()
                     .is_some_and(|preview| match &preview.content {
-                        githunk_git_types::RepoFilePreviewContent::Text { is_markdown, .. } => {
+                        githunk_core::RepoFilePreviewContent::Text { is_markdown, .. } => {
                             !(*is_markdown && self.file_tree_diff.diff_markdown_preview)
                         }
                         _ => false,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use githunk_git_types::{CommitHistory, CommitPair};
+use githunk_core::{CommitHistory, CommitPair};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SidebarFolderId {
@@ -260,7 +260,7 @@ pub enum RepoUndoAction {
     HeadMove {
         prev_head: String,
         next_head: String,
-        mode: githunk_git_types::ResetMode,
+        mode: githunk_core::ResetMode,
     },
     StashPush {
         message: Option<String>,
@@ -300,7 +300,7 @@ impl RepoUndoAction {
             self,
             Self::Checkout { .. }
                 | Self::HeadMove {
-                    mode: githunk_git_types::ResetMode::Hard | githunk_git_types::ResetMode::Mixed,
+                    mode: githunk_core::ResetMode::Hard | githunk_core::ResetMode::Mixed,
                     ..
                 }
         )
@@ -345,7 +345,7 @@ fn oid_prefix_key(oid: &[u8; 20]) -> u64 {
 pub struct CompactOidIndex(Box<[u32]>);
 
 impl CompactOidIndex {
-    pub fn build(commits: &[githunk_git_types::CommitInfo]) -> Self {
+    pub fn build(commits: &[githunk_core::CommitInfo]) -> Self {
         let mut entries: Vec<(u64, u32)> = commits
             .iter()
             .enumerate()
@@ -358,7 +358,7 @@ impl CompactOidIndex {
         Self(entries.into_iter().map(|(_, idx)| idx).collect())
     }
 
-    pub fn get(&self, commits: &[githunk_git_types::CommitInfo], oid: [u8; 20]) -> Option<usize> {
+    pub fn get(&self, commits: &[githunk_core::CommitInfo], oid: [u8; 20]) -> Option<usize> {
         self.0
             .binary_search_by(|&idx| commits[idx as usize].oid.cmp(&oid))
             .ok()

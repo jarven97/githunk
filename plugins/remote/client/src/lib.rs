@@ -49,7 +49,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use githunk_backend::{ActivityBackend, RepoBackend};
-    use githunk_git_types::{ActivityBranchScope, RepoContext};
+    use githunk_core::{ActivityBranchScope, RepoContext};
     use githunk_plugin_remote_proto::{
         MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
         RpcRequest, RpcResponse, ServerCapabilities, WireChangeKind, WireFileChange,
@@ -154,7 +154,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             scan,
-            githunk_git_types::IncrementalHeaderScanOutcome::Unchanged
+            githunk_core::IncrementalHeaderScanOutcome::Unchanged
         ));
     }
 
@@ -164,7 +164,7 @@ mod tests {
         use std::rc::Rc;
 
         use githunk_backend::{BackendError, GitBackendCapabilities};
-        use githunk_git_types::{
+        use githunk_core::{
             ChangeKind, FileChange, FileDiffData, HistoryVisibility, RefInfo, RefKind, RepoOrigin,
             RepoTargetKind, ResolvedRepoTarget, SnapshotRefreshTimings,
         };
@@ -282,7 +282,7 @@ mod tests {
                     RpcRequest::LoadWorktreeFileDiffs { changes_bytes, .. } => {
                         let changes: Vec<FileChange> =
                             githunk_plugin_remote_proto::decode_payload(&changes_bytes).unwrap();
-                        let diffs: Vec<githunk_git_types::FileDiff> = changes
+                        let diffs: Vec<githunk_core::FileDiff> = changes
                             .into_iter()
                             .map(|c| {
                                 build_file_diff(FileDiffData {

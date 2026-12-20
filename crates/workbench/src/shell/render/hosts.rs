@@ -220,7 +220,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
             .ok();
     }
 
-    fn set_commit_search_options(&self, options: githunk_git_types::SearchOptions, cx: &mut App) {
+    fn set_commit_search_options(&self, options: githunk_core::SearchOptions, cx: &mut App) {
         self.app
             .update(cx, |app, cx| {
                 app.set_commit_search_options(options, cx);
@@ -250,7 +250,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
             .ok();
     }
 
-    fn set_sidebar_search_options(&self, options: githunk_git_types::SearchOptions, cx: &mut App) {
+    fn set_sidebar_search_options(&self, options: githunk_core::SearchOptions, cx: &mut App) {
         self.app
             .update(cx, |app, cx| {
                 if let Some(tab) = app.active_tab() {
@@ -296,7 +296,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         &self,
         tab_id: u64,
         oid: [u8; 20],
-        target: githunk_git_types::VisibilityTarget,
+        target: githunk_core::VisibilityTarget,
         cx: &mut App,
     ) {
         self.app
@@ -378,7 +378,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn toggle_hide(
         &self,
         tab: &Entity<RepoTab>,
-        target: githunk_git_types::VisibilityTarget,
+        target: githunk_core::VisibilityTarget,
         cx: &mut App,
     ) {
         self.app
@@ -389,7 +389,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn toggle_solo(
         &self,
         tab: &Entity<RepoTab>,
-        target: githunk_git_types::VisibilityTarget,
+        target: githunk_core::VisibilityTarget,
         cx: &mut App,
     ) {
         self.app
@@ -492,7 +492,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn append_copy_patch_menu(
         &self,
         tab: &Entity<RepoTab>,
-        commit: githunk_git_types::CommitInfo,
+        commit: githunk_core::CommitInfo,
         preferred_branch: Option<String>,
         menu: gpui_kit::component::menu::PopupMenu,
         cx: &mut App,
@@ -508,7 +508,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn append_compare_menu(
         &self,
         tab: &Entity<RepoTab>,
-        commit: githunk_git_types::CommitInfo,
+        commit: githunk_core::CommitInfo,
         menu: gpui_kit::component::menu::PopupMenu,
         cx: &mut App,
     ) -> gpui_kit::component::menu::PopupMenu {
@@ -530,7 +530,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn add_solo_targets(
         &self,
         tab: &Entity<RepoTab>,
-        targets: Vec<githunk_git_types::VisibilityTarget>,
+        targets: Vec<githunk_core::VisibilityTarget>,
         cx: &mut App,
     ) {
         self.app
@@ -704,7 +704,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn resolve_submodule_conflict(
         &self,
         path: PathBuf,
-        resolution: githunk_git_types::SubmoduleConflictResolution,
+        resolution: githunk_core::SubmoduleConflictResolution,
         _window: &mut Window,
         cx: &mut App,
     ) {
@@ -844,7 +844,7 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
     fn resolve_file_tree_submodule_conflict(
         &self,
         path: PathBuf,
-        resolution: githunk_git_types::SubmoduleConflictResolution,
+        resolution: githunk_core::SubmoduleConflictResolution,
         cx: &mut App,
     ) {
         self.app

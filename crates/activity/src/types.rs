@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_backend::ActivityBackend;
-use githunk_git_types::ActivityBranchScope;
+use githunk_core::ActivityBranchScope;
 use githunk_plugin_review_api::ReviewLedgerStore;
 use githunk_plugin_review_api::ReviewRecord;
 use gpui_kit::{App, Entity, SharedString, Window};

@@ -3,13 +3,17 @@ pub mod commit;
 pub mod compact;
 pub mod context;
 pub mod diff;
+pub mod diff_engine;
+pub mod diff_row;
 pub mod fuzzy;
+pub mod graph_layout;
 pub mod hunk_patch;
 pub mod ignore;
 pub mod oid;
 pub mod ops;
 pub mod origin;
 pub mod repo;
+pub mod review_types;
 pub mod status;
 pub mod visibility;
 pub mod workbench;
@@ -70,4 +74,17 @@ pub use workbench::{
 pub use workspace::{
     ACTIVITY_TAB_ID, GroupedRepositories, HUB_TAB_ID, RepositoryEntry, SETTINGS_TAB_ID, Workspace,
     WorkspaceColor, WorkspaceRepoGroup, WorkspaceStore, is_tool_tab_id, new_repo_id,
+};
+
+pub use diff_engine::{
+    BlobDiff, MAX_DISPLAY_LINE_BYTES, diff_blobs, diff_blobs_with_presence, truncate_display_line,
+};
+pub use diff_row::{DiffRow, LineKind};
+pub use graph_layout::{
+    GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,
+    layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,
+    layout_graph_with_wip_and_colors,
+};
+pub use review_types::{
+    ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict,
 };

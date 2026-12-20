@@ -671,7 +671,7 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .map(|tab| tab.read(cx).id)
             .collect::<Vec<_>>();
         assert_eq!(loaded, vec![1, 2, 3]);
-        let local_key = githunk_git_types::RepoOrigin::Local.connection_key();
+        let local_key = githunk_core::RepoOrigin::Local.connection_key();
         assert!(
             app.tab_state
                 .pending_repositories
@@ -4596,8 +4596,8 @@ fn new_test_web_app(
     persistence: std::rc::Rc<githunk_backend::MemoryAsyncPersistenceStore>,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::AppShell>,
-) -> (crate::AppShell, githunk_git_types::RepoOrigin) {
-    let web_origin = githunk_git_types::RepoOrigin::RemoteWeb {
+) -> (crate::AppShell, githunk_core::RepoOrigin) {
+    let web_origin = githunk_core::RepoOrigin::RemoteWeb {
         endpoint: endpoint.to_owned(),
     };
     let bundle = std::rc::Rc::new(githunk_backend::RepoServiceBundle {
@@ -4674,7 +4674,7 @@ fn remote_web_bootstrap_restores_desktop_tabs_skips_ssh_and_normalizes_save(
     let alpha = PathBuf::from("/srv/repos/alpha");
     let beta = PathBuf::from("/srv/repos/beta");
     let ssh_repo = PathBuf::from("/remote/gamma");
-    let ssh_origin = githunk_git_types::RepoOrigin::RemoteSsh {
+    let ssh_origin = githunk_core::RepoOrigin::RemoteSsh {
         destination: "dev@example.invalid".to_owned(),
         port: Some(22),
         remote_binary: None,
@@ -4684,13 +4684,13 @@ fn remote_web_bootstrap_restores_desktop_tabs_skips_ssh_and_normalizes_save(
 
     let mut desktop_store = crate::workspaces::WorkspaceStore::default();
     let id_alpha = desktop_store.record_repository_with_origin(
-        githunk_git_types::RepoOrigin::Local,
+        githunk_core::RepoOrigin::Local,
         &alpha,
         Some("alpha"),
         githunk_platform::normalize_lexical_path,
     );
     let id_beta = desktop_store.record_repository_with_origin(
-        githunk_git_types::RepoOrigin::Local,
+        githunk_core::RepoOrigin::Local,
         &beta,
         Some("beta"),
         githunk_platform::normalize_lexical_path,
@@ -4780,8 +4780,8 @@ fn remote_web_bootstrap_restores_desktop_tabs_skips_ssh_and_normalizes_save(
         .iter()
         .find(|entry| entry.path == ssh_repo)
         .expect("ssh entry preserved");
-    assert_eq!(alpha_entry.origin, githunk_git_types::RepoOrigin::Local);
-    assert_eq!(beta_entry.origin, githunk_git_types::RepoOrigin::Local);
+    assert_eq!(alpha_entry.origin, githunk_core::RepoOrigin::Local);
+    assert_eq!(beta_entry.origin, githunk_core::RepoOrigin::Local);
     assert_eq!(ssh_entry.origin, ssh_origin);
 }
 
@@ -4908,7 +4908,7 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
 
     // 1. Empty non-git folder -> sets open_error and opens no repository tabs.
     app.update(cx, |app, cx| {
-        app.open_folder_for_origin(githunk_git_types::RepoOrigin::Local, empty_dir.clone(), cx);
+        app.open_folder_for_origin(githunk_core::RepoOrigin::Local, empty_dir.clone(), cx);
     });
     cx.run_until_parked();
     with_app(cx, |cx| {
@@ -4925,11 +4925,7 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
 
     // 2. Single git repository -> opens directly without creating a workspace.
     app.update(cx, |app, cx| {
-        app.open_folder_for_origin(
-            githunk_git_types::RepoOrigin::Local,
-            single_repo.clone(),
-            cx,
-        );
+        app.open_folder_for_origin(githunk_core::RepoOrigin::Local, single_repo.clone(), cx);
     });
     cx.run_until_parked();
     with_app(cx, |cx| {
@@ -4944,7 +4940,7 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
 
     // 3. Multi-repo folder -> creates a workspace and opens first repo active + second lazy.
     app.update(cx, |app, cx| {
-        app.open_folder_for_origin(githunk_git_types::RepoOrigin::Local, multi_dir.clone(), cx);
+        app.open_folder_for_origin(githunk_core::RepoOrigin::Local, multi_dir.clone(), cx);
     });
     cx.run_until_parked();
     with_app(cx, |cx| {

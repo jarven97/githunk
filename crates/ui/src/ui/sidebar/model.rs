@@ -14,7 +14,7 @@ pub(super) struct SidebarKey {
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
-    pub(super) search_options: githunk_git_types::SearchOptions,
+    pub(super) search_options: githunk_core::SearchOptions,
     pub(super) history_visibility: HistoryVisibility,
 }
 
@@ -233,14 +233,14 @@ pub enum SidebarGitAction {
     },
     ResolveSubmoduleConflict {
         path: PathBuf,
-        resolution: githunk_git_types::SubmoduleConflictResolution,
+        resolution: githunk_core::SubmoduleConflictResolution,
     },
 }
 
 /// Resolves double-clicking or checking out a remote branch like `origin/feat`
 /// to `(local_branch_name, create_tracking)`.
 pub fn resolve_remote_branch_checkout(
-    snapshot: &githunk_git_types::RepoSnapshot,
+    snapshot: &githunk_core::RepoSnapshot,
     remote_branch: &str,
 ) -> Option<(String, bool)> {
     if let Some((local, _)) = snapshot
@@ -298,7 +298,7 @@ pub enum RemoteBranchDoubleClickPlan {
 }
 
 pub fn resolve_remote_branch_double_click(
-    snapshot: &githunk_git_types::RepoSnapshot,
+    snapshot: &githunk_core::RepoSnapshot,
     remote_branch: &str,
 ) -> Option<RemoteBranchDoubleClickPlan> {
     let (local_branch, create_tracking) = resolve_remote_branch_checkout(snapshot, remote_branch)?;
@@ -314,8 +314,8 @@ pub fn resolve_remote_branch_double_click(
     if let (Some(local_oid), Some(remote_oid)) = (local_tip, remote_tip)
         && local_oid != remote_oid
     {
-        let local_hex = githunk_git_types::oid_hex(&local_oid);
-        let remote_hex = githunk_git_types::oid_hex(&remote_oid);
+        let local_hex = githunk_core::oid_hex(&local_oid);
+        let remote_hex = githunk_core::oid_hex(&remote_oid);
         return Some(RemoteBranchDoubleClickPlan::PromptDiverged {
             local_branch,
             remote_branch: remote_branch.to_owned(),
@@ -489,7 +489,7 @@ impl SidebarGitAction {
 
 pub type SidebarScopeActiveFn = Rc<dyn Fn(u64, &Path, &App) -> bool>;
 pub type SidebarWindowFn = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type SidebarSearchOptionsFn = Rc<dyn Fn(githunk_git_types::SearchOptions, &mut App)>;
+pub type SidebarSearchOptionsFn = Rc<dyn Fn(githunk_core::SearchOptions, &mut App)>;
 pub type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
 pub type SidebarRunGitActionFn =
     Rc<dyn Fn(Entity<RepoTab>, SidebarGitAction, PathBuf, &mut Window, &mut App)>;

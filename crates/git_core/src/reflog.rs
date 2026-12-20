@@ -3,10 +3,10 @@
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-pub use githunk_git_types::ReflogEntry;
+pub use githunk_core::ReflogEntry;
 
 fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
-    githunk_git_types::oid::parse_oid(hex)
+    githunk_core::oid::parse_oid(hex)
 }
 
 /// Loads up to `limit` entries from the `HEAD` reflog, reading `.git/logs/HEAD`

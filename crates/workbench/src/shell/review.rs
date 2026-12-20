@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_git_types::{
+use githunk_core::{
     ChangeKind, CommitPair, FileChange, RepoContext, default_review_base_branch, oid_hex,
 };
+use githunk_core::{DiffRow, LineKind};
 use githunk_plugin_review_api::{
     BranchReviewBookmark, ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewDraft,
     ReviewMarkdownInput, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
@@ -12,7 +13,6 @@ use githunk_plugin_review_api::{
     format_review_markdown, format_single_comment_markdown, new_ledger_id,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
-use githunk_review_model::{DiffRow, LineKind};
 use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
@@ -3146,11 +3146,11 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
+    use githunk_core::{DiffRow, LineKind};
     use githunk_plugin_review_api::{
         ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewSource,
         ReviewTarget, ReviewVerdict,
     };
-    use githunk_review_model::{DiffRow, LineKind};
 
     use super::{
         MultiRepoReviewCandidate, branch_ref_for, extract_code_excerpt_from_rows,

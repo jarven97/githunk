@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate, TimeZone};
 use githunk_backend::ActivityBackend;
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan,
     RepoContext,

@@ -1,5 +1,5 @@
 pub use crate::error::DiffError;
-pub use githunk_git_types::diff::{
+pub use githunk_core::diff::{
     ConflictStages, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, RepoFilePreview,
     RepoFilePreviewContent, SubmoduleDiff,
 };
@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use githunk_review_model::diff_engine::{MAX_DIFF_BYTES, skipped_file_diff};
+use githunk_core::diff_engine::{MAX_DIFF_BYTES, skipped_file_diff};
 use gix::Repository;
 
 use crate::context::RepoContext;
@@ -498,7 +498,7 @@ fn read_tree_blob(
 }
 
 pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDiff, DiffError> {
-    let diff = githunk_review_model::diff_blobs_with_presence(path, Some(before), Some(after))?;
+    let diff = githunk_core::diff_blobs_with_presence(path, Some(before), Some(after))?;
     let image = DiffImageFormat::from_path(path).map(|format| ImageDiff {
         before: Some(ImageDiffSide {
             format,
@@ -576,7 +576,7 @@ fn diff_sources(
         return Ok(submodule_diff(path, before, after));
     }
     let mut diff =
-        githunk_review_model::diff_blobs_with_presence(path, before.as_deref(), after.as_deref())?;
+        githunk_core::diff_blobs_with_presence(path, before.as_deref(), after.as_deref())?;
     diff.patch = patch_with_modes(diff.patch, before, after);
     diff.full_patch = patch_with_modes(diff.full_patch, before, after);
     let image = extract_image_diff(path, before, after);
@@ -648,7 +648,7 @@ fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileD
     }
     let added = u32::from(after_text.is_some());
     let removed = u32::from(before_text.is_some());
-    let rows = githunk_review_model::diff_blobs_with_presence(
+    let rows = githunk_core::diff_blobs_with_presence(
         path,
         before_text.as_deref().map(str::as_bytes),
         after_text.as_deref().map(str::as_bytes),

@@ -157,8 +157,8 @@
     <!-- Card 4: Domain models -->
     <rect x="804" y="404" width="186" height="90" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.4" filter="url(#card-shadow)"/>
     <text x="897" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">纯领域模型与账本</text>
-    <text x="897" y="448" text-anchor="middle" font-size="11" fill="#475569">crates/git_types</text>
-    <text x="897" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">crates/review_model</text>
+    <text x="897" y="448" text-anchor="middle" font-size="11" fill="#475569">crates/core</text>
+    <text x="897" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">types / diff / graph / review</text>
     <text x="897" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">crates/review_ledger</text>
   </g>
 

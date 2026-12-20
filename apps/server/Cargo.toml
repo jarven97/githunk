@@ -18,7 +18,7 @@ futures-util = "0.3"
 getrandom = "0.3"
 githunk-backend.workspace = true
 githunk-git-core.workspace = true
-githunk-git-types.workspace = true
+githunk-core.workspace = true
 githunk-plugin-remote-proto = { workspace = true, features = ["compression", "deflate", "git-types"] }
 githunk-plugin-review-ledger.workspace = true
 hyper = { version = "1", features = ["http1", "server"] }

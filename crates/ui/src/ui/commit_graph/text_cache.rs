@@ -20,7 +20,7 @@ pub(super) struct CommitTextEpoch {
     pub(super) palette_hash: u64,
     pub(super) author_filter_active: bool,
     pub(super) search_query: SharedString,
-    pub(super) search_options: githunk_git_types::SearchOptions,
+    pub(super) search_options: githunk_core::SearchOptions,
     pub(super) ref_metadata_fingerprint: u64,
     pub(super) locale: String,
 }
@@ -59,7 +59,7 @@ pub(super) struct CachedWipLabel {
 }
 
 pub(super) struct CommitTextCache {
-    pub(super) history: Option<Arc<githunk_git_types::CommitHistory>>,
+    pub(super) history: Option<Arc<githunk_core::CommitHistory>>,
     pub(super) epoch: Option<CommitTextEpoch>,
     pub(super) rows: LruCache<CommitTextRowKey, Rc<PreparedCommitText>>,
     pub(super) branch_owners: Vec<Option<usize>>,
@@ -108,7 +108,7 @@ impl CommitTextCache {
 
     pub(super) fn get_or_compute_related_chain(
         &mut self,
-        commits: &Arc<githunk_git_types::CommitHistory>,
+        commits: &Arc<githunk_core::CommitHistory>,
         layout: &Arc<GraphLayout>,
         selected_oid: [u8; 20],
     ) -> Rc<RelatedCommitChain> {
@@ -131,7 +131,7 @@ impl CommitTextCache {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sync_epoch(
         &mut self,
-        commits: &Arc<githunk_git_types::CommitHistory>,
+        commits: &Arc<githunk_core::CommitHistory>,
         layout: &GraphLayout,
         ref_metadata: &RefSlotMetadata,
         column_widths: [f32; 6],
@@ -139,7 +139,7 @@ impl CommitTextCache {
         colors: ThemeColor,
         author_filter_active: bool,
         search_query: &SharedString,
-        search_options: githunk_git_types::SearchOptions,
+        search_options: githunk_core::SearchOptions,
     ) {
         let palette_hash = lane_palette_hash(colors);
         let locale = rust_i18n::locale();
@@ -215,7 +215,7 @@ impl CommitTextCache {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn get_or_fit_ghost_ref(
         &mut self,
-        commits: &githunk_git_types::CommitHistory,
+        commits: &githunk_core::CommitHistory,
         tip_index: usize,
         ref_metadata: &RefSlotMetadata,
         column_widths: [f32; 6],
@@ -234,7 +234,7 @@ impl CommitTextCache {
             colors.muted_foreground.opacity(0.85),
             colors.warning.opacity(0.85),
             "",
-            githunk_git_types::SearchOptions::default(),
+            githunk_core::SearchOptions::default(),
             None,
             true,
             window,
@@ -289,7 +289,7 @@ impl CommitTextCache {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn get_or_fit_synced(
         &mut self,
-        commits: &Arc<githunk_git_types::CommitHistory>,
+        commits: &Arc<githunk_core::CommitHistory>,
         ref_metadata: &RefSlotMetadata,
         index: usize,
         column_widths: [f32; 6],
@@ -302,7 +302,7 @@ impl CommitTextCache {
         author_filter_active: bool,
         is_dimmed: bool,
         search_query: &str,
-        search_options: githunk_git_types::SearchOptions,
+        search_options: githunk_core::SearchOptions,
         window: &mut gpui_kit::Window,
     ) -> Rc<PreparedCommitText> {
         let key = CommitTextRowKey {
@@ -337,7 +337,7 @@ impl CommitTextCache {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn get_or_fit(
         &mut self,
-        commits: &Arc<githunk_git_types::CommitHistory>,
+        commits: &Arc<githunk_core::CommitHistory>,
         layout: &GraphLayout,
         ref_metadata: &RefSlotMetadata,
         index: usize,
@@ -351,7 +351,7 @@ impl CommitTextCache {
         author_filter_active: bool,
         is_dimmed: bool,
         search_query: &SharedString,
-        search_options: githunk_git_types::SearchOptions,
+        search_options: githunk_core::SearchOptions,
         window: &mut gpui_kit::Window,
     ) -> Rc<PreparedCommitText> {
         self.sync_epoch(
@@ -524,7 +524,7 @@ impl CommitTextCacheHandle {
     pub(super) fn owner_oid_for_commit(
         &self,
         commit_index: usize,
-        commits: &githunk_git_types::CommitHistory,
+        commits: &githunk_core::CommitHistory,
     ) -> Option<[u8; 20]> {
         let cache = self.0.borrow();
         let tip_index = cache.branch_owners.get(commit_index).copied().flatten()?;
@@ -754,7 +754,7 @@ pub(super) struct SearchHighlightStyle {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fitted_commit_text(
-    commit: &githunk_git_types::CommitInfo,
+    commit: &githunk_core::CommitInfo,
     ref_metadata: &RefSlotMetadata,
     column_widths: [f32; 6],
     rem_size: gpui_kit::Pixels,
@@ -766,7 +766,7 @@ pub(super) fn fitted_commit_text(
     author_filter_active: bool,
     is_dimmed: bool,
     search_query: &str,
-    search_options: githunk_git_types::SearchOptions,
+    search_options: githunk_core::SearchOptions,
     window: &mut gpui_kit::Window,
 ) -> PreparedCommitText {
     let subject = display_subject(&commit.subject);
@@ -819,19 +819,18 @@ pub(super) fn fitted_commit_text(
     });
 
     let subject_ranges = if !search_query.is_empty() {
-        githunk_git_types::search_match_ranges(subject, search_query, search_options)
-            .unwrap_or_default()
+        githunk_core::search_match_ranges(subject, search_query, search_options).unwrap_or_default()
     } else {
         Vec::new()
     };
     let author_ranges = if !search_query.is_empty() {
-        githunk_git_types::search_match_ranges(commit.author_name(), search_query, search_options)
+        githunk_core::search_match_ranges(commit.author_name(), search_query, search_options)
             .unwrap_or_default()
     } else {
         Vec::new()
     };
     let oid_ranges = if !search_query.is_empty() {
-        githunk_git_types::oid_prefix_match_range(&commit.oid, short_oid.len(), search_query)
+        githunk_core::oid_prefix_match_range(&commit.oid, short_oid.len(), search_query)
             .into_iter()
             .collect()
     } else {

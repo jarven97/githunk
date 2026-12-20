@@ -376,12 +376,12 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use githunk_backend::{AsyncDeliveryRunner, BackendRouter, GitBackendCapabilities};
-    use githunk_git_core::{GitCli, LocalAsyncGitService};
-    use githunk_git_types::{
+    use githunk_core::{
         ChangeKind, FileChange, LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus,
         RepoContext, RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
         SnapshotRefreshTimings, compute_snapshot_refs_fingerprint, sidebar_fingerprint,
     };
+    use githunk_git_core::{GitCli, LocalAsyncGitService};
     use githunk_plugin_remote_client::proto::messages::{
         WireCommitHistory, WireCommitInfo, WireCommitSummary, WireFileDiffData, WireRefInfo,
         WireRefKind, WireWorktreeInfo,

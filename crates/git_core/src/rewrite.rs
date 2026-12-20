@@ -15,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-pub use githunk_git_types::ops::{RebaseAction, RebasePlanItem, Rewrite};
+pub use githunk_core::ops::{RebaseAction, RebasePlanItem, Rewrite};
 
 /// Loads the chronological commit list for an interactive rebase starting after
 /// `base_oid` (`base_oid..HEAD`).

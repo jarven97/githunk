@@ -14,7 +14,7 @@ serde_json.workspace = true
 [dev-dependencies]
 futures.workspace = true
 githunk-backend.workspace = true
-githunk-git-types.workspace = true
+githunk-core.workspace = true
 githunk-platform.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]

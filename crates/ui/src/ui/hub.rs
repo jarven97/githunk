@@ -52,10 +52,10 @@ impl Render for DraggedHubRepoPreview {
 
 use std::collections::{HashMap, HashSet};
 
-use githunk_git_types::{BatchPullOutcome, BatchPullStrategy, RepoBadgeStatus, RepoOperationBadge};
+use githunk_core::{BatchPullOutcome, BatchPullStrategy, RepoBadgeStatus, RepoOperationBadge};
 
 use crate::types::WorkspaceColorExt as _;
-use githunk_git_types::workspace::{GroupedRepositories, Workspace};
+use githunk_core::workspace::{GroupedRepositories, Workspace};
 
 #[derive(Clone)]
 pub struct HubExternalApp {

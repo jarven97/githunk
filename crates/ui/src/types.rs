@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_git_types::commit::CommitHistory;
-use githunk_git_types::ops::ResetMode;
-use githunk_review_model::{
+use githunk_core::commit::CommitHistory;
+use githunk_core::ops::ResetMode;
+use githunk_core::{
     GraphLayout, layout_graph_with_head_and_colors, layout_graph_with_wip_and_colors,
 };
 use gpui_kit::{App, Global, Hsla, Pixels, hsla, px};
@@ -264,7 +264,7 @@ pub enum BottomPanelTab {
     AppLog,
 }
 
-pub use githunk_git_types::workspace::WorkspaceColor;
+pub use githunk_core::workspace::WorkspaceColor;
 
 /// GPUI color and localized label helpers for `WorkspaceColor`.
 pub trait WorkspaceColorExt: Sized + Copy {

@@ -2,11 +2,8 @@ use super::*;
 
 /// Formats a foreground Git remote error, appending a localized host-environment
 /// troubleshooting hint when the stderr indicates a transport authentication failure.
-pub(super) fn format_git_remote_error(
-    error: &str,
-    origin: &githunk_git_types::RepoOrigin,
-) -> String {
-    if !githunk_git_types::is_git_auth_error_stderr(error) {
+pub(super) fn format_git_remote_error(error: &str, origin: &githunk_core::RepoOrigin) -> String {
+    if !githunk_core::is_git_auth_error_stderr(error) {
         return error.to_owned();
     }
     let hint = if origin.is_remote() {
@@ -19,7 +16,7 @@ pub(super) fn format_git_remote_error(
 
 async fn resolve_head_hex(
     bundle: &githunk_backend::RepoServiceBundle,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
 ) -> Option<String> {
     bundle
         .read
@@ -31,7 +28,7 @@ async fn resolve_head_hex(
 
 async fn resolve_branch_oid(
     bundle: &githunk_backend::RepoServiceBundle,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     branch: &str,
 ) -> Option<String> {
     let reference = format!("refs/heads/{branch}");
@@ -43,9 +40,7 @@ async fn resolve_branch_oid(
         .flatten()
 }
 
-fn current_checkout_target(
-    snapshot: &githunk_git_types::RepoSnapshot,
-) -> Option<state::CheckoutTarget> {
+fn current_checkout_target(snapshot: &githunk_core::RepoSnapshot) -> Option<state::CheckoutTarget> {
     if snapshot
         .branches
         .iter()
@@ -55,13 +50,13 @@ fn current_checkout_target(
     } else {
         snapshot
             .head
-            .map(|oid| state::CheckoutTarget::Detached(githunk_git_types::oid_hex(&oid)))
+            .map(|oid| state::CheckoutTarget::Detached(githunk_core::oid_hex(&oid)))
     }
 }
 
 async fn execute_checkout_target(
     bundle: &githunk_backend::RepoServiceBundle,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     target: &state::CheckoutTarget,
 ) -> Result<(), githunk_backend::BackendError> {
     match target {
@@ -82,7 +77,7 @@ async fn execute_checkout_target(
 
 async fn execute_undo_action(
     bundle: &githunk_backend::RepoServiceBundle,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     action: &state::RepoUndoAction,
     is_undo: bool,
 ) -> Result<(), githunk_backend::BackendError> {
@@ -109,7 +104,7 @@ async fn execute_undo_action(
                 .reset_commit(
                     context.clone(),
                     if is_undo { prev_head } else { next_head }.clone(),
-                    githunk_git_types::ResetMode::Soft,
+                    githunk_core::ResetMode::Soft,
                 )
                 .await
         }
@@ -223,7 +218,7 @@ pub fn spawn_log_refresh_while_busy(
     .detach();
 }
 
-pub fn default_pull_remote_name(remotes: &[githunk_git_types::RemoteInfo]) -> Option<String> {
+pub fn default_pull_remote_name(remotes: &[githunk_core::RemoteInfo]) -> Option<String> {
     remotes
         .iter()
         .find(|remote| remote.name == "origin")
@@ -235,7 +230,7 @@ impl AppShell {
     pub fn commit_copy_patch_menu(
         &mut self,
         tab: &Entity<RepoTab>,
-        commit: githunk_git_types::CommitInfo,
+        commit: githunk_core::CommitInfo,
         preferred_branch: Option<String>,
         menu: PopupMenu,
         cx: &mut Context<Self>,
@@ -250,7 +245,7 @@ impl AppShell {
             .as_ref()
             .and_then(|snapshot| snapshot.remote_url.clone());
         let scope = (id, worktree, generation);
-        let full_oid = githunk_git_types::oid_hex(&commit.oid);
+        let full_oid = githunk_core::oid_hex(&commit.oid);
         let branch = preferred_branch.or_else(|| commit_branch_name(&commit).map(str::to_owned));
         let branch_link = branch.as_deref().and_then(|branch_name| {
             let snapshot = tab_state.snapshot.as_ref()?;
@@ -282,8 +277,7 @@ impl AppShell {
                 .remotes
                 .iter()
                 .find(|remote| remote.name == remote_name)?;
-            let url =
-                githunk_git_types::branch_url_from_remote(&info.fetch_url, &remote_branch_name)?;
+            let url = githunk_core::branch_url_from_remote(&info.fetch_url, &remote_branch_name)?;
             Some((info.name.clone(), url))
         });
         let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
@@ -432,7 +426,7 @@ impl AppShell {
     pub fn commit_compare_menu(
         &mut self,
         tab: &Entity<RepoTab>,
-        commit: githunk_git_types::CommitInfo,
+        commit: githunk_core::CommitInfo,
         menu: PopupMenu,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
@@ -444,7 +438,7 @@ impl AppShell {
             tab_state.generation,
         );
         let default_base = tab_state.snapshot.as_ref().and_then(|snapshot| {
-            let branch = githunk_git_types::default_review_base_branch(&snapshot.branches)?;
+            let branch = githunk_core::default_review_base_branch(&snapshot.branches)?;
             let oid = snapshot.ref_tip(&branch)?;
             Some((branch, oid))
         });
@@ -663,7 +657,7 @@ impl AppShell {
         if !applied {
             return;
         }
-        let target = Comparison::Commits(githunk_git_types::CommitPair::new(base_oid, target_oid));
+        let target = Comparison::Commits(githunk_core::CommitPair::new(base_oid, target_oid));
         self.sync_commit_file_tree(cx);
         self.load_comparison_files(tab.clone(), target, cx);
         self.load_comparison_diff(tab.clone(), cx);
@@ -692,8 +686,8 @@ impl AppShell {
         };
         let tab = tab.clone();
         let app = cx.weak_entity();
-        let base_hex = githunk_git_types::oid_hex(&base_oid);
-        let target_hex = githunk_git_types::oid_hex(&target_oid);
+        let base_hex = githunk_core::oid_hex(&base_oid);
+        let target_hex = githunk_core::oid_hex(&target_oid);
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .read
@@ -911,7 +905,7 @@ impl AppShell {
     pub fn resolve_submodule_conflict(
         &mut self,
         path: PathBuf,
-        resolution: githunk_git_types::SubmoduleConflictResolution,
+        resolution: githunk_core::SubmoduleConflictResolution,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.active_tab() else {
@@ -2389,7 +2383,7 @@ impl AppShell {
             return false;
         };
         let operation_generation = tab.update(cx, |tab, _| tab.begin_operation());
-        let oid_hex = githunk_git_types::oid_hex(&oid);
+        let oid_hex = githunk_core::oid_hex(&oid);
         githunk_logger::oplog::repo_action(
             &worktree,
             "commit-op",
@@ -2404,7 +2398,7 @@ impl AppShell {
             CommitHistoryAction::RebaseOnto(_) => Some(githunk_pet::PetGitEvent::RebaseSuccess),
             CommitHistoryAction::CherryPick => Some(githunk_pet::PetGitEvent::CherryPickSuccess),
             CommitHistoryAction::Revert => Some(githunk_pet::PetGitEvent::RevertSuccess),
-            CommitHistoryAction::Reset(githunk_git_types::ResetMode::Hard) => {
+            CommitHistoryAction::Reset(githunk_core::ResetMode::Hard) => {
                 Some(githunk_pet::PetGitEvent::HardResetCompleted)
             }
             _ => None,
@@ -2619,7 +2613,7 @@ impl AppShell {
                         .rewrite(
                             context.clone(),
                             oid.clone(),
-                            githunk_git_types::Rewrite::Message,
+                            githunk_core::Rewrite::Message,
                             Some(message.clone()),
                         )
                         .await
@@ -2630,7 +2624,7 @@ impl AppShell {
                         .rewrite(
                             context.clone(),
                             oid.clone(),
-                            githunk_git_types::Rewrite::Drop,
+                            githunk_core::Rewrite::Drop,
                             None,
                         )
                         .await
@@ -2641,7 +2635,7 @@ impl AppShell {
                         .rewrite(
                             context.clone(),
                             oid.clone(),
-                            githunk_git_types::Rewrite::MoveUp,
+                            githunk_core::Rewrite::MoveUp,
                             None,
                         )
                         .await
@@ -2652,7 +2646,7 @@ impl AppShell {
                         .rewrite(
                             context.clone(),
                             oid.clone(),
-                            githunk_git_types::Rewrite::MoveDown,
+                            githunk_core::Rewrite::MoveDown,
                             None,
                         )
                         .await
@@ -2757,7 +2751,7 @@ impl AppShell {
                                 action: state::RepoUndoAction::HeadMove {
                                     prev_head,
                                     next_head,
-                                    mode: githunk_git_types::ResetMode::Mixed,
+                                    mode: githunk_core::ResetMode::Mixed,
                                 },
                             })
                         }
@@ -2829,7 +2823,7 @@ impl AppShell {
                     }
                 } else if failed {
                     if let (Err(error), Some(branch_target)) = (&result, &push_branch_target)
-                        && githunk_git_types::is_push_rejected_non_fast_forward_stderr(
+                        && githunk_core::is_push_rejected_non_fast_forward_stderr(
                             error.stderr_text(),
                         )
                     {
@@ -2848,7 +2842,7 @@ impl AppShell {
                             &current,
                             error,
                             RemoteBranchPromptKind::Pull {
-                                mode: githunk_git_types::PullMode::FastForwardIfPossible,
+                                mode: githunk_core::PullMode::FastForwardIfPossible,
                             },
                             cx,
                         );
@@ -3119,7 +3113,7 @@ impl AppShell {
     pub fn run_pull_with_remote_branch(
         &mut self,
         tab: Entity<RepoTab>,
-        mode: githunk_git_types::PullMode,
+        mode: githunk_core::PullMode,
         remote: String,
         remote_branch: String,
         local_branch: Option<String>,
@@ -3192,11 +3186,11 @@ impl AppShell {
         let stderr = error.stderr_text();
         let matches_error = match kind {
             RemoteBranchPromptKind::Pull { .. } => {
-                githunk_git_types::is_pull_no_tracking_information_stderr(stderr)
+                githunk_core::is_pull_no_tracking_information_stderr(stderr)
             }
             RemoteBranchPromptKind::Push => {
-                githunk_git_types::is_push_no_upstream_branch_stderr(stderr)
-                    || githunk_git_types::is_push_upstream_branch_mismatch_stderr(stderr)
+                githunk_core::is_push_no_upstream_branch_stderr(stderr)
+                    || githunk_core::is_push_upstream_branch_mismatch_stderr(stderr)
             }
         };
         if !matches_error {
@@ -3543,7 +3537,7 @@ impl AppShell {
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.context.clone())
-            .unwrap_or_else(|| githunk_git_types::RepoContext {
+            .unwrap_or_else(|| githunk_core::RepoContext {
                 work_dir: worktree.clone(),
                 git_dir: worktree.join(".git"),
                 common_dir: worktree.join(".git"),
@@ -3590,7 +3584,7 @@ impl AppShell {
         error: &githunk_backend::BackendError,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !githunk_git_types::error_mentions_git_lfs_stderr(error.stderr_text()) {
+        if !githunk_core::error_mentions_git_lfs_stderr(error.stderr_text()) {
             return false;
         }
         self.verify_and_queue_missing_git_lfs_dialog(tab, cx);
@@ -3630,7 +3624,7 @@ impl AppShell {
                 .snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.context.clone())
-                .unwrap_or_else(|| githunk_git_types::RepoContext {
+                .unwrap_or_else(|| githunk_core::RepoContext {
                     work_dir: worktree.clone(),
                     git_dir: worktree.join(".git"),
                     common_dir: worktree.join(".git"),
@@ -3786,7 +3780,7 @@ impl AppShell {
         log_detail: String,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
-            githunk_git_types::RepoContext,
+            githunk_core::RepoContext,
         ) -> githunk_backend::BoxFuture<
             'static,
             Result<(), githunk_backend::BackendError>,
@@ -3814,7 +3808,7 @@ impl AppShell {
         log_detail: String,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
-            githunk_git_types::RepoContext,
+            githunk_core::RepoContext,
         ) -> githunk_backend::BoxFuture<
             'static,
             Result<(), githunk_backend::BackendError>,
@@ -3843,7 +3837,7 @@ impl AppShell {
         log_detail: String,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
-            githunk_git_types::RepoContext,
+            githunk_core::RepoContext,
         ) -> githunk_backend::BoxFuture<
             'static,
             Result<(), githunk_backend::BackendError>,
@@ -3872,7 +3866,7 @@ impl AppShell {
         log_detail: String,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
-            githunk_git_types::RepoContext,
+            githunk_core::RepoContext,
         ) -> githunk_backend::BoxFuture<
             'static,
             Result<(), githunk_backend::BackendError>,
@@ -3904,7 +3898,7 @@ impl AppShell {
         log_detail: String,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
-            githunk_git_types::RepoContext,
+            githunk_core::RepoContext,
         ) -> githunk_backend::BoxFuture<
             'static,
             Result<(), githunk_backend::BackendError>,
@@ -3940,9 +3934,9 @@ impl AppShell {
             .is_some_and(|entry| entry.expected_post_head.is_none());
         let pull_mode = if toolbar_op == Some(state::ActiveToolbarOperation::Pull) {
             match log_detail.as_str() {
-                "pull-ff" => Some(githunk_git_types::PullMode::FastForwardIfPossible),
-                "pull-ff-only" => Some(githunk_git_types::PullMode::FastForwardOnly),
-                "pull-rebase" => Some(githunk_git_types::PullMode::Rebase),
+                "pull-ff" => Some(githunk_core::PullMode::FastForwardIfPossible),
+                "pull-ff-only" => Some(githunk_core::PullMode::FastForwardOnly),
+                "pull-rebase" => Some(githunk_core::PullMode::Rebase),
                 _ => None,
             }
         } else {
@@ -4071,7 +4065,7 @@ impl AppShell {
                             app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
                         }
                         if log_detail == "push"
-                            && githunk_git_types::is_push_rejected_non_fast_forward_stderr(
+                            && githunk_core::is_push_rejected_non_fast_forward_stderr(
                                 error.stderr_text(),
                             )
                         {
@@ -4121,7 +4115,7 @@ impl AppShell {
                 .snapshot
                 .as_ref()
                 .and_then(|s| s.head)
-                .map(|oid| githunk_git_types::oid_hex(&oid));
+                .map(|oid| githunk_core::oid_hex(&oid));
             let has_worktree_changes = !tab_ref.changes().is_empty();
             (
                 entry.label.clone(),
@@ -5012,7 +5006,7 @@ impl AppShell {
                             );
                             if !force
                                 && let Some(blocker) =
-                                    githunk_git_types::classify_worktree_removal_blocker_stderr(
+                                    githunk_core::classify_worktree_removal_blocker_stderr(
                                         error.stderr_text(),
                                     )
                             {
@@ -5202,7 +5196,7 @@ impl AppShell {
         log_detail: String,
         operation: impl FnOnce(
             Rc<githunk_backend::RepoServiceBundle>,
-            githunk_git_types::RepoContext,
+            githunk_core::RepoContext,
         ) -> githunk_backend::BoxFuture<
             'static,
             Result<(), githunk_backend::BackendError>,
@@ -5363,7 +5357,7 @@ impl AppShell {
 #[cfg(test)]
 mod pull_no_tracking_tests {
     use super::default_pull_remote_name;
-    use githunk_git_types::RemoteInfo;
+    use githunk_core::RemoteInfo;
 
     fn remote(name: &str) -> RemoteInfo {
         RemoteInfo {
@@ -5389,7 +5383,7 @@ mod pull_no_tracking_tests {
     #[test]
     fn format_git_remote_error_appends_localized_hint_only_on_auth_errors() {
         use super::format_git_remote_error;
-        use githunk_git_types::RepoOrigin;
+        use githunk_core::RepoOrigin;
 
         let non_auth = "fatal: Could not resolve host: github.com";
         assert_eq!(

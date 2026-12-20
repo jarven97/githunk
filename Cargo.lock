@@ -2620,10 +2620,10 @@ dependencies = [
  "getrandom 0.3.4",
  "githunk-activity",
  "githunk-backend",
+ "githunk-core",
  "githunk-executor",
  "githunk-external-apps",
  "githunk-git-core",
- "githunk-git-types",
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
@@ -2635,7 +2635,6 @@ dependencies = [
  "githunk-plugin-remote-ui",
  "githunk-plugin-review-api",
  "githunk-plugin-review-ui",
- "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",
  "githunk-updater",
@@ -2663,7 +2662,7 @@ dependencies = [
  "chrono",
  "futures",
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-pet",
  "githunk-plugin-api",
  "githunk-plugin-review-api",
@@ -2680,10 +2679,21 @@ name = "githunk-backend"
 version = "0.0.1-beta.1"
 dependencies = [
  "futures",
+ "githunk-core",
  "githunk-executor",
- "githunk-git-types",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "githunk-core"
+version = "0.0.1-beta.1"
+dependencies = [
+ "gix-imara-diff",
+ "regex",
+ "serde",
+ "serde_json",
+ "smallvec",
 ]
 
 [[package]]
@@ -2703,7 +2713,7 @@ version = "0.0.1-beta.1"
 name = "githunk-file-tree"
 version = "0.0.1-beta.1"
 dependencies = [
- "githunk-git-types",
+ "githunk-core",
  "githunk-plugin-api",
  "gpui-kit",
  "rust-i18n",
@@ -2716,10 +2726,9 @@ dependencies = [
  "chrono",
  "futures",
  "githunk-backend",
+ "githunk-core",
  "githunk-executor",
- "githunk-git-types",
  "githunk-logger",
- "githunk-review-model",
  "gix",
  "notify",
  "parking_lot 0.13.0",
@@ -2727,17 +2736,6 @@ dependencies = [
  "rustix",
  "smallvec",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "githunk-git-types"
-version = "0.0.1-beta.1"
-dependencies = [
- "githunk-review-model",
- "regex",
- "serde",
- "serde_json",
- "smallvec",
 ]
 
 [[package]]
@@ -2774,7 +2772,7 @@ name = "githunk-plugin-api"
 version = "0.0.1-beta.1"
 dependencies = [
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-platform",
  "gpui-kit",
  "log",
@@ -2822,12 +2820,11 @@ name = "githunk-plugin-forge-ui"
 version = "0.0.1-beta.1"
 dependencies = [
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-vfs",
- "githunk-review-model",
  "gpui-kit",
  "rust-i18n",
  "serde_json",
@@ -2839,11 +2836,10 @@ version = "0.0.1-beta.1"
 dependencies = [
  "futures",
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-github",
  "githunk-plugin-forge-gitlab",
- "githunk-review-model",
  "gix-imara-diff",
  "lru",
  "parking_lot 0.13.0",
@@ -2858,7 +2854,7 @@ version = "0.0.1-beta.1"
 dependencies = [
  "futures",
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-plugin-api",
 ]
 
@@ -2869,12 +2865,11 @@ dependencies = [
  "chrono",
  "futures",
  "githunk-backend",
+ "githunk-core",
  "githunk-executor",
- "githunk-git-types",
  "githunk-logger",
  "githunk-plugin-remote-proto",
  "githunk-plugin-review-ledger",
- "githunk-review-model",
  "js-sys",
  "serde",
  "serde_json",
@@ -2890,7 +2885,7 @@ name = "githunk-plugin-remote-proto"
 version = "0.0.1-beta.1"
 dependencies = [
  "flate2",
- "githunk-git-types",
+ "githunk-core",
  "postcard",
  "serde",
  "thiserror 2.0.21",
@@ -2903,8 +2898,8 @@ version = "0.0.1-beta.1"
 dependencies = [
  "futures",
  "githunk-backend",
+ "githunk-core",
  "githunk-executor",
- "githunk-git-types",
  "githunk-logger",
  "githunk-platform",
  "githunk-plugin-api",
@@ -2929,8 +2924,8 @@ dependencies = [
  "chrono",
  "futures",
  "githunk-backend",
+ "githunk-core",
  "githunk-executor",
- "githunk-review-model",
  "log",
  "serde",
  "serde_json",
@@ -2944,21 +2939,12 @@ version = "0.0.1-beta.1"
 dependencies = [
  "futures",
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-review-api",
  "gpui-kit",
  "serde_json",
-]
-
-[[package]]
-name = "githunk-review-model"
-version = "0.0.1-beta.1"
-dependencies = [
- "gix-imara-diff",
- "serde",
- "smallvec",
 ]
 
 [[package]]
@@ -2971,8 +2957,8 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "githunk-backend",
+ "githunk-core",
  "githunk-git-core",
- "githunk-git-types",
  "githunk-plugin-remote-proto",
  "githunk-plugin-review-ledger",
  "http-body-util",
@@ -3005,14 +2991,13 @@ dependencies = [
  "anyhow",
  "chrono",
  "githunk-activity",
+ "githunk-core",
  "githunk-file-tree",
  "githunk-git-core",
- "githunk-git-types",
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
  "githunk-plugin-api",
- "githunk-review-model",
  "gpui-kit",
  "image",
  "log",
@@ -3048,7 +3033,7 @@ dependencies = [
  "futures",
  "githunk-activity",
  "githunk-backend",
- "githunk-git-types",
+ "githunk-core",
  "githunk-pet",
  "githunk-platform",
  "githunk-plugin-api",
@@ -3076,10 +3061,10 @@ dependencies = [
  "futures",
  "githunk-activity",
  "githunk-backend",
+ "githunk-core",
  "githunk-executor",
  "githunk-file-tree",
  "githunk-git-core",
- "githunk-git-types",
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
@@ -3087,7 +3072,6 @@ dependencies = [
  "githunk-plugin-review-api",
  "githunk-plugin-review-ledger",
  "githunk-plugin-review-ui",
- "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",
  "gpui-kit",

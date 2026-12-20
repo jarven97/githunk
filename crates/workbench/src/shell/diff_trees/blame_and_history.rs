@@ -125,18 +125,15 @@ impl AppShell {
             }
             CenterView::Diff => match tab_ref.active_diff_target()? {
                 ActiveDiff::Worktree { path } => Some((tab_id, worktree, path, None)),
-                ActiveDiff::Commit { oid, path } => Some((
-                    tab_id,
-                    worktree,
-                    path,
-                    Some(githunk_git_types::oid_hex(&oid)),
-                )),
+                ActiveDiff::Commit { oid, path } => {
+                    Some((tab_id, worktree, path, Some(githunk_core::oid_hex(&oid))))
+                }
                 ActiveDiff::Comparison { comparison, path } => match comparison {
                     Comparison::Commits(pair) => Some((
                         tab_id,
                         worktree,
                         path,
-                        Some(githunk_git_types::oid_hex(&pair.target)),
+                        Some(githunk_core::oid_hex(&pair.target)),
                     )),
                     Comparison::Worktree { .. } => Some((tab_id, worktree, path, None)),
                 },
@@ -706,7 +703,7 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let oid_hex = githunk_git_types::oid_hex(&oid);
+        let oid_hex = githunk_core::oid_hex(&oid);
         let short_oid: String = oid_hex.chars().take(7).collect();
         let path_str = path.to_string_lossy().into_owned();
         let notice = t!(

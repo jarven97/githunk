@@ -9,7 +9,7 @@ use crate::context::RepoContext;
 use crate::error::SnapshotError;
 use crate::remote::RemoteInfo;
 
-pub use githunk_git_types::repo::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot};
+pub use githunk_core::repo::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot};
 
 #[derive(Default)]
 pub(super) struct SidebarRefs {
@@ -200,13 +200,10 @@ fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) 
 
 pub(super) fn compute_snapshot_refs_fingerprint(snapshot: &RepoSnapshot) -> u64 {
     let stash_log = std::fs::read(snapshot.context.common_dir.join("logs/refs/stash")).ok();
-    githunk_git_types::compute_snapshot_refs_fingerprint_with_stash_log(
-        snapshot,
-        stash_log.as_deref(),
-    )
+    githunk_core::compute_snapshot_refs_fingerprint_with_stash_log(snapshot, stash_log.as_deref())
 }
 
-pub(super) use githunk_git_types::sidebar_fingerprint;
+pub(super) use githunk_core::sidebar_fingerprint;
 
 pub(super) fn branch_name(repo: &gix::Repository) -> Result<String, SnapshotError> {
     Ok(repo

@@ -258,7 +258,7 @@ pub fn commit(
     cli.run(&context.work_dir, &commit_args(message, no_verify, amend))
 }
 
-pub use githunk_git_types::ops::ResetMode;
+pub use githunk_core::ops::ResetMode;
 
 fn repo_has_submodules(context: &RepoContext) -> bool {
     context.work_dir.join(".gitmodules").exists()
@@ -1159,7 +1159,7 @@ pub fn reset_branch_to_remote(
     )
 }
 
-pub use githunk_git_types::ops::PullMode;
+pub use githunk_core::ops::PullMode;
 
 fn collect_initialized_submodule_contexts(context: &RepoContext) -> Vec<RepoContext> {
     if !repo_has_submodules(context) {
@@ -1651,7 +1651,7 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
     Ok(())
 }
 
-pub use githunk_git_types::ops::{BatchPullOutcome, BatchPullStrategy};
+pub use githunk_core::ops::{BatchPullOutcome, BatchPullStrategy};
 
 /// Safely pulls a single repository as part of a Workspace batch-pull sweep.
 ///
@@ -1845,7 +1845,7 @@ pub fn is_push_rejected_non_fast_forward(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    githunk_git_types::is_push_rejected_non_fast_forward_stderr(stderr)
+    githunk_core::is_push_rejected_non_fast_forward_stderr(stderr)
 }
 
 /// Returns `true` when `error` is a `git pull` failure caused by the current
@@ -1854,7 +1854,7 @@ pub fn is_pull_no_tracking_information(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    githunk_git_types::is_pull_no_tracking_information_stderr(stderr)
+    githunk_core::is_pull_no_tracking_information_stderr(stderr)
 }
 
 /// Returns `true` when a failed Git CLI command mentions `git-lfs` / `git lfs`
@@ -1863,7 +1863,7 @@ pub fn error_mentions_git_lfs(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    githunk_git_types::error_mentions_git_lfs_stderr(stderr)
+    githunk_core::error_mentions_git_lfs_stderr(stderr)
 }
 
 /// Checks whether `git lfs` is callable in the current `GitCli` environment by
@@ -1965,7 +1965,7 @@ pub fn is_push_no_upstream_branch(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    githunk_git_types::is_push_no_upstream_branch_stderr(stderr)
+    githunk_core::is_push_no_upstream_branch_stderr(stderr)
 }
 
 /// Returns `true` when `error` is a `git push` failure caused by `push.default = simple`
@@ -1975,7 +1975,7 @@ pub fn is_push_upstream_branch_mismatch(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    githunk_git_types::is_push_upstream_branch_mismatch_stderr(stderr)
+    githunk_core::is_push_upstream_branch_mismatch_stderr(stderr)
 }
 
 /// Pushes `local_branch` to `remote_branch` on `remote` and sets it as the
@@ -2241,13 +2241,13 @@ pub fn add_worktree(
     }
 }
 
-pub use githunk_git_types::ops::WorktreeRemovalBlocker;
+pub use githunk_core::ops::WorktreeRemovalBlocker;
 
 pub fn classify_worktree_removal_blocker(error: &CliError) -> Option<WorktreeRemovalBlocker> {
     let CliError::Failed { stderr, .. } = error else {
         return None;
     };
-    githunk_git_types::classify_worktree_removal_blocker_stderr(stderr)
+    githunk_core::classify_worktree_removal_blocker_stderr(stderr)
 }
 
 pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
@@ -2462,7 +2462,7 @@ pub fn add_submodule(
     cli.run(&context.work_dir, &args)
 }
 
-pub use githunk_git_types::SubmoduleConflictResolution;
+pub use githunk_core::SubmoduleConflictResolution;
 
 pub fn resolve_submodule_conflict(
     cli: &GitCli,
@@ -3070,7 +3070,7 @@ pub fn stash_directory(
     cli.run(&context.work_dir, &args)
 }
 
-pub use githunk_git_types::ignore_patterns_for_path;
+pub use githunk_core::ignore_patterns_for_path;
 
 pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliError> {
     if pattern.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
@@ -3239,7 +3239,7 @@ pub fn list_repository_files(
     Ok(files)
 }
 
-pub use githunk_git_types::infer_repo_name_from_url;
+pub use githunk_core::infer_repo_name_from_url;
 
 /// Initializes a new Git repository at `path`, creating the directory if needed.
 pub fn init_repository(
@@ -3284,7 +3284,7 @@ pub fn init_repository(
 pub fn build_clone_args(
     url: &str,
     destination: &Path,
-    options: &githunk_git_types::CloneOptions,
+    options: &githunk_core::CloneOptions,
 ) -> Result<Vec<std::ffi::OsString>, CliError> {
     validate_remote_url(url)?;
     let url = url.trim();
@@ -3321,7 +3321,7 @@ pub fn build_clone_args(
     }
     if options.shallow {
         match &options.history_limit {
-            Some(githunk_git_types::ShallowHistoryLimit::Depth(depth)) => {
+            Some(githunk_core::ShallowHistoryLimit::Depth(depth)) => {
                 if *depth == 0 {
                     return Err(CliError::Output {
                         program: "git clone".to_owned(),
@@ -3334,7 +3334,7 @@ pub fn build_clone_args(
                 args.push("--depth".into());
                 args.push(depth.to_string().into());
             }
-            Some(githunk_git_types::ShallowHistoryLimit::SinceDate(since)) => {
+            Some(githunk_core::ShallowHistoryLimit::SinceDate(since)) => {
                 let since = since.trim();
                 if since.is_empty() || since.chars().any(|c| c.is_control()) {
                     return Err(CliError::Output {
@@ -3386,7 +3386,7 @@ pub fn clone_repository_with_options(
     cli: &GitCli,
     url: &str,
     destination: &Path,
-    options: &githunk_git_types::CloneOptions,
+    options: &githunk_core::CloneOptions,
 ) -> Result<(), CliError> {
     let args = build_clone_args(url, destination, options)?;
     let cwd = destination
@@ -3437,10 +3437,10 @@ pub fn clone_repository(
         cli,
         url,
         destination,
-        &githunk_git_types::CloneOptions {
+        &githunk_core::CloneOptions {
             branch: branch.map(ToOwned::to_owned),
             recursive,
-            ..githunk_git_types::CloneOptions::default()
+            ..githunk_core::CloneOptions::default()
         },
     )
 }

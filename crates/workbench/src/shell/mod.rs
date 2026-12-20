@@ -40,13 +40,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lru::LruCache;
 
-use githunk_git_types::{
+use githunk_core::{
     CommitPatchKind, FileChange, FileDiff, RepoSnapshot, VisibilityTarget, WatchEvent,
     WorktreeRemovalBlocker, commit_branch_name, commit_url_from_remote,
 };
 
-use githunk_git_types::workspace::{self as workspaces, WorkspaceColor, WorkspaceStore};
-use githunk_review_model::{layout_graph_with_head_and_colors, layout_graph_with_wip_and_colors};
+use githunk_core::workspace::{self as workspaces, WorkspaceColor, WorkspaceStore};
+use githunk_core::{layout_graph_with_head_and_colors, layout_graph_with_wip_and_colors};
 use githunk_ui::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
     AppSettings, AuthorAliasGroup, LanguagePreference, TabBarDisplayMode, ThemePreference,
@@ -301,7 +301,7 @@ pub type BlameCacheKey = (u64, PathBuf, PathBuf, Option<String>);
 #[derive(Clone)]
 pub enum BlameCacheEntry {
     Loading,
-    Loaded(Arc<githunk_git_types::FileBlame>),
+    Loaded(Arc<githunk_core::FileBlame>),
     Failed(String),
 }
 
@@ -312,7 +312,7 @@ pub type FileHistoryCacheKey = (u64, PathBuf, PathBuf, Option<(usize, usize)>);
 #[derive(Clone)]
 pub enum FileHistoryCacheEntry {
     Loading,
-    Loaded(Arc<Vec<githunk_git_types::FileHistoryEntry>>),
+    Loaded(Arc<Vec<githunk_core::FileHistoryEntry>>),
     Failed(String),
 }
 
@@ -387,7 +387,7 @@ pub struct FileTreeDiffState {
     pub changed_files_index: Arc<ui::ChangedFilesIndex>,
     pub commit_file_tree_revision: Option<CommitFileTreeRevision>,
     pub commit_file_tree_last_revealed: Option<CommitFileTreeRevealKey>,
-    pub commit_files_statuses: Arc<HashMap<PathBuf, githunk_git_types::ChangeKind>>,
+    pub commit_files_statuses: Arc<HashMap<PathBuf, githunk_core::ChangeKind>>,
     pub commit_files_statuses_revision: u64,
     pub commit_files_all_expanded: bool,
     pub repo_file_tree_revision: Option<(
@@ -396,7 +396,7 @@ pub struct FileTreeDiffState {
         usize,
         ui::FileTreeView,
         String,
-        githunk_git_types::SearchOptions,
+        githunk_core::SearchOptions,
     )>,
     pub repo_files_status_maps: Arc<ui::ChangeStatusMaps>,
     pub repo_files_status_revision: Option<(u64, PathBuf, u64)>,
@@ -800,7 +800,7 @@ pub struct SearchInputState {
     pub sidebar_search_debounce_gen: u64,
     pub repo_files_search_input: Entity<InputState>,
     pub repo_files_search_query: String,
-    pub repo_files_search_options: githunk_git_types::SearchOptions,
+    pub repo_files_search_options: githunk_core::SearchOptions,
     pub repo_files_search_error: Option<String>,
     pub repo_files_search_debounce_gen: u64,
     pub diff_search_left_input: Entity<InputState>,
@@ -995,7 +995,7 @@ impl SearchInputState {
             sidebar_search_debounce_gen: 0,
             repo_files_search_input,
             repo_files_search_query: String::new(),
-            repo_files_search_options: githunk_git_types::SearchOptions::default(),
+            repo_files_search_options: githunk_core::SearchOptions::default(),
             repo_files_search_error: None,
             repo_files_search_debounce_gen: 0,
             diff_search_left_input,
@@ -1034,7 +1034,7 @@ pub struct WatcherState {
     pub watch_suppress_until: Option<Instant>,
     pub last_worktree_scan_duration: Duration,
     pub next_worktree_refresh_after: Option<Instant>,
-    pub pending_worktree_refresh_scope: Option<githunk_git_types::WatchScope>,
+    pub pending_worktree_refresh_scope: Option<githunk_core::WatchScope>,
     pub auto_refresh_generation: u64,
 }
 
@@ -1117,7 +1117,7 @@ pub struct BottomPanelState {
     pub terminal_visibility_dirty: bool,
     pub last_terminal_pet_alert: Option<Instant>,
     pub last_handled_repo_error: Option<(u64, String)>,
-    pub reflog_entries: Vec<githunk_git_types::ReflogEntry>,
+    pub reflog_entries: Vec<githunk_core::ReflogEntry>,
     pub reflog_loading: bool,
     pub reflog_error: Option<String>,
     pub reflog_loaded_scope: Option<(u64, PathBuf, u64)>,
@@ -1234,7 +1234,7 @@ pub struct PendingPushRejected {
 
 #[derive(Clone, Copy, Debug)]
 pub enum RemoteBranchPromptKind {
-    Pull { mode: githunk_git_types::PullMode },
+    Pull { mode: githunk_core::PullMode },
     Push,
 }
 
@@ -1508,20 +1508,20 @@ fn apply_theme_inner(
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn layout_history_graph(
-    history: &githunk_git_types::CommitHistory,
+    history: &githunk_core::CommitHistory,
     complete: bool,
     reserve_wip_lane: bool,
-) -> githunk_review_model::GraphLayout {
+) -> githunk_core::GraphLayout {
     layout_history_graph_with_colors(history, complete, reserve_wip_lane, None, None)
 }
 
 pub fn layout_history_graph_with_colors(
-    history: &githunk_git_types::CommitHistory,
+    history: &githunk_core::CommitHistory,
     complete: bool,
     reserve_wip_lane: bool,
     merge_head: Option<[u8; 20]>,
     pinned_colors: Option<&std::collections::HashMap<[u8; 20], usize>>,
-) -> githunk_review_model::GraphLayout {
+) -> githunk_core::GraphLayout {
     let mut wip_parents: Vec<[u8; 20]> = Vec::with_capacity(2);
     if reserve_wip_lane
         && !history.commits.is_empty()
@@ -1878,7 +1878,7 @@ impl AppShell {
 
     pub fn bundle_for_origin(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
     ) -> Option<Rc<githunk_backend::RepoServiceBundle>> {
         self.services.router.resolve(origin)
     }

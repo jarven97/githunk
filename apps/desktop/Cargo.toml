@@ -21,7 +21,7 @@ githunk-plugin-forge-github = { workspace = true, optional = true }
 githunk-plugin-forge-gitlab = { workspace = true, optional = true }
 githunk-plugin-forge-ui = { workspace = true, optional = true }
 githunk-git-core.workspace = true
-githunk-git-types.workspace = true
+githunk-core.workspace = true
 githunk-logger.workspace = true
 githunk-pet.workspace = true
 githunk-platform.workspace = true
@@ -29,7 +29,6 @@ githunk-plugin-remote-client = { workspace = true, optional = true }
 githunk-plugin-remote-ui = { workspace = true, optional = true }
 githunk-plugin-review-api = { workspace = true, optional = true }
 githunk-plugin-review-ui = { workspace = true, optional = true }
-githunk-review-model.workspace = true
 githunk-terminal.workspace = true
 alacritty_terminal.workspace = true
 githunk-updater.workspace = true

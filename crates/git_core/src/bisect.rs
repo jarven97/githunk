@@ -3,7 +3,7 @@
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
 
-pub use githunk_git_types::{BisectMark, BisectStatus};
+pub use githunk_core::{BisectMark, BisectStatus};
 
 /// Checks whether a `git bisect` session is currently active in `context`.
 pub fn bisect_status(context: &RepoContext, cli: &GitCli) -> BisectStatus {

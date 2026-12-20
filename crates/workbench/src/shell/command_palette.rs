@@ -416,7 +416,7 @@ impl AppShell {
                         .map(|s| s.branch.clone())
                         .unwrap_or_default();
                     if !branch.is_empty() && branch != "HEAD" {
-                        let target = githunk_git_types::VisibilityTarget::LocalBranch(branch);
+                        let target = githunk_core::VisibilityTarget::LocalBranch(branch);
                         if self.update_visibility(&tab, cx, |tab| {
                             let mut changed = tab.clear_history_visibility();
                             changed |= tab.toggle_solo(target);
@@ -433,7 +433,7 @@ impl AppShell {
                         if snapshot.branch.is_empty() || snapshot.branch == "HEAD" {
                             return None;
                         }
-                        let mut targets = vec![githunk_git_types::VisibilityTarget::LocalBranch(
+                        let mut targets = vec![githunk_core::VisibilityTarget::LocalBranch(
                             snapshot.branch.clone(),
                         )];
                         if let Some((_, upstream)) = snapshot
@@ -441,7 +441,7 @@ impl AppShell {
                             .iter()
                             .find(|(local, _)| local.as_ref() == snapshot.branch.as_str())
                         {
-                            targets.push(githunk_git_types::VisibilityTarget::RemoteBranch(
+                            targets.push(githunk_core::VisibilityTarget::RemoteBranch(
                                 upstream.to_string(),
                             ));
                         } else {
@@ -458,7 +458,7 @@ impl AppShell {
                                         .find(|rb| rb.as_ref().ends_with(&suffix))
                                 })
                             {
-                                targets.push(githunk_git_types::VisibilityTarget::RemoteBranch(
+                                targets.push(githunk_core::VisibilityTarget::RemoteBranch(
                                     remote.to_string(),
                                 ));
                             }
@@ -480,7 +480,7 @@ impl AppShell {
                 if let Some(tab) = self.active_tab() {
                     self.toggle_solo(
                         &tab,
-                        githunk_git_types::VisibilityTarget::LocalBranch(branch),
+                        githunk_core::VisibilityTarget::LocalBranch(branch),
                         cx,
                     );
                 }

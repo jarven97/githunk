@@ -45,7 +45,7 @@ mod tests {
     use std::collections::HashSet;
     use std::path::PathBuf;
 
-    use githunk_git_types::{ChangeKind, FileChange};
+    use githunk_core::{ChangeKind, FileChange};
 
     use super::*;
 
@@ -151,7 +151,7 @@ mod tests {
             &expanded,
             FileTreeView::List,
             "Main",
-            githunk_git_types::SearchOptions {
+            githunk_core::SearchOptions {
                 case_sensitive: true,
                 whole_word: false,
                 regex: false,
@@ -166,7 +166,7 @@ mod tests {
             &expanded,
             FileTreeView::List,
             "main",
-            githunk_git_types::SearchOptions {
+            githunk_core::SearchOptions {
                 case_sensitive: false,
                 whole_word: true,
                 regex: false,
@@ -181,7 +181,7 @@ mod tests {
             &expanded,
             FileTreeView::List,
             r"(Main|lib)\.rs$",
-            githunk_git_types::SearchOptions {
+            githunk_core::SearchOptions {
                 case_sensitive: true,
                 whole_word: false,
                 regex: true,
@@ -195,7 +195,7 @@ mod tests {
             &expanded,
             FileTreeView::List,
             "[bad",
-            githunk_git_types::SearchOptions {
+            githunk_core::SearchOptions {
                 case_sensitive: false,
                 whole_word: false,
                 regex: true,

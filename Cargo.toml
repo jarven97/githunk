@@ -16,11 +16,11 @@ license = "Apache-2.0"
 # Internal workspace crates
 githunk-activity = { path = "crates/activity" }
 githunk-backend = { path = "crates/backend" }
+githunk-core = { path = "crates/core" }
 githunk-executor = { path = "crates/executor" }
 githunk-external-apps = { path = "crates/external_apps" }
 githunk-file-tree = { path = "crates/file_tree" }
 githunk-git-core = { path = "crates/git_core" }
-githunk-git-types = { path = "crates/git_types" }
 githunk-logger = { path = "crates/logger" }
 githunk-pet = { path = "crates/pet" }
 githunk-platform = { path = "crates/platform" }
@@ -37,7 +37,6 @@ githunk-plugin-remote-ui = { path = "plugins/remote/ui" }
 githunk-plugin-review-api = { path = "plugins/review/api" }
 githunk-plugin-review-ledger = { path = "plugins/review/ledger" }
 githunk-plugin-review-ui = { path = "plugins/review/ui" }
-githunk-review-model = { path = "crates/review_model" }
 githunk-terminal = { path = "crates/terminal" }
 githunk-ui = { path = "crates/ui" }
 githunk-updater = { path = "crates/updater" }

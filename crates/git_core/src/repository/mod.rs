@@ -27,7 +27,7 @@ use crate::cli_runner::GitCli;
 use crate::context::{RepoContext, RepoContextExt};
 use crate::watcher::WatchScope;
 
-pub use githunk_git_types::repo::{RepoSnapshot, SnapshotRefreshTimings, StashInfo, WorktreeInfo};
+pub use githunk_core::repo::{RepoSnapshot, SnapshotRefreshTimings, StashInfo, WorktreeInfo};
 
 /// Reads everything the commit graph and the sidebar need, without touching
 /// the working tree.
@@ -103,7 +103,7 @@ pub fn load_snapshot_head_only(
 /// Merges a freshly loaded [`LocalRefsSnapshot`] into an existing [`RepoSnapshot`]
 /// while preserving any remote branches, tags, or working-tree state already present.
 pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
-    githunk_git_types::apply_local_refs(snapshot, local);
+    githunk_core::apply_local_refs(snapshot, local);
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
 }
@@ -114,7 +114,7 @@ pub fn apply_remote_and_tag_refs(
     snapshot: &mut RepoSnapshot,
     remote_tags: RemoteAndTagRefsSnapshot,
 ) {
-    githunk_git_types::apply_remote_and_tag_refs(snapshot, remote_tags);
+    githunk_core::apply_remote_and_tag_refs(snapshot, remote_tags);
     snapshot.remote_and_tag_refs_stamp = git_remote_and_tag_refs_stamp(&snapshot.context);
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
@@ -124,7 +124,7 @@ pub fn apply_remote_and_tag_refs(
 /// `submodules`, `merge_head`, `remote_url`) from `working_tree` into `target`
 /// so concurrently loaded refs are never overwritten.
 pub fn merge_working_tree_into(target: &mut RepoSnapshot, working_tree: RepoSnapshot) {
-    githunk_git_types::merge_working_tree_into(target, working_tree);
+    githunk_core::merge_working_tree_into(target, working_tree);
 }
 
 pub fn load_snapshot_fast(

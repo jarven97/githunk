@@ -7,8 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedReceiver;
-use githunk_executor::CancellationToken;
-use githunk_git_types::{
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, BatchPullOutcome,
     BatchPullStrategy, BisectMark, BisectStatus, CommitHistory, CommitLineStats, CommitPair,
     CommitPatchKind, ConflictStages, FileBlame, FileChange, FileDiff, FileHistoryEntry,
@@ -18,6 +17,7 @@ use githunk_git_types::{
     ResolvedRepoTarget, Rewrite, SnapshotRefreshTimings, SubmoduleConflictResolution, WatchEvent,
     WatchScope,
 };
+use githunk_executor::CancellationToken;
 
 use crate::BackendError;
 
@@ -1601,7 +1601,7 @@ pub trait AsyncRepoAdvancedService {
         &self,
         url: String,
         destination: PathBuf,
-        options: githunk_git_types::CloneOptions,
+        options: githunk_core::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let _ = (url, destination, options);
         unsupported_fut("clone_repository")

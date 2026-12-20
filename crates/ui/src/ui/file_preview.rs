@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use githunk_core::{RepoFilePreview, RepoFilePreviewContent};
 use githunk_file_tree::file_icon_for_path;
-use githunk_git_types::{RepoFilePreview, RepoFilePreviewContent};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

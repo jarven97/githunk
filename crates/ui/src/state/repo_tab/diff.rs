@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use githunk_git_types::{FileChange, FileDiff};
+use githunk_core::{FileChange, FileDiff};
 
 use super::*;
 

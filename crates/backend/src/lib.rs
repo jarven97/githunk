@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub use async_api::*;
 pub use demo::DemoRepoBackend;
-pub use githunk_git_types::workspace;
-use githunk_git_types::{
+pub use githunk_core::workspace;
+use githunk_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityRepoEntry, CommitLineStats, CommitSummary,
     FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
     RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
@@ -247,10 +247,7 @@ pub trait RepoBackend: Send + Sync {
 /// Abstract persistence backend for `WorkspaceStore` (shared across Desktop
 /// local JSON, `githunk-server`, Web RPC, and in-memory Demo).
 pub trait WorkspaceStoreBackend: Send + Sync {
-    fn load_workspaces(&self) -> Result<githunk_git_types::WorkspaceStore, BackendError>;
+    fn load_workspaces(&self) -> Result<githunk_core::WorkspaceStore, BackendError>;
 
-    fn save_workspaces(
-        &self,
-        store: &githunk_git_types::WorkspaceStore,
-    ) -> Result<(), BackendError>;
+    fn save_workspaces(&self, store: &githunk_core::WorkspaceStore) -> Result<(), BackendError>;
 }

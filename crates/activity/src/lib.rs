@@ -42,7 +42,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use chrono::{Datelike, Local, NaiveDate, TimeZone};
-    use githunk_git_types::{
+    use githunk_core::{
         ActivityCommitRecord, CommitLineStats, RawActivityAuthor, RepoActivityHeaderScan,
     };
     use githunk_plugin_review_api::{

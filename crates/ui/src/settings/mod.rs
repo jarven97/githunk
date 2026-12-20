@@ -11,7 +11,7 @@ use githunk_activity::{
     ActivityDateBasis, ActivityPreferences, ActivityWeekStart, AuthorAliasGroupConfig,
     REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
 };
-use githunk_git_types::ActivityBranchScope;
+use githunk_core::ActivityBranchScope;
 use gpui_kit::component::diff::DiffMode;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -528,12 +528,12 @@ impl PullAction {
         }
     }
 
-    pub fn to_pull_mode(self) -> githunk_git_types::PullMode {
+    pub fn to_pull_mode(self) -> githunk_core::PullMode {
         match self {
-            Self::FetchAll => githunk_git_types::PullMode::FetchAll,
-            Self::FastForwardIfPossible => githunk_git_types::PullMode::FastForwardIfPossible,
-            Self::FastForwardOnly => githunk_git_types::PullMode::FastForwardOnly,
-            Self::Rebase => githunk_git_types::PullMode::Rebase,
+            Self::FetchAll => githunk_core::PullMode::FetchAll,
+            Self::FastForwardIfPossible => githunk_core::PullMode::FastForwardIfPossible,
+            Self::FastForwardOnly => githunk_core::PullMode::FastForwardOnly,
+            Self::Rebase => githunk_core::PullMode::Rebase,
         }
     }
 

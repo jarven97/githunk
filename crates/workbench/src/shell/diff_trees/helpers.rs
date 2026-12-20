@@ -32,7 +32,7 @@ pub(super) fn scroll_diff_to_first_change(
 
 pub async fn load_worktree_changes_diff(
     read: Rc<dyn githunk_backend::AsyncRepoReadService>,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     target: &ActiveDiff,
     changes: &[FileChange],
     staged: bool,
@@ -50,7 +50,7 @@ pub async fn load_worktree_changes_diff(
             .load_repo_file_content(context.clone(), change.path.clone())
             .await
             .map_err(|error| error.to_string())?;
-        if let githunk_git_types::RepoFilePreviewContent::Text { text, .. } = preview.content {
+        if let githunk_core::RepoFilePreviewContent::Text { text, .. } = preview.content {
             let stages = read
                 .load_conflict_stages(context.clone(), change.path.clone())
                 .await
@@ -99,7 +99,7 @@ pub async fn load_worktree_changes_diff(
 
 pub async fn load_commit_changes_diff(
     read: Rc<dyn githunk_backend::AsyncRepoReadService>,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     oid: &[u8; 20],
     target: &ActiveDiff,
     changes: &[FileChange],
@@ -113,7 +113,7 @@ pub async fn load_commit_changes_diff(
 
 pub async fn load_comparison_changes_diff(
     read: Rc<dyn githunk_backend::AsyncRepoReadService>,
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     target: Comparison,
     path: &Path,
     changes: &[FileChange],
@@ -348,7 +348,7 @@ pub fn strip_no_newline_markers_for_display(patch: &str) -> std::borrow::Cow<'_,
 /// Raw `FileDiff.patch` and `FileDiff.full_patch` remain untouched for `git apply`.
 pub fn prepare_display_patch(patch: &str) -> std::borrow::Cow<'_, str> {
     const MARKER: &str = "\\ No newline at end of file";
-    let max_line = githunk_review_model::MAX_DISPLAY_LINE_BYTES;
+    let max_line = githunk_core::MAX_DISPLAY_LINE_BYTES;
     let needs_work = patch.contains(MARKER)
         || patch.contains('\r')
         || patch
@@ -388,7 +388,7 @@ pub fn prepare_display_patch(patch: &str) -> std::borrow::Cow<'_, str> {
             let body = &trimmed[1..];
             if body.len() > max_line {
                 out.push(prefix as char);
-                out.push_str(githunk_review_model::truncate_display_line(body).as_ref());
+                out.push_str(githunk_core::truncate_display_line(body).as_ref());
                 if has_nl {
                     out.push('\n');
                 }
@@ -1124,7 +1124,7 @@ mod extra_language_tests {
         };
         use gpui_kit::component::diff::DiffFile;
 
-        let mut minified = "a".repeat(githunk_review_model::MAX_DISPLAY_LINE_BYTES - 1);
+        let mut minified = "a".repeat(githunk_core::MAX_DISPLAY_LINE_BYTES - 1);
         minified.push('中');
         minified.push_str(&"b".repeat(2048));
         let patch = format!(
@@ -1206,9 +1206,8 @@ mod extra_language_tests {
         use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 
         let content = b"fn main() {\n    println!(\"hi\");\n}\n";
-        let blob =
-            githunk_review_model::diff_blobs(std::path::Path::new("new_name.rs"), content, content)
-                .expect("diff identical blobs");
+        let blob = githunk_core::diff_blobs(std::path::Path::new("new_name.rs"), content, content)
+            .expect("diff identical blobs");
         let display_patch = prepare_display_patch(&blob.full_patch);
         let files = DiffFile::parse(display_patch.as_ref()).expect("parse pure rename patch");
         assert_eq!(files.len(), 1);

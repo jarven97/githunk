@@ -70,8 +70,7 @@ jobs:
       - name: Check wasm32-compatible crates
         run: >
           cargo check --locked --target wasm32-unknown-unknown
-          -p githunk-git-types
-          -p githunk-review-model
+          -p githunk-core
           -p githunk-review-ledger
           -p githunk-backend
           -p githunk-file-tree

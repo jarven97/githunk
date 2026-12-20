@@ -164,7 +164,7 @@ mod tests {
         let plugin = LogPanelPlugin::new();
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(DummyHost);
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
-            githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+            githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
         );
         let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
         let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());

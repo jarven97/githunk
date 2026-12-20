@@ -56,7 +56,7 @@ pub(crate) use githunk_ui::state::repo_tab::{ActiveDiff, RepoTab};
 pub(crate) mod workspaces {
     use std::path::{Path, PathBuf};
 
-    pub(crate) use githunk_git_types::workspace::{HUB_TAB_ID, WorkspaceColor, WorkspaceStore};
+    pub(crate) use githunk_core::workspace::{HUB_TAB_ID, WorkspaceColor, WorkspaceStore};
 
     pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
         std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())

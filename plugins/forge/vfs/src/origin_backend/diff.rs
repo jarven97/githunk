@@ -2,12 +2,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_git_types::{
+use githunk_core::{
     ChangeKind, CommitInfo, CommitRefs, CompactAuthor, CompactBody, CompactSubject,
     CompactTimestamp, FileChange, FileDiff,
 };
+use githunk_core::{DiffRow, LineKind};
 use githunk_plugin_forge_api::{ForgeCommit, ForgeCompareFile};
-use githunk_review_model::{DiffRow, LineKind};
 use smallvec::SmallVec;
 
 use crate::VirtualFileChange;
@@ -103,7 +103,7 @@ pub(super) fn build_blob_file_diff(
     before: Option<&[u8]>,
     after: Option<&[u8]>,
 ) -> Option<FileDiff> {
-    let blob_diff = githunk_review_model::diff_blobs_with_presence(&path, before, after).ok()?;
+    let blob_diff = githunk_core::diff_blobs_with_presence(&path, before, after).ok()?;
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     blob_diff.patch.hash(&mut hasher);

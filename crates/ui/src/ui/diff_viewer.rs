@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_types::{ImageDiff, SubmoduleDiff};
-use githunk_review_model::{ReviewCategory, ReviewSeverity};
+use githunk_core::{ImageDiff, SubmoduleDiff};
+use githunk_core::{ReviewCategory, ReviewSeverity};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{SelectableText, TestSupportExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -425,7 +425,7 @@ pub struct FileHistoryViewLayer {
     pub error: Option<String>,
     pub current_path: Option<PathBuf>,
     pub line_range: Option<(usize, usize)>,
-    pub entries: Option<Arc<Vec<githunk_git_types::FileHistoryEntry>>>,
+    pub entries: Option<Arc<Vec<githunk_core::FileHistoryEntry>>>,
     pub selected_oid: Option<[u8; 20]>,
     pub expanded_oid: Option<[u8; 20]>,
     pub on_toggle: DiffClickCallback,
@@ -444,7 +444,7 @@ pub struct BlameViewLayer {
     pub enabled: bool,
     pub loading: bool,
     pub error: Option<String>,
-    pub file_blame: Option<Arc<githunk_git_types::FileBlame>>,
+    pub file_blame: Option<Arc<githunk_core::FileBlame>>,
     pub expanded_line: Option<DiffLinePosition>,
     pub cursor_line: Option<usize>,
     pub focus_handle: Option<gpui_kit::FocusHandle>,
@@ -538,7 +538,7 @@ pub type DiffCodeContextMenuCallback = Rc<
 >;
 pub type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
 pub type DiffSubmoduleConflictCallback =
-    Rc<dyn Fn(PathBuf, githunk_git_types::SubmoduleConflictResolution, &mut Window, &mut App)>;
+    Rc<dyn Fn(PathBuf, githunk_core::SubmoduleConflictResolution, &mut Window, &mut App)>;
 pub type DiffSelectHunkCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 #[derive(Clone)]
@@ -1075,7 +1075,7 @@ pub fn render_diff(
                             if let Some(path) = path.clone() {
                                 on_resolve(
                                     path,
-                                    githunk_git_types::SubmoduleConflictResolution::Current,
+                                    githunk_core::SubmoduleConflictResolution::Current,
                                     window,
                                     cx,
                                 );
@@ -1097,7 +1097,7 @@ pub fn render_diff(
                             if let Some(path) = path.clone() {
                                 on_resolve(
                                     path,
-                                    githunk_git_types::SubmoduleConflictResolution::Incoming,
+                                    githunk_core::SubmoduleConflictResolution::Incoming,
                                     window,
                                     cx,
                                 );
@@ -1116,7 +1116,7 @@ pub fn render_diff(
                         if let Some(path) = path.clone() {
                             on_resolve(
                                 path,
-                                githunk_git_types::SubmoduleConflictResolution::WorkingTree,
+                                githunk_core::SubmoduleConflictResolution::WorkingTree,
                                 window,
                                 cx,
                             );
@@ -2143,13 +2143,12 @@ fn render_hunk_action_bar(
         .or_else(|| diff_state.read(cx).selected_lines());
     let line_selection = selected_range.and_then(|range| {
         let side = match range.side() {
-            DiffSide::Original => githunk_git_types::PatchSelectionSide::Original,
-            DiffSide::Modified => githunk_git_types::PatchSelectionSide::Modified,
+            DiffSide::Original => githunk_core::PatchSelectionSide::Original,
+            DiffSide::Modified => githunk_core::PatchSelectionSide::Modified,
         };
         let lo = range.start().min(range.end());
         let hi = range.start().max(range.end());
-        githunk_git_types::has_line_selection_changes(&parsed, side, lo, hi)
-            .then_some((side, lo, hi))
+        githunk_core::has_line_selection_changes(&parsed, side, lo, hi).then_some((side, lo, hi))
     });
 
     let on_select_prev = on_select_hunk.clone();
@@ -2273,7 +2272,7 @@ fn render_hunk_action_bar(
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             if let Some(p) =
-                                githunk_git_types::build_hunk_patch(&parsed_unstage, hunk_ix)
+                                githunk_core::build_hunk_patch(&parsed_unstage, hunk_ix)
                             {
                                 on_unstage_hunk(p, window, cx);
                             }
@@ -2291,8 +2290,7 @@ fn render_hunk_action_bar(
                         .compact()
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
-                            if let Some(p) =
-                                githunk_git_types::build_hunk_patch(&parsed_stage, hunk_ix)
+                            if let Some(p) = githunk_core::build_hunk_patch(&parsed_stage, hunk_ix)
                             {
                                 on_stage_hunk(p, window, cx);
                             }
@@ -2307,7 +2305,7 @@ fn render_hunk_action_bar(
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
                             if let Some(p) =
-                                githunk_git_types::build_hunk_patch(&parsed_discard, hunk_ix)
+                                githunk_core::build_hunk_patch(&parsed_discard, hunk_ix)
                             {
                                 on_discard_hunk(p, window, cx);
                             }
@@ -2327,12 +2325,12 @@ fn render_hunk_action_bar(
                             .compact()
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
-                                if let Some(p) = githunk_git_types::build_line_selection_patch(
+                                if let Some(p) = githunk_core::build_line_selection_patch(
                                     &parsed_unstage,
                                     side,
                                     lo,
                                     hi,
-                                    githunk_git_types::PartialPatchMode::Reverse,
+                                    githunk_core::PartialPatchMode::Reverse,
                                 ) {
                                     on_unstage_lines(p, window, cx);
                                 }
@@ -2349,12 +2347,12 @@ fn render_hunk_action_bar(
                             .compact()
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
-                                if let Some(p) = githunk_git_types::build_line_selection_patch(
+                                if let Some(p) = githunk_core::build_line_selection_patch(
                                     &parsed_stage,
                                     side,
                                     lo,
                                     hi,
-                                    githunk_git_types::PartialPatchMode::Forward,
+                                    githunk_core::PartialPatchMode::Forward,
                                 ) {
                                     on_stage_lines(p, window, cx);
                                 }
@@ -2370,12 +2368,12 @@ fn render_hunk_action_bar(
                             .compact()
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
-                                if let Some(p) = githunk_git_types::build_line_selection_patch(
+                                if let Some(p) = githunk_core::build_line_selection_patch(
                                     &parsed_discard,
                                     side,
                                     lo,
                                     hi,
-                                    githunk_git_types::PartialPatchMode::Reverse,
+                                    githunk_core::PartialPatchMode::Reverse,
                                 ) {
                                     on_discard_lines(p, window, cx);
                                 }
@@ -2445,7 +2443,7 @@ pub fn render_file_history_panel(history: &FileHistoryViewLayer, colors: ThemeCo
                 .flex_col()
                 .children(entries.iter().map(|entry| {
                     let oid = entry.oid;
-                    let oid_hex_str = githunk_git_types::oid_hex(&oid);
+                    let oid_hex_str = githunk_core::oid_hex(&oid);
                     let entry_path = entry.path.clone();
                     let on_open = on_open_commit.clone();
                     let on_patch = on_toggle_patch.clone();
@@ -2668,7 +2666,7 @@ pub fn render_file_history_panel(history: &FileHistoryViewLayer, colors: ThemeCo
 }
 
 pub fn render_blame_annotation(
-    line: &githunk_git_types::BlameLine,
+    line: &githunk_core::BlameLine,
     blame: &BlameViewLayer,
     colors: ThemeColor,
 ) -> AnyElement {
@@ -2676,7 +2674,7 @@ pub fn render_blame_annotation(
     let on_annotate_previous = blame.on_annotate_previous.clone();
     let on_close = blame.on_close_detail.clone();
     let date = format_blame_date(line.author_time);
-    let full_oid = line.oid.map(|oid| githunk_git_types::oid_hex(&oid));
+    let full_oid = line.oid.map(|oid| githunk_core::oid_hex(&oid));
     let prev_target = line
         .previous_oid
         .clone()
@@ -2847,7 +2845,7 @@ struct PreparedBlameRow {
 }
 
 struct CachedBlameRender {
-    source: std::sync::Weak<githunk_git_types::FileBlame>,
+    source: std::sync::Weak<githunk_core::FileBlame>,
     path: String,
     rows: Arc<Vec<PreparedBlameRow>>,
     highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
@@ -2881,7 +2879,7 @@ pub fn clear_diff_viewer_caches() {
 
 fn cached_blame_render(
     path: &Path,
-    file_blame: &Arc<githunk_git_types::FileBlame>,
+    file_blame: &Arc<githunk_core::FileBlame>,
 ) -> (
     Arc<Vec<PreparedBlameRow>>,
     Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
@@ -2991,7 +2989,7 @@ fn cached_blame_render(
 #[allow(clippy::too_many_arguments)]
 pub fn render_idea_blame_view(
     path: &Path,
-    file_blame: &Arc<githunk_git_types::FileBlame>,
+    file_blame: &Arc<githunk_core::FileBlame>,
     blame: &BlameViewLayer,
     review: Option<&ReviewDiffLayer>,
     span_highlights: &[DiffSpanHighlight],
@@ -4428,7 +4426,7 @@ struct CachedParsedPatch {
     ptr: usize,
     len: usize,
     sample_hash: u64,
-    parsed: Option<Arc<githunk_git_types::ParsedPatch>>,
+    parsed: Option<Arc<githunk_core::ParsedPatch>>,
 }
 
 thread_local! {
@@ -4443,7 +4441,7 @@ fn patch_sample_hash(patch: &str) -> u64 {
     hasher.finish()
 }
 
-fn cached_parsed_single_file_patch(patch: &str) -> Option<Arc<githunk_git_types::ParsedPatch>> {
+fn cached_parsed_single_file_patch(patch: &str) -> Option<Arc<githunk_core::ParsedPatch>> {
     let ptr = patch.as_ptr() as usize;
     let len = patch.len();
     let sample_hash = patch_sample_hash(patch);
@@ -4456,7 +4454,7 @@ fn cached_parsed_single_file_patch(patch: &str) -> Option<Arc<githunk_git_types:
         {
             return entry.parsed.clone();
         }
-        let parsed = githunk_git_types::parse_single_file_patch(patch).map(Arc::new);
+        let parsed = githunk_core::parse_single_file_patch(patch).map(Arc::new);
         *cache = Some(CachedParsedPatch {
             ptr,
             len,
@@ -5803,7 +5801,7 @@ mod tests {
     #[test]
     fn empty_file_additions_and_deletions_are_accepted_by_native_diff() {
         for (before, after) in [(None, Some(b"".as_slice())), (Some(b"".as_slice()), None)] {
-            let diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
+            let diff = githunk_core::diff_engine::diff_blobs_with_presence(
                 Path::new("empty.txt"),
                 before,
                 after,
@@ -6131,7 +6129,7 @@ mod tests {
             blame_enabled: bool,
             expanded_line: Option<super::DiffLinePosition>,
             opened_commit: Option<[u8; 20]>,
-            file_blame: super::Arc<githunk_git_types::FileBlame>,
+            file_blame: super::Arc<githunk_core::FileBlame>,
             scroll_handle: gpui_kit::UniformListScrollHandle,
         }
 
@@ -6298,7 +6296,7 @@ mod tests {
         let diff_state = cx.new(|cx| DiffState::new(files, cx));
         let oid = [0xAB; 20];
         let lines = (1..=120)
-            .map(|line| githunk_git_types::BlameLine {
+            .map(|line| githunk_core::BlameLine {
                 line,
                 oid: Some(oid),
                 short_oid: "abababa".into(),
@@ -6311,7 +6309,7 @@ mod tests {
                 content: format!("let line_{line} = {line};"),
             })
             .collect();
-        let file_blame = super::Arc::new(githunk_git_types::FileBlame {
+        let file_blame = super::Arc::new(githunk_core::FileBlame {
             lines,
             min_time: 1_700_000_000,
             max_time: 1_700_000_000,
@@ -6427,7 +6425,7 @@ mod tests {
 
     #[test]
     fn split_empty_side_matches_added_and_deleted_single_file_split_diffs() {
-        let added_diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
+        let added_diff = githunk_core::diff_engine::diff_blobs_with_presence(
             Path::new("src/new_file.rs"),
             None,
             Some(b"fn hello() {}\n".as_slice()),
@@ -6443,7 +6441,7 @@ mod tests {
             None
         );
 
-        let deleted_diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
+        let deleted_diff = githunk_core::diff_engine::diff_blobs_with_presence(
             Path::new("src/old_file.rs"),
             Some(b"fn goodbye() {}\n".as_slice()),
             None,

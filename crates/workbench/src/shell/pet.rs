@@ -99,7 +99,7 @@ pub struct PetRepoActivityDigest {
 /// spawning `git log`, without retaining raw commit arrays in memory.
 #[derive(Clone, Default)]
 pub struct PetActivityHeaderCache {
-    pub branch_scope: Option<githunk_git_types::ActivityBranchScope>,
+    pub branch_scope: Option<githunk_core::ActivityBranchScope>,
     pub use_mailmap: bool,
     pub date_basis: githunk_activity::ActivityDateBasis,
     pub author_alias_groups: Vec<githunk_activity::AuthorAliasGroupConfig>,
@@ -111,7 +111,7 @@ pub struct PetActivityHeaderCache {
 const PET_ACTIVITY_REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub fn digest_repo_activity_scan(
-    scan: &githunk_git_types::RepoActivityHeaderScan,
+    scan: &githunk_core::RepoActivityHeaderScan,
     resolver: &githunk_activity::AuthorIdentityResolver,
     date_basis: githunk_activity::ActivityDateBasis,
     local_offset_secs: i64,
@@ -289,7 +289,7 @@ async fn scan_pet_activity_with_cache_impl(
     let mut rescanned_count = 0usize;
 
     for entry in batch.entries {
-        let githunk_git_types::ActivityRepoStatus::Ready { context, .. } = entry.status else {
+        let githunk_core::ActivityRepoStatus::Ready { context, .. } = entry.status else {
             continue;
         };
         let cached_digest = reusable_repos.and_then(|map| map.get(&context.common_dir));
@@ -335,30 +335,29 @@ async fn scan_pet_activity_with_cache_impl(
             None
         };
         #[cfg(target_family = "wasm")]
-        let disk_scan: Option<githunk_git_types::RepoActivityHeaderScan> = {
+        let disk_scan: Option<githunk_core::RepoActivityHeaderScan> = {
             let _ = cache_dir;
             None
         };
         let effective_fp = cached_fp.or_else(|| disk_scan.as_ref().map(|s| s.refs_fingerprint));
 
-        let scan_to_digest: Option<(githunk_git_types::RepoActivityHeaderScan, bool)> =
-            match backend
-                .scan_headers_incremental(
-                    context.clone(),
-                    prefs.branch_scope.clone(),
-                    prefs.use_mailmap,
-                    effective_fp,
-                )
-                .await
-            {
-                Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged) => {
-                    disk_scan.map(|scan| (scan, false))
-                }
-                Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
-                    Some((fresh_scan, true))
-                }
-                Err(_) => None,
-            };
+        let scan_to_digest: Option<(githunk_core::RepoActivityHeaderScan, bool)> = match backend
+            .scan_headers_incremental(
+                context.clone(),
+                prefs.branch_scope.clone(),
+                prefs.use_mailmap,
+                effective_fp,
+            )
+            .await
+        {
+            Ok(githunk_core::IncrementalHeaderScanOutcome::Unchanged) => {
+                disk_scan.map(|scan| (scan, false))
+            }
+            Ok(githunk_core::IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+                Some((fresh_scan, true))
+            }
+            Err(_) => None,
+        };
 
         if let Some((scan, save_to_disk)) = scan_to_digest {
             let digest = if let Some(bg) = background_executor {
@@ -977,10 +976,10 @@ mod tests {
         author_ix: u32,
         ts: i64,
         is_merge: bool,
-    ) -> githunk_git_types::ActivityCommitRecord {
+    ) -> githunk_core::ActivityCommitRecord {
         let mut oid = [0u8; 20];
         oid[0] = oid_byte;
-        githunk_git_types::ActivityCommitRecord {
+        githunk_core::ActivityCommitRecord {
             oid,
             author_ix,
             authored_ts: ts,
@@ -1004,16 +1003,16 @@ mod tests {
         let day_b = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
         let day_c = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
 
-        let scan_a = githunk_git_types::RepoActivityHeaderScan {
+        let scan_a = githunk_core::RepoActivityHeaderScan {
             common_dir: PathBuf::from("/tmp/repo-a/.git"),
             refs_fingerprint: 111,
             tip_oids: Vec::new(),
             authors: vec![
-                githunk_git_types::RawActivityAuthor {
+                githunk_core::RawActivityAuthor {
                     name: "Me".into(),
                     email: "me@example.com".into(),
                 },
-                githunk_git_types::RawActivityAuthor {
+                githunk_core::RawActivityAuthor {
                     name: "Other".into(),
                     email: "other@example.com".into(),
                 },
@@ -1027,11 +1026,11 @@ mod tests {
             ],
         };
 
-        let scan_b = githunk_git_types::RepoActivityHeaderScan {
+        let scan_b = githunk_core::RepoActivityHeaderScan {
             common_dir: PathBuf::from("/tmp/repo-b/.git"),
             refs_fingerprint: 222,
             tip_oids: Vec::new(),
-            authors: vec![githunk_git_types::RawActivityAuthor {
+            authors: vec![githunk_core::RawActivityAuthor {
                 name: "Me".into(),
                 email: "me@example.com".into(),
             }],
@@ -1233,21 +1232,20 @@ mod tests {
         use gpui_kit::TestAppContext;
 
         struct StubActivityBackend {
-            context: githunk_git_types::RepoContext,
-            scan: githunk_git_types::RepoActivityHeaderScan,
+            context: githunk_core::RepoContext,
+            scan: githunk_core::RepoActivityHeaderScan,
         }
 
         impl githunk_backend::AsyncActivityBackend for StubActivityBackend {
             fn resolve_repositories(
                 &self,
                 _roots: Vec<PathBuf>,
-            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_git_types::ActivityRepoEntry>>
-            {
+            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_core::ActivityRepoEntry>> {
                 let context = self.context.clone();
                 Box::pin(async move {
-                    vec![githunk_git_types::ActivityRepoEntry {
+                    vec![githunk_core::ActivityRepoEntry {
                         input_path: context.work_dir.clone(),
-                        status: githunk_git_types::ActivityRepoStatus::Ready {
+                        status: githunk_core::ActivityRepoStatus::Ready {
                             context,
                             display_name: "stub".to_owned(),
                             local_branches: Vec::new(),
@@ -1265,37 +1263,32 @@ mod tests {
 
             fn scan_headers_incremental(
                 &self,
-                _context: githunk_git_types::RepoContext,
-                _scope: githunk_git_types::ActivityBranchScope,
+                _context: githunk_core::RepoContext,
+                _scope: githunk_core::ActivityBranchScope,
                 _use_mailmap: bool,
                 cached_fingerprint: Option<u64>,
             ) -> githunk_backend::BoxFuture<
                 '_,
-                Result<
-                    githunk_git_types::IncrementalHeaderScanOutcome,
-                    githunk_backend::BackendError,
-                >,
+                Result<githunk_core::IncrementalHeaderScanOutcome, githunk_backend::BackendError>,
             > {
                 let scan = self.scan.clone();
                 Box::pin(async move {
                     if cached_fingerprint == Some(scan.refs_fingerprint) {
-                        Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged)
+                        Ok(githunk_core::IncrementalHeaderScanOutcome::Unchanged)
                     } else {
-                        Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(
-                            scan,
-                        ))
+                        Ok(githunk_core::IncrementalHeaderScanOutcome::Updated(scan))
                     }
                 })
             }
 
             fn scan_line_stats_for_oids(
                 &self,
-                _context: githunk_git_types::RepoContext,
+                _context: githunk_core::RepoContext,
                 _oids: Vec<[u8; 20]>,
             ) -> githunk_backend::BoxFuture<
                 '_,
                 Result<
-                    HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
+                    HashMap<[u8; 20], githunk_core::CommitLineStats>,
                     githunk_backend::BackendError,
                 >,
             > {
@@ -1304,13 +1297,13 @@ mod tests {
 
             fn scan_line_stats_since(
                 &self,
-                _context: githunk_git_types::RepoContext,
-                _scope: githunk_git_types::ActivityBranchScope,
+                _context: githunk_core::RepoContext,
+                _scope: githunk_core::ActivityBranchScope,
                 _since_ts: Option<i64>,
             ) -> githunk_backend::BoxFuture<
                 '_,
                 Result<
-                    HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
+                    HashMap<[u8; 20], githunk_core::CommitLineStats>,
                     githunk_backend::BackendError,
                 >,
             > {
@@ -1319,12 +1312,12 @@ mod tests {
 
             fn load_commits_summary(
                 &self,
-                _context: githunk_git_types::RepoContext,
+                _context: githunk_core::RepoContext,
                 _oids: Vec<[u8; 20]>,
                 _use_mailmap: bool,
             ) -> githunk_backend::BoxFuture<
                 '_,
-                Result<Vec<githunk_git_types::ActivityCommitDetail>, githunk_backend::BackendError>,
+                Result<Vec<githunk_core::ActivityCommitDetail>, githunk_backend::BackendError>,
             > {
                 Box::pin(async { Ok(Vec::new()) })
             }
@@ -1341,17 +1334,17 @@ mod tests {
         let common_dir = PathBuf::from("/tmp/stub-bg-pet/.git");
         let work_dir = PathBuf::from("/tmp/stub-bg-pet");
         let backend = StubActivityBackend {
-            context: githunk_git_types::RepoContext {
+            context: githunk_core::RepoContext {
                 work_dir: work_dir.clone(),
                 git_dir: common_dir.clone(),
                 common_dir: common_dir.clone(),
                 parent_stack: Vec::new(),
             },
-            scan: githunk_git_types::RepoActivityHeaderScan {
+            scan: githunk_core::RepoActivityHeaderScan {
                 common_dir: common_dir.clone(),
                 refs_fingerprint: 777,
                 tip_oids: Vec::new(),
-                authors: vec![githunk_git_types::RawActivityAuthor {
+                authors: vec![githunk_core::RawActivityAuthor {
                     name: "Me".into(),
                     email: "me@example.com".into(),
                 }],

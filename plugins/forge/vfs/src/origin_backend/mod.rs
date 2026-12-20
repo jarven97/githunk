@@ -9,7 +9,7 @@ use githunk_backend::{
     NoopRepoWatchService, OriginBackendProvider, OriginConnectionState, RepoServiceBundle,
     UnsupportedAdvancedService,
 };
-use githunk_git_types::{
+use githunk_core::{
     ChangeKind, CommitHistory, CommitInfo, FileChange, HistoryLoadTimings, RemoteInfo, RepoContext,
     RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
     compute_snapshot_refs_fingerprint, oid_hex, parse_oid, sidebar_fingerprint,

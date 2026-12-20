@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_git_types::workspace::WorkspaceColor;
+use githunk_core::workspace::WorkspaceColor;
 use githunk_plugin_api::{
     ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext,
     PluginRegistrar, PluginSettingsStore, TextDecoration, UiItemContribution, UiSlot,
@@ -306,9 +306,9 @@ impl WorkbenchPlugin for ForgePlugin {
 
     fn origin_tab_icon(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, Option<String>)> {
-        let githunk_git_types::RepoOrigin::Virtual {
+        let githunk_core::RepoOrigin::Virtual {
             provider_id,
             locator,
             ..
@@ -334,10 +334,10 @@ impl WorkbenchPlugin for ForgePlugin {
 
     fn origin_default_workspace(
         &self,
-        origin: &githunk_git_types::RepoOrigin,
+        origin: &githunk_core::RepoOrigin,
         settings: &PluginSettingsStore,
     ) -> Option<(String, WorkspaceColor)> {
-        let githunk_git_types::RepoOrigin::Virtual {
+        let githunk_core::RepoOrigin::Virtual {
             provider_id,
             locator,
             ..
@@ -378,8 +378,8 @@ impl WorkbenchPlugin for ForgePlugin {
         Some((base_label.to_owned(), color))
     }
 
-    fn origin_display_path(&self, origin: &githunk_git_types::RepoOrigin) -> Option<String> {
-        let githunk_git_types::RepoOrigin::Virtual {
+    fn origin_display_path(&self, origin: &githunk_core::RepoOrigin) -> Option<String> {
+        let githunk_core::RepoOrigin::Virtual {
             provider_id,
             locator,
             ..
@@ -443,7 +443,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 let is_forge_vfs = ctx.active_repo.as_ref().is_some_and(|repo| {
                     matches!(
                         &repo.origin,
-                        githunk_git_types::RepoOrigin::Virtual { provider_id, .. }
+                        githunk_core::RepoOrigin::Virtual { provider_id, .. }
                             if provider_id == githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID
                     )
                 });
@@ -667,7 +667,7 @@ impl WorkbenchPlugin for ForgePlugin {
             }
             Self::CMD_CLONE_TO_LOCAL => {
                 let clone_url = ctx.active_repo.as_ref().and_then(|repo| {
-                    let githunk_git_types::RepoOrigin::Virtual {
+                    let githunk_core::RepoOrigin::Virtual {
                         provider_id,
                         locator,
                         ..
@@ -754,7 +754,7 @@ impl WorkbenchPlugin for ForgePlugin {
 mod decorate_text_tests {
     use super::*;
     use githunk_backend::BackendRouter;
-    use githunk_git_types::RepoOrigin;
+    use githunk_core::RepoOrigin;
     use githunk_plugin_api::{
         ActiveRepoInfo, PluginReadContext, PluginSettingsStore, ServiceRegistry,
     };

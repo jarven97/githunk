@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 githunk-activity.workspace = true
 githunk-backend.workspace = true
-githunk-git-types.workspace = true
+githunk-core.workspace = true
 githunk-pet.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-remote-client.workspace = true

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use githunk_git_types::{CommitPair, FileChange, FileDiff};
+use githunk_core::{CommitPair, FileChange, FileDiff};
 
 use super::*;
 

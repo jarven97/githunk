@@ -948,7 +948,7 @@ pub enum RpcRequest {
         #[serde(default)]
         recursive: bool,
         #[serde(default)]
-        options: Option<githunk_git_types::CloneOptions>,
+        options: Option<githunk_core::CloneOptions>,
     },
     InitRepository {
         path: String,

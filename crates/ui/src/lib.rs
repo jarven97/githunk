@@ -46,7 +46,7 @@ pub(crate) fn register_extra_languages() {
     }
 }
 
-type CommitBodyLoader = fn(&githunk_git_types::RepoContext, [u8; 20]) -> Option<String>;
+type CommitBodyLoader = fn(&githunk_core::RepoContext, [u8; 20]) -> Option<String>;
 static COMMIT_BODY_LOADER_HOOK: std::sync::OnceLock<CommitBodyLoader> = std::sync::OnceLock::new();
 
 pub fn set_commit_body_loader_hook(hook: CommitBodyLoader) {
@@ -58,7 +58,7 @@ pub(crate) fn has_commit_body_loader() -> bool {
 }
 
 pub(crate) fn load_commit_body(
-    context: &githunk_git_types::RepoContext,
+    context: &githunk_core::RepoContext,
     oid: [u8; 20],
 ) -> Option<String> {
     COMMIT_BODY_LOADER_HOOK

@@ -2,8 +2,8 @@ use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
 use crate::error::CliError;
 
-pub use githunk_git_types::repo::RemoteInfo;
-pub use githunk_git_types::{
+pub use githunk_core::repo::RemoteInfo;
+pub use githunk_core::{
     branch_url_from_remote, commit_url_from_remote, remote_web_url, tag_url_from_remote,
 };
 

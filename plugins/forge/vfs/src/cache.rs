@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_git_types::FileDiff;
+use githunk_core::FileDiff;
 use githunk_plugin_forge_api::{ForgeCompareFile, ForgeTreeEntry};
 use lru::LruCache;
 use parking_lot::Mutex;

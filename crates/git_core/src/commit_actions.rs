@@ -4,7 +4,7 @@ pub use crate::remote::{
     tag_url_from_remote,
 };
 
-pub use githunk_git_types::{CommitPatchKind, commit_branch_name};
+pub use githunk_core::{CommitPatchKind, commit_branch_name};
 
 use crate::cli_runner::GitCli;
 #[cfg(test)]

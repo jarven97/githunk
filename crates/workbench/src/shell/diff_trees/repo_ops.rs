@@ -53,12 +53,7 @@ impl AppShell {
                     .as_ref()
                     .is_some_and(|snapshot| snapshot.worktrees.len() > 1)
             {
-                self.refresh_tab_scoped(
-                    tab,
-                    githunk_git_types::WatchScope::WORKTREES_META,
-                    true,
-                    cx,
-                );
+                self.refresh_tab_scoped(tab, githunk_core::WatchScope::WORKTREES_META, true, cx);
             }
             self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
@@ -452,7 +447,7 @@ impl AppShell {
 
     pub fn set_repo_files_search_options(
         &mut self,
-        options: githunk_git_types::SearchOptions,
+        options: githunk_core::SearchOptions,
         cx: &mut Context<Self>,
     ) {
         if self.search_inputs.repo_files_search_options == options {
@@ -551,7 +546,7 @@ impl AppShell {
         }) else {
             return;
         };
-        let base_hex = githunk_git_types::oid_hex(&base_oid);
+        let base_hex = githunk_core::oid_hex(&base_oid);
         let app = cx.entity();
         let window_handle = window.window_handle();
         let operation_generation = tab.update(cx, |tab, cx| {
@@ -635,7 +630,7 @@ impl AppShell {
         &mut self,
         tab: Entity<RepoTab>,
         base_oid: String,
-        plan: Vec<githunk_git_types::RebasePlanItem>,
+        plan: Vec<githunk_core::RebasePlanItem>,
         cx: &mut Context<Self>,
     ) {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
@@ -915,7 +910,7 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let oid_hex = githunk_git_types::oid_hex(&oid);
+        let oid_hex = githunk_core::oid_hex(&oid);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = match action {
@@ -928,7 +923,7 @@ impl AppShell {
                 ui::ReflogRecoveryAction::ResetMixed => {
                     bundle
                         .advanced
-                        .reset_commit(context, oid_hex, githunk_git_types::ResetMode::Mixed)
+                        .reset_commit(context, oid_hex, githunk_core::ResetMode::Mixed)
                         .await
                 }
             };
@@ -998,7 +993,7 @@ impl AppShell {
             cx.notify();
             tab.begin_operation()
         });
-        let good_hex = githunk_git_types::oid_hex(&good_oid);
+        let good_hex = githunk_core::oid_hex(&good_oid);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = bundle
@@ -1050,11 +1045,7 @@ impl AppShell {
         .detach();
     }
 
-    pub fn bisect_mark_active(
-        &mut self,
-        mark: githunk_git_types::BisectMark,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn bisect_mark_active(&mut self, mark: githunk_core::BisectMark, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -1076,9 +1067,9 @@ impl AppShell {
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(t!("bisect.marking").to_string());
             tab.active_toolbar_op = Some(match mark {
-                githunk_git_types::BisectMark::Good => state::ActiveToolbarOperation::BisectGood,
-                githunk_git_types::BisectMark::Bad => state::ActiveToolbarOperation::BisectBad,
-                githunk_git_types::BisectMark::Skip => state::ActiveToolbarOperation::BisectSkip,
+                githunk_core::BisectMark::Good => state::ActiveToolbarOperation::BisectGood,
+                githunk_core::BisectMark::Bad => state::ActiveToolbarOperation::BisectBad,
+                githunk_core::BisectMark::Skip => state::ActiveToolbarOperation::BisectSkip,
             });
             tab.error = None;
             tab.generation += 1;
@@ -1210,7 +1201,7 @@ impl AppShell {
             .snapshot
             .as_ref()
             .and_then(|s| s.head)
-            .map(|oid| githunk_git_types::oid_hex(&oid)[..7].to_owned())
+            .map(|oid| githunk_core::oid_hex(&oid)[..7].to_owned())
             .unwrap_or_else(|| "HEAD".to_owned());
         let busy = tab_ref.busy.is_some();
         let active_op = tab_ref.active_toolbar_op;
@@ -1256,7 +1247,7 @@ impl AppShell {
                         .loading(active_op == Some(state::ActiveToolbarOperation::BisectGood))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
-                            app.bisect_mark_active(githunk_git_types::BisectMark::Good, cx);
+                            app.bisect_mark_active(githunk_core::BisectMark::Good, cx);
                         })),
                 )
                 .child(
@@ -1267,7 +1258,7 @@ impl AppShell {
                         .loading(active_op == Some(state::ActiveToolbarOperation::BisectBad))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
-                            app.bisect_mark_active(githunk_git_types::BisectMark::Bad, cx);
+                            app.bisect_mark_active(githunk_core::BisectMark::Bad, cx);
                         })),
                 )
                 .child(
@@ -1278,7 +1269,7 @@ impl AppShell {
                         .loading(active_op == Some(state::ActiveToolbarOperation::BisectSkip))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
-                            app.bisect_mark_active(githunk_git_types::BisectMark::Skip, cx);
+                            app.bisect_mark_active(githunk_core::BisectMark::Skip, cx);
                         })),
                 )
                 .child(

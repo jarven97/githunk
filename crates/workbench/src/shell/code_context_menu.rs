@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use githunk_git_types::{
+use githunk_core::{
     ParsedPatch, PartialPatchMode, PatchLineKind, PatchSelectionSide, build_hunk_patch,
     build_line_selection_patch, has_line_selection_changes,
 };
@@ -253,7 +253,7 @@ impl AppShell {
             && !change_is_conflict
             && !busy
             && let Some(patch_str) = active_diff.as_ref().map(|d| d.patch.as_str())
-            && let Some(parsed) = githunk_git_types::parse_single_file_patch(patch_str)
+            && let Some(parsed) = githunk_core::parse_single_file_patch(patch_str)
             && let Some(range) = normalized_range.as_ref()
         {
             let side = match range.side() {
@@ -679,7 +679,7 @@ impl AppShell {
             .map(|r| format_line_reference(&path, r.start(), r.end()));
 
         let preview_text = tab.read(cx).file_preview().and_then(|p| match &p.content {
-            githunk_git_types::RepoFilePreviewContent::Text { text, .. } => Some(text.clone()),
+            githunk_core::RepoFilePreviewContent::Text { text, .. } => Some(text.clone()),
             _ => None,
         });
         let copy_text = normalized_range.as_ref().and_then(|r| {
@@ -1252,7 +1252,7 @@ diff --git a/a.rs b/a.rs
 +let y = 3;
  fn end() {}
 ";
-        let parsed = githunk_git_types::parse_single_file_patch(patch).expect("parsed patch");
+        let parsed = githunk_core::parse_single_file_patch(patch).expect("parsed patch");
         assert_eq!(
             hunk_index_for_line(&parsed, PatchSelectionSide::Modified, 2),
             Some(0)

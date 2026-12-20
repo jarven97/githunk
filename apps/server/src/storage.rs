@@ -4,7 +4,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_git_types::CommitLineStats;
+use githunk_core::CommitLineStats;
 use githunk_plugin_remote_proto::canonicalize_within_root;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
