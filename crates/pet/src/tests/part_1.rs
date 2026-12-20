@@ -1,0 +1,706 @@
+use super::*;
+
+#[test]
+fn pet_growth_tracks_streak_mood_and_achievements_without_levels() {
+    let settings = PetSettings::default();
+    let today = date(2026, 12, 12);
+    let summary = PetActivitySummary {
+        days: vec![PetActivityDay {
+            date: today,
+            commits: 25,
+            insertions: 100,
+            deletions: 10,
+        }],
+        ..Default::default()
+    };
+    let snap = compute_pet_growth(&summary, &settings, today);
+    assert_eq!(snap.total_xp, 0);
+    assert_eq!(snap.stage, PetStage::Baby);
+    assert_eq!(snap.level, 0);
+    assert_eq!(snap.next_stage_xp, None);
+    assert_eq!(snap.current_streak, 1);
+    assert_eq!(snap.mood, PetMood::OnFire);
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::FirstCommit)
+    );
+}
+
+#[test]
+fn weekend_streak_freeze_preserves_streak_and_prevents_sleep_penalty() {
+    let mut settings = PetSettings {
+        weekend_streak_freeze: true,
+        ..Default::default()
+    };
+
+    // 2026-12-18 is Friday, 12-19 Sat, 12-20 Sun, 12-21 Mon
+    let summary = PetActivitySummary {
+        days: vec![
+            PetActivityDay {
+                date: date(2026, 12, 17), // Thu
+                commits: 2,
+                insertions: 10,
+                deletions: 5,
+            },
+            PetActivityDay {
+                date: date(2026, 12, 18), // Fri
+                commits: 2,
+                insertions: 10,
+                deletions: 5,
+            },
+            PetActivityDay {
+                date: date(2026, 12, 21), // Mon
+                commits: 2,
+                insertions: 10,
+                deletions: 5,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let frozen = compute_pet_growth(&summary, &settings, date(2026, 12, 21));
+    assert_eq!(frozen.current_streak, 3);
+    assert_eq!(frozen.longest_streak, 3);
+    assert_eq!(frozen.mood, PetMood::OnFire);
+
+    settings.weekend_streak_freeze = false;
+    let strict = compute_pet_growth(&summary, &settings, date(2026, 12, 21));
+    assert_eq!(strict.current_streak, 1);
+    assert_eq!(strict.longest_streak, 2);
+}
+
+#[test]
+fn moods_transition_from_chill_to_sleepy_to_hibernate_without_losing_xp() {
+    let settings = PetSettings {
+        weekend_streak_freeze: false,
+        ..Default::default()
+    };
+
+    let day0 = date(2026, 12, 12);
+    let summary = PetActivitySummary {
+        days: vec![PetActivityDay {
+            date: day0,
+            commits: 10,
+            insertions: 50,
+            deletions: 10,
+        }],
+        ..Default::default()
+    };
+
+    let chill = compute_pet_growth(&summary, &settings, date(2026, 12, 14));
+    let sleepy = compute_pet_growth(&summary, &settings, date(2026, 12, 16));
+    let hibernate = compute_pet_growth(&summary, &settings, date(2026, 12, 21));
+
+    assert_eq!(chill.mood, PetMood::Chill);
+    assert_eq!(sleepy.mood, PetMood::Sleepy);
+    assert_eq!(hibernate.mood, PetMood::Hibernate);
+    assert_eq!(chill.total_xp, sleepy.total_xp);
+    assert_eq!(sleepy.total_xp, hibernate.total_xp);
+}
+
+#[test]
+fn achievements_unlock_accessories_and_species_monotonically() {
+    let mut settings = PetSettings::default();
+    settings.unlocked_accessories.push(PetAccessory::Halo);
+
+    let today = date(2026, 12, 30);
+    let days: Vec<PetActivityDay> = (1..=30)
+        .map(|d| PetActivityDay {
+            date: date(2026, 12, d),
+            commits: 6,
+            insertions: 10,
+            deletions: if d == 10 { 250 } else { 5 },
+        })
+        .collect();
+    let summary = PetActivitySummary {
+        days,
+        early_bird_commits: 12,
+        night_owl_commits: 11,
+        max_weekly_repos: 4,
+    };
+
+    let snap = compute_pet_growth(&summary, &settings, today);
+    assert_eq!(snap.stage, PetStage::Baby);
+    assert_eq!(snap.level, 0);
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::LegendRank)
+    );
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::CoffeeCup));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::StarHat));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Scarf));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Cape));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Goggles));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Halo));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Crown));
+    assert!(snap.unlocked_species.contains(&PetSpecies::Fox));
+    assert!(snap.unlocked_species.contains(&PetSpecies::Shiba));
+    assert!(snap.unlocked_species.contains(&PetSpecies::Dino));
+
+    // Monotonic persistence: even if activity summary later becomes empty,
+    // previously unlocked items merged into settings are never lost.
+    assert!(settings.merge_unlocks(&snap));
+    let empty_snap = compute_pet_growth(&PetActivitySummary::default(), &settings, today);
+    assert!(
+        empty_snap
+            .unlocked_accessories
+            .contains(&PetAccessory::Crown)
+    );
+    assert!(empty_snap.unlocked_species.contains(&PetSpecies::Fox));
+}
+
+#[test]
+fn dock_drag_out_threshold_and_bottom_snap_docking() {
+    let now = Instant::now();
+    let win = (1200.0, 800.0);
+    let mut rt = PetRuntimeState::default();
+
+    // Small movement (<16px) stays docked and resolves as a click on release.
+    rt.begin_docked_press((1100.0, 788.0));
+    assert!(!rt.update_pointer_move((1100.0, 778.0), win, PetMood::Chill, now));
+    assert_eq!(rt.habitat, PetHabitatMode::Docked);
+    assert_eq!(
+        rt.finish_pointer_up((1100.0, 778.0), win, PetMood::Chill, now),
+        PetPointerReleaseOutcome::Clicked
+    );
+
+    // Dragging >=16px out of StatusBar undocks to FreeRoam + PickedUp.
+    rt.begin_docked_press((1100.0, 788.0));
+    assert!(rt.update_pointer_move((1100.0, 750.0), win, PetMood::Chill, now));
+    assert_eq!(rt.habitat, PetHabitatMode::FreeRoam);
+    assert_eq!(rt.motion, PetMotion::PickedUp);
+    assert!(!rt.hovering_dock_zone);
+
+    // Dropping in window persists normalized coordinates.
+    let outcome = rt.finish_pointer_up((600.0, 400.0), win, PetMood::Chill, now);
+    assert!(matches!(
+        outcome,
+        PetPointerReleaseOutcome::DroppedInWindow(_)
+    ));
+    assert_eq!(rt.habitat, PetHabitatMode::FreeRoam);
+
+    // Dragging back within <36px of bottom highlights dock zone and snaps back on release.
+    rt.begin_roam_press((600.0, 400.0));
+    assert!(rt.update_pointer_move((600.0, 780.0), win, PetMood::Chill, now));
+    assert!(rt.hovering_dock_zone);
+    assert_eq!(
+        rt.finish_pointer_up((600.0, 780.0), win, PetMood::Chill, now),
+        PetPointerReleaseOutcome::DockedInStatusBar
+    );
+    assert_eq!(rt.habitat, PetHabitatMode::Docked);
+    assert_eq!(rt.facing, PetFacing::Right);
+}
+
+#[test]
+fn motion_priority_and_tick_intervals_follow_specification() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::default();
+
+    // Off & idle => zero timer
+    assert_eq!(rt.desired_tick_interval(PetSpecies::None), None);
+
+    // Off & busy => active timer for minimal spinner fallback
+    rt.sync_busy(true, Some("Fetching…".into()), PetMood::Sleepy, now);
+    assert_eq!(rt.motion, PetMotion::Busy);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::None),
+        Some(ACTIVE_TICK_INTERVAL)
+    );
+
+    // Busy beats Celebrate
+    rt.trigger_celebrate(Some("Done!".into()), PetMood::Sleepy, now);
+    assert_eq!(rt.motion, PetMotion::Busy);
+
+    // PickedUp beats Busy
+    rt.dragging = true;
+    assert_eq!(rt.resolve_motion(PetMood::Sleepy, now), PetMotion::PickedUp);
+    rt.dragging = false;
+
+    // Once busy ends, Celebrate takes over until expiry, then settles to Sleep at low frequency
+    rt.sync_busy(false, None, PetMood::Sleepy, now);
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(ACTIVE_TICK_INTERVAL)
+    );
+
+    let mut settled = now;
+    for _ in 0..160 {
+        settled += Duration::from_millis(20);
+        rt.step(
+            0.02,
+            (1200.0, 800.0),
+            1.0,
+            &PetSettings::default(),
+            PetMood::Sleepy,
+            None,
+            false,
+            settled,
+        );
+    }
+    assert_eq!(rt.motion, PetMotion::Sleep);
+    // While speech bubble hasn't expired, keep a lightweight timer; once expired and settled while Docked, stop ticking (0% CPU).
+    assert_eq!(rt.desired_tick_interval(PetSpecies::Cat), None);
+    assert!(!rt.is_visually_animating());
+
+    // Speech bubble while Docked wakes periodically only until expiry
+    rt.trigger_petted("Hi!".into(), PetMood::Chill, settled);
+    assert!(rt.desired_tick_interval(PetSpecies::Cat).is_some());
+    for _ in 0..160 {
+        settled += Duration::from_millis(20);
+        rt.step(
+            0.02,
+            (1200.0, 800.0),
+            1.0,
+            &PetSettings::default(),
+            PetMood::Chill,
+            None,
+            false,
+            settled,
+        );
+    }
+    assert_eq!(rt.motion, PetMotion::Idle);
+    assert_eq!(rt.desired_tick_interval(PetSpecies::Cat), None);
+}
+
+#[test]
+fn spring_convergence_and_dt_clamping() {
+    let mut s = Spring1D::new(0.0);
+    s.impulse(12.0);
+    for _ in 0..240 {
+        s.step(1.0, 200.0, 12.0, 0.016);
+        assert!(s.value.is_finite());
+        assert!(s.velocity.is_finite());
+    }
+    assert!(s.is_settled(1.0, 0.02));
+
+    // Extreme dt spike must stay clamped and finite
+    let mut spike = Spring1D::new(0.5);
+    spike.step(1.0, 220.0, 14.0, 5.0);
+    assert!(spike.value.is_finite());
+    assert!(spike.value > 0.0 && spike.value < 2.0);
+}
+
+#[test]
+fn rig_evaluates_cleanly_for_all_species_motions_and_lods() {
+    let physics = PetPhysicsState::new();
+    let motions = [
+        PetMotion::Idle,
+        PetMotion::Sleep,
+        PetMotion::Walk,
+        PetMotion::Busy,
+        PetMotion::PickedUp,
+        PetMotion::Celebrate,
+        PetMotion::Stumble,
+        PetMotion::Petted,
+        PetMotion::Rubbing,
+        PetMotion::ComboDelight,
+        PetMotion::ToyChase,
+        PetMotion::LevelUp,
+        PetMotion::BeachSunbathe,
+        PetMotion::NightSleep,
+        PetMotion::Mischief,
+        PetMotion::Eating,
+        PetMotion::TummyFull,
+        PetMotion::Trick,
+        PetMotion::BellyTickle,
+        PetMotion::TailPoke,
+    ];
+    for &species in &PetSpecies::ALL_ANIMALS {
+        for motion in motions {
+            for side in [22.0f32, 68.0f32] {
+                let rig = evaluate_rig(
+                    species,
+                    motion,
+                    PetMicroAction::None,
+                    PetMood::OnFire,
+                    &physics,
+                    1.25,
+                    side,
+                    false,
+                    (motion == PetMotion::Eating).then_some(0.5),
+                    0.5,
+                );
+                assert_eq!(rig.lod_mini, side <= 30.0);
+                assert!(rig.body_scale.0.is_finite() && rig.body_scale.1.is_finite());
+                assert!(rig.head_tilt.is_finite() && rig.tail_angle.is_finite());
+                assert_eq!(rig.goggles_on_eyes, motion == PetMotion::Busy);
+            }
+        }
+    }
+}
+
+#[test]
+fn affine_hierarchy_composes_body_and_head_transforms() {
+    let body = Affine2D::from_trs((0.50, 0.72), (1.0, 1.0), 0.20, (0.0, -0.05));
+    let head = body.compose(Affine2D::from_trs(
+        (0.50, 0.44),
+        (1.0, 1.0),
+        0.15,
+        (0.01, 0.02),
+    ));
+    let pt = head.apply(0.50, 0.20);
+    assert!(pt.0.is_finite() && pt.1.is_finite());
+    // Head top must move upwards when body has negative y offset (-0.05) and tilt
+    assert!(pt.1 < 0.20);
+}
+
+#[test]
+fn cursor_look_at_and_head_rub_gesture() {
+    let mut phys = PetPhysicsState::new();
+    let center = (500.0, 500.0);
+    let size = (68.0, 68.0);
+
+    // Outside look radius stays centered
+    assert!(!phys.update_cursor_attention(
+        Some((500.0 + CURSOR_LOOK_RADIUS_PX + 30.0, 500.0)),
+        center,
+        size,
+        false,
+    ));
+    phys.step_physics(0.05, false, false, 2.0, 0.0, 0.0, 0.0, 0.0);
+    assert!(phys.look_x.abs() < 0.01);
+
+    // Inside look radius pulls gaze toward cursor
+    phys.update_cursor_attention(Some((560.0, 470.0)), center, size, false);
+    for _ in 0..10 {
+        phys.step_physics(0.03, false, false, 2.0, 0.0, 0.0, 0.0, 0.0);
+    }
+    assert!(phys.look_x > 0.2);
+
+    // Once eyes converge toward a parked cursor, physics settles so we do not loop at 30fps
+    for _ in 0..40 {
+        phys.step_physics(0.03, false, false, 2.0, 0.0, 0.0, 0.0, 0.0);
+    }
+    assert!(!phys.is_animating_actively());
+
+    // Back-and-forth horizontal stroke over pet head activates Rubbing
+    let mut activated = false;
+    for x in [486.0, 514.0, 486.0, 514.0] {
+        activated |= phys.update_cursor_attention(Some((x, 482.0)), center, size, false);
+    }
+    assert!(activated || phys.is_rubbing_active());
+}
+
+#[test]
+fn pet_combo_escalates_to_combo_delight() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::default();
+    rt.trigger_petted("1".into(), PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Petted);
+    rt.trigger_petted("2".into(), PetMood::Chill, now + Duration::from_millis(200));
+    assert_eq!(rt.motion, PetMotion::Petted);
+    rt.trigger_petted("3".into(), PetMood::Chill, now + Duration::from_millis(400));
+    assert_eq!(rt.motion, PetMotion::ComboDelight);
+}
+
+#[test]
+fn drag_pendulum_and_drop_bounce() {
+    let now = Instant::now();
+    let win = (1200.0, 800.0);
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    rt.begin_roam_press((600.0, 400.0));
+    assert!(rt.update_pointer_move((650.0, 400.0), win, PetMood::Chill, now));
+    assert!(rt.update_pointer_move((700.0, 400.0), win, PetMood::Chill, now));
+    rt.step(
+        0.016,
+        win,
+        1.0,
+        &PetSettings::default(),
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+    assert!(rt.physics.pendulum_angle.value.abs() > 0.001);
+
+    let out = rt.finish_pointer_up((700.0, 400.0), win, PetMood::Chill, now);
+    assert!(matches!(out, PetPointerReleaseOutcome::DroppedInWindow(_)));
+    assert!(rt.physics.landing_dust_timer > 0.0);
+}
+
+#[test]
+fn toy_throw_chase_and_catch_lifecycle() {
+    let mut now = Instant::now();
+    let win = (1200.0, 800.0);
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.2, 0.9));
+    rt.throw_toy(win, 1.0, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::ToyChase);
+    assert!(rt.active_toy.is_some());
+
+    // Step until pet reaches and catches the tossed toy
+    for _ in 0..240 {
+        now += Duration::from_millis(16);
+        rt.step(0.016, win, 1.0, &settings, PetMood::Chill, None, false, now);
+        if rt.active_toy.is_some_and(|t| t.caught) {
+            break;
+        }
+    }
+    assert!(rt.active_toy.is_some_and(|t| t.caught));
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+}
+
+#[test]
+fn git_event_maps_to_expected_motions() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::default();
+    rt.trigger_git_event(
+        PetGitEvent::CommitSuccess,
+        Some("ok".into()),
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+    rt.trigger_git_event(PetGitEvent::PullUpdated, None, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Petted);
+    rt.trigger_git_event(PetGitEvent::MergeConflict, None, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Stumble);
+    rt.trigger_git_event(PetGitEvent::LevelUpOrUnlock, None, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::LevelUp);
+}
+
+#[test]
+fn speech_bubble_horizontal_alignment_avoids_edge_clipping() {
+    assert_eq!(
+        bubble_horizontal_align(40.0, 1000.0),
+        BubbleHorizontalAlign::Left
+    );
+    assert_eq!(
+        bubble_horizontal_align(450.0, 1000.0),
+        BubbleHorizontalAlign::Center
+    );
+    assert_eq!(
+        bubble_horizontal_align(880.0, 1000.0),
+        BubbleHorizontalAlign::Right
+    );
+}
+
+#[test]
+fn clamped_position_and_wander_avoid_cursor_and_safe_edges() {
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (1.5, -0.5));
+    rt.set_rng_seed(42);
+    let win = (960.0, 640.0);
+    let pet_size = (crate::ROAM_PET_BASE_W_PX, crate::ROAM_PET_BASE_H_PX);
+    let (px_x, px_y) = rt.clamped_pixel_pos(win, pet_size);
+    assert!(px_x >= 12.0 && px_x <= 960.0 - 12.0 - pet_size.0);
+    assert!(px_y >= 44.0 && px_y <= 640.0 - 32.0 - pet_size.1);
+
+    let cursor = (480.0, 320.0);
+    for _ in 0..10 {
+        if let Some(target) =
+            rt.pick_wander_target(win, 1.0, PetWanderZone::FullWindow, Some(cursor))
+        {
+            rt.pos_norm = target;
+            let (tx, ty) = rt.clamped_pixel_pos(win, pet_size);
+            let center_dist =
+                ((tx + pet_size.0 * 0.5) - cursor.0).hypot((ty + pet_size.1 * 0.5) - cursor.1);
+            assert!(
+                center_dist >= CURSOR_AVOID_RADIUS_PX - 0.5,
+                "wander target {center_dist}px was too close to cursor"
+            );
+        }
+    }
+}
+
+#[test]
+fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.96));
+    rt.set_rng_seed(7);
+
+    // Fixed weather overrides and switches ambient FX tick rate when roaming
+    rt.sync_weather_mode(crate::PetWeatherMode::Rainy, now);
+    assert_eq!(rt.weather, crate::PetWeather::Rainy);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(crate::AMBIENT_FX_TICK_INTERVAL)
+    );
+    assert!(rt.is_visually_animating());
+
+    // Sunny + Idle while FreeRoam drops to low-frequency scheduler heartbeat with no visual redraw
+    rt.sync_weather_mode(crate::PetWeatherMode::Sunny, now);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(IDLE_TICK_INTERVAL)
+    );
+    assert!(!rt.is_visually_animating());
+
+    // Trigger BeachSunbathe scene
+    rt.trigger_scene(
+        crate::PetScene::BeachSunbathe,
+        Duration::from_secs(30),
+        Some("Beach time".into()),
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::BeachSunbathe);
+    assert_eq!(rt.weather, crate::PetWeather::Sunny);
+    assert_eq!(rt.active_speech_bubble(now), Some("Beach time"));
+
+    // Trigger NightSleep and Mischief scenes
+    rt.trigger_scene(
+        crate::PetScene::NightSleep,
+        Duration::from_secs(40),
+        None,
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::NightSleep);
+
+    assert_eq!(AMBIENT_FX_TICK_INTERVAL, Duration::from_millis(66));
+    assert_eq!(CALM_ANIM_TICK_INTERVAL, Duration::from_millis(33));
+
+    rt.trigger_scene(
+        crate::PetScene::Mischief,
+        Duration::from_secs(12),
+        None,
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::Mischief);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(CALM_ANIM_TICK_INTERVAL)
+    );
+
+    // Trigger grounded stroll clears active scene and enters Walk
+    rt.trigger_stroll_now(
+        (1200.0, 800.0),
+        1.0,
+        PetWanderZone::EdgesPreferred,
+        None,
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.active_scene, crate::PetScene::None);
+    assert_eq!(rt.motion, PetMotion::Walk);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(CALM_ANIM_TICK_INTERVAL)
+    );
+}
+
+#[test]
+fn feed_treat_sets_eating_and_triple_feed_triggers_tummy_full() {
+    let mut now = Instant::now();
+    let settings = PetSettings::default();
+    let mut rt = PetRuntimeState::default();
+
+    rt.trigger_feed_treat(PetSpecies::Cat, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Eating);
+    assert!(rt.active_treat.is_some());
+    assert_eq!(rt.feed_combo_count, 1);
+    let expected_feed = PetSpecies::Cat.feed_message();
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_feed.as_str()));
+
+    // Step midway through eating and confirm treat progress advances cleanly
+    now += Duration::from_millis(800);
+    rt.step(
+        0.016,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+    assert!(
+        rt.active_treat
+            .is_some_and(|t| t.progress > 0.25 && t.progress < 0.9)
+    );
+
+    // Second feed inside combo window keeps Eating; third feed triggers TummyFull
+    now += Duration::from_millis(500);
+    rt.trigger_feed_treat(PetSpecies::Cat, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Eating);
+    assert_eq!(rt.feed_combo_count, 2);
+
+    now += Duration::from_millis(400);
+    rt.trigger_feed_treat(PetSpecies::Cat, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::TummyFull);
+    assert!(rt.active_treat.is_none());
+    assert_eq!(rt.feed_combo_count, 0);
+    let expected_full = crate::tr("pet.feed.full");
+    assert_eq!(rt.active_speech_bubble(now), Some(expected_full.as_str()));
+}
+
+#[test]
+fn species_tricks_advance_progress_and_evaluate_distinct_rigs_for_all_species() {
+    let mut now = Instant::now();
+    let settings = PetSettings::default();
+
+    for &species in &PetSpecies::ALL_ANIMALS {
+        let mut rt = PetRuntimeState::default();
+        rt.trigger_trick(species, PetMood::OnFire, now);
+        assert_eq!(rt.motion, PetMotion::Trick);
+        let expected_trick = species.trick_message();
+        assert_eq!(rt.active_speech_bubble(now), Some(expected_trick.as_str()));
+
+        for _ in 0..20 {
+            now += Duration::from_millis(40);
+            rt.step(
+                0.04,
+                (1280.0, 800.0),
+                1.0,
+                &settings,
+                PetMood::OnFire,
+                None,
+                false,
+                now,
+            );
+        }
+        assert!(rt.trick_progress > 0.2 && rt.trick_progress <= 1.0);
+
+        let rig = evaluate_rig(
+            species,
+            PetMotion::Trick,
+            PetMicroAction::None,
+            PetMood::OnFire,
+            &rt.physics,
+            rt.elapsed_secs,
+            68.0,
+            false,
+            None,
+            0.5,
+        );
+        assert!(rig.body_tilt.is_finite() && rig.head_tilt.is_finite());
+        assert!(rig.tail_angle.is_finite());
+    }
+}
+
+#[test]
+fn detect_touch_zone_respects_head_belly_tail_for_both_facings() {
+    assert_eq!(
+        detect_touch_zone(0.5, 0.2, PetFacing::Right),
+        PetTouchZone::Head
+    );
+    assert_eq!(
+        detect_touch_zone(0.1, 0.3, PetFacing::Left),
+        PetTouchZone::Head
+    );
+
+    // Facing Right: left side (< 0.30) is rear/tail; middle/front (>= 0.30) is belly
+    assert_eq!(
+        detect_touch_zone(0.15, 0.72, PetFacing::Right),
+        PetTouchZone::Tail
+    );
+    assert_eq!(
+        detect_touch_zone(0.55, 0.72, PetFacing::Right),
+        PetTouchZone::Belly
+    );
+
+    // Facing Left: right side (> 0.70 => front_x < 0.30) is rear/tail
+    assert_eq!(
+        detect_touch_zone(0.85, 0.72, PetFacing::Left),
+        PetTouchZone::Tail
+    );
+    assert_eq!(
+        detect_touch_zone(0.45, 0.72, PetFacing::Left),
+        PetTouchZone::Belly
+    );
+}

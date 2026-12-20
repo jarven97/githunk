@@ -1,0 +1,797 @@
+mod render;
+pub use render::*;
+
+use std::rc::Rc;
+use web_time::{Duration, Instant};
+
+use gpui_kit::base::ElementExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Context, Entity, FontWeight, MouseButton, Pixels, ScrollDelta, ScrollEvent,
+    SharedString, Subscription, Window, div, px,
+};
+
+use crate::controller::PetController;
+use crate::growth::compute_achievement_progress;
+use crate::model::{PetFocusStatus, PetPreviewPose, PetSpecies, PetTouchZone, PetWeather};
+use crate::physics::PetPhysicsState;
+use crate::runtime::{
+    ACTIVE_TICK_INTERVAL, EATING_DURATION, PetFacing, PetMicroAction, PetMotion, TRICK_DURATION,
+    detect_touch_zone,
+};
+use crate::sprites::{PetSpriteParams, render_pet_canvas};
+
+pub type PetCardActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub struct PetGrowthCardCallbacks {
+    pub on_pet_click: PetCardActionFn,
+    pub on_feed_treat: PetCardActionFn,
+    pub on_do_trick: PetCardActionFn,
+    pub on_toggle_habitat: PetCardActionFn,
+    pub on_open_settings: PetCardActionFn,
+}
+
+const CARD_REACTION_NOTIFY_INTERVAL: Duration = Duration::from_millis(80);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PetGrowthCardSnapshotKey {
+    card_revision: u64,
+    focus_status: PetFocusStatus,
+    focus_remaining_secs: u32,
+    motion: PetMotion,
+    micro_action: PetMicroAction,
+    show_rainbow: bool,
+    has_treat: bool,
+    has_trick: bool,
+}
+
+impl PetGrowthCardSnapshotKey {
+    fn from_controller(ctrl: &PetController, now: Instant) -> Self {
+        Self {
+            card_revision: ctrl.card_revision(),
+            focus_status: ctrl.runtime.focus.status,
+            focus_remaining_secs: ctrl.runtime.focus.remaining_secs.ceil() as u32,
+            motion: ctrl.runtime.motion,
+            micro_action: ctrl.runtime.micro_action,
+            show_rainbow: ctrl.runtime.is_rainbow_active(now)
+                && !ctrl.settings.quiet_mode
+                && !ctrl.settings.reduced_motion,
+            has_treat: ctrl.runtime.active_treat.is_some(),
+            has_trick: ctrl.runtime.trick_progress > 0.0,
+        }
+    }
+}
+
+/// Independent Activity-page Pet Growth Card view observing `PetController`.
+pub struct PetGrowthCardView {
+    controller: Entity<PetController>,
+    atlas_open: bool,
+    visible: bool,
+    dirty_while_hidden: bool,
+    cached_today: Option<(Instant, String)>,
+    last_snapshot: Option<PetGrowthCardSnapshotKey>,
+    last_anim_notify_at: Option<Instant>,
+    _subscription: Subscription,
+}
+
+impl PetGrowthCardView {
+    pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.observe(&controller, |this, controller, cx| {
+            if !this.visible {
+                this.dirty_while_hidden = true;
+                return;
+            }
+            let now = Instant::now();
+            let ctrl = controller.read(cx);
+            let key = PetGrowthCardSnapshotKey::from_controller(ctrl, now);
+            if this.last_snapshot != Some(key) {
+                this.last_snapshot = Some(key);
+                this.last_anim_notify_at = Some(now);
+                cx.notify();
+            } else if Self::is_card_reaction_animating(ctrl)
+                && this.last_anim_notify_at.is_none_or(|prev| {
+                    now.saturating_duration_since(prev) >= CARD_REACTION_NOTIFY_INTERVAL
+                })
+            {
+                this.last_anim_notify_at = Some(now);
+                cx.notify();
+            }
+        });
+        Self {
+            controller,
+            atlas_open: false,
+            visible: true,
+            dirty_while_hidden: false,
+            cached_today: None,
+            last_snapshot: None,
+            last_anim_notify_at: None,
+            _subscription: subscription,
+        }
+    }
+
+    fn is_card_reaction_animating(ctrl: &PetController) -> bool {
+        ctrl.runtime.active_treat.is_some()
+            || ctrl.runtime.trick_progress > 0.0
+            || matches!(
+                ctrl.runtime.motion,
+                PetMotion::Petted
+                    | PetMotion::Rubbing
+                    | PetMotion::Celebrate
+                    | PetMotion::LevelUp
+                    | PetMotion::ComboDelight
+                    | PetMotion::Eating
+                    | PetMotion::Trick
+                    | PetMotion::BellyTickle
+                    | PetMotion::TailPoke
+            )
+    }
+
+    /// Suppresses observer-driven re-renders while the parent Activity view is
+    /// hidden, flushing a single coalesced `cx.notify()` once it becomes
+    /// visible again if any controller updates arrived in the meantime.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible && self.dirty_while_hidden {
+            self.dirty_while_hidden = false;
+            self.last_snapshot = None;
+            cx.notify();
+        }
+    }
+
+    fn today_str(&mut self, now: Instant) -> &str {
+        let stale = self
+            .cached_today
+            .as_ref()
+            .is_none_or(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(30));
+        if stale {
+            let formatted = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.cached_today = Some((now, formatted));
+        }
+        self.cached_today
+            .as_ref()
+            .map(|(_, s)| s.as_str())
+            .unwrap_or("")
+    }
+}
+
+impl Render for PetGrowthCardView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        let today_str = self.today_str(now).to_owned();
+        let ctrl = self.controller.read(cx);
+        let controller_weak = self.controller.downgrade();
+        let view_weak = cx.weak_entity();
+        let focus_status = ctrl.runtime.focus.status;
+        let achievements = if self.atlas_open {
+            compute_achievement_progress(&ctrl.activity_summary, &ctrl.settings, &ctrl.growth)
+        } else {
+            Vec::new()
+        };
+        let show_rainbow = ctrl.runtime.is_rainbow_active(now)
+            && !ctrl.settings.quiet_mode
+            && !ctrl.settings.reduced_motion;
+
+        let callbacks = PetGrowthCardCallbacks {
+            on_pet_click: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.handle_click(cx)).ok();
+                }
+            }),
+            on_feed_treat: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.feed_treat(cx)).ok();
+                }
+            }),
+            on_do_trick: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.do_trick(cx)).ok();
+                }
+            }),
+            on_toggle_habitat: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.toggle_habitat(cx)).ok();
+                }
+            }),
+            on_open_settings: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.open_settings(cx)).ok();
+                }
+            }),
+        };
+
+        let on_focus_action: PetCardActionFn = Rc::new({
+            let c = controller_weak;
+            move |_, cx| {
+                c.update(cx, |this, cx| match focus_status {
+                    PetFocusStatus::Idle => this.start_focus_session(25, cx),
+                    PetFocusStatus::Running | PetFocusStatus::Paused => this.stop_focus_session(cx),
+                    PetFocusStatus::Completed => this.start_focus_break(cx),
+                })
+                .ok();
+            }
+        });
+
+        let on_toggle_atlas: PetCardActionFn = Rc::new(move |_, cx| {
+            view_weak
+                .update(cx, |this, cx| {
+                    this.atlas_open = !this.atlas_open;
+                    cx.notify();
+                })
+                .ok();
+        });
+
+        render_pet_growth_card_v3(
+            &ctrl.settings,
+            &ctrl.growth,
+            &ctrl.runtime.focus,
+            &today_str,
+            &achievements,
+            self.atlas_open,
+            show_rainbow,
+            ctrl.runtime.motion,
+            ctrl.runtime.micro_action,
+            &ctrl.runtime.physics,
+            ctrl.runtime.elapsed_secs,
+            ctrl.runtime.anim_tick,
+            ctrl.runtime.active_treat.map(|t| t.progress),
+            ctrl.runtime.trick_progress,
+            callbacks,
+            on_focus_action,
+            on_toggle_atlas,
+            window,
+            cx,
+        )
+        .unwrap_or_else(|| div().into_any_element())
+    }
+}
+
+/// Interactive Settings-page preview stage with local 60fps physics (hover look-at,
+/// head-rub purring, click squish, and pose switcher) isolated from the main shell.
+pub struct PetPreviewStageView {
+    controller: Entity<PetController>,
+    selected_pose: PetPreviewPose,
+    physics: PetPhysicsState,
+    elapsed_secs: f32,
+    frame_tick: u32,
+    combo_count: u8,
+    last_click_at: Option<Instant>,
+    transient_until: Option<Instant>,
+    transient_motion: Option<PetMotion>,
+    treat_started_at: Option<Instant>,
+    treat_progress: Option<f32>,
+    trick_started_at: Option<Instant>,
+    trick_progress: f32,
+    stage_bounds: Option<Bounds<Pixels>>,
+    ticker_running: bool,
+    last_tick_at: Option<Instant>,
+    last_render_at: Option<Instant>,
+    _subscription: Subscription,
+}
+
+impl PetPreviewStageView {
+    pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
+        let subscription = cx.observe(&controller, |this, _, cx| {
+            if this.is_recently_rendered() {
+                this.ensure_ticker(cx);
+                cx.notify();
+            }
+        });
+        Self {
+            controller,
+            selected_pose: PetPreviewPose::Idle,
+            physics: PetPhysicsState::new(),
+            elapsed_secs: 0.0,
+            frame_tick: 0,
+            combo_count: 0,
+            last_click_at: None,
+            transient_until: None,
+            transient_motion: None,
+            treat_started_at: None,
+            treat_progress: None,
+            trick_started_at: None,
+            trick_progress: 0.0,
+            stage_bounds: None,
+            ticker_running: false,
+            last_tick_at: None,
+            last_render_at: None,
+            _subscription: subscription,
+        }
+    }
+
+    fn is_recently_rendered(&self) -> bool {
+        self.last_render_at
+            .is_some_and(|t| t.elapsed() <= Duration::from_millis(500))
+    }
+
+    fn needs_animation_tick(&self, now: Instant) -> bool {
+        (self.transient_motion.is_some() && self.transient_until.is_some_and(|u| now < u))
+            || self.selected_pose != PetPreviewPose::Idle
+            || self.physics.is_animating_actively()
+    }
+
+    pub fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test) || self.ticker_running || !self.is_recently_rendered() {
+            return;
+        }
+        {
+            let ctrl = self.controller.read(cx);
+            if !ctrl.settings.species.is_visible()
+                || !ctrl.is_window_visible()
+                || !ctrl.is_window_active()
+            {
+                return;
+            }
+        }
+        if !self.needs_animation_tick(Instant::now()) {
+            return;
+        }
+        self.ticker_running = true;
+        self.last_tick_at = Some(Instant::now());
+        cx.spawn(async move |view, cx| {
+            let mut next_deadline = Instant::now();
+            loop {
+                let now_before_sleep = Instant::now();
+                if now_before_sleep >= next_deadline + ACTIVE_TICK_INTERVAL {
+                    next_deadline = now_before_sleep + ACTIVE_TICK_INTERVAL;
+                } else {
+                    next_deadline += ACTIVE_TICK_INTERVAL;
+                }
+                let wait = next_deadline.saturating_duration_since(now_before_sleep);
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
+                let keep_going = view
+                    .update(cx, |this, cx| {
+                        let ctrl = this.controller.read(cx);
+                        if !ctrl.settings.species.is_visible()
+                            || !ctrl.is_window_visible()
+                            || !ctrl.is_window_active()
+                            || !this.is_recently_rendered()
+                        {
+                            this.ticker_running = false;
+                            this.last_tick_at = None;
+                            return false;
+                        }
+                        let now = Instant::now();
+                        let dt = this
+                            .last_tick_at
+                            .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+                            .unwrap_or(ACTIVE_TICK_INTERVAL.as_secs_f32())
+                            .clamp(0.004, 0.05);
+                        this.last_tick_at = Some(now);
+                        this.elapsed_secs += dt;
+                        this.frame_tick = this.frame_tick.wrapping_add(1);
+                        if this.transient_until.is_some_and(|u| now >= u) {
+                            this.transient_until = None;
+                            this.transient_motion = None;
+                            this.treat_started_at = None;
+                            this.treat_progress = None;
+                            this.trick_started_at = None;
+                            this.trick_progress = 0.0;
+                        }
+                        if let Some(started) = this.treat_started_at {
+                            let elapsed = now.saturating_duration_since(started).as_secs_f32();
+                            this.treat_progress =
+                                Some((elapsed / EATING_DURATION.as_secs_f32()).clamp(0.0, 1.0));
+                        }
+                        if let Some(started) = this.trick_started_at {
+                            let elapsed = now.saturating_duration_since(started).as_secs_f32();
+                            this.trick_progress =
+                                (elapsed / TRICK_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+                        }
+                        let motion = this.effective_motion(now);
+                        let sleeping = motion == PetMotion::Sleep;
+                        let tail_speed = match motion {
+                            PetMotion::Sleep | PetMotion::TummyFull => 1.1,
+                            PetMotion::Celebrate
+                            | PetMotion::ComboDelight
+                            | PetMotion::Petted
+                            | PetMotion::Rubbing
+                            | PetMotion::Trick
+                            | PetMotion::BellyTickle => 11.5,
+                            PetMotion::Busy | PetMotion::Eating => 10.5,
+                            _ => 3.2,
+                        };
+                        let (tilt, nod, ear_l, ear_r) = match motion {
+                            PetMotion::Petted | PetMotion::Rubbing | PetMotion::BellyTickle => {
+                                (0.08, 0.10, -0.32, -0.32)
+                            }
+                            PetMotion::Celebrate | PetMotion::ComboDelight | PetMotion::Trick => {
+                                (0.0, -0.06, 0.16, 0.16)
+                            }
+                            PetMotion::Eating => (0.04, 0.14, 0.08, 0.08),
+                            PetMotion::TailPoke => (-0.20, -0.08, -0.35, -0.35),
+                            _ => (
+                                this.physics.look_x * 0.14,
+                                this.physics.look_y * 0.08,
+                                0.0,
+                                0.0,
+                            ),
+                        };
+                        this.physics
+                            .step_physics(dt, false, sleeping, tail_speed, tilt, nod, ear_l, ear_r);
+                        cx.notify();
+                        if !this.needs_animation_tick(now) {
+                            this.ticker_running = false;
+                            this.last_tick_at = None;
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn effective_motion(&self, now: Instant) -> PetMotion {
+        if let Some(m) = self.transient_motion
+            && self.transient_until.is_some_and(|u| now < u)
+        {
+            return m;
+        }
+        if self.physics.is_rubbing_active() {
+            return PetMotion::Rubbing;
+        }
+        match self.selected_pose {
+            PetPreviewPose::Idle => PetMotion::Idle,
+            PetPreviewPose::Busy => PetMotion::Busy,
+            PetPreviewPose::Celebrate => PetMotion::Celebrate,
+            PetPreviewPose::Sleep => PetMotion::Sleep,
+            PetPreviewPose::Rainy => PetMotion::Idle,
+        }
+    }
+
+    fn handle_stage_mouse_down(
+        &mut self,
+        click_count: usize,
+        pos_px: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if click_count >= 2 {
+            self.trigger_local_trick(cx);
+            return;
+        }
+        let zone = self
+            .stage_bounds
+            .map(|b| {
+                let rel_x = ((pos_px.0 - f32::from(b.left())) / f32::from(b.size.width).max(1.0))
+                    .clamp(0.0, 1.0);
+                let rel_y = ((pos_px.1 - f32::from(b.top())) / f32::from(b.size.height).max(1.0))
+                    .clamp(0.0, 1.0);
+                detect_touch_zone(rel_x, rel_y, PetFacing::Right)
+            })
+            .unwrap_or(PetTouchZone::Head);
+        let now = Instant::now();
+        match zone {
+            PetTouchZone::Head => {
+                let in_window = self.last_click_at.is_some_and(|prev| {
+                    now.saturating_duration_since(prev) <= Duration::from_millis(2_000)
+                });
+                self.combo_count = if in_window {
+                    self.combo_count.saturating_add(1)
+                } else {
+                    1
+                };
+                self.last_click_at = Some(now);
+                self.physics.trigger_pet_squish();
+                if self.combo_count >= 3 {
+                    self.transient_motion = Some(PetMotion::ComboDelight);
+                    self.transient_until = Some(now + Duration::from_millis(1_500));
+                    self.physics.trigger_jump(1.1);
+                } else {
+                    self.transient_motion = Some(PetMotion::Petted);
+                    self.transient_until = Some(now + Duration::from_millis(1_100));
+                }
+            }
+            PetTouchZone::Belly => {
+                self.treat_started_at = None;
+                self.treat_progress = None;
+                self.trick_started_at = None;
+                self.transient_motion = Some(PetMotion::BellyTickle);
+                self.transient_until = Some(now + Duration::from_millis(1_200));
+                self.physics.trigger_belly_wiggle();
+            }
+            PetTouchZone::Tail => {
+                self.treat_started_at = None;
+                self.treat_progress = None;
+                self.trick_started_at = None;
+                self.transient_motion = Some(PetMotion::TailPoke);
+                self.transient_until = Some(now + Duration::from_millis(1_100));
+                self.physics.trigger_tail_startle();
+            }
+        }
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    fn trigger_local_feed(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.trick_started_at = None;
+        self.trick_progress = 0.0;
+        self.treat_started_at = Some(now);
+        self.treat_progress = Some(0.0);
+        self.transient_motion = Some(PetMotion::Eating);
+        self.transient_until = Some(now + EATING_DURATION);
+        self.physics.trigger_munch_nod();
+        self.controller.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    fn trigger_local_trick(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.treat_started_at = None;
+        self.treat_progress = None;
+        self.trick_started_at = Some(now);
+        self.trick_progress = 0.0;
+        self.transient_motion = Some(PetMotion::Trick);
+        self.transient_until = Some(now + TRICK_DURATION);
+        self.physics.trigger_trick_spin();
+        self.controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+}
+
+impl Render for PetPreviewStageView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.last_render_at = Some(Instant::now());
+        self.ensure_ticker(cx);
+        let ctrl = self.controller.read(cx);
+        let settings = &ctrl.settings;
+        let growth = &ctrl.growth;
+
+        let theme = cx.theme();
+        let colors = theme.colors;
+        let is_dark = theme.is_dark();
+        let rem_scale = f32::from(window.rem_size()) / 16.0;
+
+        if settings.species == PetSpecies::None {
+            return render_pet_preview_card(settings, growth, self.frame_tick, window, cx);
+        }
+
+        let now = Instant::now();
+        let motion = self.effective_motion(now);
+        let weather = if self.selected_pose == PetPreviewPose::Rainy {
+            PetWeather::Rainy
+        } else {
+            PetWeather::Sunny
+        };
+
+        let species_name = settings.species.label();
+        let nickname = settings.display_nickname(species_name.as_ref()).to_string();
+
+        let puppet = render_pet_canvas(PetSpriteParams {
+            species: settings.species,
+            stage: growth.stage,
+            mood: growth.mood,
+            motion,
+            micro_action: PetMicroAction::None,
+            facing: PetFacing::Right,
+            accessory: settings.accessory,
+            weather,
+            show_weather_fx: self.selected_pose == PetPreviewPose::Rainy,
+            is_dark_theme: is_dark,
+            physics: self.physics.clone(),
+            elapsed_secs: self.elapsed_secs,
+            frame_tick: self.frame_tick,
+            opacity: 1.0,
+            treat_progress: self.treat_progress,
+            trick_progress: self.trick_progress,
+            ..PetSpriteParams::default()
+        });
+
+        let view_weak = cx.weak_entity();
+        let stage_box = div()
+            .id("settings-pet-interactive-stage")
+            .debug_selector(|| "settings-pet-interactive-stage".into())
+            .w(px((84.0 * rem_scale).round()))
+            .h(px((84.0 * rem_scale).round()))
+            .flex_shrink_0()
+            .rounded_lg()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.background)
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_prepaint({
+                let view = view_weak.clone();
+                move |bounds, _, cx| {
+                    view.update(cx, |this, _| {
+                        this.stage_bounds = Some(bounds);
+                    })
+                    .ok();
+                }
+            })
+            .on_mouse_down(MouseButton::Left, {
+                let view = view_weak.clone();
+                move |event, _, cx| {
+                    let pos = (f32::from(event.position.x), f32::from(event.position.y));
+                    let click_count = event.click_count;
+                    view.update(cx, |this, cx| {
+                        this.handle_stage_mouse_down(click_count, pos, cx)
+                    })
+                    .ok();
+                }
+            })
+            .on_scroll({
+                let view = view_weak.clone();
+                move |event: &ScrollEvent, _, cx| {
+                    let delta_y = match event.delta {
+                        ScrollDelta::Lines(delta) => delta.y,
+                        ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
+                    };
+                    view.update(cx, |this, cx| {
+                        this.physics.trigger_scroll_hop(delta_y >= 0.0);
+                        this.ensure_ticker(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                    cx.stop_propagation();
+                }
+            })
+            .on_mouse_move({
+                let view = view_weak.clone();
+                move |event, _, cx| {
+                    view.update(cx, |this, cx| {
+                        let Some(b) = this.stage_bounds else {
+                            return;
+                        };
+                        let center = (
+                            f32::from(b.left()) + f32::from(b.size.width) * 0.5,
+                            f32::from(b.top()) + f32::from(b.size.height) * 0.5,
+                        );
+                        let sz = (f32::from(b.size.width), f32::from(b.size.height));
+                        let cursor = (f32::from(event.position.x), f32::from(event.position.y));
+                        let sleeping = this.selected_pose == PetPreviewPose::Sleep;
+                        if this
+                            .physics
+                            .update_cursor_attention(Some(cursor), center, sz, sleeping)
+                            || this.physics.is_animating_actively()
+                        {
+                            this.ensure_ticker(cx);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                }
+            })
+            .on_hover(move |hovered, _, cx| {
+                if !*hovered {
+                    view_weak
+                        .update(cx, |this, cx| {
+                            this.physics.update_cursor_attention(
+                                None,
+                                (0.0, 0.0),
+                                (1.0, 1.0),
+                                false,
+                            );
+                            this.ensure_ticker(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }
+            })
+            .child(
+                div()
+                    .w(px((74.0 * rem_scale).round()))
+                    .h(px((74.0 * rem_scale).round()))
+                    .child(puppet),
+            );
+
+        let pose_btn = |pose: PetPreviewPose, label: SharedString| {
+            let selected = self.selected_pose == pose;
+            let id = format!("settings-pet-pose-{pose:?}").to_lowercase();
+            Button::new(id)
+                .xsmall()
+                .when(selected, |b| b.secondary())
+                .when(!selected, |b| b.ghost())
+                .selected(selected)
+                .toggled(selected)
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected_pose = pose;
+                    this.transient_motion = None;
+                    this.transient_until = None;
+                    if pose == PetPreviewPose::Celebrate {
+                        this.physics.trigger_jump(1.2);
+                    }
+                    cx.notify();
+                }))
+        };
+
+        h_flex()
+            .id("settings-pet-preview-stage")
+            .debug_selector(|| "settings-pet-preview-stage".into())
+            .px_4()
+            .py_3()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .rounded_md()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.secondary.opacity(0.35))
+            .child(
+                h_flex().items_center().gap_4().child(stage_box).child(
+                    v_flex()
+                        .gap_1p5()
+                        .child(
+                            h_flex().items_center().gap_2().child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(colors.foreground)
+                                    .child(nickname),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(crate::tr("pet.preview.hint")),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_1()
+                                .child(pose_btn(
+                                    PetPreviewPose::Idle,
+                                    crate::tr("pet.preview.idle"),
+                                ))
+                                .child(pose_btn(
+                                    PetPreviewPose::Busy,
+                                    crate::tr("pet.preview.busy"),
+                                ))
+                                .child(pose_btn(
+                                    PetPreviewPose::Celebrate,
+                                    crate::tr("pet.preview.celebrate"),
+                                ))
+                                .child(pose_btn(
+                                    PetPreviewPose::Sleep,
+                                    crate::tr("pet.preview.sleep"),
+                                ))
+                                .child(pose_btn(
+                                    PetPreviewPose::Rainy,
+                                    crate::tr("pet.preview.rain"),
+                                ))
+                                .child(
+                                    Button::new("settings-pet-feed-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(crate::tr("pet.action.feed_treat"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.trigger_local_feed(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("settings-pet-trick-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(crate::tr("pet.action.do_trick"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.trigger_local_trick(cx);
+                                        })),
+                                ),
+                        ),
+                ),
+            )
+            .into_any_element()
+    }
+}
