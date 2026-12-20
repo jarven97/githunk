@@ -302,7 +302,6 @@ pub struct HostCapabilities {
     pub can_autostart: bool,
     pub can_use_floating_pet: bool,
     pub can_check_updates: bool,
-    pub can_connect_ssh: bool,
 }
 
 impl HostCapabilities {
@@ -318,7 +317,6 @@ impl HostCapabilities {
             can_autostart: true,
             can_use_floating_pet: true,
             can_check_updates: true,
-            can_connect_ssh: true,
         }
     }
 
@@ -334,7 +332,6 @@ impl HostCapabilities {
             can_autostart: false,
             can_use_floating_pet: false,
             can_check_updates: false,
-            can_connect_ssh: false,
         }
     }
 }
@@ -590,7 +587,6 @@ mod tests {
         let caps = host.capabilities();
         assert!(!caps.is_desktop);
         assert!(!caps.can_use_terminal);
-        assert!(!caps.can_connect_ssh);
         assert_eq!(host.cli_install_status(), CliInstallSummary::NotSupported);
         assert!(!host.is_autostart_enabled());
         assert!(host.path_exists(Path::new("/remote/repo")));
@@ -627,8 +623,8 @@ mod tests {
             normalize_lexical_path(Path::new("/../../x/y")),
             PathBuf::from("/x/y")
         );
-        assert!(HostCapabilities::desktop().can_connect_ssh);
-        assert!(!HostCapabilities::web().can_connect_ssh);
+        assert!(HostCapabilities::desktop().is_desktop);
+        assert!(!HostCapabilities::web().is_desktop);
     }
 
     #[cfg(not(target_family = "wasm"))]

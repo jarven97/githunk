@@ -147,6 +147,10 @@ impl BackendRouter for DesktopBackendRouter {
         RepoOrigin::Local
     }
 
+    fn supports(&self, origin: &RepoOrigin) -> bool {
+        matches!(origin, RepoOrigin::Local | RepoOrigin::RemoteSsh { .. })
+    }
+
     fn resolve(&self, origin: &RepoOrigin) -> Option<Rc<RepoServiceBundle>> {
         if origin.is_local() {
             return Some(Rc::clone(&self.local_bundle));

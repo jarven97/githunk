@@ -207,6 +207,10 @@ impl BackendRouter for WebBackendRouter {
         self.origin.clone()
     }
 
+    fn supports(&self, origin: &RepoOrigin) -> bool {
+        self.origin.connection_key() == origin.connection_key()
+    }
+
     fn resolve(&self, origin: &RepoOrigin) -> Option<Rc<RepoServiceBundle>> {
         if self.origin.connection_key() == origin.connection_key() {
             self.bundle.borrow().clone()
@@ -1268,10 +1272,11 @@ mod tests {
     fn web_app_host_and_demo_services_wire_app_shell() {
         let host = WebAppHost;
         assert!(!host.capabilities().is_desktop);
-        assert!(!host.capabilities().can_connect_ssh);
 
         let (services, demo_path) = build_demo_services();
         assert_eq!(services.router.default_origin(), RepoOrigin::Demo);
+        assert!(services.router.supports(&RepoOrigin::Demo));
+        assert!(!services.router.supports(&RepoOrigin::Local));
         assert!(services.router.resolve(&RepoOrigin::Demo).is_some());
         assert!(services.router.resolve(&RepoOrigin::Local).is_none());
         assert!(!demo_path.as_os_str().is_empty());

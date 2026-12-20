@@ -1061,12 +1061,7 @@ impl AppShell {
                     let Some(entry) = self.tab_state.workspaces.repo_entry(&tab_id).cloned() else {
                         continue;
                     };
-                    if !self.host.capabilities().can_connect_ssh
-                        && matches!(
-                            entry.origin,
-                            githunk_git_types::RepoOrigin::RemoteSsh { .. }
-                        )
-                    {
+                    if !self.services.router.supports(&entry.origin) {
                         continue;
                     }
                     // A recorded local tab whose directory is gone would only come back
