@@ -2505,4 +2505,249 @@ mod tests {
             Some("org/repo")
         );
     }
+
+    struct RateLimitedThenAuthedProvider {
+        tokens: Mutex<std::collections::HashMap<String, String>>,
+    }
+
+    impl RateLimitedThenAuthedProvider {
+        fn new() -> Self {
+            Self {
+                tokens: Mutex::new(std::collections::HashMap::new()),
+            }
+        }
+    }
+
+    impl ForgeProvider for RateLimitedThenAuthedProvider {
+        fn id(&self) -> &'static str {
+            "github"
+        }
+
+        fn display_name(&self) -> &'static str {
+            "GitHub"
+        }
+
+        fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
+            githunk_plugin_forge_api::ForgeCapabilities::default()
+        }
+
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+
+        fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef> {
+            remote_url.strip_prefix("git@github.com:").map(|rest| {
+                let clean = rest.trim_end_matches(".git");
+                let (ns, name) = clean.split_once('/').unwrap_or(("org", clean));
+                ForgeRepoRef {
+                    provider_id: "github".into(),
+                    host: "github.com".into(),
+                    namespace: ns.to_owned(),
+                    name: name.to_owned(),
+                }
+            })
+        }
+
+        fn set_token(&self, host: &str, token: Option<String>) {
+            let mut guard = self.tokens.lock().expect("lock");
+            match token {
+                Some(tok) => {
+                    guard.insert(host.to_owned(), tok);
+                }
+                None => {
+                    guard.remove(host);
+                }
+            }
+        }
+
+        fn has_token(&self, host: &str) -> bool {
+            self.tokens.lock().expect("lock").contains_key(host)
+        }
+
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::PullRequestDetail>
+        {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreatePrRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+            _request: SubmitReviewRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn list_issues(
+            &self,
+            repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<IssueSummary>> {
+            let authed = self.has_token(&repo.host);
+            let url = format!("https://{}/{}/issues/42", repo.host, repo.full_name());
+            Box::pin(async move {
+                if !authed {
+                    return Err(ForgeError::RateLimited("API rate limit exceeded".into()));
+                }
+                Ok(vec![IssueSummary {
+                    number: 42,
+                    title: "Fix rate limit UX".into(),
+                    state: ForgeItemState::Open,
+                    author: githunk_plugin_forge_api::ForgeUser {
+                        login: "octocat".into(),
+                        display_name: None,
+                        avatar_url: None,
+                    },
+                    labels: Vec::new(),
+                    assignees: Vec::new(),
+                    comments_count: 0,
+                    url,
+                    created_at: "2026-12-20T00:00:00Z".into(),
+                    updated_at: "2026-12-20T00:00:00Z".into(),
+                }])
+            })
+        }
+
+        fn get_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreateIssueRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+
+        let provider: Rc<dyn ForgeProvider> = Rc::new(RateLimitedThenAuthedProvider::new());
+        let mut registry = ForgeRegistry::new();
+        registry.register(Rc::clone(&provider));
+        let registry = Rc::new(registry);
+        let auth_revision = Rc::new(Cell::new(0u64));
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+        let active_repo = Some(ActiveRepoInfo {
+            origin: githunk_git_types::RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/repo"),
+            remotes: vec![("origin".into(), "git@github.com:jarven97/githunk.git".into())],
+            head_branch: Some("main".into()),
+        });
+
+        let mut built_view = None;
+        let registry_for_view = Rc::clone(&registry);
+        let auth_rev_for_view = Rc::clone(&auth_revision);
+        let (_root, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                ForgeSidebarPanelView::new(
+                    ForgeSidebarMode::Issues,
+                    registry_for_view,
+                    auth_rev_for_view,
+                    window,
+                    cx,
+                )
+            });
+            built_view = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let view = built_view.expect("ForgeSidebarPanelView mounted");
+
+        // Initial unauthenticated sync triggers RateLimited -> shows rate-limit banner.
+        let repo_initial = active_repo.clone();
+        let host_initial = Arc::clone(&host);
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| v.sync(repo_initial, host_initial, window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            cx.update(|window, _| {
+                window
+                    .try_find("forge-sidebar-issue-connect-ratelimit")
+                    .is_some()
+            }),
+            "rate-limited unauthenticated sidebar must render the connect banner button"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-open-42").is_none()),
+            "no issue row should render before auth"
+        );
+
+        // Persist token to Keychain and bump auth_revision -> sidebar auto-refreshes and renders #42.
+        persist_token_set_to_host(
+            host.as_ref(),
+            provider.as_ref(),
+            "github.com",
+            &OAuthTokenSet {
+                access_token: "ghp_test_token".into(),
+                refresh_token: None,
+                token_type: "bearer".into(),
+                scope: Some("repo".into()),
+                expires_at_unix: None,
+            },
+        )
+        .expect("persist token");
+        auth_revision.set(auth_revision.get().wrapping_add(1));
+
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| v.sync(active_repo, host, window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            cx.update(|window, _| {
+                window
+                    .try_find("forge-sidebar-issue-connect-ratelimit")
+                    .is_none()
+            }),
+            "rate-limit banner must disappear after authentication"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find("forge-sidebar-issue-open-42").is_some()),
+            "authenticated sidebar must auto-refresh and render Issue #42"
+        );
+    }
 }
