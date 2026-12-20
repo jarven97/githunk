@@ -410,3 +410,24 @@ fn status_bar_log_toggle_works_in_hub_and_settings() {
     });
 }
 
+#[test]
+fn repo_toolbar_center_pills_are_horizontally_centered() {
+    with_test_context("repo_toolbar_center_pills_are_horizontally_centered", |cx| {
+        let repo = test_repo();
+        let (_app, cx) = mount_repo(cx, &repo);
+        let toolbar_bounds = cx
+            .debug_bounds("app-command-toolbar")
+            .expect("app-command-toolbar should be rendered");
+        let center_bounds = cx
+            .debug_bounds("toolbar-center-pills")
+            .expect("toolbar-center-pills should be rendered");
+        let toolbar_center_x = f32::from(toolbar_bounds.center().x);
+        let pills_center_x = f32::from(center_bounds.center().x);
+        assert!(
+            (toolbar_center_x - pills_center_x).abs() <= 2.0,
+            "expected toolbar center pills ({pills_center_x}) to align with toolbar center ({toolbar_center_x})"
+        );
+    });
+}
+
+

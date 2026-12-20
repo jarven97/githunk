@@ -658,15 +658,15 @@ pub fn render(
         );
     }
 
-    let toolbar = Toolbar::new("app-toolbar")
-        .size_full()
-        .min_h_0()
-        .h_full()
-        .p_0()
-        .px_3()
-        .gap_2()
-        .when_some(props.breadcrumb, |toolbar, breadcrumb| {
-            toolbar.content(
+    let left_slot = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_start()
+        .overflow_hidden()
+        .when_some(props.breadcrumb, |slot, breadcrumb| {
+            slot.child(
                 div()
                     .max_w(rems(30.).to_pixels(window.rem_size()))
                     .min_w_0()
@@ -678,11 +678,26 @@ pub fn render(
                         cx,
                     )),
             )
-        })
-        .content(div().flex_1().min_w_2())
-        .content(center_pills)
-        .content(div().flex_1().min_w_2())
-        .content(right_group);
+        });
+
+    let right_slot = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .child(right_group);
+
+    let toolbar = Toolbar::new("app-toolbar")
+        .size_full()
+        .min_h_0()
+        .h_full()
+        .p_0()
+        .px_3()
+        .gap_2()
+        .content(left_slot)
+        .content(center_pills.debug_selector(|| "toolbar-center-pills".into()))
+        .content(right_slot);
 
     div()
         .debug_selector(|| "app-command-toolbar".into())
