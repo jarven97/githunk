@@ -2613,6 +2613,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 name = "githunk"
 version = "0.0.1-beta.1"
 dependencies = [
+ "alacritty_terminal",
  "anyhow",
  "embed-resource",
  "futures",
@@ -2626,12 +2627,12 @@ dependencies = [
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
+ "githunk-plugin-api",
  "githunk-plugin-forge-github",
  "githunk-plugin-forge-gitlab",
  "githunk-plugin-forge-ui",
  "githunk-plugin-remote-client",
  "githunk-plugin-remote-ui",
- "githunk-plugin-terminal-pty",
  "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",
@@ -2909,29 +2910,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "githunk-plugin-terminal-command"
-version = "0.0.1-beta.1"
-dependencies = [
- "githunk-backend",
- "githunk-plugin-api",
- "githunk-terminal",
- "gpui-kit",
-]
-
-[[package]]
-name = "githunk-plugin-terminal-pty"
-version = "0.0.1-beta.1"
-dependencies = [
- "alacritty_terminal",
- "futures",
- "githunk-backend",
- "githunk-logger",
- "githunk-plugin-api",
- "githunk-terminal",
- "gpui-kit",
-]
-
-[[package]]
 name = "githunk-review-ledger"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -3042,8 +3020,8 @@ dependencies = [
  "githunk-git-types",
  "githunk-pet",
  "githunk-platform",
+ "githunk-plugin-api",
  "githunk-plugin-remote-client",
- "githunk-plugin-terminal-command",
  "githunk-terminal",
  "githunk-ui",
  "githunk-workbench",

@@ -1,6 +1,12 @@
-//! Microkernel [`WorkbenchPlugin`] adapter for the native desktop Terminal
-//! module (registered only on desktop targets, avoiding `#[cfg]` wiring inside
-//! the workbench kernel).
+//! Microkernel [`WorkbenchPlugin`] adapter for the cross-platform integrated
+//! terminal module.
+//!
+//! Host applications (`apps/desktop`, `apps/web`) inject their platform
+//! [`TerminalBackendFactory`] via [`TerminalPlugin::with_backend_factory`],
+//! which `TerminalPlugin::on_mount` registers under [`TerminalBackendKey`] in
+//! `ServiceRegistry`.
+
+use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, PluginError,
@@ -9,6 +15,8 @@ use githunk_plugin_api::{
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
+
+use crate::backend::{TerminalBackendFactory, TerminalBackendKey};
 
 pub struct TerminalToggleCommand;
 impl CommandMarker for TerminalToggleCommand {
@@ -27,15 +35,26 @@ impl SettingKey for TerminalFontSizeSetting {
     type Value = f64;
 }
 
-/// Built-in desktop [`WorkbenchPlugin`] for the embedded PTY terminal panel.
+/// Built-in [`WorkbenchPlugin`] for the integrated terminal panel.
 #[derive(Default)]
-pub struct TerminalPlugin;
+pub struct TerminalPlugin {
+    backend_factory: Option<Rc<dyn TerminalBackendFactory>>,
+}
 
 impl TerminalPlugin {
     pub const ID: &'static str = "githunk.terminal";
 
     pub fn new() -> Self {
-        Self
+        Self {
+            backend_factory: None,
+        }
+    }
+
+    /// Configures the host-provided [`TerminalBackendFactory`] registered under
+    /// [`TerminalBackendKey`] when this plugin mounts.
+    pub fn with_backend_factory(mut self, factory: Rc<dyn TerminalBackendFactory>) -> Self {
+        self.backend_factory = Some(factory);
+        self
     }
 
     pub fn settings_section() -> SettingsSectionSpec {
@@ -46,7 +65,7 @@ impl TerminalPlugin {
             fields: vec![SettingFieldSpec {
                 key: TerminalFontSizeSetting::KEY.to_owned(),
                 label: "Terminal Font Size".to_owned(),
-                description: Some("Font size in points for embedded PTY sessions.".to_owned()),
+                description: Some("Font size in points for integrated terminal sessions.".to_owned()),
                 kind: SettingFieldKind::Number {
                     default: 13.0,
                     min: Some(9.0),
@@ -81,6 +100,9 @@ impl WorkbenchPlugin for TerminalPlugin {
         registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
+        if let Some(factory) = &self.backend_factory {
+            registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
+        }
         registrar.register_settings_section(Self::settings_section());
         registrar.register_command(
             CommandSpec::for_marker::<TerminalToggleCommand>(

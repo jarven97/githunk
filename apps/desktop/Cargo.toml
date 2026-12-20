@@ -20,9 +20,9 @@ githunk-pet.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-remote-client.workspace = true
 githunk-plugin-remote-ui.workspace = true
-githunk-plugin-terminal-pty.workspace = true
 githunk-review-model.workspace = true
 githunk-terminal.workspace = true
+alacritty_terminal.workspace = true
 githunk-updater.workspace = true
 githunk-ui.workspace = true
 githunk-workbench.workspace = true
@@ -56,9 +56,9 @@ getrandom = "0.3"
 embed-resource = "3"
 
 [dev-dependencies]
+githunk-plugin-api.workspace = true
 githunk-workbench = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["tree-sitter-languages", "test-support"] }
-githunk-plugin-terminal-pty = { workspace = true, features = ["test-support"] }
 githunk-terminal = { workspace = true, features = ["test-support"] }
 githunk-updater = { workspace = true, features = ["test-support"] }
 

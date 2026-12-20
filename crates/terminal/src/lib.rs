@@ -193,8 +193,8 @@ impl gpui_kit::EventEmitter<TerminalViewEvent> for TerminalView {}
 ///
 /// Rendering, mouse selection, scrollbar dragging, IME composition, and context
 /// menus are implemented once here; the underlying execution engine is supplied
-/// by a pluggable [`TerminalBackend`] (e.g. `PtyTerminalPlugin` on Desktop or
-/// `CommandTerminalPlugin` on Web).
+/// by a host-provided [`TerminalBackend`] (e.g. native PTY in `apps/desktop` or
+/// command executor in `apps/web`).
 pub struct TerminalView {
     backend: Box<dyn TerminalBackend>,
     focus_handle: FocusHandle,

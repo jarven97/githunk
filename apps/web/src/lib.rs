@@ -1,5 +1,6 @@
 pub mod assets;
 mod pet_canvas;
+mod terminal_command;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -401,9 +402,9 @@ fn attach_web_plugins(app: AppShell) -> AppShell {
     app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()))
         .with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()))
         .with_plugin(std::rc::Rc::new(
-            githunk_plugin_terminal_command::CommandTerminalPlugin::new(),
+            githunk_terminal::TerminalPlugin::new()
+                .with_backend_factory(std::rc::Rc::new(terminal_command::CommandTerminalFactory)),
         ))
-        .with_plugin(std::rc::Rc::new(githunk_terminal::TerminalPlugin::new()))
         .with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()))
 }
 

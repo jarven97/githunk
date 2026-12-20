@@ -15,6 +15,7 @@ mod global_hotkey;
 mod pet_window;
 mod pet_window_platform;
 mod platform_host;
+mod terminal_pty;
 pub(crate) use githunk_ui::{actions, i18n, keymap, settings};
 #[cfg(test)]
 mod desktop_tests;

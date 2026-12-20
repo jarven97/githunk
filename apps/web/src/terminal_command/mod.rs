@@ -1,8 +1,9 @@
-//! Cross-platform command-executor terminal backend plugin (`githunk-plugin-terminal-command`).
+//! Command-executor terminal backend for the Web host (`apps/web`).
 //!
 //! Backs `githunk-terminal`'s shared GPUI `TerminalView` / `TerminalElement` UI
 //! with any [`AsyncTerminalExecutor`] (e.g. `githunk-server` RPC or the Demo
-//! shell executor) and self-registers [`TerminalBackendKey`] during `on_mount`.
+//! shell executor) and is injected into `githunk_terminal::TerminalPlugin`
+//! during web host startup.
 
 mod grid;
 
@@ -11,16 +12,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use githunk_backend::AsyncTerminalExecutor;
-use githunk_plugin_api::{
-    ActivationPolicy, PluginError, PluginManifest, PluginRegistrar, WorkbenchPlugin,
-};
 use githunk_terminal::{
-    DEFAULT_COLUMNS, DEFAULT_ROWS, TerminalBackend, TerminalBackendFactory, TerminalBackendKey,
+    DEFAULT_COLUMNS, DEFAULT_ROWS, TerminalBackend, TerminalBackendFactory,
     TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode, TerminalView,
     TerminalViewEvent,
 };
 use gpui_kit::component::ThemeColor;
-use gpui_kit::{App, Context, Keystroke, Pixels, Size};
+use gpui_kit::{Context, Keystroke, Pixels, Size};
 
 use grid::{CommandTerminalGrid, OutputTone, PromptRenderState, VisualPoint};
 
@@ -687,48 +685,6 @@ impl TerminalBackendFactory for CommandTerminalFactory {
     }
 }
 
-/// Built-in [`WorkbenchPlugin`] that self-registers [`CommandTerminalFactory`]
-/// under [`TerminalBackendKey`] in `ServiceRegistry`.
-#[derive(Default)]
-pub struct CommandTerminalPlugin;
-
-impl CommandTerminalPlugin {
-    pub const ID: &'static str = "githunk.terminal.command";
-
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl WorkbenchPlugin for CommandTerminalPlugin {
-    fn id(&self) -> &'static str {
-        Self::ID
-    }
-
-    fn display_name(&self) -> String {
-        "Command Terminal Backend".to_owned()
-    }
-
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID,
-            display_name: "Command Terminal Backend",
-            version: env!("CARGO_PKG_VERSION"),
-            dependencies: &[],
-            activation: ActivationPolicy::Startup,
-        }
-    }
-
-    fn on_mount(
-        &self,
-        registrar: &mut PluginRegistrar<'_>,
-        _cx: &mut App,
-    ) -> Result<(), PluginError> {
-        registrar.provide_service::<TerminalBackendKey>(Rc::new(CommandTerminalFactory));
-        Ok(())
-    }
-}
-
 fn dir_display_name(path: &Path) -> String {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -750,12 +706,22 @@ mod tests {
     use githunk_plugin_api::PluginHost;
 
     #[gpui_kit::test]
-    fn command_terminal_plugin_self_registers_backend_service(cx: &mut gpui_kit::TestAppContext) {
+    fn terminal_plugin_with_command_factory_registers_backend_service(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
         let mut host = PluginHost::new();
-        host.register(Rc::new(CommandTerminalPlugin::new()));
+        host.register(Rc::new(
+            githunk_terminal::TerminalPlugin::new()
+                .with_backend_factory(Rc::new(CommandTerminalFactory)),
+        ));
         cx.update(|cx| {
-            host.mount_all(cx).expect("mount command terminal plugin");
+            host.mount_all(cx)
+                .expect("mount terminal plugin with command backend");
         });
-        assert!(host.services().get::<TerminalBackendKey>().is_some());
+        assert!(
+            host.services()
+                .get::<githunk_terminal::TerminalBackendKey>()
+                .is_some()
+        );
     }
 }

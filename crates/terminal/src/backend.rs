@@ -150,8 +150,8 @@ pub trait TerminalBackend: 'static {
     }
 }
 
-/// Factory registered by terminal backend plugins (`PtyTerminalPlugin`,
-/// `CommandTerminalPlugin`, etc.) via `ServiceRegistry`.
+/// Factory provided by the host application (`apps/desktop` native PTY or
+/// `apps/web` command backend) and registered via `ServiceRegistry`.
 pub trait TerminalBackendFactory: 'static {
     fn create(
         &self,

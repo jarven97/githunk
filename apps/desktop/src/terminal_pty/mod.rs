@@ -1,14 +1,14 @@
-//! Native OS PTY terminal backend plugin (`githunk-plugin-terminal-pty`).
+//! Native OS PTY terminal backend for the Desktop host (`apps/desktop`).
 //!
 //! Wraps `alacritty_terminal` to back `githunk-terminal`'s shared GPUI
-//! `TerminalView` / `TerminalElement` UI on Desktop targets and self-registers
-//! [`TerminalBackendKey`] during `on_mount`.
+//! `TerminalView` / `TerminalElement` UI and is injected into
+//! `githunk_terminal::TerminalPlugin` during desktop host startup.
 
 mod keymap;
 mod session;
 
 use std::borrow::Cow;
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,25 +27,21 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::tty::{self, Options as PtyOptions, Shell};
 use alacritty_terminal::vte::ansi::{ClearMode, Color, CursorShape, Handler as _, NamedColor, Rgb};
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 use futures::StreamExt as _;
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use githunk_backend::AsyncTerminalExecutor;
-use githunk_plugin_api::{
-    ActivationPolicy, PluginError, PluginManifest, PluginRegistrar, WorkbenchPlugin,
-};
 use githunk_terminal::{
     DEFAULT_COLUMNS, DEFAULT_ROWS, MIN_COLUMNS, MIN_ROWS, RenderedCell, RenderedCursor,
-    TerminalBackend, TerminalBackendFactory, TerminalBackendKey, TerminalCursorShape,
-    TerminalPidInspector, TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode,
-    TerminalView, TerminalViewEvent, encode_paste_bytes, format_exited_banner,
-    format_spawn_failed_banner,
+    TerminalBackend, TerminalBackendFactory, TerminalCursorShape, TerminalPidInspector,
+    TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode, TerminalView,
+    TerminalViewEvent, encode_paste_bytes, format_exited_banner, format_spawn_failed_banner,
 };
 use gpui_kit::component::ThemeColor;
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 use gpui_kit::Task;
-use gpui_kit::{App, ClipboardItem, Context, Hsla, Keystroke, Pixels, Rgba, Size};
+use gpui_kit::{ClipboardItem, Context, Hsla, Keystroke, Pixels, Rgba, Size};
 
 use keymap::*;
 use session::*;
@@ -53,7 +49,7 @@ use session::*;
 const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 const TERMINAL_FRAME_PACE: Duration = Duration::from_millis(16);
 
-#[cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
+#[cfg_attr(test, allow(dead_code))]
 fn next_terminal_flush_delay(last_flush: Option<Instant>, now: Instant) -> Duration {
     let Some(last_flush) = last_flush else {
         return Duration::ZERO;
@@ -72,11 +68,11 @@ pub struct PtyTerminalBackend {
     last_cell_size: Option<Size<Pixels>>,
     last_grid_size: (u16, u16),
     selection_anchor: Option<(TermPoint, Side)>,
-    #[cfg(not(any(test, feature = "test-support")))]
+    #[cfg(not(test))]
     pending_events: Rc<RefCell<Vec<TerminalEvent>>>,
-    #[cfg(not(any(test, feature = "test-support")))]
+    #[cfg(not(test))]
     _event_task: Option<Task<()>>,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     test_event_rx: Option<EventReceiver>,
 }
 
@@ -92,25 +88,25 @@ impl PtyTerminalBackend {
             last_cell_size: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
             selection_anchor: None,
-            #[cfg(not(any(test, feature = "test-support")))]
+            #[cfg(not(test))]
             pending_events: Rc::new(RefCell::new(Vec::new())),
-            #[cfg(not(any(test, feature = "test-support")))]
+            #[cfg(not(test))]
             _event_task: None,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(test)]
             test_event_rx: None,
         };
         backend.start_session(cx);
         backend
     }
 
-    #[cfg_attr(any(test, feature = "test-support"), allow(unused_variables))]
+    #[cfg_attr(test, allow(unused_variables))]
     fn start_session(&mut self, cx: &mut Context<TerminalView>) {
         self.session = None;
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         {
             self._event_task = None;
         }
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         {
             self.test_event_rx = None;
         }
@@ -126,11 +122,11 @@ impl PtyTerminalBackend {
                 self.session = Some(session);
                 self.spawn_error = None;
                 self.exited = None;
-                #[cfg(any(test, feature = "test-support"))]
+                #[cfg(test)]
                 {
                     self.test_event_rx = Some(rx);
                 }
-                #[cfg(not(any(test, feature = "test-support")))]
+                #[cfg(not(test))]
                 {
                     let mut rx = rx;
                     let pending = Rc::clone(&self.pending_events);
@@ -639,7 +635,7 @@ impl TerminalBackend for PtyTerminalBackend {
     }
 
     fn drain_events(&mut self, cx: &mut Context<TerminalView>) {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         let events: Vec<TerminalEvent> = {
             let mut events = Vec::new();
             if let Some(rx) = &self.test_event_rx {
@@ -649,7 +645,7 @@ impl TerminalBackend for PtyTerminalBackend {
             }
             events
         };
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         let events: Vec<TerminalEvent> = self.pending_events.borrow_mut().drain(..).collect();
 
         for event in events {
@@ -697,48 +693,6 @@ impl TerminalBackendFactory for PtyTerminalFactory {
 
     fn pid_inspector(&self) -> TerminalPidInspector {
         Arc::new(running_child_commands_for_pids)
-    }
-}
-
-/// Built-in Desktop [`WorkbenchPlugin`] that self-registers [`PtyTerminalFactory`]
-/// under [`TerminalBackendKey`] in `ServiceRegistry`.
-#[derive(Default)]
-pub struct PtyTerminalPlugin;
-
-impl PtyTerminalPlugin {
-    pub const ID: &'static str = "githunk.terminal.pty";
-
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl WorkbenchPlugin for PtyTerminalPlugin {
-    fn id(&self) -> &'static str {
-        Self::ID
-    }
-
-    fn display_name(&self) -> String {
-        "Native PTY Terminal Backend".to_owned()
-    }
-
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest {
-            id: Self::ID,
-            display_name: "Native PTY Terminal Backend",
-            version: env!("CARGO_PKG_VERSION"),
-            dependencies: &[],
-            activation: ActivationPolicy::Startup,
-        }
-    }
-
-    fn on_mount(
-        &self,
-        registrar: &mut PluginRegistrar<'_>,
-        _cx: &mut App,
-    ) -> Result<(), PluginError> {
-        registrar.provide_service::<TerminalBackendKey>(Rc::new(PtyTerminalFactory));
-        Ok(())
     }
 }
 

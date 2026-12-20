@@ -108,13 +108,19 @@ fn alternate_screen_scroll_bytes_maps_arrows_only_in_alt_screen() {
 }
 
 #[gpui_kit::test]
-fn pty_terminal_plugin_self_registers_backend_service(cx: &mut gpui_kit::TestAppContext) {
+fn terminal_plugin_with_pty_factory_registers_backend_service(cx: &mut gpui_kit::TestAppContext) {
     let mut host = PluginHost::new();
-    host.register(Rc::new(PtyTerminalPlugin::new()));
+    host.register(Rc::new(
+        githunk_terminal::TerminalPlugin::new().with_backend_factory(Rc::new(PtyTerminalFactory)),
+    ));
     cx.update(|cx| {
-        host.mount_all(cx).expect("mount pty terminal plugin");
+        host.mount_all(cx).expect("mount terminal plugin with pty backend");
     });
-    assert!(host.services().get::<TerminalBackendKey>().is_some());
+    assert!(
+        host.services()
+            .get::<githunk_terminal::TerminalBackendKey>()
+            .is_some()
+    );
 }
 
 #[gpui_kit::test]

@@ -16,7 +16,6 @@ githunk-git-types.workspace = true
 githunk-pet.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-remote-client.workspace = true
-githunk-plugin-terminal-command.workspace = true
 githunk-terminal.workspace = true
 githunk-ui.workspace = true
 githunk-workbench.workspace = true
@@ -56,6 +55,10 @@ web-sys = { version = "0.3", features = [
     "WheelEvent",
     "Window",
 ] }
+
+[dev-dependencies]
+githunk-plugin-api.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

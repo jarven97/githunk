@@ -32,14 +32,14 @@ pub(super) enum TerminalEvent {
     ChildExit(i32),
 }
 
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 pub(super) type EventSender = UnboundedSender<TerminalEvent>;
-#[cfg(not(any(test, feature = "test-support")))]
+#[cfg(not(test))]
 pub(super) type EventReceiver = UnboundedReceiver<TerminalEvent>;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) type EventSender = std::sync::mpsc::Sender<TerminalEvent>;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) type EventReceiver = std::sync::mpsc::Receiver<TerminalEvent>;
 
 #[derive(Clone)]
@@ -67,9 +67,9 @@ impl EventListener for TerminalEventProxy {
             | AlacEvent::TextAreaSizeRequest(_)
             | AlacEvent::CursorBlinkingChange => return,
         };
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         let _ = self.tx.unbounded_send(mapped);
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         let _ = self.tx.send(mapped);
     }
 }
@@ -85,9 +85,9 @@ pub(super) struct TerminalSession {
 impl TerminalSession {
     pub(super) fn spawn(working_dir: &Path) -> std::io::Result<(Self, EventReceiver)> {
         let started = Instant::now();
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         let (event_tx, event_rx) = unbounded();
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let proxy = TerminalEventProxy { tx: event_tx };
         let dimensions = GridDimensions {
@@ -177,11 +177,11 @@ impl Drop for TerminalSession {
 
 #[cfg(not(target_os = "windows"))]
 fn default_shell_program() -> Option<String> {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     {
         Some("/bin/sh".to_owned())
     }
-    #[cfg(not(any(test, feature = "test-support")))]
+    #[cfg(not(test))]
     {
         std::env::var("SHELL")
             .ok()
@@ -227,11 +227,11 @@ pub(super) fn default_shell() -> Option<Shell> {
     {
         None
     }
-    #[cfg(all(any(test, feature = "test-support"), not(target_os = "windows")))]
+    #[cfg(all(test, not(target_os = "windows")))]
     {
         default_shell_program().map(|program| Shell::new(program, Vec::new()))
     }
-    #[cfg(all(not(any(test, feature = "test-support")), not(target_os = "windows")))]
+    #[cfg(all(not(test), not(target_os = "windows")))]
     {
         default_shell_program().map(|program| Shell::new(program, vec!["-l".to_owned()]))
     }
