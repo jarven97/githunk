@@ -1,0 +1,784 @@
+use super::*;
+
+impl AppShell {
+    pub(crate) fn start_remote_state_watcher(&self, cx: &mut Context<Self>) {
+        let router = Rc::clone(&self.services.router);
+        cx.spawn(async move |this, cx| {
+            while router.wait_for_state_change().await {
+                if this
+                    .update(cx, |app, cx| {
+                        app.sync_remote_connection_badge(cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn bundle_for_origin(
+        &self,
+        origin: &githunk_core::RepoOrigin,
+    ) -> Option<Rc<githunk_backend::RepoServiceBundle>> {
+        self.services.router.resolve(origin)
+    }
+
+    pub fn bundle_for_tab(
+        &self,
+        tab: &Entity<RepoTab>,
+        cx: &App,
+    ) -> Option<Rc<githunk_backend::RepoServiceBundle>> {
+        self.bundle_for_origin(&tab.read(cx).origin)
+    }
+
+    pub(crate) fn apply_shell_theme(
+        &self,
+        preference: ThemePreference,
+        window: Option<&mut Window>,
+        cx: &mut App,
+    ) {
+        if let Some(callback) = self.platform_callbacks.on_theme_change.as_ref() {
+            callback(preference, cx);
+        } else {
+            apply_theme(preference, window, cx);
+        }
+    }
+
+    /// Registers a [`crate::plugin::WorkbenchPlugin`]. If the plugin also
+    /// provides an [`githunk_backend::OriginBackendProvider`], it is
+    /// automatically registered into the shell's [`githunk_backend::BackendRouter`].
+    pub fn with_plugin(mut self, plugin: Rc<dyn crate::plugin::WorkbenchPlugin>) -> Self {
+        if let Some(provider) = plugin.origin_backend() {
+            self.services.router.register_provider(provider);
+        }
+        self.plugins.register(plugin);
+        self
+    }
+
+    /// Mounts all registered plugins in dependency topological order, syncs
+    /// persisted plugin settings, registers any origin backends contributed
+    /// during `on_mount`, syncs the global file icon registry, and installs
+    /// plugin default keybindings into GPUI.
+    pub fn mount_plugins(&mut self, cx: &mut App) {
+        if self
+            .plugins
+            .status(githunk_file_tree::BuiltinIconPackPlugin::ID)
+            .is_none()
+        {
+            self.plugins
+                .register(Rc::new(githunk_file_tree::BuiltinIconPackPlugin));
+        }
+        self.plugins
+            .settings_store()
+            .replace_all(self.settings_form.settings.plugins.clone());
+        self.sync_review_settings_from_plugin_store();
+        match self.plugins.mount_all(cx) {
+            Ok(extra_backends) => {
+                for provider in extra_backends {
+                    self.services.router.register_provider(provider);
+                }
+            }
+            Err(err) => {
+                log::warn!("plugin host mount failed: {err}");
+            }
+        }
+        if let Some(theme_id) = self.settings_form.settings.file_icon_theme.as_deref() {
+            self.plugins.file_icons_mut().set_active_provider(theme_id);
+        }
+        githunk_file_tree::set_global_file_icon_registry(
+            Rc::new(self.plugins.file_icons().clone()),
+            cx,
+        );
+        let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> = self
+            .plugins
+            .command_bus()
+            .keybindings()
+            .into_iter()
+            .map(|(id, spec)| (id.to_owned(), spec.clone()))
+            .collect();
+        if !plugin_keybindings.is_empty() {
+            githunk_ui::keymap::apply_plugin_keybindings(
+                &plugin_keybindings,
+                &self.settings_form.keymap,
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn sync_review_settings_from_plugin_store(&mut self) {
+        let store = self.plugins.settings_store();
+        if let Some(visible) = store
+            .get("review", "show_gutter_annotations")
+            .and_then(|v| v.as_bool())
+        {
+            self.review.annotations_visible = visible;
+        }
+        if let Some(advance) = store
+            .get("review", "auto_update_bookmark")
+            .and_then(|v| v.as_bool())
+        {
+            self.review.bookmark_advance = advance;
+        }
+    }
+
+    pub fn set_plugin_setting(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.plugins
+            .settings_store()
+            .set(plugin_id, key, value.clone());
+        self.settings_form.settings.plugins = self.plugins.settings_store().snapshot();
+        match (plugin_id, key) {
+            ("review", "show_gutter_annotations") => {
+                if let Some(visible) = value.as_bool() {
+                    self.review.annotations_visible = visible;
+                }
+            }
+            ("review", "auto_update_bookmark") => {
+                if let Some(advance) = value.as_bool() {
+                    self.review.bookmark_advance = advance;
+                }
+            }
+            _ => {}
+        }
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// Unmounts all mounted plugins in reverse registration order.
+    pub fn unmount_plugins(&mut self, cx: &mut App) {
+        self.plugins.unmount_all(cx);
+    }
+
+    /// Notifies the plugin host that a lazy view (such as `"terminal"`) opened.
+    pub fn notify_plugin_view_opened(&mut self, view_id: &str) {
+        self.plugins.notify_view_opened(view_id);
+    }
+
+    pub fn active_repo_info(&self, cx: &App) -> Option<crate::plugin::ActiveRepoInfo> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let (remotes, head_branch) = tab_ref.snapshot.as_ref().map_or_else(
+            || (Vec::new(), None),
+            |snapshot| {
+                let remotes = snapshot
+                    .remotes
+                    .iter()
+                    .map(|r| (r.name.clone(), r.fetch_url.clone()))
+                    .collect();
+                let head_branch = (!snapshot.branch.is_empty()).then(|| snapshot.branch.clone());
+                (remotes, head_branch)
+            },
+        );
+        Some(crate::plugin::ActiveRepoInfo {
+            origin: tab_ref.origin.clone(),
+            worktree_path: tab_ref.active_worktree.clone(),
+            remotes,
+            head_branch,
+        })
+    }
+
+    pub fn plugin_read_context(&self, cx: &App) -> crate::plugin::PluginReadContext<'_> {
+        crate::plugin::PluginReadContext {
+            active_repo: self.active_repo_info(cx),
+            host: &self.host,
+            router: &self.services.router,
+            services: self.plugins.services(),
+            settings: self.plugins.settings_store(),
+        }
+    }
+
+    pub fn build_plugin_context(&self, cx: &mut Context<Self>) -> crate::plugin::PluginContext {
+        let app_open = cx.weak_entity();
+        let app_refresh = cx.weak_entity();
+        let app_notify = cx.weak_entity();
+        let app_open_sidebar = cx.weak_entity();
+        let app_open_clone = cx.weak_entity();
+        let nav = Rc::new(AppShellNavigator::new(cx.weak_entity()));
+        crate::plugin::PluginContext {
+            active_repo: self.active_repo_info(cx),
+            host: Arc::clone(&self.host),
+            router: Rc::clone(&self.services.router),
+            services: Rc::clone(self.plugins.services()),
+            settings: Rc::clone(self.plugins.settings_store()),
+            reviews_dir: self.reviews_dir.clone(),
+            open_repository: Rc::new(move |origin, path, cx| {
+                app_open
+                    .update(cx, |app, cx| {
+                        app.open_repository_for_origin(origin, path, true, cx);
+                        app.sync_remote_connection_badge(cx);
+                    })
+                    .ok();
+            }),
+            refresh_active_tab: Rc::new(move |cx| {
+                app_refresh
+                    .update(cx, |app, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            app.refresh_tab_with_fetch(tab, cx);
+                        }
+                    })
+                    .ok();
+            }),
+            notify: Rc::new(move |cx| {
+                app_notify
+                    .update(cx, |app, cx| {
+                        let plugin_snapshot = app.plugins.settings_store().snapshot();
+                        if app.settings_form.settings.plugins != plugin_snapshot {
+                            app.settings_form.settings.plugins = plugin_snapshot;
+                            app.save_settings();
+                        }
+                        app.sync_remote_connection_badge(cx);
+                        cx.notify();
+                    })
+                    .ok();
+            }),
+            open_sidebar_view: Rc::new(move |view_id, window, cx| {
+                let view_id = view_id.to_owned();
+                app_open_sidebar
+                    .update(cx, |app, cx| {
+                        app.open_plugin_sidebar_view(&view_id, window, cx);
+                    })
+                    .ok();
+            }),
+            open_clone_dialog: Rc::new(move |initial_url, window, cx| {
+                app_open_clone
+                    .update(cx, |app, cx| {
+                        app.open_clone_dialog_with_url(initial_url, window, cx);
+                    })
+                    .ok();
+            }),
+            nav,
+        }
+    }
+
+    /// Dispatches a CLI subcommand invocation to the owning plugin registered in
+    /// the shell's [`crate::plugin::PluginRegistry`].
+    ///
+    /// Takes `&Entity<Self>` rather than `&mut self` so the `AppShell` entity
+    /// lease is released before plugin execution, allowing [`ShellNavigator`]
+    /// methods to safely read or update `AppShell` without re-entrant borrows.
+    pub fn dispatch_cli_invocation(
+        app: &Entity<Self>,
+        invocation: &crate::plugin::CliInvocation,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> crate::plugin::CliOutcome {
+        let (normalized, candidates, ctx) = app.update(cx, |app, cx| {
+            let ctx = app.build_plugin_context(cx);
+            let (normalized, candidates) = app.plugins.prepare_cli_dispatch(invocation);
+            (normalized, candidates, ctx)
+        });
+        for plugin in candidates {
+            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx)
+            {
+                return outcome;
+            }
+        }
+        crate::plugin::CliOutcome::error(format!("unknown command: {}", invocation.command))
+    }
+
+    pub fn execute_plugin_command(
+        &mut self,
+        command_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ctx = self.build_plugin_context(cx);
+        if self.plugins.dispatch_command(command_id, ctx, window, cx) {
+            return;
+        }
+        // Fallback dispatch for built-in workbench plugin commands whose
+        // execution mutates AppShell state directly.
+        match command_id {
+            "log_panel.open_app_log" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::AppLog, window, cx);
+            }
+            "log_panel.open_repo_log" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::RepoLog, window, cx);
+            }
+            "log_panel.open_reflog" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::Reflog, window, cx);
+            }
+            "activity.open" | "activity.refresh" => {
+                self.open_activity(None, window, cx);
+            }
+            "terminal.toggle" => {
+                if self.bottom_panel.log_panel_open
+                    && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+                {
+                    self.set_log_panel_open(false, window, cx);
+                } else {
+                    self.set_log_panel_open(true, window, cx);
+                    self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+                }
+            }
+            "terminal.new_session" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+                self.add_terminal_session(window, cx);
+            }
+            "pet.toggle_visible" => {
+                let next = if self.settings_form.settings.pet.species.is_visible() {
+                    githunk_pet::PetSpecies::None
+                } else {
+                    githunk_pet::PetSpecies::Cat
+                };
+                self.set_pet_species(next, cx);
+            }
+            "pet.toggle_quiet" => {
+                let next = !self.settings_form.settings.pet.quiet_mode;
+                self.set_pet_quiet_mode(next, cx);
+            }
+            "pet.toggle_habitat" => {
+                let next = match self.settings_form.settings.pet.habitat {
+                    githunk_pet::PetHabitatMode::Docked => githunk_pet::PetHabitatMode::FreeRoam,
+                    githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::PetHabitatMode::Docked,
+                };
+                self.set_pet_habitat(next, cx);
+            }
+            "review.add_comment" => {
+                if let Some(path) = self.active_code_file_path(cx) {
+                    self.begin_review_comment(
+                        review::CommentSelection {
+                            path,
+                            side: None,
+                            start_line: None,
+                            end_line: None,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            }
+            "review.start_branch_incremental" => {
+                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
+                    self.start_branch_review(branch, review::BranchReviewMode::Incremental, cx);
+                }
+            }
+            "review.start_branch_base" => {
+                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
+                    self.start_branch_review(branch, review::BranchReviewMode::Base, cx);
+                }
+            }
+            "review.clear_bookmark" => {
+                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
+                    self.clear_branch_bookmark(branch, cx);
+                }
+            }
+            "review.export_multi_repo" => {
+                self.open_multi_repo_review_export_dialog(None, window, cx);
+            }
+            "review.toggle_annotations" => {
+                self.toggle_annotations_visible(cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// Broadcasts a read-only [`crate::plugin::WorkbenchEvent`] to all active
+    /// plugins and records it in the microkernel's [`crate::plugin::EventBus`].
+    pub fn emit_plugin_event(
+        &mut self,
+        event: crate::plugin::WorkbenchEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let ctx = self.build_plugin_context(cx);
+        self.plugins.emit_event(event, &ctx, cx);
+    }
+
+    /// Returns all plugin-contributed views registered for a [`crate::plugin::ViewSlot`].
+    pub fn plugin_views_for_slot(
+        &self,
+        slot: crate::plugin::ViewSlot,
+    ) -> Vec<crate::plugin::ViewContribution> {
+        self.plugins.views_for_slot(slot)
+    }
+
+    /// Returns plugin-contributed contextual menu items for a [`crate::plugin::MenuTarget`].
+    pub fn plugin_context_menu_items(
+        &self,
+        target: crate::plugin::MenuTarget,
+        cx: &App,
+    ) -> Vec<crate::plugin::UiItemContribution> {
+        self.plugins.collect_ui_items(
+            crate::plugin::UiSlot::ContextMenu(target),
+            &self.plugin_read_context(cx),
+        )
+    }
+
+    /// Returns all declarative [`crate::plugin::SettingsSectionSpec`] schemas
+    /// registered by mounted plugins.
+    pub fn plugin_settings_sections(&self) -> &[crate::plugin::SettingsSectionSpec] {
+        self.plugins.settings_sections()
+    }
+
+    /// Collects read-only [`crate::plugin::DiffGutterAnnotation`] items from
+    /// active plugins for the given file path in the active repository.
+    pub fn collect_diff_gutter_annotations(
+        &self,
+        path: &Path,
+        cx: &App,
+    ) -> Vec<crate::plugin::DiffGutterAnnotation> {
+        let rel = path.to_string_lossy();
+        self.plugins
+            .collect_diff_annotations(rel.as_ref(), &self.plugin_read_context(cx))
+    }
+
+    /// Queries active plugins for an inline diff popover anchored in `path`.
+    pub fn active_plugin_diff_popover(
+        &self,
+        path: &Path,
+        cx: &App,
+    ) -> Option<crate::plugin::DiffInlinePopoverSpec> {
+        let rel = path.to_string_lossy();
+        self.plugins
+            .active_diff_popover(rel.as_ref(), &self.plugin_read_context(cx))
+    }
+
+    /// Renders a plugin-provided inline diff popover by `popover_key`.
+    pub fn render_plugin_diff_popover(
+        &self,
+        popover_key: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui_kit::AnyElement> {
+        let read_ctx = self.plugin_read_context(cx);
+        self.plugins
+            .render_diff_popover(popover_key, &read_ctx, window, cx)
+    }
+
+    /// Dispatches a diff selection action to active plugins, returning `true`
+    /// if a plugin handled it.
+    pub fn dispatch_plugin_diff_selection_action(
+        &mut self,
+        action_id: &str,
+        anchor: &crate::plugin::DiffAnchor,
+        code_excerpt: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ctx = self.build_plugin_context(cx);
+        self.plugins.dispatch_diff_selection_action(
+            action_id,
+            anchor,
+            code_excerpt,
+            ctx,
+            window,
+            cx,
+        )
+    }
+
+    /// Collects read-only [`crate::plugin::TextDecoration`] items (e.g. `#123`
+    /// or `!45` autolinks) from active plugins for the given text.
+    pub fn decorate_text(&self, text: &str, cx: &App) -> Vec<crate::plugin::TextDecoration> {
+        self.plugins
+            .decorate_text(text, &self.plugin_read_context(cx))
+    }
+
+    pub fn ui_zoom(&self) -> f32 {
+        settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
+    }
+
+    pub fn apply_embedded_or_global_ui_zoom(&self, scale: f32, window: &mut Window, cx: &mut App) {
+        let scale = settings::sanitize_ui_zoom(scale);
+        if let Some(cb) = &self.platform_callbacks.on_ui_zoom_change {
+            cx.set_global(CurrentUiZoom(scale));
+            cb(scale, cx);
+        } else {
+            apply_ui_zoom_to_window(scale, window, cx);
+        }
+    }
+
+    pub fn set_ui_zoom(&mut self, next: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let prev = self.ui_zoom();
+        let next = settings::sanitize_ui_zoom(next);
+        if (next - prev).abs() < 0.001 {
+            self.apply_embedded_or_global_ui_zoom(next, window, cx);
+            return;
+        }
+        let ratio = next / prev;
+        self.settings_form.settings.ui_zoom = next;
+        self.apply_embedded_or_global_ui_zoom(next, window, cx);
+        let rem_size = if self.platform_callbacks.on_ui_zoom_change.is_some() {
+            BASE_REM_SIZE * next
+        } else {
+            window.rem_size()
+        };
+        let min_sidebar = rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+        let max_sidebar = rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+        self.sidebar_expanded_width =
+            (self.sidebar_expanded_width * ratio).clamp(min_sidebar, max_sidebar);
+        self.settings_form.settings.dock.left_width = Some(f32::from(self.sidebar_expanded_width));
+        self.workspace_dock.scale_dock_sizes(ratio, window, cx);
+        for (ix, width) in self
+            .graph_ui
+            .commit_graph_column_widths
+            .iter_mut()
+            .enumerate()
+        {
+            if ix != CommitGraphColumn::Description.index() && *width > 0.0 {
+                *width *= ratio;
+            }
+        }
+        if self
+            .settings_form
+            .settings
+            .commit_graph_column_widths
+            .is_some()
+        {
+            self.settings_form.settings.commit_graph_column_widths =
+                Some(self.graph_ui.commit_graph_column_widths);
+        }
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = settings::ui_zoom_step_in(self.ui_zoom());
+        self.set_ui_zoom(next, window, cx);
+    }
+
+    pub fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = settings::ui_zoom_step_out(self.ui_zoom());
+        self.set_ui_zoom(next, window, cx);
+    }
+
+    pub fn zoom_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_ui_zoom(settings::UI_ZOOM_DEFAULT, window, cx);
+    }
+
+    pub fn code_diff_font_size(&self) -> f32 {
+        settings::sanitize_code_diff_font_size(self.settings_form.settings.code_diff_font_size)
+    }
+
+    pub fn set_code_diff_font_size(
+        &mut self,
+        next: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.code_diff_font_size();
+        let next = settings::sanitize_code_diff_font_size(next);
+        if (next - prev).abs() < 0.001 {
+            apply_code_diff_font_size_to_window(next, window, cx);
+            return;
+        }
+        self.settings_form.settings.code_diff_font_size = next;
+        apply_code_diff_font_size_to_window(next, window, cx);
+        self.save_settings();
+        cx.notify();
+    }
+}
+
+/// [`crate::plugin::ShellNavigator`] implementation backed by a weak handle to
+/// [`AppShell`], letting CLI and workbench plugins drive navigation without
+/// coupling to `AppShell` internals.
+struct AppShellNavigator {
+    app: WeakEntity<AppShell>,
+}
+
+impl AppShellNavigator {
+    pub(crate) fn new(app: WeakEntity<AppShell>) -> Self {
+        Self { app }
+    }
+}
+
+impl crate::plugin::ShellNavigator for AppShellNavigator {
+    fn open_repositories(&self, paths: Vec<PathBuf>, cx: &mut App) {
+        let _ = self.app.update(cx, |app, cx| {
+            app.open_repositories(paths, cx);
+        });
+    }
+
+    fn open_and_reveal_commit(
+        &self,
+        repo_path: PathBuf,
+        rev: String,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        let oid = resolve_commit_oid(&repo_path, &rev)?;
+        self.app
+            .update(cx, |app, cx| {
+                app.open_and_reveal_commit(repo_path, oid, cx);
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())
+    }
+
+    fn open_file_blame(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        line: Option<usize>,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                app.open_repository(repo_path, cx);
+                let Some(tab) = app.active_tab() else {
+                    return Err("could not open repository tab".to_owned());
+                };
+                let path = PathBuf::from(&rel_path);
+                if tab.read(cx).snapshot.is_some() {
+                    app.open_repo_file(path, cx);
+                } else {
+                    tab.update(cx, |tab, cx| {
+                        tab.open_file_preview(path);
+                        tab.error = None;
+                        cx.notify();
+                    });
+                }
+                app.file_tree_diff.diff_blame_enabled = true;
+                app.file_tree_diff.blame_rev_override = None;
+                app.file_tree_diff.blame_rev_stack.clear();
+                if let Some(line_no) = line {
+                    let pos = DiffLinePosition::new(rel_path, DiffSide::Modified, line_no.max(1));
+                    app.set_code_cursor(pos.clone(), cx);
+                    app.file_tree_diff.blame_expanded_line = Some(pos);
+                } else {
+                    app.file_tree_diff.blame_expanded_line = None;
+                }
+                app.ensure_active_blame_loaded(cx);
+                cx.notify();
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
+    fn open_file_history(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                app.open_repository(repo_path, cx);
+                let Some(tab) = app.active_tab() else {
+                    return Err("could not open repository tab".to_owned());
+                };
+                let path = PathBuf::from(&rel_path);
+                if tab.read(cx).snapshot.is_some() {
+                    app.open_repo_file(path, cx);
+                } else {
+                    tab.update(cx, |tab, cx| {
+                        tab.open_file_preview(path);
+                        tab.error = None;
+                        cx.notify();
+                    });
+                }
+                app.file_tree_diff.file_history_open = true;
+                app.file_tree_diff.file_history_range = None;
+                app.file_tree_diff.file_history_expanded_oid = None;
+                app.ensure_active_file_history_loaded(cx);
+                cx.notify();
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
+    fn open_workspace(&self, id_or_name: &str, cx: &mut App) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                let matched_id = app
+                    .tab_state
+                    .workspaces
+                    .workspaces()
+                    .iter()
+                    .find(|ws| ws.id == id_or_name)
+                    .or_else(|| {
+                        app.tab_state
+                            .workspaces
+                            .workspaces()
+                            .iter()
+                            .find(|ws| ws.name.eq_ignore_ascii_case(id_or_name))
+                    })
+                    .map(|ws| ws.id.clone());
+                let Some(workspace_id) = matched_id else {
+                    return Err(format!("workspace not found: {id_or_name}"));
+                };
+                app.open_workspace_repositories(&workspace_id, cx);
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
+    fn list_workspaces(&self, cx: &App) -> Vec<crate::plugin::WorkspaceSummary> {
+        self.app
+            .upgrade()
+            .map(|entity| {
+                entity
+                    .read(cx)
+                    .tab_state
+                    .workspaces
+                    .workspaces()
+                    .iter()
+                    .map(|ws| crate::plugin::WorkspaceSummary {
+                        id: ws.id.clone(),
+                        name: ws.name.clone(),
+                        repo_count: ws.repositories.len(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) fn parse_hex_oid(hex: &str) -> Option<[u8; 20]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 40 {
+        return None;
+    }
+    let mut out = [0u8; 20];
+    for (idx, chunk) in bytes.as_chunks::<2>().0.iter().enumerate() {
+        let hi = (chunk[0] as char).to_digit(16)? as u8;
+        let lo = (chunk[1] as char).to_digit(16)? as u8;
+        out[idx] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn resolve_commit_oid(repo_path: &Path, rev: &str) -> Result<[u8; 20], String> {
+    let trimmed = rev.trim();
+    if trimmed.is_empty() {
+        return Err("revision must not be empty".to_owned());
+    }
+    if let Some(oid) = parse_hex_oid(trimmed) {
+        return Ok(oid);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo_path)
+            .args(["rev-parse", "--verify", &format!("{trimmed}^{{commit}}")])
+            .output()
+            .map_err(|err| format!("failed to run git rev-parse: {err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail = stderr.trim();
+            return Err(if detail.is_empty() {
+                format!("unknown revision '{trimmed}' in {}", repo_path.display())
+            } else {
+                format!("unknown revision '{trimmed}': {detail}")
+            });
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_hex_oid(stdout.trim())
+            .ok_or_else(|| format!("unexpected git rev-parse output for '{trimmed}'"))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = repo_path;
+        Err("revision resolution requires a 40-character commit SHA on wasm".to_owned())
+    }
+}

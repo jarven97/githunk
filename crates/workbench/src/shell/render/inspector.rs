@@ -50,7 +50,7 @@ impl AppShell {
         ui::render_change_section_body(section, &props, tree_state, &callbacks, cx)
     }
 
-    pub(super) fn render_merge_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_merge_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum ActiveTransaction {
             Rebase,
@@ -287,7 +287,7 @@ impl AppShell {
         }
     }
 
-    fn build_log_panel_callbacks(
+    pub(crate) fn build_log_panel_callbacks(
         app_weak: WeakEntity<AppShell>,
         host: Arc<dyn githunk_platform::AppHost>,
     ) -> ui::LogPanelCallbacks {

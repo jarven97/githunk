@@ -9,7 +9,7 @@ impl AppShell {
         self.open_palette_with_mode(false, window, cx);
     }
 
-    fn open_palette_with_mode(
+    pub(crate) fn open_palette_with_mode(
         &mut self,
         is_commands: bool,
         window: &mut Window,

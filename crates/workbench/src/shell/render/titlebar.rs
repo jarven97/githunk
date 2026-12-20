@@ -8,7 +8,10 @@ use githunk_ui::ui::titlebar::{
 use super::*;
 
 impl AppShell {
-    fn resolve_repo_tab_identity<'a>(&'a self, repo: &'a RepoTab) -> (&'a Path, Option<&'a str>) {
+    pub(crate) fn resolve_repo_tab_identity<'a>(
+        &'a self,
+        repo: &'a RepoTab,
+    ) -> (&'a Path, Option<&'a str>) {
         let entry = self.tab_state.workspaces.repo_entry(&repo.session_id);
         debug_assert!(
             !repo.session_confirmed || entry.is_some(),
@@ -29,7 +32,7 @@ impl AppShell {
     }
 
     #[inline(never)]
-    pub(super) fn render_titlebar(
+    pub(crate) fn render_titlebar(
         &mut self,
         active: Option<AppTabId>,
         _window: &mut Window,

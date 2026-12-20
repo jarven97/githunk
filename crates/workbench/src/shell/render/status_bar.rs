@@ -2,7 +2,7 @@ use super::*;
 
 impl AppShell {
     #[inline(never)]
-    pub(super) fn render_status_bar(
+    pub(crate) fn render_status_bar(
         &mut self,
         active: Option<AppTabId>,
         has_repository_tab: bool,

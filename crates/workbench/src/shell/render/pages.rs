@@ -1,0 +1,646 @@
+use super::*;
+
+impl AppShell {
+    #[inline(never)]
+    pub(crate) fn render_hub_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let recent = self.tab_state.workspaces.repository_paths();
+        let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
+        let should_group = self.tab_state.workspaces.should_group();
+        let grouped = self.tab_state.workspaces.group_repositories(&recent);
+        let open_error = self.tab_state.open_error.clone();
+        let open_busy = self.tab_state.open_busy.clone();
+        if self.tab_state.hub_section == HubSection::Activity {
+            div()
+                .size_full()
+                .child(self.ensure_activity_view(window, cx))
+                .into_any_element()
+        } else {
+            self.ensure_hub_repo_statuses(false, cx);
+            let app_handle = cx.weak_entity();
+            let app_nav_activity = app_handle.clone();
+            let activity_labels = githunk_activity::ActivityLabels::localized();
+            let navigation_rail = githunk_activity::render_navigation_rail(
+                true,
+                githunk_activity::ActivityDimension::AllRepositories,
+                false,
+                &activity_labels,
+                std::rc::Rc::new(|_, _| {}),
+                std::rc::Rc::new(move |dim, window, cx| {
+                    app_nav_activity
+                        .update(cx, |app, cx| {
+                            app.tab_state.hub_section = HubSection::Activity;
+                            let view = app.ensure_activity_view(window, cx);
+                            view.update(cx, |view, cx| {
+                                view.set_visible(true, cx);
+                                view.select_dimension(dim, window, cx);
+                                view.refresh_if_needed(cx);
+                            });
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                cx,
+            );
+            let app_open_picker = app_handle.clone();
+            let app_plugin_action = app_handle.clone();
+            let app_clone_repo = app_handle.clone();
+            let app_init_repo = app_handle.clone();
+
+            let app_create_workspace = app_handle.clone();
+            let app_refresh_statuses = app_handle.clone();
+            let app_open_repo = app_handle.clone();
+            let app_toggle_ws = app_handle.clone();
+            let app_open_ws_all = app_handle.clone();
+            let app_batch_pull_ws = app_handle.clone();
+            let app_edit_ws = app_handle.clone();
+            let app_delete_ws = app_handle.clone();
+            let app_assign_repo = app_handle.clone();
+            let app_rename_repo = app_handle.clone();
+            let app_remove_repo = app_handle.clone();
+            let app_open_in_app = app_handle.clone();
+            let app_origin_filter = app_handle.clone();
+            let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
+            let to_hub_app = |app: &githunk_platform::ExternalAppDescriptor| {
+                let app_for_icon = app.clone();
+                ui::HubExternalApp {
+                    id: app.id,
+                    label: githunk_ui::ui::external_apps::display_label(app),
+                    render_icon: std::rc::Rc::new(move |size| {
+                        githunk_ui::ui::external_apps::render_app_icon(&app_for_icon, size)
+                    }),
+                }
+            };
+            let (preferred_open_in_app, installed_open_in_apps): (
+                Option<ui::HubExternalApp>,
+                std::rc::Rc<[ui::HubExternalApp]>,
+            ) = if self.host.capabilities().can_open_in_external_app {
+                let snapshot = self.host.external_apps_snapshot(open_in_app_pref, false);
+                let preferred = snapshot.selected.as_ref().map(to_hub_app);
+                let installed: std::rc::Rc<[ui::HubExternalApp]> = snapshot
+                    .installed
+                    .iter()
+                    .map(to_hub_app)
+                    .collect::<Vec<_>>()
+                    .into();
+                (preferred, installed)
+            } else {
+                (None, Vec::new().into())
+            };
+            let display_names = self.tab_state.workspaces.display_names_map();
+            let mut repo_statuses: HashMap<PathBuf, ui::HubRepoBadgeState> = self
+                .tab_state
+                .hub_repo_statuses
+                .iter()
+                .map(|(path, (state, _))| (path.clone(), state.clone()))
+                .collect();
+            let mut repo_sync_meta: HashMap<PathBuf, ui::HubRepoSyncMeta> = HashMap::new();
+            for entry in self.tab_state.workspaces.repositories() {
+                let id = entry.id.as_str();
+                if self.sync_registry.is_syncing(id) {
+                    repo_statuses.insert(entry.path.clone(), ui::HubRepoBadgeState::Loading);
+                }
+                let last_fetched_at = self.tab_state.workspaces.last_fetched_at(id);
+                let last_error = self.sync_registry.last_error(id).map(str::to_owned);
+                if last_fetched_at.is_some() || last_error.is_some() {
+                    repo_sync_meta.insert(
+                        entry.path.clone(),
+                        ui::HubRepoSyncMeta {
+                            last_fetched_at,
+                            last_error,
+                        },
+                    );
+                }
+            }
+            let mut repo_origin_meta: HashMap<PathBuf, ui::HubRepoOriginMeta> = HashMap::new();
+            let mut local_repo_count = 0usize;
+            let mut remote_repo_count = 0usize;
+            for entry in self.tab_state.workspaces.repositories() {
+                let is_remote = entry.origin.is_remote();
+                if is_remote {
+                    remote_repo_count += 1;
+                } else {
+                    local_repo_count += 1;
+                }
+                let connection_state = if is_remote {
+                    Some(match self.services.router.connection_state(&entry.origin) {
+                        githunk_backend::OriginConnectionState::Connected { .. } => {
+                            ui::HubOriginConnectionState::Connected
+                        }
+                        githunk_backend::OriginConnectionState::Connecting => {
+                            ui::HubOriginConnectionState::Connecting
+                        }
+                        githunk_backend::OriginConnectionState::Error(err) => {
+                            ui::HubOriginConnectionState::Error(err)
+                        }
+                        githunk_backend::OriginConnectionState::Disconnected
+                        | githunk_backend::OriginConnectionState::Local => {
+                            ui::HubOriginConnectionState::Disconnected
+                        }
+                    })
+                } else {
+                    None
+                };
+                let caps = self.capabilities_for_origin(&entry.origin);
+                let display_path = self.plugins.origin_display_path(&entry.origin);
+                let web_url = display_path
+                    .as_ref()
+                    .filter(|p| p.starts_with("http://") || p.starts_with("https://"))
+                    .cloned();
+                let can_open_external = self.host.capabilities().can_open_in_external_app
+                    && caps.supports_local_filesystem;
+                repo_origin_meta.insert(
+                    entry.path.clone(),
+                    ui::HubRepoOriginMeta {
+                        is_remote,
+                        can_open_external,
+                        badge_label: entry.origin.short_badge_label(),
+                        connection_state,
+                        display_path,
+                        web_url,
+                    },
+                );
+            }
+            let has_remote_repos = remote_repo_count > 0;
+            let origin_filter = self.tab_state.hub_origin_filter;
+            let batch_pull_states = self.tab_state.hub_batch_pull_states.clone();
+            let pulling_workspaces: HashSet<String> = self
+                .tab_state
+                .hub_batch_pull_tasks
+                .keys()
+                .cloned()
+                .collect();
+            let refreshing_statuses = self.tab_state.hub_status_scan_task.is_some()
+                || self.sync_registry.is_any_hub_batch_syncing();
+            let has_pending_hub_batch = self.sync_registry.has_pending_hub_batch();
+            ui::render_hub(
+                ui::HubProps {
+                    navigation_rail,
+                    recent,
+                    display_names,
+                    repo_statuses,
+                    repo_sync_meta,
+                    repo_origin_meta,
+                    batch_pull_states,
+                    pulling_workspaces,
+                    refreshing_statuses,
+                    has_pending_hub_batch,
+                    workspaces: workspaces_list,
+                    should_group,
+                    grouped,
+                    open_error: open_error.as_deref(),
+                    busy_message: open_busy.as_deref(),
+                    preferred_open_in_app,
+                    installed_open_in_apps,
+                    plugin_actions: self
+                        .plugins
+                        .collect_ui_items(
+                            crate::plugin::UiSlot::HubHeader,
+                            &self.plugin_read_context(cx),
+                        )
+                        .into_iter()
+                        .map(crate::plugin::ui_item_to_action_item)
+                        .collect(),
+                    open_repo_dropdown_items: self
+                        .plugins
+                        .collect_ui_items(
+                            crate::plugin::UiSlot::HubOpenRepoDropdown,
+                            &self.plugin_read_context(cx),
+                        )
+                        .into_iter()
+                        .map(crate::plugin::ui_item_to_action_item)
+                        .collect(),
+                    origin_filter,
+                    has_remote_repos,
+                    local_repo_count,
+                    remote_repo_count,
+                },
+                ui::HubCallbacks {
+                    on_open_picker: std::rc::Rc::new(move |_, window, cx| {
+                        app_open_picker
+                            .update(cx, |app, cx| app.open_picker(window, cx))
+                            .ok();
+                    }),
+                    on_plugin_action: std::rc::Rc::new(move |id, window, cx| {
+                        app_plugin_action
+                            .update(cx, |app, cx| app.execute_plugin_command(&id, window, cx))
+                            .ok();
+                    }),
+                    on_clone_repo: std::rc::Rc::new(move |_, window, cx| {
+                        app_clone_repo
+                            .update(cx, |app, cx| app.open_clone_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_init_repo: std::rc::Rc::new(move |_, window, cx| {
+                        app_init_repo
+                            .update(cx, |app, cx| app.open_init_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_create_workspace: std::rc::Rc::new(move |_, window, cx| {
+                        app_create_workspace
+                            .update(cx, |app, cx| app.open_create_workspace_dialog(window, cx))
+                            .ok();
+                    }),
+                    on_refresh_statuses: std::rc::Rc::new(move |_, _, cx| {
+                        app_refresh_statuses
+                            .update(cx, |app, cx| app.refresh_hub_repositories_with_fetch(cx))
+                            .ok();
+                    }),
+                    on_open_repo: std::rc::Rc::new(move |path, _, cx| {
+                        app_open_repo
+                            .update(cx, |app, cx| {
+                                let origin = app
+                                    .tab_state
+                                    .workspaces
+                                    .repositories()
+                                    .iter()
+                                    .find(|entry| entry.path == path)
+                                    .map(|entry| entry.origin.clone())
+                                    .unwrap_or_else(|| app.default_origin());
+                                app.open_repository_for_origin(origin, path, true, cx);
+                            })
+                            .ok();
+                    }),
+                    on_open_in_app: std::rc::Rc::new(move |path, app_id, cx| {
+                        app_open_in_app
+                            .update(cx, |app, _| {
+                                app.open_path_in_app(&path, app_id);
+                            })
+                            .ok();
+                    }),
+                    on_open_url: {
+                        let app_open_url = app_handle.clone();
+                        std::rc::Rc::new(move |url, cx| {
+                            app_open_url
+                                .update(cx, |app, _| {
+                                    if let Err(err) = app.host.open_url(&url) {
+                                        log::warn!("Could not open url {url}: {err}");
+                                    }
+                                })
+                                .ok();
+                        })
+                    },
+                    on_toggle_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
+                        app_toggle_ws
+                            .update(cx, |app, cx| {
+                                app.toggle_workspace_home_collapsed(&ws_id, cx)
+                            })
+                            .ok();
+                    }),
+                    on_open_workspace_all: std::rc::Rc::new(move |ws_id, _, cx| {
+                        app_open_ws_all
+                            .update(cx, |app, cx| app.open_workspace_repositories(&ws_id, cx))
+                            .ok();
+                    }),
+                    on_batch_pull_workspace: std::rc::Rc::new(move |ws_id, strategy, _, cx| {
+                        app_batch_pull_ws
+                            .update(cx, |app, cx| app.batch_pull_workspace(&ws_id, strategy, cx))
+                            .ok();
+                    }),
+                    on_edit_workspace: std::rc::Rc::new(move |ws_id, window, cx| {
+                        app_edit_ws
+                            .update(cx, |app, cx| {
+                                app.open_edit_workspace_dialog(ws_id, window, cx)
+                            })
+                            .ok();
+                    }),
+                    on_delete_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
+                        app_delete_ws
+                            .update(cx, |app, cx| app.delete_workspace(&ws_id, cx))
+                            .ok();
+                    }),
+                    on_assign_repo: std::rc::Rc::new(move |path, ws_id, cx| {
+                        app_assign_repo
+                            .update(cx, |app, cx| {
+                                app.assign_repo_to_workspace(&path, ws_id.as_deref(), cx)
+                            })
+                            .ok();
+                    }),
+                    on_rename_repo: std::rc::Rc::new(move |path, window, cx| {
+                        app_rename_repo
+                            .update(cx, |app, cx| {
+                                app.open_rename_repository_dialog(path, window, cx)
+                            })
+                            .ok();
+                    }),
+                    on_remove_repo: std::rc::Rc::new(move |path, cx| {
+                        app_remove_repo
+                            .update(cx, |app, cx| app.remove_repository_from_hub(&path, cx))
+                            .ok();
+                    }),
+                    on_origin_filter_change: std::rc::Rc::new(move |filter, _, cx| {
+                        app_origin_filter
+                            .update(cx, |app, cx| {
+                                app.tab_state.hub_origin_filter = filter;
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
+                },
+                cx,
+            )
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn render_repository_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_tab = self.active_tab();
+        let sidebar_collapsed = active_tab
+            .as_ref()
+            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+        let sidebar_view = self.sidebar_view.clone();
+        let dock = self.workspace_dock.clone();
+        let app_weak = cx.weak_entity();
+        let rail_host = self.sidebar_host.clone();
+        let active_panel = self.active_sidebar_panel;
+        let show_repo_files =
+            !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree;
+        let repo_files = if show_repo_files {
+            active_tab
+                .as_ref()
+                .map(|t| t.read(cx).repo_files_arc())
+                .unwrap_or_else(|| Arc::from([]))
+        } else {
+            Arc::from([])
+        };
+        let repo_status_maps = if show_repo_files {
+            self.ensure_repo_files_status_maps(cx)
+        } else {
+            Arc::default()
+        };
+        let repo_all_expanded = self.file_tree_diff.repo_files_all_expanded;
+        let repo_tree = self.file_tree_diff.repo_file_tree.clone();
+        let repo_search_input = self.search_inputs.repo_files_search_input.clone();
+        let repo_search_options = self.search_inputs.repo_files_search_options;
+        let repo_search_error = self.search_inputs.repo_files_search_error.clone();
+        let repo_view = self.file_tree_diff.repo_file_tree_view;
+        let repo_files_loading = active_tab
+            .as_ref()
+            .is_some_and(|t| t.read(cx).repo_files_loading());
+        let repo_busy = active_tab.as_ref().is_some_and(|t| {
+            let t = t.read(cx);
+            t.busy.is_some() || t.repo_files_loading()
+        });
+        let repo_app = app_weak.clone();
+        let activity_items = self.build_activity_bar_items();
+        let activity_drag_indicator = self.activity_bar_drag_indicator.clone();
+        let active_plugin_sidebar = if !sidebar_collapsed {
+            self.active_plugin_sidebar_view
+                .as_deref()
+                .and_then(|view_id| {
+                    let contribution = self
+                        .plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection)
+                        .into_iter()
+                        .find(|v| v.id == view_id)?;
+                    let read_ctx = self.plugin_read_context(cx);
+                    Some((contribution.render)(&read_ctx, window, cx))
+                })
+        } else {
+            None
+        };
+        dock.render(
+            ui::WorkspaceDockRenderProps {
+                sidebar_collapsed,
+                sidebar_expanded_width: self.sidebar_expanded_width,
+                sidebar_panel: active_panel,
+                activity_items,
+                activity_drag_indicator,
+                active_plugin_sidebar,
+                log_panel_open: self.bottom_panel.log_panel_open,
+                log_panel_minimized: self.bottom_panel.log_panel_minimized,
+                inspector_collapsed: self.inspector_collapsed,
+                on_notify: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                }),
+                on_commit_sidebar_width: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |live, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.commit_sidebar_live_width(live, window, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_select_activity_item: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |target, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.select_activity_bar_item(target, window, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_activity_drag_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |indicator, cx| {
+                        app.update(cx, |app, cx| {
+                            if app.activity_bar_drag_indicator != indicator {
+                                app.activity_bar_drag_indicator = indicator;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }
+                }),
+                on_reorder_activity_items: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |dragged, target, edge, cx| {
+                        app.update(cx, |app, cx| {
+                            app.reorder_activity_bar_item(dragged, target, edge, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_sidebar_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |hovered, cx| {
+                        app.update(cx, |app, _| {
+                            app.search_inputs.pointer_in_left_sidebar = hovered;
+                        })
+                        .ok();
+                    }
+                }),
+            },
+            move |window, cx| {
+                if !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree {
+                    githunk_file_tree::render_repo_files(
+                        githunk_file_tree::RepoFilesProps {
+                            files: &repo_files,
+                            status_maps: Arc::clone(&repo_status_maps),
+                            all_expanded: repo_all_expanded,
+                            tree: repo_tree.clone(),
+                            search_input: repo_search_input.clone(),
+                            search_options: repo_search_options,
+                            search_error: repo_search_error.as_deref(),
+                            view: repo_view,
+                            busy: repo_busy,
+                            refreshing: repo_files_loading,
+                        },
+                        githunk_file_tree::RepoFilesCallbacks {
+                            on_refresh: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |cx| {
+                                    app.update(cx, |app, cx| {
+                                        if let Some(tab) = app.active_tab() {
+                                            app.load_repo_files(tab, cx);
+                                        }
+                                    })
+                                    .ok();
+                                }
+                            }),
+                            on_set_view: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |view, cx| {
+                                    app.update(cx, |app, cx| app.set_repo_file_tree_view(view, cx))
+                                        .ok();
+                                }
+                            }),
+                            on_set_all_expanded: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |expanded, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.set_all_repo_file_items_expanded(expanded, cx)
+                                    })
+                                    .ok();
+                                }
+                            }),
+                            on_set_search_options: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |options, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.set_repo_files_search_options(options, cx)
+                                    })
+                                    .ok();
+                                }
+                            }),
+                            on_select_file: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |path, cx| {
+                                    app.update(cx, |app, cx| app.open_repo_file(path, cx)).ok();
+                                }
+                            }),
+                            on_append_open_with: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |menu, path, window, cx| {
+                                    AppShell::append_open_with_menu_for_path(
+                                        app.clone(),
+                                        menu,
+                                        path,
+                                        true,
+                                        window,
+                                        cx,
+                                    )
+                                }
+                            }),
+                            on_copy_path: std::rc::Rc::new({
+                                let app = repo_app.clone();
+                                move |path, cx| {
+                                    app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                                        .ok();
+                                }
+                            }),
+                        },
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    ui::sidebar::render_collapsed(
+                        &sidebar_view,
+                        active_tab.clone(),
+                        rail_host.clone(),
+                        window,
+                        cx,
+                    )
+                    .into_any_element()
+                }
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// Regression guard for `gpui 0.3.0` panic at
+    /// `text_system/line_layout.rs:745` (`LineLayoutCache::reuse_layouts`
+    /// `previous_frame.used_lines` slice out of range).
+    ///
+    /// Production render modules must not wrap dynamic views in `.cached(...)`
+    /// until upstream GPUI fixes `reuse_layouts` bounds / frame invalidation.
+    #[test]
+    pub(crate) fn production_render_modules_do_not_use_gpui_cached_views() {
+        let render_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell/render");
+        let entries = std::fs::read_dir(&render_dir).expect("read shell/render directory");
+        let mut violations = Vec::new();
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path).expect("read render module");
+            let prod_part = content.split("#[cfg(test)]").next().unwrap_or(&content);
+            for (idx, line) in prod_part.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if trimmed.contains(".cached(") {
+                    violations.push(format!("{}:{}", path.display(), idx + 1));
+                }
+            }
+        }
+
+        assert!(
+            violations.is_empty(),
+            "Found forbidden `.cached(` in production render modules (triggers gpui 0.3.0 LineLayoutCache::reuse_layouts panic): {violations:?}"
+        );
+    }
+
+    #[test]
+    pub(crate) fn titlebar_and_diff_views_sync_without_notifying_during_render() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use gpui_kit::{AppContext, TestAppContext};
+
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let notified = Rc::new(Cell::new(0usize));
+        let notified_for_obs = Rc::clone(&notified);
+
+        cx.update(|cx| {
+            let titlebar =
+                cx.new(|_| super::TitlebarView::new(gpui_kit::WeakEntity::new_invalid()));
+            let _sub = cx.observe(&titlebar, move |_, _| {
+                notified_for_obs.set(notified_for_obs.get() + 1);
+            });
+            titlebar.update(cx, |view, _| {
+                view.set_active(Some(crate::shell::AppTabId::Hub));
+                view.set_active(Some(crate::shell::AppTabId::Settings));
+            });
+        });
+
+        assert_eq!(
+            notified.get(),
+            0,
+            "TitlebarView::set_active must not call cx.notify() during parent render"
+        );
+    }
+}

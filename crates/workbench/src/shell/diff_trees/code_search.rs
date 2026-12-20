@@ -809,7 +809,7 @@ impl AppShell {
         self.recompute_and_scroll_diff_search(side, cx);
     }
 
-    fn recompute_and_scroll_diff_search(
+    pub(crate) fn recompute_and_scroll_diff_search(
         &mut self,
         side: gpui_kit::component::diff::DiffSide,
         cx: &mut Context<Self>,

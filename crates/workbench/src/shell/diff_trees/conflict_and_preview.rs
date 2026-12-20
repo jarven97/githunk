@@ -249,7 +249,11 @@ impl AppShell {
         });
     }
 
-    fn sync_conflict_textarea_from_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_conflict_textarea_from_model(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(text) = self
             .file_tree_diff
             .conflict_model
@@ -405,7 +409,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn scroll_conflict_to_hunk(&self, hunk_ix: usize) {
+    pub(crate) fn scroll_conflict_to_hunk(&self, hunk_ix: usize) {
         let Some(model) = self.file_tree_diff.conflict_model.as_ref() else {
             return;
         };
@@ -915,7 +919,7 @@ mod diff_hunk_navigation_tests {
     use gpui_kit::component::diff::DiffSide;
 
     #[test]
-    fn step_hunk_index_wraps_and_clamps() {
+    pub(crate) fn step_hunk_index_wraps_and_clamps() {
         assert_eq!(step_hunk_index(0, 0, 1), None);
         assert_eq!(step_hunk_index(0, 1, 1), Some(0));
         assert_eq!(step_hunk_index(0, 1, -1), Some(0));
@@ -927,7 +931,7 @@ mod diff_hunk_navigation_tests {
     }
 
     #[test]
-    fn hunk_scroll_position_prefers_new_then_old_then_new_start() {
+    pub(crate) fn hunk_scroll_position_prefers_new_then_old_then_new_start() {
         let patch = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,3 +1,4 @@\n fn a() {}\n+fn added() {}\n fn b() {}\n@@ -10,3 +11,2 @@\n fn c() {}\n-fn removed() {}\n fn d() {}\n";
         let parsed = githunk_core::parse_single_file_patch(patch).expect("valid patch");
         assert_eq!(parsed.hunks.len(), 2);

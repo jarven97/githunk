@@ -125,7 +125,7 @@ impl AppShell {
         state
     }
 
-    fn repo_switcher_candidates(&self, cx: &App) -> Vec<RepoSwitcherItem> {
+    pub(crate) fn repo_switcher_candidates(&self, cx: &App) -> Vec<RepoSwitcherItem> {
         let home = self.host.home_dir();
         let format_detail = |path: &Path| {
             let parent = path.parent().unwrap_or(path);
@@ -190,7 +190,7 @@ impl AppShell {
         }
     }
 
-    fn repo_switcher_fingerprint(&self, cx: &App) -> u64 {
+    pub(crate) fn repo_switcher_fingerprint(&self, cx: &App) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         githunk_ui::i18n::current().hash(&mut hasher);
@@ -306,7 +306,7 @@ impl AppShell {
         state
     }
 
-    fn build_toolbar_breadcrumb_props(
+    pub(crate) fn build_toolbar_breadcrumb_props(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -453,7 +453,7 @@ impl AppShell {
     }
 
     #[inline(never)]
-    pub(super) fn render_command_toolbar(
+    pub(crate) fn render_command_toolbar(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

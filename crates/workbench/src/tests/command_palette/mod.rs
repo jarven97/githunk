@@ -1,0 +1,102 @@
+mod part_1;
+mod part_2;
+
+use super::*;
+
+use crate::BottomPanelTab;
+
+use crate::settings::{PullAction, ThemePreference};
+
+use crate::ui::{
+    CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp,
+    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteSubmodule, CommandPaletteWorktree, PaletteQueryMode,
+};
+
+use gpui_kit::component::IndexPath;
+
+use gpui_kit::component::WindowExt as _;
+
+fn sample_snapshot() -> CommandPaletteSnapshot {
+    CommandPaletteSnapshot {
+        repo: Some(CommandPaletteRepoSnapshot {
+            tab_id: 1,
+            busy: false,
+            current_branch: "main".into(),
+            branches: vec!["main".into(), "feat/palette".into()],
+            worktrees: vec![
+                CommandPaletteWorktree {
+                    label: "githunk".into(),
+                    branch: Some("main".into()),
+                    path: PathBuf::from("/tmp/repo"),
+                    is_current: true,
+                    is_main: true,
+                },
+                CommandPaletteWorktree {
+                    label: "palette".into(),
+                    branch: Some("feat/palette".into()),
+                    path: PathBuf::from("/tmp/repo/.worktrees/palette"),
+                    is_current: false,
+                    is_main: false,
+                },
+            ],
+            submodules: vec![CommandPaletteSubmodule {
+                name: "libs/core".into(),
+                path: PathBuf::from("/tmp/repo/libs/core"),
+            }],
+            parent_repo_name: None,
+            parent_repo_path: None,
+            unstaged_count: 2,
+            staged_count: 0,
+            stash_count: 1,
+            can_commit: false,
+            can_undo: true,
+            can_redo: false,
+            has_head: true,
+            has_visibility_filter: false,
+            sidebar_collapsed: false,
+            center_view: CenterView::Graph,
+            diff_search_open: false,
+            active_worktree: PathBuf::from("/tmp/repo"),
+            workspace_files: Arc::from([
+                PathBuf::from("README.md"),
+                PathBuf::from("crates/app/src/main.rs"),
+                PathBuf::from("crates/app/src/ui/command_palette.rs"),
+                PathBuf::from("crates/pet/src/runtime.rs"),
+            ]),
+        }),
+        tab_count: 2,
+        active_tab_index: Some(0),
+        plugin_commands: Vec::new(),
+        default_pull: PullAction::FastForwardIfPossible,
+        external_apps: vec![
+            CommandPaletteExternalApp {
+                id: "vscode".into(),
+                label: "Visual Studio Code".into(),
+                is_default: true,
+            },
+            CommandPaletteExternalApp {
+                id: "finder".into(),
+                label: "Finder".into(),
+                is_default: false,
+            },
+        ],
+        inspector_collapsed: false,
+        log_panel_open: false,
+        bottom_panel_tab: BottomPanelTab::RepoLog,
+        terminal_session_count: 0,
+        diff_mode: DiffMode::Split,
+        recent_repositories: vec![PathBuf::from("/tmp/repo")],
+        recent_workspace_groups: Vec::new(),
+        current_theme: ThemePreference::Dark,
+        pet: CommandPalettePetSnapshot {
+            species: githunk_pet::PetSpecies::Cat,
+            habitat: githunk_pet::PetHabitatMode::Docked,
+            quiet_mode: false,
+            cursor_chase: false,
+            focus_running: false,
+        },
+        mru_keys: vec!["git.push".into(), "terminal.open".into()],
+        shortcuts: std::collections::HashMap::new(),
+    }
+}

@@ -2,7 +2,7 @@ use super::*;
 
 impl AppShell {
     #[inline(never)]
-    pub(super) fn render_settings_tab(
+    pub(crate) fn render_settings_tab(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
