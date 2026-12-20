@@ -1,0 +1,560 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService, BackendError, BoxFuture};
+use githunk_git_types::{
+    ChangeKind, CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility,
+    LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoContext, RepoFilePreview,
+    RepoFilePreviewContent, RepoSnapshot, ResolvedRepoTarget, SnapshotRefreshTimings,
+    WatchScope, oid_hex, sidebar_fingerprint,
+};
+use githunk_plugin_forge_api::{AtomicCommitRequest, ForgeTreeEntryKind};
+
+use super::diff::{build_file_diff, compare_file_to_change, filter_and_build_compare_diffs};
+use super::{ForgeVirtualBackendService, map_forge_err, parse_sha_or_zero};
+
+impl AsyncRepoReadService for ForgeVirtualBackendService {
+    fn try_resolve_repository_target_sync(
+        &self,
+        _path: &Path,
+    ) -> Option<Result<ResolvedRepoTarget, BackendError>> {
+        Some(Ok(self.resolved_target()))
+    }
+
+    fn resolve_repository_target(
+        &self,
+        _path: PathBuf,
+    ) -> BoxFuture<'_, Result<ResolvedRepoTarget, BackendError>> {
+        let target = self.resolved_target();
+        Box::pin(async move { Ok(target) })
+    }
+
+    fn open_repo_context(&self, _path: PathBuf) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
+        let ctx = self.repo_context();
+        Box::pin(async move { Ok(ctx) })
+    }
+
+    fn load_snapshot_head_only(
+        &self,
+        _path: PathBuf,
+    ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
+        Box::pin(async move {
+            let branches = self.branches_cache.borrow().clone();
+            let tags = self.tags_cache.borrow().clone();
+            Ok(self.build_snapshot(&branches, &tags))
+        })
+    }
+
+    fn load_local_refs(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<LocalRefsSnapshot, BackendError>> {
+        Box::pin(async move {
+            let branches = self
+                .provider
+                .list_branches(&self.repo)
+                .await
+                .map_err(map_forge_err)?;
+            *self.branches_cache.borrow_mut() = branches.clone();
+
+            let mut names = Vec::with_capacity(branches.len());
+            let mut tips = Vec::with_capacity(branches.len());
+            let mut upstreams = Vec::with_capacity(branches.len());
+            for branch in &branches {
+                let name: Arc<str> = Arc::from(branch.name.as_str());
+                let remote: Arc<str> = Arc::from(format!("origin/{}", branch.name));
+                names.push(Arc::clone(&name));
+                tips.push((Arc::clone(&name), parse_sha_or_zero(&branch.commit_sha)));
+                upstreams.push((name, remote));
+            }
+            Ok(LocalRefsSnapshot {
+                branches: names,
+                branch_tips: tips,
+                branch_upstreams: upstreams,
+            })
+        })
+    }
+
+    fn load_remote_and_tag_refs(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<RemoteAndTagRefsSnapshot, BackendError>> {
+        Box::pin(async move {
+            let branches = {
+                let cached = self.branches_cache.borrow().clone();
+                if cached.is_empty() {
+                    let fetched = self
+                        .provider
+                        .list_branches(&self.repo)
+                        .await
+                        .map_err(map_forge_err)?;
+                    *self.branches_cache.borrow_mut() = fetched.clone();
+                    fetched
+                } else {
+                    cached
+                }
+            };
+            let tags = self
+                .provider
+                .list_tags(&self.repo)
+                .await
+                .unwrap_or_default();
+            *self.tags_cache.borrow_mut() = tags.clone();
+
+            let mut remote_branches = Vec::with_capacity(branches.len());
+            let mut remote_branch_tips = Vec::with_capacity(branches.len());
+            for branch in &branches {
+                let name: Arc<str> = Arc::from(format!("origin/{}", branch.name));
+                remote_branches.push(Arc::clone(&name));
+                remote_branch_tips.push((name, parse_sha_or_zero(&branch.commit_sha)));
+            }
+
+            let mut tag_names = Vec::with_capacity(tags.len());
+            let mut tag_tips = Vec::with_capacity(tags.len());
+            for tag in &tags {
+                let name: Arc<str> = Arc::from(tag.name.as_str());
+                tag_names.push(Arc::clone(&name));
+                tag_tips.push((name, parse_sha_or_zero(&tag.commit_sha)));
+            }
+
+            Ok(RemoteAndTagRefsSnapshot {
+                remote_branches,
+                remote_branch_tips,
+                tags: tag_names,
+                tag_tips,
+            })
+        })
+    }
+
+    fn load_working_tree_snapshot(
+        &self,
+        mut snapshot: RepoSnapshot,
+        _scan_other_worktrees: bool,
+    ) -> BoxFuture<'_, Result<RepoSnapshot, BackendError>> {
+        Box::pin(async move {
+            snapshot.changes = self.overlay_file_changes();
+            snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
+            Ok(snapshot)
+        })
+    }
+
+    fn load_snapshot_with_parents(
+        &self,
+        _path: PathBuf,
+        _parent_stack: Vec<PathBuf>,
+    ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
+        Box::pin(async move {
+            let branches = self
+                .provider
+                .list_branches(&self.repo)
+                .await
+                .map_err(map_forge_err)?;
+            *self.branches_cache.borrow_mut() = branches.clone();
+
+            let tags = self
+                .provider
+                .list_tags(&self.repo)
+                .await
+                .unwrap_or_default();
+            *self.tags_cache.borrow_mut() = tags.clone();
+
+            let snapshot = self.build_snapshot(&branches, &tags);
+            Ok((
+                snapshot,
+                SnapshotRefreshTimings {
+                    full_reload: true,
+                    ..SnapshotRefreshTimings::default()
+                },
+            ))
+        })
+    }
+
+    fn refresh_snapshot_scoped(
+        &self,
+        _previous: RepoSnapshot,
+        _scope: WatchScope,
+        _scan_other_worktrees: bool,
+    ) -> BoxFuture<'_, Result<(RepoSnapshot, SnapshotRefreshTimings), BackendError>> {
+        self.load_snapshot_with_parents(self.virtual_root.clone(), Vec::new())
+    }
+
+    fn load_history_first_page_fast(
+        &self,
+        _context: RepoContext,
+        head: [u8; 20],
+        limit: usize,
+        _visibility: HistoryVisibility,
+    ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
+        Box::pin(async move { self.load_history_inner(Some(head), limit).await })
+    }
+
+    fn load_history_page_with_visibility(
+        &self,
+        _context: RepoContext,
+        limit: usize,
+        _visibility: HistoryVisibility,
+    ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
+        Box::pin(async move { self.load_history_inner(None, limit).await })
+    }
+
+    fn load_history_with_visibility(
+        &self,
+        _context: RepoContext,
+        _visibility: HistoryVisibility,
+    ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
+        Box::pin(async move { self.load_history_inner(None, 100).await })
+    }
+
+    fn load_history_at_head_with_visibility(
+        &self,
+        _context: RepoContext,
+        head: [u8; 20],
+        _visibility: HistoryVisibility,
+    ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
+        Box::pin(async move { self.load_history_inner(Some(head), 100).await })
+    }
+
+    fn load_history_page_at_head(
+        &self,
+        _context: RepoContext,
+        head: [u8; 20],
+        limit: usize,
+        _visibility: HistoryVisibility,
+    ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
+        Box::pin(async move { self.load_history_inner(Some(head), limit).await })
+    }
+
+    fn load_commit_files(
+        &self,
+        _context: RepoContext,
+        oid: [u8; 20],
+    ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
+        Box::pin(async move {
+            let Some(parent_hex) = self.resolve_parent_hex(oid).await else {
+                return Ok(Vec::new());
+            };
+            let head_hex = oid_hex(&oid);
+            let files = self.compare_cached(&parent_hex, &head_hex).await?;
+            Ok(files.iter().map(compare_file_to_change).collect())
+        })
+    }
+
+    fn load_commit_pair_files(
+        &self,
+        _context: RepoContext,
+        pair: CommitPair,
+    ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
+        Box::pin(async move {
+            let base_hex = oid_hex(&pair.base);
+            let target_hex = oid_hex(&pair.target);
+            let files = self.compare_cached(&base_hex, &target_hex).await?;
+            Ok(files.iter().map(compare_file_to_change).collect())
+        })
+    }
+
+    fn load_worktree_file_diffs(
+        &self,
+        _context: RepoContext,
+        changes: Vec<FileChange>,
+        staged: bool,
+    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        Box::pin(async move {
+            let overlay = self.overlay.borrow();
+            let mut out = Vec::with_capacity(changes.len());
+            for change in changes {
+                let path_str = change.path.to_string_lossy();
+                let diff = if staged {
+                    overlay.diff_staged_file(&path_str)
+                } else {
+                    overlay.diff_working_file(&path_str)
+                };
+                if let Some(diff) = diff {
+                    let status_str = match if staged { change.staged } else { change.unstaged } {
+                        Some(ChangeKind::Added) => Some("added"),
+                        Some(ChangeKind::Deleted) => Some("deleted"),
+                        _ => Some("modified"),
+                    };
+                    out.push(build_file_diff(
+                        change.path,
+                        change.old_path,
+                        status_str,
+                        &diff.patch,
+                        diff.added,
+                        diff.removed,
+                    ));
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn load_commit_file_diffs(
+        &self,
+        _context: RepoContext,
+        oid: [u8; 20],
+        changes: Vec<FileChange>,
+    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        Box::pin(async move {
+            let Some(parent_hex) = self.resolve_parent_hex(oid).await else {
+                return Ok(Vec::new());
+            };
+            let head_hex = oid_hex(&oid);
+            let files = self.compare_cached(&parent_hex, &head_hex).await?;
+            Ok(filter_and_build_compare_diffs(&files, &changes))
+        })
+    }
+
+    fn load_commit_pair_file_diffs(
+        &self,
+        _context: RepoContext,
+        pair: CommitPair,
+        changes: Vec<FileChange>,
+    ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
+        Box::pin(async move {
+            let base_hex = oid_hex(&pair.base);
+            let target_hex = oid_hex(&pair.target);
+            let files = self.compare_cached(&base_hex, &target_hex).await?;
+            Ok(filter_and_build_compare_diffs(&files, &changes))
+        })
+    }
+
+    fn list_repository_files(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<Vec<PathBuf>, BackendError>> {
+        Box::pin(async move {
+            let sha = self.overlay.borrow().base_commit_sha.clone();
+            if sha.is_empty() {
+                return Ok(Vec::new());
+            }
+            let entries = if let Some(cached) = self.cache.get_tree(&sha) {
+                cached
+            } else {
+                let fetched = self
+                    .provider
+                    .get_tree(&self.repo, &sha)
+                    .await
+                    .map_err(map_forge_err)?;
+                self.cache.put_tree(sha, fetched.clone());
+                fetched
+            };
+            let mut paths: Vec<PathBuf> = entries
+                .into_iter()
+                .filter(|entry| entry.kind == ForgeTreeEntryKind::Blob)
+                .map(|entry| PathBuf::from(entry.path))
+                .collect();
+            paths.sort();
+            Ok(paths)
+        })
+    }
+
+    fn load_repo_file_content(
+        &self,
+        _context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<RepoFilePreview, BackendError>> {
+        Box::pin(async move {
+            let path_str = path.to_string_lossy().to_string();
+            let (overlay_hit, sha) = {
+                let overlay = self.overlay.borrow();
+                (
+                    overlay
+                        .overlay_content(&path_str)
+                        .map(|opt| opt.map(str::to_owned)),
+                    overlay.base_commit_sha.clone(),
+                )
+            };
+
+            let text = match overlay_hit {
+                Some(Some(content)) => content,
+                Some(None) => {
+                    return Ok(RepoFilePreview {
+                        path,
+                        size_bytes: 0,
+                        content: RepoFilePreviewContent::Missing,
+                    });
+                }
+                None => {
+                    if let Some(cached) = self.cache.get_blob(&sha, &path_str) {
+                        cached
+                    } else {
+                        let fetched = self
+                            .provider
+                            .get_blob(&self.repo, &path_str, &sha)
+                            .await
+                            .map_err(map_forge_err)?;
+                        self.cache
+                            .put_blob(sha, path_str.clone(), fetched.clone());
+                        fetched
+                    }
+                }
+            };
+
+            let size_bytes = text.len() as u64;
+            let line_count = text.lines().count();
+            let is_markdown = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+                });
+            Ok(RepoFilePreview {
+                path,
+                size_bytes,
+                content: RepoFilePreviewContent::Text {
+                    text: Arc::new(text),
+                    line_count,
+                    is_markdown,
+                },
+            })
+        })
+    }
+
+    fn resolve_head_hex(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        let sha = self.overlay.borrow().base_commit_sha.clone();
+        Box::pin(async move { Ok((!sha.is_empty()).then_some(sha)) })
+    }
+
+    fn repo_has_remotes(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+impl AsyncRepoWriteService for ForgeVirtualBackendService {
+    fn stage_file(
+        &self,
+        _context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.overlay
+            .borrow_mut()
+            .stage_file(&path.to_string_lossy());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stage_all_changes(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.overlay.borrow_mut().stage_all();
+        Box::pin(async { Ok(()) })
+    }
+
+    fn unstage_file(
+        &self,
+        _context: RepoContext,
+        path: PathBuf,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.overlay
+            .borrow_mut()
+            .unstage_file(&path.to_string_lossy());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn unstage_all_changes(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        let mut overlay = self.overlay.borrow_mut();
+        let staged = std::mem::take(&mut overlay.staged);
+        overlay.working.extend(staged);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn discard_file_changes(
+        &self,
+        _context: RepoContext,
+        path: PathBuf,
+        _is_untracked: bool,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.overlay
+            .borrow_mut()
+            .discard_working(&path.to_string_lossy());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn discard_all_changes(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.overlay.borrow_mut().discard_all();
+        Box::pin(async { Ok(()) })
+    }
+
+    fn commit(
+        &self,
+        _context: RepoContext,
+        message: String,
+        _no_verify: bool,
+        _amend: bool,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            if message.trim().is_empty() {
+                return Err(BackendError::Io("commit message cannot be empty".into()));
+            }
+            let (branch, expected_parent_sha, actions) = {
+                let overlay = self.overlay.borrow();
+                (
+                    overlay.base_branch.clone(),
+                    overlay.base_commit_sha.clone(),
+                    overlay.staged_atomic_actions(),
+                )
+            };
+            if actions.is_empty() {
+                return Err(BackendError::Io("no staged changes to commit".into()));
+            }
+            let result = self
+                .provider
+                .commit_files_atomic(
+                    &self.repo,
+                    AtomicCommitRequest {
+                        branch,
+                        expected_parent_sha,
+                        message,
+                        actions,
+                    },
+                )
+                .await
+                .map_err(map_forge_err)?;
+
+            let mut overlay = self.overlay.borrow_mut();
+            let new_sha = result.commit_sha;
+            for (path, change) in &overlay.staged {
+                if let Some(text) = change.new_text() {
+                    self.cache
+                        .put_blob(new_sha.clone(), path.clone(), text.to_owned());
+                }
+            }
+            overlay.base_commit_sha = new_sha;
+            overlay.staged.clear();
+            Ok(())
+        })
+    }
+
+    fn checkout_branch(
+        &self,
+        _context: RepoContext,
+        branch: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            if self.overlay.borrow().is_dirty() {
+                return Err(BackendError::Io(
+                    "virtual workspace has uncommitted edits; commit or discard before switching branches"
+                        .into(),
+                ));
+            }
+            let branches = self
+                .provider
+                .list_branches(&self.repo)
+                .await
+                .map_err(map_forge_err)?;
+            *self.branches_cache.borrow_mut() = branches.clone();
+            let target = branches
+                .into_iter()
+                .find(|b| b.name == branch)
+                .ok_or_else(|| BackendError::Io(format!("branch '{branch}' not found")))?;
+            let mut overlay = self.overlay.borrow_mut();
+            overlay.base_branch = target.name;
+            overlay.base_commit_sha = target.commit_sha;
+            Ok(())
+        })
+    }
+}
+

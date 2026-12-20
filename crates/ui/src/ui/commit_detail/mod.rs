@@ -304,11 +304,14 @@ pub use review_bar::*;
 
 fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
     div()
+        .size_full()
         .flex_1()
         .min_h(gpui_kit::rems(5.0))
+        .px_3()
         .flex()
         .items_center()
         .justify_center()
+        .text_center()
         .text_color(colors.muted_foreground)
         .child(message.to_owned())
         .into_any_element()
@@ -316,10 +319,13 @@ fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
 
 fn empty_state(colors: ThemeColor) -> AnyElement {
     div()
+        .size_full()
         .flex_1()
+        .px_3()
         .flex()
         .items_center()
         .justify_center()
+        .text_center()
         .text_sm()
         .text_color(colors.muted_foreground)
         .child(crate::t!("commit_detail.select_commit").to_string())
