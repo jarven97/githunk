@@ -4811,9 +4811,7 @@ fn split_markdown_blocks(source: &str) -> Vec<String> {
             continue;
         }
 
-        let first = trimmed_start.chars().next();
-        if matches!(first, Some('`' | '~')) {
-            let ch = first.unwrap();
+        if let Some(ch @ ('`' | '~')) = trimmed_start.chars().next() {
             let count = trimmed_start.chars().take_while(|&c| c == ch).count();
             if count >= 3 {
                 flush(&mut blocks, &mut current);
@@ -4940,13 +4938,12 @@ fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<Markd
 
     let flush_pending =
         |rows: &mut Vec<MarkdownDiffRow>, removed: &mut Vec<String>, added: &mut Vec<String>| {
-            let pairs = removed.len().min(added.len());
             let mut rem_iter = removed.drain(..);
             let mut add_iter = added.drain(..);
-            for _ in 0..pairs {
+            for (before, after) in (&mut rem_iter).zip(&mut add_iter) {
                 rows.push(MarkdownDiffRow::Modified {
-                    before: SharedString::from(rem_iter.next().unwrap()),
-                    after: SharedString::from(add_iter.next().unwrap()),
+                    before: SharedString::from(before),
+                    after: SharedString::from(after),
                 });
             }
             for b in rem_iter {

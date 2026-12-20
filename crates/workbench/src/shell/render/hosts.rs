@@ -497,14 +497,12 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         menu: gpui_kit::component::menu::PopupMenu,
         cx: &mut App,
     ) -> gpui_kit::component::menu::PopupMenu {
-        let mut menu_slot = Some(menu);
-        if let Ok(updated) = self.app.update(cx, |app, cx| {
-            app.commit_copy_patch_menu(tab, commit, preferred_branch, menu_slot.take().unwrap(), cx)
-        }) {
-            updated
-        } else {
-            menu_slot.take().unwrap()
-        }
+        let Some(app) = self.app.upgrade() else {
+            return menu;
+        };
+        app.update(cx, |app, cx| {
+            app.commit_copy_patch_menu(tab, commit, preferred_branch, menu, cx)
+        })
     }
 
     fn append_compare_menu(
@@ -514,14 +512,10 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
         menu: gpui_kit::component::menu::PopupMenu,
         cx: &mut App,
     ) -> gpui_kit::component::menu::PopupMenu {
-        let mut menu_slot = Some(menu);
-        if let Ok(updated) = self.app.update(cx, |app, cx| {
-            app.commit_compare_menu(tab, commit, menu_slot.take().unwrap(), cx)
-        }) {
-            updated
-        } else {
-            menu_slot.take().unwrap()
-        }
+        let Some(app) = self.app.upgrade() else {
+            return menu;
+        };
+        app.update(cx, |app, cx| app.commit_compare_menu(tab, commit, menu, cx))
     }
 
     fn open_author_activity(&self, email: String, name: String, window: &mut Window, cx: &mut App) {
