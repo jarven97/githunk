@@ -535,3 +535,109 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
         "dragging across the Ctrl+F search input must select text, got empty selection"
     );
 }
+
+#[gpui_kit::test]
+fn diff_search_input_uses_medium_height_with_centered_text(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    use gpui_kit::component::ActiveTheme as _;
+    use gpui_kit::component::input::InputState;
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, Entity, Render, Window, div, px};
+    use std::rc::Rc;
+
+    struct BarHarness {
+        input: Entity<InputState>,
+    }
+
+    impl Render for BarHarness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let colors = cx.theme().colors;
+            let overlays = render_diff_search_overlays(
+                DiffSearchOverlayProps {
+                    split_mode: false,
+                    has_left: false,
+                    has_right: true,
+                    left: DiffSearchPaneProps {
+                        open: false,
+                        input: self.input.clone(),
+                        options: DiffSearchOptions::default(),
+                        match_count: 0,
+                        active_index: None,
+                        regex_error: None,
+                    },
+                    right: DiffSearchPaneProps {
+                        open: true,
+                        input: self.input.clone(),
+                        options: DiffSearchOptions::default(),
+                        match_count: 3,
+                        active_index: Some(0),
+                        regex_error: None,
+                    },
+                },
+                DiffSearchBarCallbacks {
+                    on_toggle_case_sensitive: Rc::new(|_, _, _| {}),
+                    on_toggle_whole_word: Rc::new(|_, _, _| {}),
+                    on_toggle_regex: Rc::new(|_, _, _| {}),
+                    on_step: Rc::new(|_, _, _, _| {}),
+                    on_close: Rc::new(|_, _, _| {}),
+                },
+                colors,
+            );
+            div()
+                .relative()
+                .w(px(800.0))
+                .h(px(200.0))
+                .children(overlays)
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx);
+            state.set_value("hello world", window, cx);
+            state
+        });
+        BarHarness { input }
+    });
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let bar = vcx
+        .debug_bounds("diff-search-bar")
+        .expect("diff search bar must render");
+    let input_wrap = vcx
+        .debug_bounds("diff-search-input-right")
+        .expect("diff search input wrapper must render");
+    let (input_bounds, line_height) = vcx.update(|_, cx| {
+        let input = view.read(cx).input.read(cx);
+        (
+            input.input_bounds(),
+            input.line_height().expect("line height must be laid out"),
+        )
+    });
+
+    // Medium input (`h_8()` = 32px at 16px rem) leaves clear vertical breathing room
+    // around the 20px single-line text box and keeps text vertically centered.
+    assert!(
+        input_wrap.size.height >= px(32.0),
+        "diff search input should use Medium height (>= 32px), got {:?}",
+        input_wrap.size.height
+    );
+    assert!(
+        input_wrap.size.height >= line_height + px(8.0),
+        "input frame {:?} must give vertical breathing room around line height {:?}",
+        input_wrap.size.height,
+        line_height
+    );
+    let top_gap = f32::from(input_bounds.top() - input_wrap.top());
+    let bottom_gap = f32::from(input_wrap.bottom() - input_bounds.bottom());
+    assert!(
+        (top_gap - bottom_gap).abs() <= 1.0,
+        "text should be vertically centered inside input frame (top_gap={top_gap}, bottom_gap={bottom_gap})"
+    );
+    let bar_center_delta = f32::from(input_bounds.center().y - bar.center().y).abs();
+    assert!(
+        bar_center_delta <= 1.0,
+        "text center should align with search bar center (delta={bar_center_delta})"
+    );
+}

@@ -311,9 +311,10 @@ pub(super) fn render_single_search_bar(
         .shadow_md()
         .child(
             div()
+                .debug_selector(move || format!("diff-search-input-{suffix}"))
                 .w(px(200.0))
                 .flex_shrink_0()
-                .child(Input::new(&pane.input).small().w_full().cleanable(true)),
+                .child(Input::new(&pane.input).w_full().cleanable(true)),
         )
         .child(
             Button::new(format!("diff-search-case-{suffix}"))
