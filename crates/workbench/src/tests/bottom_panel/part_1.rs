@@ -347,3 +347,66 @@ fn diff_open_submodule_button_enters_canonical_submodule_without_error() {
         },
     );
 }
+
+#[test]
+fn status_bar_log_toggle_works_in_hub_and_settings() {
+    with_test_context("status_bar_log_toggle_works_in_hub_and_settings", |cx| {
+        let (app, cx) = mount_empty(cx);
+        let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+        draw_frames(cx);
+
+        // Hub page (no repository tab): status bar log toggle must be present.
+        let toggle_bounds = cx
+            .debug_bounds("status-bar-log-toggle")
+            .expect("status-bar-log-toggle should be visible on hub page");
+        assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_none());
+
+        // Clicking opens the bottom console panel and falls back from RepoLog to AppLog.
+        app.update(cx, |app, _| {
+            app.bottom_panel.bottom_panel_tab = githunk_ui::BottomPanelTab::RepoLog;
+        });
+        cx.simulate_click(toggle_bounds.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            assert!(app_ref.bottom_panel.log_panel_open);
+            assert_eq!(
+                app_ref.bottom_panel.bottom_panel_tab,
+                githunk_ui::BottomPanelTab::AppLog
+            );
+        });
+        assert!(
+            cx.debug_bounds("non-repo-bottom-log-panel").is_some(),
+            "bottom log panel should mount on hub page"
+        );
+
+        // Switching to Settings keeps both the status-bar toggle and bottom panel mounted.
+        app.update(cx, |app, cx| {
+            app.open_settings(cx);
+        });
+        draw_frames(cx);
+        assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
+        assert!(
+            cx.debug_bounds("non-repo-bottom-log-panel").is_some(),
+            "bottom log panel should remain mounted on settings page"
+        );
+
+        // Clicking toggle again closes the bottom panel.
+        let toggle_bounds = cx
+            .debug_bounds("status-bar-log-toggle")
+            .expect("status-bar-log-toggle should be visible on settings page");
+        cx.simulate_click(toggle_bounds.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            assert!(!app.read(cx).bottom_panel.log_panel_open);
+        });
+        assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_none());
+    });
+}
+

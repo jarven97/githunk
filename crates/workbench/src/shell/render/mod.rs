@@ -302,13 +302,38 @@ impl Render for AppShell {
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };
+            let bottom_console = self.bottom_panel.log_panel_open.then(|| {
+                let panel = self.render_workspace_log_panel(window, cx);
+                let panel_height = self
+                    .settings_form
+                    .settings
+                    .dock
+                    .bottom_height
+                    .map(px)
+                    .unwrap_or_else(|| {
+                        rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
+                    })
+                    .max(px(140.0));
+                div()
+                    .debug_selector(|| "non-repo-bottom-log-panel".into())
+                    .flex_shrink_0()
+                    .w_full()
+                    .when(!self.bottom_panel.log_panel_minimized, |el| {
+                        el.h(panel_height)
+                    })
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .bg(colors.background)
+                    .child(panel)
+            });
             div()
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .child(page)
+                .child(div().flex_1().min_h_0().overflow_hidden().child(page))
+                .when_some(bottom_console, |this, panel| this.child(panel))
                 .into_any_element()
         } else {
             self.render_repository_workspace(window, cx)

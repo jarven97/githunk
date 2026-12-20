@@ -60,8 +60,7 @@ impl AppShell {
     }
 
     pub fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
-        let terminal_visible = self.active_tab().is_some()
-            && self.bottom_panel.log_panel_open
+        let terminal_visible = self.bottom_panel.log_panel_open
             && !self.bottom_panel.log_panel_minimized
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal;
         if terminal_visible {

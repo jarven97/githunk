@@ -163,9 +163,9 @@ impl AppShell {
                             .flex()
                             .items_center()
                             .gap_0p5()
-                            .when(has_repository_tab, |el| {
-                                el.pr_1().border_r_1().border_color(colors.border)
-                            })
+                            .pr_1()
+                            .border_r_1()
+                            .border_color(colors.border)
                             .child(
                                 Button::new("status-bar-zoom-out")
                                     .debug_selector(|| "status-bar-zoom-out".into())
@@ -208,26 +208,24 @@ impl AppShell {
                                     })),
                             )
                     })
-                    .when(has_repository_tab, |right| {
+                    .child({
                         let open = self.bottom_panel.log_panel_open;
-                        right.child(
-                            div()
-                                .debug_selector(|| "status-bar-log-toggle".into())
-                                .child(
-                                    Button::new("status-bar-log-toggle")
-                                        .icon(Icon::new(AssetIconName::Terminal).size_3p5())
-                                        .small()
-                                        .when(open, |button| button.secondary())
-                                        .when(!open, |button| button.ghost())
-                                        .selected(open)
-                                        .toggled(open)
-                                        .tooltip(t!("log_panel.tooltip").to_string())
-                                        .accessibility_label(t!("log_panel.tooltip").to_string())
-                                        .on_click(cx.listener(|app, _, window, cx| {
-                                            app.toggle_log_panel(window, cx)
-                                        })),
-                                ),
-                        )
+                        div()
+                            .debug_selector(|| "status-bar-log-toggle".into())
+                            .child(
+                                Button::new("status-bar-log-toggle")
+                                    .icon(Icon::new(AssetIconName::Terminal).size_3p5())
+                                    .small()
+                                    .when(open, |button| button.secondary())
+                                    .when(!open, |button| button.ghost())
+                                    .selected(open)
+                                    .toggled(open)
+                                    .tooltip(t!("log_panel.tooltip").to_string())
+                                    .accessibility_label(t!("log_panel.tooltip").to_string())
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.toggle_log_panel(window, cx)
+                                    })),
+                            )
                     })
                     .when(has_repository_tab, |right| {
                         right.child(

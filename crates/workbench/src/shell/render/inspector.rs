@@ -467,8 +467,16 @@ impl AppShell {
     }
 
     pub fn render_log_panel_list_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let active_tab = self.bottom_panel.bottom_panel_tab;
         let repo_tab = self.active_tab();
+        let active_tab = if repo_tab.is_none()
+            && matches!(
+                self.bottom_panel.bottom_panel_tab,
+                BottomPanelTab::RepoLog | BottomPanelTab::Reflog
+            ) {
+            BottomPanelTab::AppLog
+        } else {
+            self.bottom_panel.bottom_panel_tab
+        };
         let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
             self.active_tab_log_directories(cx)
         } else {
@@ -515,8 +523,16 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active_tab = self.bottom_panel.bottom_panel_tab;
         let repo_tab = self.active_tab();
+        let active_tab = if repo_tab.is_none()
+            && matches!(
+                self.bottom_panel.bottom_panel_tab,
+                BottomPanelTab::RepoLog | BottomPanelTab::Reflog
+            ) {
+            BottomPanelTab::AppLog
+        } else {
+            self.bottom_panel.bottom_panel_tab
+        };
         let minimized = self.bottom_panel.log_panel_minimized;
         if !minimized {
             match active_tab {
