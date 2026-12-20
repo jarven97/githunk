@@ -1,0 +1,232 @@
+use std::path::PathBuf;
+
+use gpui_kit::App;
+use serde::{Deserialize, Serialize};
+
+/// Static metadata describing a CLI subcommand contributed by a plugin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CliCommandSpec {
+    /// Canonical subcommand name (e.g. `"show"`, `"blame"`, `"log"`, `"ws"`).
+    pub name: &'static str,
+    /// Optional short aliases (e.g. `&["workspace"]`).
+    pub aliases: &'static [&'static str],
+    /// Single-line summary shown in top-level `githunk --help`.
+    pub summary: &'static str,
+    /// Usage synopsis shown in `githunk <cmd> --help`.
+    pub usage: &'static str,
+    /// Example invocations shown in `githunk <cmd> --help`.
+    pub examples: &'static [&'static str],
+}
+
+impl CliCommandSpec {
+    /// Returns `true` if `token` matches either [`Self::name`] or any entry in [`Self::aliases`].
+    pub fn matches(&self, token: &str) -> bool {
+        self.name == token || self.aliases.contains(&token)
+    }
+}
+
+/// Serializable CLI subcommand invocation forwarded from the terminal CLI
+/// (either directly on cold start or over IPC to a running instance).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliInvocation {
+    /// Canonical subcommand name (or alias) invoked by the user.
+    pub command: String,
+    /// Raw arguments following the subcommand name.
+    pub args: Vec<String>,
+    /// Working directory of the terminal that invoked the CLI.
+    pub cwd: PathBuf,
+}
+
+/// Outcome returned by [`crate::WorkbenchPlugin::execute_cli_command`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CliOutcome {
+    Handled {
+        exit_code: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stdout: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stderr: Option<String>,
+    },
+    Failed {
+        exit_code: i32,
+        message: String,
+    },
+}
+
+impl CliOutcome {
+    pub fn ok() -> Self {
+        Self::Handled {
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+        }
+    }
+
+    pub fn ok_with_stdout(stdout: impl Into<String>) -> Self {
+        Self::Handled {
+            exit_code: 0,
+            stdout: Some(stdout.into()),
+            stderr: None,
+        }
+    }
+
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Failed {
+            exit_code: 1,
+            message: message.into(),
+        }
+    }
+
+    pub fn error_with_code(exit_code: i32, message: impl Into<String>) -> Self {
+        Self::Failed {
+            exit_code,
+            message: message.into(),
+        }
+    }
+
+    pub fn is_ok(&self) -> bool {
+        matches!(self, Self::Handled { exit_code: 0, .. })
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Self::Handled { exit_code, .. } | Self::Failed { exit_code, .. } => *exit_code,
+        }
+    }
+}
+
+/// Registry holding CLI subcommands registered by plugins.
+#[derive(Default)]
+pub struct CliCommandRegistry {
+    commands: Vec<CliCommandSpec>,
+}
+
+impl CliCommandRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a CLI subcommand spec, replacing any existing spec with the same `name`.
+    pub fn register(&mut self, spec: CliCommandSpec) {
+        if let Some(existing) = self.commands.iter_mut().find(|c| c.name == spec.name) {
+            *existing = spec;
+        } else {
+            self.commands.push(spec);
+        }
+    }
+
+    pub fn all(&self) -> &[CliCommandSpec] {
+        &self.commands
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Resolves a subcommand name or alias to its registered [`CliCommandSpec`].
+    pub fn resolve(&self, token: &str) -> Option<&CliCommandSpec> {
+        self.commands.iter().find(|spec| spec.matches(token))
+    }
+
+    /// Resolves a subcommand name or alias to its canonical name.
+    pub fn canonical_name(&self, token: &str) -> Option<&'static str> {
+        self.resolve(token).map(|spec| spec.name)
+    }
+}
+
+/// Read-only workspace descriptor returned by [`ShellNavigator::list_workspaces`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSummary {
+    pub id: String,
+    pub name: String,
+    pub repo_count: usize,
+}
+
+/// Controlled navigation API exposed on [`crate::PluginContext::nav`] so plugins
+/// (including CLI subcommand handlers) can drive `AppShell` navigation without
+/// depending on `githunk-workbench` internals.
+pub trait ShellNavigator {
+    /// Opens one or more local repository paths in workbench tabs.
+    fn open_repositories(&self, paths: Vec<PathBuf>, cx: &mut App);
+
+    /// Opens `repo_path` and reveals the commit referenced by `rev` (40-char SHA,
+    /// short SHA, branch/tag name, or revspec such as `HEAD`).
+    fn open_and_reveal_commit(
+        &self,
+        repo_path: PathBuf,
+        rev: String,
+        cx: &mut App,
+    ) -> Result<(), String>;
+
+    /// Opens `repo_path`, selects `rel_path`, and opens the blame view (optionally
+    /// targeting 1-based `line`).
+    fn open_file_blame(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        line: Option<usize>,
+        cx: &mut App,
+    ) -> Result<(), String>;
+
+    /// Opens `repo_path`, selects `rel_path`, and opens the file history view.
+    fn open_file_history(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        cx: &mut App,
+    ) -> Result<(), String>;
+
+    /// Opens all repositories belonging to the workspace matching `id_or_name`.
+    fn open_workspace(&self, id_or_name: &str, cx: &mut App) -> Result<(), String>;
+
+    /// Lists all configured workspaces in display order.
+    fn list_workspaces(&self, cx: &App) -> Vec<WorkspaceSummary>;
+}
+
+/// No-op [`ShellNavigator`] implementation for unit tests and headless contexts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoopShellNavigator;
+
+impl ShellNavigator for NoopShellNavigator {
+    fn open_repositories(&self, _paths: Vec<PathBuf>, _cx: &mut App) {}
+
+    fn open_and_reveal_commit(
+        &self,
+        _repo_path: PathBuf,
+        _rev: String,
+        _cx: &mut App,
+    ) -> Result<(), String> {
+        Err("navigation is not available in this context".into())
+    }
+
+    fn open_file_blame(
+        &self,
+        _repo_path: PathBuf,
+        _rel_path: String,
+        _line: Option<usize>,
+        _cx: &mut App,
+    ) -> Result<(), String> {
+        Err("navigation is not available in this context".into())
+    }
+
+    fn open_file_history(
+        &self,
+        _repo_path: PathBuf,
+        _rel_path: String,
+        _cx: &mut App,
+    ) -> Result<(), String> {
+        Err("navigation is not available in this context".into())
+    }
+
+    fn open_workspace(&self, _id_or_name: &str, _cx: &mut App) -> Result<(), String> {
+        Err("navigation is not available in this context".into())
+    }
+
+    fn list_workspaces(&self, _cx: &App) -> Vec<WorkspaceSummary> {
+        Vec::new()
+    }
+}

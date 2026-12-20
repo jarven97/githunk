@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod commands;
 pub mod events;
 pub mod file_icon;
@@ -15,6 +16,10 @@ use githunk_platform::AppHost;
 use gpui_kit::{App, Window};
 use thiserror::Error;
 
+pub use cli::{
+    CliCommandRegistry, CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator,
+    ShellNavigator, WorkspaceSummary,
+};
 pub use commands::{
     CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
     UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
@@ -42,6 +47,8 @@ pub enum ActivationPolicy {
     Startup,
     /// Activate lazily when the specified command ID is executed.
     OnCommand(&'static str),
+    /// Activate lazily when the specified CLI subcommand is invoked.
+    OnCliCommand(&'static str),
     /// Activate lazily when a repository of the specified origin kind is opened.
     OnOriginKind(&'static str),
     /// Activate lazily when the specified contributed view is opened.
@@ -139,6 +146,7 @@ pub struct PluginContext {
     pub notify: Rc<dyn Fn(&mut App)>,
     pub open_sidebar_view: Rc<dyn Fn(&str, &mut Window, &mut App)>,
     pub open_clone_dialog: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
+    pub nav: Rc<dyn ShellNavigator>,
 }
 
 impl PluginContext {
@@ -208,6 +216,7 @@ impl PluginContext {
 pub struct PluginRegistrar<'a> {
     plugin_id: &'static str,
     commands: &'a mut CommandBus,
+    cli_commands: &'a mut CliCommandRegistry,
     views: &'a mut Vec<ViewContribution>,
     origin_backends: &'a mut Vec<Rc<dyn OriginBackendProvider>>,
     file_icons: &'a mut FileIconRegistry,
@@ -222,6 +231,10 @@ impl<'a> PluginRegistrar<'a> {
 
     pub fn register_command(&mut self, spec: CommandSpec) {
         self.commands.register(spec);
+    }
+
+    pub fn register_cli_command(&mut self, spec: CliCommandSpec) {
+        self.cli_commands.register(spec);
     }
 
     pub fn register_view(&mut self, view: ViewContribution) {
@@ -325,6 +338,27 @@ pub trait WorkbenchPlugin: 'static {
         false
     }
 
+    /// Static CLI subcommands contributed by this plugin.
+    ///
+    /// Automatically registered into [`CliCommandRegistry`] when the plugin
+    /// mounts, and can also be inspected before GUI startup for `--help` and
+    /// CLI argument parsing.
+    fn cli_commands(&self) -> &'static [CliCommandSpec] {
+        &[]
+    }
+
+    /// Execute a CLI subcommand invocation. Return `Some(CliOutcome)` if this
+    /// plugin owns the subcommand, or `None` to fall through to other plugins.
+    fn execute_cli_command(
+        &self,
+        _invocation: &CliInvocation,
+        _ctx: PluginContext,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<CliOutcome> {
+        None
+    }
+
     /// Inline text decorations (e.g. `#123` / `!45` autolinks).
     fn decorate_text(&self, _text: &str, _ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
         Vec::new()
@@ -384,6 +418,7 @@ struct RegisteredPlugin {
 pub struct PluginHost {
     entries: Vec<RegisteredPlugin>,
     command_bus: CommandBus,
+    cli_registry: CliCommandRegistry,
     views: Vec<ViewContribution>,
     file_icons: FileIconRegistry,
     settings_sections: Vec<SettingsSectionSpec>,
@@ -403,6 +438,7 @@ impl PluginHost {
         Self {
             entries: Vec::new(),
             command_bus: CommandBus::new(),
+            cli_registry: CliCommandRegistry::new(),
             views: Vec::new(),
             file_icons: FileIconRegistry::new(),
             settings_sections: Vec::new(),
@@ -452,6 +488,14 @@ impl PluginHost {
 
     pub fn command_bus(&self) -> &CommandBus {
         &self.command_bus
+    }
+
+    pub fn cli_commands(&self) -> &[CliCommandSpec] {
+        self.cli_registry.all()
+    }
+
+    pub fn cli_registry(&self) -> &CliCommandRegistry {
+        &self.cli_registry
     }
 
     pub fn file_icons(&self) -> &FileIconRegistry {
@@ -568,9 +612,13 @@ impl PluginHost {
                 new_backends.push(provider);
             }
 
+            for &spec in plugin.cli_commands() {
+                self.cli_registry.register(spec);
+            }
             let mut registrar = PluginRegistrar {
                 plugin_id: id,
                 commands: &mut self.command_bus,
+                cli_commands: &mut self.cli_registry,
                 views: &mut self.views,
                 origin_backends: &mut new_backends,
                 file_icons: &mut self.file_icons,
@@ -613,9 +661,13 @@ impl PluginHost {
         if let Some(provider) = plugin.origin_backend() {
             new_backends.push(provider);
         }
+        for &spec in plugin.cli_commands() {
+            self.cli_registry.register(spec);
+        }
         let mut registrar = PluginRegistrar {
             plugin_id: id,
             commands: &mut self.command_bus,
+            cli_commands: &mut self.cli_registry,
             views: &mut self.views,
             origin_backends: &mut new_backends,
             file_icons: &mut self.file_icons,
@@ -781,6 +833,53 @@ impl PluginHost {
         cx: &mut App,
     ) -> bool {
         self.dispatch_command(M::ID, ctx, window, cx)
+    }
+
+    /// Dispatches a CLI subcommand invocation to plugins, resolving aliases to
+    /// their canonical subcommand name and lazily activating any
+    /// [`ActivationPolicy::OnCliCommand`] plugin matching the subcommand.
+    pub fn dispatch_cli_command(
+        &mut self,
+        invocation: &CliInvocation,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<CliOutcome> {
+        let canonical = self
+            .cli_registry
+            .canonical_name(&invocation.command)
+            .unwrap_or(&invocation.command);
+        for entry in &mut self.entries {
+            if entry.status == PluginStatus::Mounted
+                && matches!(
+                    entry.manifest.activation,
+                    ActivationPolicy::OnCliCommand(cmd) if cmd == canonical || cmd == invocation.command
+                )
+            {
+                entry.status = PluginStatus::Active;
+            }
+        }
+        let normalized = if canonical == invocation.command {
+            invocation.clone()
+        } else {
+            CliInvocation {
+                command: canonical.to_owned(),
+                args: invocation.args.clone(),
+                cwd: invocation.cwd.clone(),
+            }
+        };
+        let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        for plugin in candidates {
+            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx) {
+                return Some(outcome);
+            }
+        }
+        None
     }
 
     /// Queries active plugins for a repository tab SVG icon `(asset_path, tooltip)`
@@ -1244,6 +1343,7 @@ mod tests {
             notify: Rc::new(|_| {}),
             open_sidebar_view: Rc::new(|_, _, _| {}),
             open_clone_dialog: Rc::new(|_, _, _| {}),
+            nav: Rc::new(NoopShellNavigator),
         }
     }
 
@@ -1325,5 +1425,134 @@ mod tests {
         assert_eq!(*unmounted.borrow(), vec!["p.origin", "p.view"]);
         assert_eq!(host.status("p.view"), Some(&PluginStatus::Unmounted));
         assert_eq!(host.status("p.origin"), Some(&PluginStatus::Unmounted));
+    }
+
+    #[test]
+    fn cli_command_registry_deduplicates_and_resolves_aliases() {
+        let mut reg = CliCommandRegistry::new();
+        assert!(reg.is_empty());
+        reg.register(CliCommandSpec {
+            name: "ws",
+            aliases: &["workspace"],
+            summary: "Old summary",
+            usage: "githunk ws [name]",
+            examples: &[],
+        });
+        reg.register(CliCommandSpec {
+            name: "ws",
+            aliases: &["workspace"],
+            summary: "Updated summary",
+            usage: "githunk ws [name]",
+            examples: &["githunk ws work"],
+        });
+        assert_eq!(reg.len(), 1);
+        assert_eq!(reg.resolve("ws").unwrap().summary, "Updated summary");
+        assert_eq!(reg.resolve("workspace").unwrap().name, "ws");
+        assert_eq!(reg.canonical_name("workspace"), Some("ws"));
+        assert!(reg.resolve("unknown").is_none());
+    }
+
+    struct EchoCliPlugin;
+
+    const ECHO_SPECS: &[CliCommandSpec] = &[CliCommandSpec {
+        name: "echo",
+        aliases: &["ec"],
+        summary: "Echo arguments",
+        usage: "githunk echo <args...>",
+        examples: &["githunk echo hello"],
+    }];
+
+    impl WorkbenchPlugin for EchoCliPlugin {
+        fn id(&self) -> &'static str {
+            "test.echo-cli"
+        }
+        fn display_name(&self) -> String {
+            "Echo CLI".into()
+        }
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id(),
+                display_name: "Echo CLI",
+                version: "0.1.0",
+                dependencies: &[],
+                activation: ActivationPolicy::OnCliCommand("echo"),
+            }
+        }
+        fn cli_commands(&self) -> &'static [CliCommandSpec] {
+            ECHO_SPECS
+        }
+        fn execute_cli_command(
+            &self,
+            invocation: &CliInvocation,
+            _ctx: PluginContext,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<CliOutcome> {
+            if invocation.command != "echo" {
+                return None;
+            }
+            if invocation.args.is_empty() {
+                return Some(CliOutcome::error("missing argument"));
+            }
+            Some(CliOutcome::ok_with_stdout(invocation.args.join(" ")))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn plugin_host_dispatches_cli_commands_and_lazily_activates_on_alias(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut host = PluginHost::new();
+        host.register(Rc::new(EchoCliPlugin));
+        cx.update(|cx| {
+            host.mount_all(cx).unwrap();
+        });
+        assert_eq!(host.cli_commands().len(), 1);
+        assert_eq!(host.status("test.echo-cli"), Some(&PluginStatus::Mounted));
+
+        let ctx = dummy_plugin_context(&host);
+        let window = cx.add_empty_window();
+        let handled = window.update(cx, |_, window, cx| {
+            host.dispatch_cli_command(
+                &CliInvocation {
+                    command: "ec".into(),
+                    args: vec!["hello".into(), "world".into()],
+                    cwd: PathBuf::from("/tmp"),
+                },
+                ctx.clone(),
+                window,
+                cx,
+            )
+        });
+        assert_eq!(handled, Some(CliOutcome::ok_with_stdout("hello world")));
+        assert_eq!(host.status("test.echo-cli"), Some(&PluginStatus::Active));
+
+        let failed = window.update(cx, |_, window, cx| {
+            host.dispatch_cli_command(
+                &CliInvocation {
+                    command: "echo".into(),
+                    args: vec![],
+                    cwd: PathBuf::from("/tmp"),
+                },
+                ctx.clone(),
+                window,
+                cx,
+            )
+        });
+        assert_eq!(failed, Some(CliOutcome::error("missing argument")));
+
+        let unknown = window.update(cx, |_, window, cx| {
+            host.dispatch_cli_command(
+                &CliInvocation {
+                    command: "nonexistent".into(),
+                    args: vec![],
+                    cwd: PathBuf::from("/tmp"),
+                },
+                ctx,
+                window,
+                cx,
+            )
+        });
+        assert_eq!(unknown, None);
     }
 }
