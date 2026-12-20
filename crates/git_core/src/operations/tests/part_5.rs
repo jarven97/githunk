@@ -326,3 +326,166 @@ exec git-upload-pack "$@"
         "expected sub-3 to start on a freed worker slot before slow sub-0 finished"
     );
 }
+
+#[test]
+fn completing_merge_with_updated_submodule_updates_submodule_worktree() {
+    let cli = GitCli::default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "githunk-merge-submodule-sync-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+
+    let run_case = |use_commit_fn: bool| {
+        let case_root = root.join(if use_commit_fn { "commit" } else { "continue" });
+        let sub_seed = case_root.join("sub-seed");
+        let sub_bare = case_root.join("sub.git");
+        let parent = case_root.join("parent");
+        std::fs::create_dir_all(&sub_seed).unwrap();
+        std::fs::create_dir_all(&parent).unwrap();
+
+        cli.run(&sub_seed, &["init", "-q", "-b", "main"]).unwrap();
+        cli.run(&sub_seed, &["config", "user.name", "GitHunk Test"])
+            .unwrap();
+        cli.run(&sub_seed, &["config", "user.email", "test@example.com"])
+            .unwrap();
+        cli.run(&sub_seed, &["config", "commit.gpgsign", "false"])
+            .unwrap();
+        std::fs::write(sub_seed.join("lib.txt"), "v1\n").unwrap();
+        cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
+        cli.run(&sub_seed, &["commit", "-qm", "sub v1"]).unwrap();
+        cli.run(
+            &case_root,
+            &[
+                "clone",
+                "--bare",
+                "-q",
+                sub_seed.to_str().unwrap(),
+                sub_bare.to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+        cli.run(
+            &sub_seed,
+            &["remote", "add", "origin", sub_bare.to_str().unwrap()],
+        )
+        .unwrap();
+
+        cli.run(&parent, &["init", "-q", "-b", "main"]).unwrap();
+        cli.run(&parent, &["config", "user.name", "GitHunk Test"])
+            .unwrap();
+        cli.run(&parent, &["config", "user.email", "test@example.com"])
+            .unwrap();
+        cli.run(&parent, &["config", "commit.gpgsign", "false"])
+            .unwrap();
+        std::fs::write(parent.join("conflict.txt"), "base\n").unwrap();
+        cli.run(&parent, &["add", "conflict.txt"]).unwrap();
+        cli.run(
+            &parent,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub_bare.to_str().unwrap(),
+                "earth-web",
+            ],
+        )
+        .unwrap();
+        cli.run(&parent, &["commit", "-qm", "init with submodule"])
+            .unwrap();
+
+        // Create feature branch with conflicting change to conflict.txt, leaving submodule at v1.
+        cli.run(&parent, &["checkout", "-qb", "feature"]).unwrap();
+        std::fs::write(parent.join("conflict.txt"), "feature\n").unwrap();
+        cli.run(&parent, &["add", "conflict.txt"]).unwrap();
+        cli.run(&parent, &["commit", "-qm", "feature change"])
+            .unwrap();
+
+        // On main, advance submodule to v2 and make a conflicting change to conflict.txt.
+        cli.run(&parent, &["checkout", "-q", "main"]).unwrap();
+        std::fs::write(sub_seed.join("lib.txt"), "v2\n").unwrap();
+        cli.run(&sub_seed, &["add", "lib.txt"]).unwrap();
+        cli.run(&sub_seed, &["commit", "-qm", "sub v2"]).unwrap();
+        cli.run(&sub_seed, &["push", "-q", "origin", "main"])
+            .unwrap();
+        let expected_v2 = String::from_utf8(
+            cli.output(&sub_seed, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+
+        let sub_worktree = parent.join("earth-web");
+        cli.run(&sub_worktree, &["fetch", "-q", "origin"]).unwrap();
+        cli.run(&sub_worktree, &["checkout", "-q", &expected_v2])
+            .unwrap();
+        std::fs::write(parent.join("conflict.txt"), "main\n").unwrap();
+        cli.run(&parent, &["add", "conflict.txt", "earth-web"])
+            .unwrap();
+        cli.run(&parent, &["commit", "-qm", "main updates submodule"])
+            .unwrap();
+
+        // Switch back to feature (and roll submodule worktree back to v1).
+        cli.run(&parent, &["checkout", "-q", "feature"]).unwrap();
+        cli.run(
+            &parent,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "update",
+                "--recursive",
+            ],
+        )
+        .unwrap();
+
+        let ctx = RepoContext::open(&parent).unwrap();
+        // Merging main conflicts on conflict.txt while auto-merging earth-web in index (MM).
+        assert!(merge_branch(&cli, &ctx, "main").is_err());
+
+        // Resolve conflict.txt and complete the merge.
+        write_resolved_file(&cli, &ctx, Path::new("conflict.txt"), "resolved\n").unwrap();
+        if use_commit_fn {
+            commit(&cli, &ctx, "Merge branch 'main' into feature", false, false).unwrap();
+        } else {
+            continue_merge(&cli, &ctx).unwrap();
+        }
+
+        let actual_sub_head = String::from_utf8(
+            cli.output(&sub_worktree, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        assert_eq!(
+            actual_sub_head, expected_v2,
+            "submodule worktree should advance to merged gitlink after completing merge"
+        );
+
+        let status = String::from_utf8(
+            cli.output(&parent, &["status", "--porcelain"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert!(
+            status.trim().is_empty(),
+            "parent worktree should be clean after completing merge, got: {status:?}"
+        );
+    };
+
+    run_case(true);
+    run_case(false);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

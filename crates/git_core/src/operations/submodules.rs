@@ -140,10 +140,11 @@ pub(super) fn switch_changes_submodules(context: &RepoContext, target_spec: Opti
     trees_differ_on_submodules(context, "HEAD", target_spec)
 }
 
-pub(super) fn update_submodules_after_pull(
+pub(super) fn update_submodules_after_head_change(
     cli: &GitCli,
     context: &RepoContext,
     old_head: Option<&str>,
+    prev_branches: &HashMap<String, String>,
 ) {
     if !repo_has_submodules(context) {
         return;
@@ -157,8 +158,21 @@ pub(super) fn update_submodules_after_pull(
     if trees_differ_on_submodules(context, old_head, "HEAD") {
         let _ = cli.run(&context.work_dir, &["submodule", "update", "--recursive"]);
         let current_branch = current_local_branch(&context.work_dir);
-        attach_submodules_to_branches(cli, context, current_branch.as_deref());
+        attach_submodules_to_branches_with_previous(
+            cli,
+            context,
+            current_branch.as_deref(),
+            prev_branches,
+        );
     }
+}
+
+pub(super) fn update_submodules_after_pull(
+    cli: &GitCli,
+    context: &RepoContext,
+    old_head: Option<&str>,
+) {
+    update_submodules_after_head_change(cli, context, old_head, &HashMap::new());
 }
 
 pub(crate) fn current_local_branch(dir: &Path) -> Option<String> {

@@ -264,7 +264,20 @@ pub fn commit(
     no_verify: bool,
     amend: bool,
 ) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &commit_args(message, no_verify, amend))
+    let finishing_merge_like = !amend
+        && (context.git_dir.join("MERGE_HEAD").exists()
+            || context.git_dir.join("CHERRY_PICK_HEAD").exists()
+            || context.git_dir.join("REVERT_HEAD").exists());
+    let (old_head, prev_branches) = if finishing_merge_like && repo_has_submodules(context) {
+        (head_oid_hex(context), snapshot_submodule_branches(context))
+    } else {
+        (None, std::collections::HashMap::new())
+    };
+    cli.run(&context.work_dir, &commit_args(message, no_verify, amend))?;
+    if finishing_merge_like {
+        update_submodules_after_head_change(cli, context, old_head.as_deref(), &prev_branches);
+    }
+    Ok(())
 }
 
 pub use githunk_core::ops::ResetMode;

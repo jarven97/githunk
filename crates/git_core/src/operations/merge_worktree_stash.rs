@@ -11,13 +11,24 @@ pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result
     if branch.trim().is_empty() || branch.starts_with('-') {
         return Err(invalid_remote_input("invalid branch reference"));
     }
-    let prev_branches = snapshot_submodule_branches(context);
+    let has_submodules = repo_has_submodules(context);
+    let old_head = if has_submodules {
+        head_oid_hex(context)
+    } else {
+        None
+    };
+    let prev_branches = if has_submodules {
+        snapshot_submodule_branches(context)
+    } else {
+        HashMap::new()
+    };
     run_merge_ort_command(
         cli,
         context,
         &["merge", "--no-ff", "--no-edit", "--no-stat", "--", branch],
     )?;
-    if repo_has_submodules(context) {
+    if has_submodules {
+        update_submodules_after_head_change(cli, context, old_head.as_deref(), &prev_branches);
         let current_branch = current_local_branch(&context.work_dir);
         attach_submodules_to_branches_with_previous(
             cli,
@@ -91,15 +102,45 @@ pub fn abort_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> 
 
 /// Completes an in-progress merge after all conflicts have been resolved and staged.
 pub fn continue_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["commit", "--no-edit"])
+    let has_submodules = repo_has_submodules(context);
+    let old_head = if has_submodules {
+        head_oid_hex(context)
+    } else {
+        None
+    };
+    let prev_branches = if has_submodules {
+        snapshot_submodule_branches(context)
+    } else {
+        HashMap::new()
+    };
+    cli.run(&context.work_dir, &["commit", "--no-edit"])?;
+    if has_submodules {
+        update_submodules_after_head_change(cli, context, old_head.as_deref(), &prev_branches);
+    }
+    Ok(())
 }
 
 /// Continues an in-progress cherry-pick after all conflicts have been resolved and staged.
 pub fn continue_cherry_pick(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    let has_submodules = repo_has_submodules(context);
+    let old_head = if has_submodules {
+        head_oid_hex(context)
+    } else {
+        None
+    };
+    let prev_branches = if has_submodules {
+        snapshot_submodule_branches(context)
+    } else {
+        HashMap::new()
+    };
     cli.run(
         &context.work_dir,
         &["-c", "core.editor=true", "cherry-pick", "--continue"],
-    )
+    )?;
+    if has_submodules {
+        update_submodules_after_head_change(cli, context, old_head.as_deref(), &prev_branches);
+    }
+    Ok(())
 }
 
 /// Aborts an in-progress cherry-pick and restores the pre-cherry-pick state.
@@ -109,10 +150,25 @@ pub fn abort_cherry_pick(cli: &GitCli, context: &RepoContext) -> Result<(), CliE
 
 /// Continues an in-progress revert after all conflicts have been resolved and staged.
 pub fn continue_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    let has_submodules = repo_has_submodules(context);
+    let old_head = if has_submodules {
+        head_oid_hex(context)
+    } else {
+        None
+    };
+    let prev_branches = if has_submodules {
+        snapshot_submodule_branches(context)
+    } else {
+        HashMap::new()
+    };
     cli.run(
         &context.work_dir,
         &["-c", "core.editor=true", "revert", "--continue"],
-    )
+    )?;
+    if has_submodules {
+        update_submodules_after_head_change(cli, context, old_head.as_deref(), &prev_branches);
+    }
+    Ok(())
 }
 
 /// Aborts an in-progress revert and restores the pre-revert state.
