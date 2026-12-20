@@ -126,7 +126,8 @@ fn initial_commits() -> Vec<CommitSummary> {
             author_email: "jarven@githunk.dev".to_owned(),
             timestamp: 1_765_900_000,
             subject: "Merge branch 'feat/web-workbench' into main".to_owned(),
-            body: "Unifies the 3-column workbench layout across desktop and WebAssembly.".to_owned(),
+            body: "Unifies the 3-column workbench layout across desktop and WebAssembly."
+                .to_owned(),
         },
         CommitSummary {
             oid: OID_C7.to_owned(),
@@ -135,7 +136,8 @@ fn initial_commits() -> Vec<CommitSummary> {
             author_email: "jarven@githunk.dev".to_owned(),
             timestamp: 1_765_890_000,
             subject: "feat(workbench): add multi-lane commit graph and diff viewer".to_owned(),
-            body: "Renders colored graph lanes via githunk-review-model and side-by-side line numbers.".to_owned(),
+            body: "Renders colored graph lanes via githunk-core and side-by-side line numbers."
+                .to_owned(),
         },
         CommitSummary {
             oid: OID_C6.to_owned(),
@@ -153,7 +155,8 @@ fn initial_commits() -> Vec<CommitSummary> {
             author_email: "jarven@githunk.dev".to_owned(),
             timestamp: 1_765_830_000,
             subject: "fix(web): detach WebSocket event handlers before drop".to_owned(),
-            body: "Prevents wasm-bindgen recursive closure invocation when closing stale sockets.".to_owned(),
+            body: "Prevents wasm-bindgen recursive closure invocation when closing stale sockets."
+                .to_owned(),
         },
         CommitSummary {
             oid: OID_C4.to_owned(),
@@ -162,7 +165,8 @@ fn initial_commits() -> Vec<CommitSummary> {
             author_email: "bob@githunk.dev".to_owned(),
             timestamp: 1_765_780_000,
             subject: "chore(release): tag v0.1.0 multi-app workspace".to_owned(),
-            body: "Cuts the initial workspace split for desktop, server, and web crates.".to_owned(),
+            body: "Cuts the initial workspace split for desktop, server, and web crates."
+                .to_owned(),
         },
         CommitSummary {
             oid: OID_C3.to_owned(),
@@ -171,7 +175,8 @@ fn initial_commits() -> Vec<CommitSummary> {
             author_email: "alice@githunk.dev".to_owned(),
             timestamp: 1_765_720_000,
             subject: "feat(server): add DiscoverRepos and bearer token auth".to_owned(),
-            body: "Scans --root for Git repositories and verifies session cookies on /ws.".to_owned(),
+            body: "Scans --root for Git repositories and verifies session cookies on /ws."
+                .to_owned(),
         },
         CommitSummary {
             oid: OID_C2.to_owned(),
@@ -288,7 +293,7 @@ fn initial_commit_files() -> HashMap<String, Vec<FileChange>> {
     map.insert(
         OID_C6.to_owned(),
         vec![FileChange {
-            path: PathBuf::from("crates/review_model/src/diff.rs"),
+            path: PathBuf::from("crates/core/src/diff.rs"),
             old_path: None,
             staged: Some(ChangeKind::Modified),
             unstaged: None,
@@ -297,7 +302,7 @@ fn initial_commit_files() -> HashMap<String, Vec<FileChange>> {
     map.insert(
         OID_C5.to_owned(),
         vec![FileChange {
-            path: PathBuf::from("crates/remote_client/src/wasm.rs"),
+            path: PathBuf::from("plugins/remote/client/src/wasm.rs"),
             old_path: None,
             staged: Some(ChangeKind::Modified),
             unstaged: None,
@@ -329,7 +334,7 @@ fn initial_commit_diffs() -> HashMap<(String, String), (Option<String>, Option<S
         ),
     );
     map.insert(
-        (OID_C5.to_owned(), "crates/remote_client/src/wasm.rs".to_owned()),
+        (OID_C5.to_owned(), "plugins/remote/client/src/wasm.rs".to_owned()),
         (
             Some("impl Drop for WebSocketRpcClient {\n    fn drop(&mut self) {\n        let _ = self.ws.close();\n    }\n}\n".to_owned()),
             Some("impl Drop for WebSocketRpcClient {\n    fn drop(&mut self) {\n        detach_ws_handlers(&self.ws);\n        let _ = self.ws.close();\n    }\n}\n".to_owned()),
