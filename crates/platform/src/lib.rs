@@ -529,6 +529,22 @@ pub trait AppHost: Send + Sync {
     }
 
     fn check_for_updates(&self) {}
+
+    /// Reads a sensitive credential (such as a Forge OAuth token) from the
+    /// platform secret store (e.g. macOS Keychain / Windows Credential Manager).
+    fn get_secret(&self, _key: &str) -> Result<Option<String>, PlatformError> {
+        Ok(None)
+    }
+
+    /// Stores a sensitive credential in the platform secret store.
+    fn set_secret(&self, key: &str, _value: &str) -> Result<(), PlatformError> {
+        Err(PlatformError::Unsupported(format!("set_secret({key})")))
+    }
+
+    /// Deletes a sensitive credential from the platform secret store.
+    fn delete_secret(&self, _key: &str) -> Result<(), PlatformError> {
+        Ok(())
+    }
 }
 
 /// Default no-op [`AppHost`] for Web/WASM and headless unit tests.

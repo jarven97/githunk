@@ -1,20 +1,26 @@
+pub mod auth;
+pub mod autolink;
 pub mod http;
 pub mod remote_url;
 pub mod types;
 
 use std::rc::Rc;
 
+pub use auth::{
+    DeviceCodeChallenge, DevicePollOutcome, ForgeAuthMethod, ForgeOAuthConfig, OAuthTokenSet,
+    PkceChallenge, percent_encode_query, secret_key_for_host,
+};
+pub use autolink::{
+    AutolinkRule, AutolinkSpan, AutolinkTarget, branch_name_for_issue, find_pr_template_path,
+    parse_autolinks,
+};
 pub use http::{ForgeFuture, ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport, HttpMethod};
 pub use remote_url::{ParsedGitRemote, parse_git_remote_url};
 pub use types::*;
 
 /// Pluggable Git forge backend (e.g. GitHub, GitLab, or self-hosted instances)
-/// providing Pull/Merge Requests and Issues over a unified async contract.
-///
-/// The open-source core registers no concrete providers by default; hosts wire
-/// in desired providers via `AppShell::with_forge_provider(...)`, allowing each
-/// forge crate to live in either open-source or closed-source builds with zero
-/// changes to `crates/workbench` or `crates/ui`.
+/// providing OAuth authentication, Pull/Merge Requests, Issues, CI status, and
+/// clone-less Git Data API operations over a unified async contract.
 pub trait ForgeProvider: 'static {
     /// Stable unique provider identifier (e.g. `"github"`, `"gitlab"`).
     fn id(&self) -> &'static str;
@@ -25,6 +31,9 @@ pub trait ForgeProvider: 'static {
     /// Feature flags describing what this forge supports.
     fn capabilities(&self) -> ForgeCapabilities;
 
+    /// Preferred authentication flow for `host`.
+    fn auth_method(&self, host: &str) -> ForgeAuthMethod;
+
     /// Returns `Some(ForgeRepoRef)` if this provider handles `remote_url`.
     fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef>;
 
@@ -33,6 +42,66 @@ pub trait ForgeProvider: 'static {
 
     /// Returns whether an access token is currently configured for `host`.
     fn has_token(&self, host: &str) -> bool;
+
+    /// Returns the Git refspec used to fetch PR/MR `number` locally.
+    fn pr_fetch_refspec(&self, number: u64) -> String {
+        format!("refs/pull/{number}/head")
+    }
+
+    // ---- OAuth 2.0 Flows ----
+
+    fn start_device_flow(&self, host: &str) -> ForgeFuture<DeviceCodeChallenge> {
+        let host = host.to_owned();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "device flow not supported for {host}"
+            )))
+        })
+    }
+
+    fn poll_device_flow(&self, host: &str, _device_code: &str) -> ForgeFuture<DevicePollOutcome> {
+        let host = host.to_owned();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "device flow not supported for {host}"
+            )))
+        })
+    }
+
+    fn build_pkce_authorize_url(
+        &self,
+        _host: &str,
+        _redirect_uri: &str,
+        _pkce: &PkceChallenge,
+    ) -> Result<String, ForgeError> {
+        Err(ForgeError::Unsupported("PKCE flow not supported".into()))
+    }
+
+    fn exchange_pkce_code(
+        &self,
+        host: &str,
+        _redirect_uri: &str,
+        _code: &str,
+        _verifier: &str,
+    ) -> ForgeFuture<OAuthTokenSet> {
+        let host = host.to_owned();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "PKCE token exchange not supported for {host}"
+            )))
+        })
+    }
+
+    fn refresh_oauth_token(&self, host: &str, _refresh_token: &str) -> ForgeFuture<OAuthTokenSet> {
+        let host = host.to_owned();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "OAuth token refresh not supported for {host}"
+            )))
+        })
+    }
+
+    // ---- PR / MR & Issues ----
 
     fn list_pull_requests(
         &self,
@@ -72,6 +141,119 @@ pub trait ForgeProvider: 'static {
         repo: &ForgeRepoRef,
         request: CreateIssueRequest,
     ) -> ForgeFuture<IssueSummary>;
+
+    // ---- Account Repositories & CI ----
+
+    fn list_user_repositories(
+        &self,
+        host: &str,
+        _page: u32,
+        _per_page: u32,
+    ) -> ForgeFuture<Vec<ForgeRepositorySummary>> {
+        let host = host.to_owned();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "list_user_repositories not supported for {host}"
+            )))
+        })
+    }
+
+    fn get_branch_ci_status(
+        &self,
+        repo: &ForgeRepoRef,
+        _git_ref: &str,
+    ) -> ForgeFuture<CiStatusSummary> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "CI status not supported for {host}"
+            )))
+        })
+    }
+
+    // ---- Clone-less Virtual Workspace / Git Data API ----
+
+    fn list_branches(&self, repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeBranch>> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "list_branches not supported for {host}"
+            )))
+        })
+    }
+
+    fn list_tags(&self, repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeTag>> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "list_tags not supported for {host}"
+            )))
+        })
+    }
+
+    fn list_commits(
+        &self,
+        repo: &ForgeRepoRef,
+        _git_ref: &str,
+        _page: u32,
+        _per_page: u32,
+    ) -> ForgeFuture<Vec<ForgeCommit>> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "list_commits not supported for {host}"
+            )))
+        })
+    }
+
+    fn get_tree(
+        &self,
+        repo: &ForgeRepoRef,
+        _tree_sha_or_ref: &str,
+    ) -> ForgeFuture<Vec<ForgeTreeEntry>> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "get_tree not supported for {host}"
+            )))
+        })
+    }
+
+    fn get_blob(&self, repo: &ForgeRepoRef, _path: &str, _git_ref: &str) -> ForgeFuture<String> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "get_blob not supported for {host}"
+            )))
+        })
+    }
+
+    fn compare_commits(
+        &self,
+        repo: &ForgeRepoRef,
+        _base: &str,
+        _head: &str,
+    ) -> ForgeFuture<Vec<ForgeCompareFile>> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "compare_commits not supported for {host}"
+            )))
+        })
+    }
+
+    fn commit_files_atomic(
+        &self,
+        repo: &ForgeRepoRef,
+        _request: AtomicCommitRequest,
+    ) -> ForgeFuture<AtomicCommitResult> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "commit_files_atomic not supported for {host}"
+            )))
+        })
+    }
 }
 
 /// Registry held by `AppShell` that matches repository remotes against all

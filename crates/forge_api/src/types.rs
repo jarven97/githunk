@@ -239,6 +239,100 @@ pub struct CreateIssueRequest {
     pub labels: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRepositorySummary {
+    pub repo: ForgeRepoRef,
+    pub default_branch: String,
+    pub private: bool,
+    pub description: Option<String>,
+    pub clone_url: String,
+    pub ssh_url: Option<String>,
+    pub web_url: String,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CiStatusSummary {
+    pub state: CiState,
+    pub total_count: u32,
+    pub passed_count: u32,
+    pub failed_count: u32,
+    pub pending_count: u32,
+    pub target_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeBranch {
+    pub name: String,
+    pub commit_sha: String,
+    pub is_protected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeTag {
+    pub name: String,
+    pub commit_sha: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeCommit {
+    pub sha: String,
+    pub message: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub timestamp: String,
+    pub parents: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeTreeEntryKind {
+    Blob,
+    Tree,
+    Submodule,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeTreeEntry {
+    pub path: String,
+    pub kind: ForgeTreeEntryKind,
+    pub sha: String,
+    pub size: Option<u64>,
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeCompareFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub patch: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AtomicFileAction {
+    Create { path: String, content: String },
+    Update { path: String, content: String },
+    Delete { path: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtomicCommitRequest {
+    pub branch: String,
+    pub expected_parent_sha: String,
+    pub message: String,
+    pub actions: Vec<AtomicFileAction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtomicCommitResult {
+    pub commit_sha: String,
+    pub tree_sha: Option<String>,
+    pub web_url: Option<String>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ForgeError {
     #[error("authentication required for {0}")]
@@ -247,6 +341,8 @@ pub enum ForgeError {
     Forbidden(String),
     #[error("resource not found: {0}")]
     NotFound(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
     #[error("API rate limit exceeded: {0}")]
     RateLimited(String),
     #[error("network error: {0}")]

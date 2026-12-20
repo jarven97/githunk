@@ -437,4 +437,116 @@ impl AppHost for DesktopAppHost {
             .map(|path| path.display().to_string())
             .map_err(PlatformError::Failed)
     }
+
+    fn open_url(&self, url: &str) -> Result<(), PlatformError> {
+        #[cfg(target_os = "macos")]
+        let spawn_result = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(target_os = "windows")]
+        let spawn_result = std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .spawn();
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let spawn_result = std::process::Command::new("xdg-open").arg(url).spawn();
+        spawn_result
+            .map(|_| ())
+            .map_err(|err| PlatformError::Failed(err.to_string()))
+    }
+
+    fn get_secret(&self, key: &str) -> Result<Option<String>, PlatformError> {
+        #[cfg(target_os = "macos")]
+        {
+            const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
+            let output = std::process::Command::new("/usr/bin/security")
+                .args([
+                    "find-generic-password",
+                    "-s",
+                    KEYCHAIN_SERVICE,
+                    "-a",
+                    key,
+                    "-w",
+                ])
+                .output()
+                .map_err(|err| PlatformError::Failed(err.to_string()))?;
+            if output.status.success() {
+                let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                Ok((!value.is_empty()).then_some(value))
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if stderr.contains("could not be found") || output.status.code() == Some(44) {
+                    Ok(None)
+                } else {
+                    Err(PlatformError::Failed(stderr.trim().to_owned()))
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = key;
+            Err(PlatformError::Unsupported)
+        }
+    }
+
+    fn set_secret(&self, key: &str, value: &str) -> Result<(), PlatformError> {
+        #[cfg(target_os = "macos")]
+        {
+            const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
+            let output = std::process::Command::new("/usr/bin/security")
+                .args([
+                    "add-generic-password",
+                    "-U",
+                    "-s",
+                    KEYCHAIN_SERVICE,
+                    "-a",
+                    key,
+                    "-w",
+                    value,
+                ])
+                .output()
+                .map_err(|err| PlatformError::Failed(err.to_string()))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(PlatformError::Failed(
+                    String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                ))
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (key, value);
+            Err(PlatformError::Unsupported)
+        }
+    }
+
+    fn delete_secret(&self, key: &str) -> Result<(), PlatformError> {
+        #[cfg(target_os = "macos")]
+        {
+            const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
+            let output = std::process::Command::new("/usr/bin/security")
+                .args([
+                    "delete-generic-password",
+                    "-s",
+                    KEYCHAIN_SERVICE,
+                    "-a",
+                    key,
+                ])
+                .output()
+                .map_err(|err| PlatformError::Failed(err.to_string()))?;
+            if output.status.success() || output.status.code() == Some(44) {
+                Ok(())
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if stderr.contains("could not be found") {
+                    Ok(())
+                } else {
+                    Err(PlatformError::Failed(stderr.trim().to_owned()))
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = key;
+            Err(PlatformError::Unsupported)
+        }
+    }
 }
