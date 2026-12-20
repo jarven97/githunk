@@ -124,7 +124,6 @@ impl AppShell {
                 }
                 let conflict_result_textarea =
                     is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
-                let key = self.diff_center_cache_key(&tab, &diff_state, window, cx);
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
                 let review_comment = self.review.comment_input.clone();
@@ -133,7 +132,6 @@ impl AppShell {
                 view.update(cx, |view, cx| {
                     view.sync(
                         tab_id,
-                        key,
                         diff_state,
                         conflict_result_textarea,
                         search_left,
@@ -142,8 +140,7 @@ impl AppShell {
                         cx,
                     );
                 });
-                view.cached(gpui_kit::StyleRefinement::default().size_full())
-                    .into_any_element()
+                div().size_full().child(view).into_any_element()
             }
             CenterView::FilePreview => {
                 let Some(tab) = self.active_tab() else {
@@ -158,8 +155,6 @@ impl AppShell {
                 }
                 let preview_editor = self.sync_file_preview_editor_state(window, cx);
                 let diff_state = self.file_tree_diff.empty_diff_state.clone();
-                let key =
-                    self.file_preview_center_cache_key(&tab, preview_editor.as_ref(), window, cx);
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
                 let tab_id = tab.read(cx).id;
@@ -167,7 +162,6 @@ impl AppShell {
                 view.update(cx, |view, cx| {
                     view.sync(
                         tab_id,
-                        key,
                         diff_state,
                         preview_editor,
                         search_left,
@@ -176,8 +170,7 @@ impl AppShell {
                         cx,
                     );
                 });
-                view.cached(gpui_kit::StyleRefinement::default().size_full())
-                    .into_any_element()
+                div().size_full().child(view).into_any_element()
             }
         }
     }
@@ -336,65 +329,6 @@ impl AppShell {
         self.host_adapter.commit_detail_callbacks()
     }
 
-    fn commit_detail_files_cache_key(&self, tab: &Entity<RepoTab>, cx: &App) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        let tab_ref = tab.read(cx);
-        tab_ref.id.hash(&mut h);
-        tab_ref.active_worktree.hash(&mut h);
-        if let Some(target) = tab_ref.comparison_target() {
-            1u8.hash(&mut h);
-            target.hash(&mut h);
-            let files = tab_ref.comparison_files(target).unwrap_or_default();
-            files.len().hash(&mut h);
-            for file in files {
-                file.path.hash(&mut h);
-                file.staged
-                    .as_ref()
-                    .map(std::mem::discriminant)
-                    .hash(&mut h);
-                file.unstaged
-                    .as_ref()
-                    .map(std::mem::discriminant)
-                    .hash(&mut h);
-            }
-            tab_ref.comparison_files_loading(target).hash(&mut h);
-        } else if let Some(oid) = tab_ref.selected_commit() {
-            2u8.hash(&mut h);
-            oid.hash(&mut h);
-            let files = tab_ref.commit_files(oid).unwrap_or_default();
-            files.len().hash(&mut h);
-            for file in files {
-                file.path.hash(&mut h);
-                file.staged
-                    .as_ref()
-                    .map(std::mem::discriminant)
-                    .hash(&mut h);
-                file.unstaged
-                    .as_ref()
-                    .map(std::mem::discriminant)
-                    .hash(&mut h);
-            }
-            tab_ref.commit_files_loading(oid).hash(&mut h);
-        } else {
-            0u8.hash(&mut h);
-        }
-        std::mem::discriminant(&self.file_tree_diff.commit_file_tree_view).hash(&mut h);
-        self.file_tree_diff
-            .commit_files_statuses_revision
-            .hash(&mut h);
-        self.file_tree_diff.commit_files_statuses.len().hash(&mut h);
-        let theme = cx.theme();
-        std::mem::discriminant(&theme.mode).hash(&mut h);
-        theme.colors.primary.h.to_bits().hash(&mut h);
-        theme.colors.primary.s.to_bits().hash(&mut h);
-        theme.colors.primary.l.to_bits().hash(&mut h);
-        theme.colors.sidebar.l.to_bits().hash(&mut h);
-        githunk_ui::i18n::current().hash(&mut h);
-        current_ui_zoom(cx).to_bits().hash(&mut h);
-        h.finish()
-    }
-
     pub fn render_commit_detail_files_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(tab) = self.active_tab() else {
             return div().size_full().into_any_element();
@@ -414,12 +348,8 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
-        let files_key = self.commit_detail_files_cache_key(&tab, cx);
         let files_view = self.file_tree_diff.commit_detail_files_view.clone();
-        files_view.update(cx, |view, cx| view.sync(files_key, cx));
-        let files_body = files_view
-            .cached(gpui_kit::StyleRefinement::default().size_full())
-            .into_any_element();
+        let files_body = div().size_full().child(files_view).into_any_element();
         let callbacks = self.commit_detail_callbacks(cx);
         ui::render_commit_detail(
             ui::CommitDetailProps {
@@ -440,401 +370,6 @@ impl AppShell {
             cx,
         )
         .into_any_element()
-    }
-
-    fn diff_center_cache_key(
-        &self,
-        tab: &Entity<RepoTab>,
-        diff_state: &Entity<DiffState>,
-        window: &Window,
-        cx: &App,
-    ) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        0u8.hash(&mut h);
-
-        let tab_ref = tab.read(cx);
-        tab_ref.id.hash(&mut h);
-        tab_ref.active_worktree.hash(&mut h);
-        let target = tab_ref.active_diff_target();
-        target.hash(&mut h);
-        let active_diff = match target.as_ref() {
-            Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff(),
-            _ => tab_ref.diff(),
-        };
-        active_diff.is_some().hash(&mut h);
-        tab_ref.error.hash(&mut h);
-        tab_ref.busy.is_some().hash(&mut h);
-        tab_ref
-            .active_toolbar_op
-            .map(|op| std::mem::discriminant(&op))
-            .hash(&mut h);
-        if let Some(diff) = active_diff {
-            diff.path.hash(&mut h);
-            diff.added.hash(&mut h);
-            diff.removed.hash(&mut h);
-            (Arc::as_ptr(&diff.patch) as usize).hash(&mut h);
-            diff.patch.len().hash(&mut h);
-            (Arc::as_ptr(&diff.full_patch) as usize).hash(&mut h);
-            diff.full_patch.len().hash(&mut h);
-            diff.submodule.is_some().hash(&mut h);
-            if let Some(sub) = &diff.submodule {
-                sub.before_oid.hash(&mut h);
-                sub.after_oid.hash(&mut h);
-                sub.dirty.hash(&mut h);
-                tab_ref
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.submodules.iter().any(|p| p == &diff.path))
-                    .hash(&mut h);
-                tab_ref
-                    .snapshot
-                    .as_ref()
-                    .map(|s| s.sidebar_fingerprint)
-                    .hash(&mut h);
-            }
-            diff.image
-                .as_ref()
-                .map(ui::image_view_key_for_diff)
-                .hash(&mut h);
-            diff.markdown_preview
-                .as_ref()
-                .map(|m| (Arc::as_ptr(m) as usize, m.len()))
-                .hash(&mut h);
-            diff.old_path.hash(&mut h);
-            diff.markdown_before
-                .as_ref()
-                .map(|m| (Arc::as_ptr(m) as usize, m.len()))
-                .hash(&mut h);
-        } else {
-            0u8.hash(&mut h);
-        }
-        if matches!(target, Some(ActiveDiff::Worktree { .. })) {
-            if let Some(change) = tab_ref.selected_change() {
-                change.path.hash(&mut h);
-                change
-                    .staged
-                    .map(|k| std::mem::discriminant(&k))
-                    .hash(&mut h);
-                change
-                    .unstaged
-                    .map(|k| std::mem::discriminant(&k))
-                    .hash(&mut h);
-                change.is_conflict().hash(&mut h);
-            }
-            tab_ref
-                .changes()
-                .iter()
-                .filter(|c| c.is_conflict())
-                .count()
-                .hash(&mut h);
-        }
-        let ds = diff_state.read(cx);
-        diff_state.entity_id().hash(&mut h);
-        ds.files().len().hash(&mut h);
-        std::mem::discriminant(&ds.mode()).hash(&mut h);
-        if let Some(sel) = ds.selected_lines() {
-            sel.path().hash(&mut h);
-            std::mem::discriminant(&sel.side()).hash(&mut h);
-            sel.start().hash(&mut h);
-            sel.end().hash(&mut h);
-        }
-
-        let ftd = &self.file_tree_diff;
-        std::mem::discriminant(&ftd.diff_mode).hash(&mut h);
-        ftd.active_hunk_index.hash(&mut h);
-        ftd.diff_markdown_preview.hash(&mut h);
-        ftd.diff_split_ratio.to_bits().hash(&mut h);
-        ftd.diff_full_context.hash(&mut h);
-        std::mem::discriminant(&ftd.diff_inline_mode).hash(&mut h);
-        ftd.diff_blame_enabled.hash(&mut h);
-        ftd.blame_expanded_line.hash(&mut h);
-        ftd.blame_rev_override.hash(&mut h);
-        ftd.blame_rev_stack.len().hash(&mut h);
-        if ftd.diff_blame_enabled
-            && let Some(key) = self.active_blame_key(cx)
-        {
-            match ftd.blame_cache.peek(&key) {
-                None => 0u8.hash(&mut h),
-                Some(BlameCacheEntry::Loading) => 1u8.hash(&mut h),
-                Some(BlameCacheEntry::Loaded(b)) => {
-                    2u8.hash(&mut h);
-                    (Arc::as_ptr(b) as usize).hash(&mut h);
-                }
-                Some(BlameCacheEntry::Failed(err)) => {
-                    3u8.hash(&mut h);
-                    err.hash(&mut h);
-                }
-            }
-        }
-        ftd.file_history_open.hash(&mut h);
-        ftd.file_history_range.hash(&mut h);
-        ftd.file_history_expanded_oid.hash(&mut h);
-        if ftd.file_history_open
-            && let Some(key) = self.active_file_history_key(cx)
-        {
-            match ftd.file_history_cache.peek(&key) {
-                None => 0u8.hash(&mut h),
-                Some(FileHistoryCacheEntry::Loading) => 1u8.hash(&mut h),
-                Some(FileHistoryCacheEntry::Loaded(list)) => {
-                    2u8.hash(&mut h);
-                    (Arc::as_ptr(list) as usize).hash(&mut h);
-                }
-                Some(FileHistoryCacheEntry::Failed(err)) => {
-                    3u8.hash(&mut h);
-                    err.hash(&mut h);
-                }
-            }
-        }
-        ftd.image_view.zoom.to_bits().hash(&mut h);
-        ftd.image_view.pan_x.to_bits().hash(&mut h);
-        ftd.image_view.pan_y.to_bits().hash(&mut h);
-        ftd.image_view.is_dragging().hash(&mut h);
-        ftd.image_view.key.hash(&mut h);
-
-        std::mem::discriminant(&ftd.conflict_view_mode).hash(&mut h);
-        ftd.conflict_show_base.hash(&mut h);
-        ftd.conflict_inline_editing.hash(&mut h);
-        ftd.conflict_model_key.hash(&mut h);
-        if let Some(model) = ftd.conflict_model.as_ref() {
-            model.id.hash(&mut h);
-            model.active_hunk.hash(&mut h);
-            model.is_ready_to_save().hash(&mut h);
-            model.has_undo().hash(&mut h);
-            model.has_redo().hash(&mut h);
-            model
-                .manual_override
-                .as_ref()
-                .map(|s| (s.len(), s.as_ptr() as usize))
-                .hash(&mut h);
-            for seg in &model.segments {
-                if let ui::ConflictSegment::Conflict(hunk) = seg {
-                    std::mem::discriminant(&hunk.choice).hash(&mut h);
-                }
-            }
-        }
-        ftd.conflict_result_textarea
-            .as_ref()
-            .map(Entity::entity_id)
-            .hash(&mut h);
-        self.active_code_cursor(cx).hash(&mut h);
-        ftd.code_text_dragging.hash(&mut h);
-        ftd.code_text_drag_anchor.hash(&mut h);
-        ftd.code_text_drag_focus.hash(&mut h);
-
-        let ds_search = &self.search_inputs.diff_search;
-        for side in [&ds_search.left, &ds_search.right] {
-            side.open.hash(&mut h);
-            side.query.hash(&mut h);
-            side.options.case_sensitive.hash(&mut h);
-            side.options.whole_word.hash(&mut h);
-            side.options.regex.hash(&mut h);
-            side.matches.len().hash(&mut h);
-            side.active_index.hash(&mut h);
-            side.regex_error.hash(&mut h);
-        }
-        ds_search.selection_term.hash(&mut h);
-        ds_search
-            .selection_side
-            .map(|s| std::mem::discriminant(&s))
-            .hash(&mut h);
-        ds_search.multi_selected.len().hash(&mut h);
-        ds_search.multi_cursor.hash(&mut h);
-
-        self.review.annotations_visible.hash(&mut h);
-        if let Some(pop) = self.review.active_popover.as_ref() {
-            pop.anchor.hash(&mut h);
-            std::mem::discriminant(&pop.mode).hash(&mut h);
-        }
-        if let Some(pending) = self.review.pending.as_ref() {
-            pending.path.hash(&mut h);
-            pending.side.hash(&mut h);
-            pending.start_line.hash(&mut h);
-            pending.end_line.hash(&mut h);
-        }
-        std::mem::discriminant(&self.review.pending_severity).hash(&mut h);
-        std::mem::discriminant(&self.review.pending_category).hash(&mut h);
-        self.review.editing_comment_id.hash(&mut h);
-        self.review
-            .comment_input
-            .as_ref()
-            .map(Entity::entity_id)
-            .hash(&mut h);
-        if let Some(ctx) = self.review_context(cx) {
-            ctx.key.hash(&mut h);
-            if let Some(draft) = self.review.drafts.get(&ctx.key) {
-                draft.comments.len().hash(&mut h);
-                for c in &draft.comments {
-                    c.id.hash(&mut h);
-                    c.resolved.hash(&mut h);
-                    std::mem::discriminant(&c.severity).hash(&mut h);
-                    std::mem::discriminant(&c.category).hash(&mut h);
-                    c.body.hash(&mut h);
-                    c.start_line.hash(&mut h);
-                    c.end_line.hash(&mut h);
-                }
-            }
-        }
-
-        let theme = cx.theme();
-        std::mem::discriminant(&theme.mode).hash(&mut h);
-        theme.colors.primary.h.to_bits().hash(&mut h);
-        theme.colors.primary.s.to_bits().hash(&mut h);
-        theme.colors.primary.l.to_bits().hash(&mut h);
-        theme.colors.background.l.to_bits().hash(&mut h);
-        githunk_ui::i18n::current().hash(&mut h);
-        current_ui_zoom(cx).to_bits().hash(&mut h);
-        base_code_diff_font_size_f32(cx).to_bits().hash(&mut h);
-        f32::from(window.rem_size()).to_bits().hash(&mut h);
-
-        h.finish()
-    }
-
-    fn file_preview_center_cache_key(
-        &self,
-        tab: &Entity<RepoTab>,
-        preview_editor: Option<&Entity<EditorState>>,
-        window: &Window,
-        cx: &App,
-    ) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        1u8.hash(&mut h);
-
-        let tab_ref = tab.read(cx);
-        tab_ref.id.hash(&mut h);
-        tab_ref.active_worktree.hash(&mut h);
-        tab_ref.file_preview_path().hash(&mut h);
-        tab_ref.error.hash(&mut h);
-        if let Some(preview) = tab_ref.file_preview() {
-            1u8.hash(&mut h);
-            preview.path.hash(&mut h);
-            match &preview.content {
-                githunk_git_types::RepoFilePreviewContent::Text {
-                    text, is_markdown, ..
-                } => {
-                    1u8.hash(&mut h);
-                    (text.as_ptr() as usize).hash(&mut h);
-                    text.len().hash(&mut h);
-                    is_markdown.hash(&mut h);
-                }
-                githunk_git_types::RepoFilePreviewContent::Image(side) => {
-                    2u8.hash(&mut h);
-                    ui::image_view_key_for_side(side).hash(&mut h);
-                }
-                githunk_git_types::RepoFilePreviewContent::Binary { size_bytes } => {
-                    3u8.hash(&mut h);
-                    size_bytes.hash(&mut h);
-                }
-                githunk_git_types::RepoFilePreviewContent::TooLarge { size_bytes } => {
-                    4u8.hash(&mut h);
-                    size_bytes.hash(&mut h);
-                }
-                githunk_git_types::RepoFilePreviewContent::Submodule { oid, dirty } => {
-                    5u8.hash(&mut h);
-                    oid.hash(&mut h);
-                    dirty.hash(&mut h);
-                }
-                githunk_git_types::RepoFilePreviewContent::Missing => {
-                    6u8.hash(&mut h);
-                }
-            }
-        } else {
-            0u8.hash(&mut h);
-        }
-
-        if let Some(editor) = preview_editor {
-            1u8.hash(&mut h);
-            editor.entity_id().hash(&mut h);
-            let sel = editor.read(cx).selected_range();
-            sel.start.hash(&mut h);
-            sel.end.hash(&mut h);
-        } else {
-            0u8.hash(&mut h);
-        }
-
-        let ftd = &self.file_tree_diff;
-        ftd.diff_markdown_preview.hash(&mut h);
-        ftd.diff_blame_enabled.hash(&mut h);
-        ftd.blame_expanded_line.hash(&mut h);
-        ftd.blame_rev_override.hash(&mut h);
-        ftd.blame_rev_stack.len().hash(&mut h);
-        if ftd.diff_blame_enabled
-            && let Some(key) = self.active_blame_key(cx)
-        {
-            match ftd.blame_cache.peek(&key) {
-                None => 0u8.hash(&mut h),
-                Some(BlameCacheEntry::Loading) => 1u8.hash(&mut h),
-                Some(BlameCacheEntry::Loaded(b)) => {
-                    2u8.hash(&mut h);
-                    (Arc::as_ptr(b) as usize).hash(&mut h);
-                }
-                Some(BlameCacheEntry::Failed(err)) => {
-                    3u8.hash(&mut h);
-                    err.hash(&mut h);
-                }
-            }
-        }
-        ftd.file_history_open.hash(&mut h);
-        ftd.file_history_range.hash(&mut h);
-        ftd.file_history_expanded_oid.hash(&mut h);
-        if ftd.file_history_open
-            && let Some(key) = self.active_file_history_key(cx)
-        {
-            match ftd.file_history_cache.peek(&key) {
-                None => 0u8.hash(&mut h),
-                Some(FileHistoryCacheEntry::Loading) => 1u8.hash(&mut h),
-                Some(FileHistoryCacheEntry::Loaded(list)) => {
-                    2u8.hash(&mut h);
-                    (Arc::as_ptr(list) as usize).hash(&mut h);
-                }
-                Some(FileHistoryCacheEntry::Failed(err)) => {
-                    3u8.hash(&mut h);
-                    err.hash(&mut h);
-                }
-            }
-        }
-        ftd.image_view.zoom.to_bits().hash(&mut h);
-        ftd.image_view.pan_x.to_bits().hash(&mut h);
-        ftd.image_view.pan_y.to_bits().hash(&mut h);
-        ftd.image_view.is_dragging().hash(&mut h);
-        ftd.image_view.key.hash(&mut h);
-        self.active_code_cursor(cx).hash(&mut h);
-        ftd.code_text_dragging.hash(&mut h);
-        ftd.code_text_drag_anchor.hash(&mut h);
-        ftd.code_text_drag_focus.hash(&mut h);
-
-        let ds_search = &self.search_inputs.diff_search;
-        for side in [&ds_search.left, &ds_search.right] {
-            side.open.hash(&mut h);
-            side.query.hash(&mut h);
-            side.options.case_sensitive.hash(&mut h);
-            side.options.whole_word.hash(&mut h);
-            side.options.regex.hash(&mut h);
-            side.matches.len().hash(&mut h);
-            side.active_index.hash(&mut h);
-            side.regex_error.hash(&mut h);
-        }
-        ds_search.selection_term.hash(&mut h);
-        ds_search
-            .selection_side
-            .map(|s| std::mem::discriminant(&s))
-            .hash(&mut h);
-        ds_search.multi_selected.len().hash(&mut h);
-        ds_search.multi_cursor.hash(&mut h);
-
-        let theme = cx.theme();
-        std::mem::discriminant(&theme.mode).hash(&mut h);
-        theme.colors.primary.h.to_bits().hash(&mut h);
-        theme.colors.primary.s.to_bits().hash(&mut h);
-        theme.colors.primary.l.to_bits().hash(&mut h);
-        theme.colors.background.l.to_bits().hash(&mut h);
-        githunk_ui::i18n::current().hash(&mut h);
-        current_ui_zoom(cx).to_bits().hash(&mut h);
-        base_code_diff_font_size_f32(cx).to_bits().hash(&mut h);
-        f32::from(window.rem_size()).to_bits().hash(&mut h);
-
-        h.finish()
     }
 
     pub fn render_diff_center_body(
@@ -1659,17 +1194,10 @@ impl AppShell {
             cx,
         );
 
-        let section_key = self.changed_files_section_cache_key(&tab, in_conflict, cx);
         let unstaged_view = self.file_tree_diff.unstaged_section_view.clone();
         let staged_view = self.file_tree_diff.staged_section_view.clone();
-        unstaged_view.update(cx, |view, cx| view.sync(section_key, cx));
-        staged_view.update(cx, |view, cx| view.sync(section_key, cx));
-        let unstaged_body = unstaged_view
-            .cached(gpui_kit::StyleRefinement::default().size_full())
-            .into_any_element();
-        let staged_body = staged_view
-            .cached(gpui_kit::StyleRefinement::default().size_full())
-            .into_any_element();
+        let unstaged_body = div().size_full().child(unstaged_view).into_any_element();
+        let staged_body = div().size_full().child(staged_view).into_any_element();
 
         let merge_in_progress = tab.read(cx).merge_head().is_some();
         let commit_summary_input = self.search_inputs.commit_summary_input.clone();
@@ -1746,45 +1274,5 @@ impl AppShell {
                     )),
             )
             .into_any_element()
-    }
-
-    fn changed_files_section_cache_key(
-        &self,
-        tab: &Entity<RepoTab>,
-        in_conflict: bool,
-        cx: &App,
-    ) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        let tab_ref = tab.read(cx);
-        tab_ref.id.hash(&mut h);
-        tab_ref.active_worktree.hash(&mut h);
-        let changes = tab_ref.changes();
-        changes.len().hash(&mut h);
-        (changes.as_ptr() as usize).hash(&mut h);
-        tab_ref.busy.is_some().hash(&mut h);
-        tab_ref.is_working_tree_loading().hash(&mut h);
-        in_conflict.hash(&mut h);
-        tab_ref
-            .snapshot
-            .as_ref()
-            .map(|s| s.submodules.len())
-            .hash(&mut h);
-        let ftd = &self.file_tree_diff;
-        (Arc::as_ptr(&ftd.changed_files_index) as usize).hash(&mut h);
-        ftd.changed_files_index.unstaged_count.hash(&mut h);
-        ftd.changed_files_index.staged_count.hash(&mut h);
-        ftd.changed_files_index.all_expanded.hash(&mut h);
-        std::mem::discriminant(&ftd.file_tree_view).hash(&mut h);
-        ftd.tree_expansion_generation.hash(&mut h);
-        ftd.expanded_tree_items.len().hash(&mut h);
-        let theme = cx.theme();
-        std::mem::discriminant(&theme.mode).hash(&mut h);
-        theme.colors.primary.h.to_bits().hash(&mut h);
-        theme.colors.primary.l.to_bits().hash(&mut h);
-        theme.colors.sidebar.l.to_bits().hash(&mut h);
-        githunk_ui::i18n::current().hash(&mut h);
-        current_ui_zoom(cx).to_bits().hash(&mut h);
-        h.finish()
     }
 }

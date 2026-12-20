@@ -287,63 +287,6 @@ impl AppShell {
         }
     }
 
-    fn log_panel_list_cache_key(
-        &self,
-        active_tab: BottomPanelTab,
-        repo_log_directories: &[PathBuf],
-        cx: &App,
-    ) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        std::mem::discriminant(&active_tab).hash(&mut h);
-        self.active_tab().is_some().hash(&mut h);
-        let bp = &self.bottom_panel;
-        match active_tab {
-            BottomPanelTab::RepoLog => {
-                repo_log_directories.hash(&mut h);
-                bp.log_panel_errors_only.hash(&mut h);
-                bp.log_panel_expanded_entry.hash(&mut h);
-                if let Some(cache) = bp.log_panel_cache.as_ref() {
-                    1u8.hash(&mut h);
-                    cache.revision.hash(&mut h);
-                    cache.has_any_entries.hash(&mut h);
-                    cache.filtered.len().hash(&mut h);
-                    (Arc::as_ptr(&cache.filtered) as usize).hash(&mut h);
-                } else {
-                    0u8.hash(&mut h);
-                }
-            }
-            BottomPanelTab::Reflog => {
-                bp.reflog_loading.hash(&mut h);
-                bp.reflog_error.hash(&mut h);
-                bp.reflog_entries.len().hash(&mut h);
-                (bp.reflog_entries.as_ptr() as usize).hash(&mut h);
-                bp.reflog_loaded_scope.hash(&mut h);
-            }
-            BottomPanelTab::AppLog => {
-                std::mem::discriminant(&bp.app_log_filter).hash(&mut h);
-                if let Some(cache) = bp.app_log_cache.as_ref() {
-                    1u8.hash(&mut h);
-                    cache.revision.hash(&mut h);
-                    cache.has_any_entries.hash(&mut h);
-                    cache.filtered.len().hash(&mut h);
-                    (Arc::as_ptr(&cache.filtered) as usize).hash(&mut h);
-                } else {
-                    0u8.hash(&mut h);
-                }
-            }
-            BottomPanelTab::Terminal => {}
-        }
-        let theme = cx.theme();
-        std::mem::discriminant(&theme.mode).hash(&mut h);
-        theme.colors.primary.h.to_bits().hash(&mut h);
-        theme.colors.primary.l.to_bits().hash(&mut h);
-        theme.colors.background.l.to_bits().hash(&mut h);
-        theme.colors.sidebar.l.to_bits().hash(&mut h);
-        githunk_ui::i18n::current().hash(&mut h);
-        current_ui_zoom(cx).to_bits().hash(&mut h);
-        h.finish()
-    }
 
     fn build_log_panel_callbacks(
         app_weak: WeakEntity<AppShell>,
@@ -597,12 +540,10 @@ impl AppShell {
             Vec::new()
         };
         let cached_list_body = if !minimized && active_tab != BottomPanelTab::Terminal {
-            self.bottom_panel.log_body_view.clone().map(|view| {
-                let key = self.log_panel_list_cache_key(active_tab, &repo_log_directories, cx);
-                view.update(cx, |view, cx| view.sync(key, cx));
-                view.cached(gpui_kit::StyleRefinement::default().size_full())
-                    .into_any_element()
-            })
+            self.bottom_panel
+                .log_body_view
+                .clone()
+                .map(|view| div().size_full().child(view).into_any_element())
         } else {
             None
         };
@@ -617,10 +558,7 @@ impl AppShell {
                 active_tab,
                 minimized,
                 repo_tab,
-                terminal: terminal.map(|view| {
-                    view.cached(gpui_kit::StyleRefinement::default().size_full())
-                        .into_any_element()
-                }),
+                terminal: terminal.map(|view| div().size_full().child(view).into_any_element()),
                 terminal_tabs,
                 active_terminal_index,
                 terminal_tabs_scroll,

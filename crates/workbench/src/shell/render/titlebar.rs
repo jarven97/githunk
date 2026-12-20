@@ -28,79 +28,15 @@ impl AppShell {
         (repo.root_repo_path.as_path(), None)
     }
 
-    pub(super) fn titlebar_cache_key(
-        &self,
-        active: Option<AppTabId>,
-        window: &Window,
-        cx: &App,
-    ) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        active.hash(&mut h);
-        window.is_fullscreen().hash(&mut h);
-        self.platform_callbacks
-            .resolved_titlebar_leading_inset()
-            .map(|inset| f32::from(inset).to_bits())
-            .hash(&mut h);
-        f32::from(window.rem_size()).to_bits().hash(&mut h);
-        window.scale_factor().to_bits().hash(&mut h);
-        current_ui_zoom(cx).to_bits().hash(&mut h);
-        githunk_ui::i18n::current().hash(&mut h);
-
-        let theme = cx.theme();
-        std::mem::discriminant(&theme.mode).hash(&mut h);
-        theme.colors.primary.h.to_bits().hash(&mut h);
-        theme.colors.primary.s.to_bits().hash(&mut h);
-        theme.colors.primary.l.to_bits().hash(&mut h);
-        theme.colors.background.l.to_bits().hash(&mut h);
-        theme.colors.title_bar.l.to_bits().hash(&mut h);
-
-        self.tab_state.tabs.len().hash(&mut h);
-        for tab in &self.tab_state.tabs {
-            tab.id.hash(&mut h);
-            if let Some(repo) = &tab.repository {
-                let repo = repo.read(cx);
-                let (root_path, alias) = self.resolve_repo_tab_identity(repo);
-                repo.session_id.hash(&mut h);
-                repo.origin.connection_key().hash(&mut h);
-                root_path.hash(&mut h);
-                alias.hash(&mut h);
-            }
-        }
-        self.tab_state.workspaces.should_group().hash(&mut h);
-        for ws in self.tab_state.workspaces.workspaces() {
-            ws.id.hash(&mut h);
-            ws.name.hash(&mut h);
-            ws.color.hash(&mut h);
-            ws.collapsed_in_tabbar.hash(&mut h);
-            ws.repositories.hash(&mut h);
-        }
-        std::mem::discriminant(&self.settings_form.settings.tab_bar_display_mode).hash(&mut h);
-        self.settings_form.settings.open_in_app.hash(&mut h);
-        if let Some((tab_id, side)) = self.tab_state.tab_drag_indicator {
-            1u8.hash(&mut h);
-            tab_id.hash(&mut h);
-            std::mem::discriminant(&side).hash(&mut h);
-        } else {
-            0u8.hash(&mut h);
-        }
-        self.tab_state.pending_tab_bar_scroll.hash(&mut h);
-        let scroll_offset = self.tab_state.tab_bar_scroll.offset();
-        f32::from(scroll_offset.x).to_bits().hash(&mut h);
-
-        h.finish()
-    }
-
     #[inline(never)]
     pub(super) fn render_titlebar(
         &mut self,
         active: Option<AppTabId>,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = self.titlebar_cache_key(active, window, cx);
         let view = self.titlebar_view.clone();
-        view.update(cx, |view, cx| view.sync(active, key, cx));
+        view.update(cx, |view, _| view.set_active(active));
         div()
             .w_full()
             .h_10()

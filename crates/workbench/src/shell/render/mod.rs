@@ -25,11 +25,15 @@ fn sync_cached_observer<T: 'static, V: 'static>(
     true
 }
 
-/// Cached central diff/conflict viewer isolated from unrelated `AppShell` updates
+/// Central diff/conflict viewer isolated from unrelated `AppShell` updates
 /// (such as typing in the right-hand commit message box).
+///
+/// Intentionally rendered without GPUI `.cached(...)` because `gpui 0.3.0`
+/// `LineLayoutCache::reuse_layouts` can panic with an out-of-range slice index
+/// when cached views containing virtualized lists/inputs are unmounted or
+/// invalidated across frames.
 pub struct DiffCenterView {
     app: WeakEntity<AppShell>,
-    last_key: Option<u64>,
     last_tab_id: Option<u64>,
     diff_state_obs: Option<(gpui_kit::EntityId, Subscription)>,
     conflict_editor_obs: Option<(gpui_kit::EntityId, Subscription)>,
@@ -42,7 +46,6 @@ impl DiffCenterView {
     pub fn new(app: WeakEntity<AppShell>) -> Self {
         Self {
             app,
-            last_key: None,
             last_tab_id: None,
             diff_state_obs: None,
             conflict_editor_obs: None,
@@ -56,7 +59,6 @@ impl DiffCenterView {
     pub fn sync(
         &mut self,
         tab_id: u64,
-        key: u64,
         diff_state: Entity<DiffState>,
         conflict_editor: Option<Entity<EditorState>>,
         search_left: Entity<InputState>,
@@ -64,21 +66,15 @@ impl DiffCenterView {
         review_comment: Option<Entity<TextareaState>>,
         cx: &mut Context<Self>,
     ) {
-        let mut changed = self.last_tab_id != Some(tab_id) || self.last_key != Some(key);
-        changed |= sync_cached_observer(&mut self.diff_state_obs, Some(diff_state), cx);
-        changed |= sync_cached_observer(&mut self.conflict_editor_obs, conflict_editor, cx);
-        changed |= sync_cached_observer(&mut self.search_left_obs, Some(search_left), cx);
-        changed |= sync_cached_observer(&mut self.search_right_obs, Some(search_right), cx);
-        changed |= sync_cached_observer(&mut self.review_comment_obs, review_comment, cx);
-        if changed {
-            self.last_tab_id = Some(tab_id);
-            self.last_key = Some(key);
-            cx.notify();
-        }
+        self.last_tab_id = Some(tab_id);
+        sync_cached_observer(&mut self.diff_state_obs, Some(diff_state), cx);
+        sync_cached_observer(&mut self.conflict_editor_obs, conflict_editor, cx);
+        sync_cached_observer(&mut self.search_left_obs, Some(search_left), cx);
+        sync_cached_observer(&mut self.search_right_obs, Some(search_right), cx);
+        sync_cached_observer(&mut self.review_comment_obs, review_comment, cx);
     }
 
     pub fn clear(&mut self) {
-        self.last_key = None;
         self.last_tab_id = None;
         self.diff_state_obs = None;
         self.conflict_editor_obs = None;
@@ -102,11 +98,10 @@ impl Render for DiffCenterView {
     }
 }
 
-/// Cached Unstaged/Staged file tree pane isolated from Commit box edits.
+/// Unstaged/Staged file tree pane isolated from Commit box edits.
 pub struct ChangedFilesSectionView {
     app: WeakEntity<AppShell>,
     section: ui::ChangeSection,
-    last_key: Option<u64>,
     _tree_observer: Subscription,
 }
 
@@ -121,15 +116,7 @@ impl ChangedFilesSectionView {
         Self {
             app,
             section,
-            last_key: None,
             _tree_observer,
-        }
-    }
-
-    pub fn sync(&mut self, key: u64, cx: &mut Context<Self>) {
-        if self.last_key != Some(key) {
-            self.last_key = Some(key);
-            cx.notify();
         }
     }
 }
@@ -145,25 +132,14 @@ impl Render for ChangedFilesSectionView {
     }
 }
 
-/// Cached RepoLog / Reflog / AppLog body isolated from unrelated workspace updates.
+/// RepoLog / Reflog / AppLog body isolated from unrelated workspace updates.
 pub struct LogPanelBodyView {
     app: WeakEntity<AppShell>,
-    last_key: Option<u64>,
 }
 
 impl LogPanelBodyView {
     pub fn new(app: WeakEntity<AppShell>) -> Self {
-        Self {
-            app,
-            last_key: None,
-        }
-    }
-
-    pub fn sync(&mut self, key: u64, cx: &mut Context<Self>) {
-        if self.last_key != Some(key) {
-            self.last_key = Some(key);
-            cx.notify();
-        }
+        Self { app }
     }
 }
 
@@ -175,11 +151,10 @@ impl Render for LogPanelBodyView {
     }
 }
 
-/// Cached Commit Detail / Comparison file tree body isolated from review and
+/// Commit Detail / Comparison file tree body isolated from review and
 /// unrelated workspace updates.
 pub struct CommitDetailFilesView {
     app: WeakEntity<AppShell>,
-    last_key: Option<u64>,
     _commit_tree_observer: Subscription,
     _comparison_tree_observer: Subscription,
 }
@@ -195,16 +170,8 @@ impl CommitDetailFilesView {
         let _comparison_tree_observer = cx.observe(&comparison_tree, |_, _, cx| cx.notify());
         Self {
             app,
-            last_key: None,
             _commit_tree_observer,
             _comparison_tree_observer,
-        }
-    }
-
-    pub fn sync(&mut self, key: u64, cx: &mut Context<Self>) {
-        if self.last_key != Some(key) {
-            self.last_key = Some(key);
-            cx.notify();
         }
     }
 }
@@ -217,28 +184,19 @@ impl Render for CommitDetailFilesView {
     }
 }
 
-/// Cached window titlebar isolated from workspace diff, tree, and input updates.
+/// Window titlebar isolated from workspace diff, tree, and input updates.
 pub struct TitlebarView {
     app: WeakEntity<AppShell>,
     active: Option<AppTabId>,
-    last_key: Option<u64>,
 }
 
 impl TitlebarView {
     pub fn new(app: WeakEntity<AppShell>) -> Self {
-        Self {
-            app,
-            active: None,
-            last_key: None,
-        }
+        Self { app, active: None }
     }
 
-    pub fn sync(&mut self, active: Option<AppTabId>, key: u64, cx: &mut Context<Self>) {
-        if self.active != active || self.last_key != Some(key) {
-            self.active = active;
-            self.last_key = Some(key);
-            cx.notify();
-        }
+    pub fn set_active(&mut self, active: Option<AppTabId>) {
+        self.active = active;
     }
 }
 
@@ -1195,5 +1153,79 @@ impl AppShell {
             window,
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// Regression guard for `gpui 0.3.0` panic at
+    /// `text_system/line_layout.rs:745` (`LineLayoutCache::reuse_layouts`
+    /// `previous_frame.used_lines` slice out of range).
+    ///
+    /// Production render modules must not wrap dynamic views in `.cached(...)`
+    /// until upstream GPUI fixes `reuse_layouts` bounds / frame invalidation.
+    #[test]
+    fn production_render_modules_do_not_use_gpui_cached_views() {
+        let render_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell/render");
+        let entries = std::fs::read_dir(&render_dir).expect("read shell/render directory");
+        let mut violations = Vec::new();
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let content = std::fs::read_to_string(&path).expect("read render module");
+            let prod_part = content.split("#[cfg(test)]").next().unwrap_or(&content);
+            for (idx, line) in prod_part.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if trimmed.contains(".cached(") {
+                    violations.push(format!("{}:{}", path.display(), idx + 1));
+                }
+            }
+        }
+
+        assert!(
+            violations.is_empty(),
+            "Found forbidden `.cached(` in production render modules (triggers gpui 0.3.0 LineLayoutCache::reuse_layouts panic): {violations:?}"
+        );
+    }
+
+    #[test]
+    fn titlebar_and_diff_views_sync_without_notifying_during_render() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use gpui_kit::{AppContext, TestAppContext};
+
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let notified = Rc::new(Cell::new(0usize));
+        let notified_for_obs = Rc::clone(&notified);
+
+        cx.update(|cx| {
+            let titlebar = cx.new(|_| super::TitlebarView::new(gpui_kit::WeakEntity::new_invalid()));
+            let _sub = cx.observe(&titlebar, move |_, _| {
+                notified_for_obs.set(notified_for_obs.get() + 1);
+            });
+            titlebar.update(cx, |view, _| {
+                view.set_active(Some(crate::shell::AppTabId::Hub));
+                view.set_active(Some(crate::shell::AppTabId::Settings));
+            });
+        });
+
+        assert_eq!(
+            notified.get(),
+            0,
+            "TitlebarView::set_active must not call cx.notify() during parent render"
+        );
     }
 }

@@ -28,8 +28,10 @@ pub use commit_graph::{
     render as render_commit_graph, reset_column_widths_for, resize_column_widths_for,
     reveal_commit_lane,
 };
+#[cfg(test)]
+pub use conflict_editor::ConflictSegment;
 pub use conflict_editor::{
-    ConflictHunkChoice, ConflictPaneScroll, ConflictSegment, ConflictSide, ThreeWayConflictModel,
+    ConflictHunkChoice, ConflictPaneScroll, ConflictSide, ThreeWayConflictModel,
     clear_conflict_editor_caches, configure_conflict_result_scrollbar,
     conflict_inline_row_index_for_hunk, conflict_row_index_for_hunk, conflict_row_index_for_line,
     conflict_side_line_numbers,
