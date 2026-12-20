@@ -32,6 +32,7 @@ pub(crate) fn render_entry<V: Render>(
         .is_some_and(|folder| search_active || !tab.read(cx).is_sidebar_folder_collapsed(folder));
     let depth = entry.depth;
     let suffix = entry.suffix.clone();
+    let base_label = entry.accessibility_label().to_string();
     let accessibility_label = if folder.is_some() {
         let action = if expanded {
             crate::t!("sidebar.collapse_group")
@@ -41,11 +42,11 @@ pub(crate) fn render_entry<V: Render>(
         crate::t!(
             "sidebar.group_action",
             action = action,
-            title = entry.accessibility_label()
+            title = base_label.as_str()
         )
         .to_string()
     } else {
-        entry.accessibility_label().to_string()
+        base_label.clone()
     };
     let accessibility_label = if entry.target.is_some() {
         crate::t!("sidebar_menu.context_action", name = accessibility_label).to_string()
@@ -81,15 +82,10 @@ pub(crate) fn render_entry<V: Render>(
             !selected && !entry.active && visibility_state == EntryVisibilityState::Hidden,
             |this| this.text_color(colors.muted_foreground),
         )
-        .accessibility_label(accessibility_label.clone())
+        .accessibility_label(accessibility_label)
         .when_some(folder.clone(), |this, _| this.aria_expanded(expanded))
         .when_some(
-            entry_hover_tooltip(
-                compact,
-                folder.is_some(),
-                entry.tooltip.clone(),
-                accessibility_label.into(),
-            ),
+            entry_hover_tooltip(entry.tooltip.clone(), base_label.into()),
             |this, tooltip| this.tooltip(tooltip),
         )
         .on_click(move |event, window, cx| {

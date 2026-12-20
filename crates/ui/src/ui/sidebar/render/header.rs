@@ -659,18 +659,32 @@ pub(crate) fn render_submodule_indicators(
 }
 
 pub(crate) fn entry_hover_tooltip(
-    compact: bool,
-    is_folder: bool,
     explicit_tooltip: Option<SharedString>,
-    accessibility_label: SharedString,
+    fallback_label: SharedString,
 ) -> Option<SharedString> {
-    if compact && !is_folder {
-        Some(accessibility_label)
-    } else if let Some(tooltip) = explicit_tooltip {
+    if let Some(tooltip) = explicit_tooltip {
         Some(tooltip)
-    } else if !accessibility_label.is_empty() {
-        Some(accessibility_label)
+    } else if !fallback_label.is_empty() {
+        Some(fallback_label)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entry_hover_tooltip;
+
+    #[test]
+    fn entry_hover_tooltip_prefers_explicit_and_uses_plain_fallback_label() {
+        assert_eq!(
+            entry_hover_tooltip(Some("main · /repo".into()), "main".into()),
+            Some("main · /repo".into())
+        );
+        assert_eq!(
+            entry_hover_tooltip(None, "feature/auth/login".into()),
+            Some("feature/auth/login".into())
+        );
+        assert_eq!(entry_hover_tooltip(None, "".into()), None);
     }
 }
