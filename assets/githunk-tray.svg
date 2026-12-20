@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <mask id="h-graph-cutout">
+      <rect width="1024" height="1024" fill="#FFFFFF"/>
+      <path d="M 328 668 C 328 464, 696 560, 696 356"
+            fill="none"
+            stroke="#000000"
+            stroke-width="72"
+            stroke-linecap="round"/>
+      <line x1="328" y1="272" x2="328" y2="752"
+            stroke="#000000"
+            stroke-width="72"
+            stroke-linecap="round"/>
+      <line x1="696" y1="272" x2="696" y2="752"
+            stroke="#000000"
+            stroke-width="72"
+            stroke-linecap="round"/>
+      <circle cx="328" cy="272" r="88" fill="#000000"/>
+      <circle cx="328" cy="752" r="88" fill="#000000"/>
+      <circle cx="696" cy="272" r="88" fill="#000000"/>
+      <circle cx="696" cy="752" r="88" fill="#000000"/>
+    </mask>
+  </defs>
+
+  <!-- Solid macOS squircle badge with transparent H-graph & 4 commit node cutouts -->
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="#000000" mask="url(#h-graph-cutout)"/>
+</svg>

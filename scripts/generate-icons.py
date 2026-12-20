@@ -10,58 +10,18 @@ import pathlib
 import struct
 import subprocess
 import tempfile
-import xml.etree.ElementTree as ElementTree
-import zlib
 
 
 def icns_entry(kind: bytes, data: bytes) -> bytes:
     return kind + struct.pack(">I", len(data) + 8) + data
 
 
-def monochrome_tray_svg(source: pathlib.Path) -> bytes:
-    tree = ElementTree.parse(source)
-    root = tree.getroot()
-    namespace = "{http://www.w3.org/2000/svg}"
-
-    def prune_excluded(parent: ElementTree.Element) -> None:
-        for child in list(parent):
-            if (
-                child.get("data-tray-exclude") == "true"
-                or child.tag == f"{namespace}defs"
-                or (
-                    child.tag == f"{namespace}rect"
-                    and child.get("width") == "1024"
-                    and child.get("height") == "1024"
-                )
-            ):
-                parent.remove(child)
-            else:
-                prune_excluded(child)
-
-    prune_excluded(root)
-    for element in root.iter():
-        element.attrib.pop("filter", None)
-        for attribute in ("fill", "stroke"):
-            value = element.get(attribute)
-            if value and value != "none":
-                element.set(attribute, "#000000")
-        if element.tag in (f"{namespace}line", f"{namespace}path") and element.get("stroke-width"):
-            element.set("stroke-width", "116")
-        if element.tag == f"{namespace}circle":
-            r = element.get("r")
-            if r == "38":
-                element.set("r", "58")
-            elif r == "50":
-                element.set("r", "74")
-    ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
-    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
-
-
 def main() -> None:
     root = pathlib.Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=pathlib.Path, default=root / "assets/githunk-icon.png")
-    parser.add_argument("--svg-source", type=pathlib.Path, default=root / "assets/githunk-icon.svg")
+    parser.add_argument("--tray-svg", type=pathlib.Path, default=root / "assets/githunk-tray.svg")
+    parser.add_argument("--skip-tray-render", action="store_true", help="Skip rasterizing githunk-tray.svg via sips")
     parser.add_argument("--out-dir", type=pathlib.Path, default=root / "assets")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
@@ -96,16 +56,16 @@ def main() -> None:
             offset += len(data)
         (args.out_dir / "githunk.ico").write_bytes(header + b"".join(entries) + b"".join(payloads))
 
-        tray_svg = temporary / "githunk-tray.svg"
-        tray_svg.write_bytes(monochrome_tray_svg(args.svg_source))
-        subprocess.run(
-            ["sips", "-s", "format", "png", "-z", "1024", "1024", str(tray_svg), "--out", str(args.out_dir / "githunk-tray.png")],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
+        if not args.skip_tray_render:
+            subprocess.run(
+                ["sips", "-s", "format", "png", "-z", "1024", "1024", str(args.tray_svg), "--out", str(args.out_dir / "githunk-tray.png")],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
     print(f"wrote {args.out_dir / 'githunk.icns'}")
     print(f"wrote {args.out_dir / 'githunk.ico'}")
-    print(f"wrote {args.out_dir / 'githunk-tray.png'}")
+    if not args.skip_tray_render:
+        print(f"wrote {args.out_dir / 'githunk-tray.png'}")
 
 
 if __name__ == "__main__":
