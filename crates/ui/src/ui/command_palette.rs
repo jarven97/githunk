@@ -58,6 +58,7 @@ pub enum CommandPaletteAction {
     OpenForgeAuth,
     OpenForgePullRequests,
     OpenForgeIssues,
+    PluginCommand(String),
     CloneRepository,
     InitRepository,
     OpenWorkspace,
@@ -138,6 +139,7 @@ impl CommandPaletteAction {
             Self::OpenForgeAuth => "forge.auth".into(),
             Self::OpenForgePullRequests => "forge.pull_requests".into(),
             Self::OpenForgeIssues => "forge.issues".into(),
+            Self::PluginCommand(id) => format!("plugin:{id}"),
             Self::CloneRepository => "repo.clone".into(),
             Self::InitRepository => "repo.init".into(),
             Self::OpenWorkspace => "repo.open_workspace".into(),
@@ -260,12 +262,24 @@ pub struct CommandPaletteForgeSnapshot {
 }
 
 #[derive(Clone, Debug)]
+pub struct PluginCommandItem {
+    pub id: String,
+    pub category: String,
+    pub label: String,
+    pub detail: Option<String>,
+    pub icon: AssetIconName,
+    pub keywords: Vec<String>,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct CommandPaletteSnapshot {
     pub repo: Option<CommandPaletteRepoSnapshot>,
     pub tab_count: usize,
     pub active_tab_index: Option<usize>,
     pub repo_sources: Vec<CommandPaletteRepoSource>,
     pub forge: Option<CommandPaletteForgeSnapshot>,
+    pub plugin_commands: Vec<PluginCommandItem>,
     pub default_pull: PullAction,
     pub external_apps: Vec<CommandPaletteExternalApp>,
     pub inspector_collapsed: bool,
@@ -1035,6 +1049,22 @@ impl CommandPaletteCatalog {
                 false,
                 !has_target,
                 CommandPaletteAction::OpenForgeIssues,
+            ));
+        }
+
+        for cmd in &snapshot.plugin_commands {
+            let kws: Vec<&str> = cmd.keywords.iter().map(String::as_str).collect();
+            nav_items.push(entry(
+                PaletteEntryKind::Command,
+                SharedString::from(cmd.category.clone()),
+                cmd.label.clone(),
+                cmd.detail.clone(),
+                None,
+                cmd.icon,
+                &kws,
+                false,
+                cmd.disabled,
+                CommandPaletteAction::PluginCommand(cmd.id.clone()),
             ));
         }
 

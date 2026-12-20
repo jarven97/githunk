@@ -61,6 +61,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         active_tab_index: Some(0),
         repo_sources: Vec::new(),
         forge: None,
+        plugin_commands: Vec::new(),
         default_pull: PullAction::FastForwardIfPossible,
         external_apps: vec![
             CommandPaletteExternalApp {
@@ -1045,5 +1046,32 @@ fn command_palette_forge_commands_follow_registered_providers() {
             .all_actions()
             .iter()
             .any(|(a, disabled)| *a == CommandPaletteAction::OpenForgeAuth && !disabled)
+    );
+}
+
+#[test]
+fn command_palette_plugin_commands_filter_and_mru_key() {
+    rust_i18n::set_locale("en");
+    let mut snapshot = sample_snapshot();
+    snapshot
+        .plugin_commands
+        .push(githunk_ui::ui::PluginCommandItem {
+        id: "demo.action".into(),
+        category: "Demo".into(),
+        label: "Run Demo Plugin".into(),
+        detail: Some("extra".into()),
+        icon: gpui_kit::assets::IconName::Globe,
+        keywords: vec!["demo".into(), "custom".into()],
+        disabled: false,
+    });
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+    let results = catalog.filter("> demo");
+    let expected = CommandPaletteAction::PluginCommand("demo.action".into());
+    assert_eq!(expected.mru_key(), "plugin:demo.action");
+    assert!(
+        results
+            .all_actions()
+            .iter()
+            .any(|(a, disabled)| *a == expected && !disabled)
     );
 }

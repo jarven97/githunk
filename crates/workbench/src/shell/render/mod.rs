@@ -657,6 +657,7 @@ impl AppShell {
             );
             let app_open_picker = app_handle.clone();
             let app_open_repo_source = app_handle.clone();
+            let app_plugin_action = app_handle.clone();
             let app_clone_repo = app_handle.clone();
             let app_init_repo = app_handle.clone();
 
@@ -807,6 +808,9 @@ impl AppShell {
                             label: p.hub_label(),
                         })
                         .collect(),
+                    plugin_actions: self
+                        .plugins
+                        .collect_ui_items(crate::plugin::UiSlot::HubHeader, &self.plugin_read_context(cx)),
                     origin_filter,
                     has_remote_repos,
                     local_repo_count,
@@ -821,6 +825,11 @@ impl AppShell {
                     on_open_repo_source: std::rc::Rc::new(move |id, window, cx| {
                         app_open_repo_source
                             .update(cx, |app, cx| app.open_repo_source_dialog(&id, window, cx))
+                            .ok();
+                    }),
+                    on_plugin_action: std::rc::Rc::new(move |id, window, cx| {
+                        app_plugin_action
+                            .update(cx, |app, cx| app.execute_plugin_command(&id, window, cx))
                             .ok();
                     }),
                     on_clone_repo: std::rc::Rc::new(move |_, window, cx| {

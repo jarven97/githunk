@@ -1258,6 +1258,7 @@ pub struct AppShell {
     pub platform_callbacks: githunk_ui::ShellPlatformCallbacks,
     pub repo_source_providers: Vec<Rc<dyn crate::RepoSourceProvider>>,
     pub forge_registry: githunk_forge_api::ForgeRegistry,
+    pub plugins: crate::plugin::PluginRegistry,
     pub titlebar_view: Entity<render::TitlebarView>,
     pub sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub host_adapter: githunk_ui::WorkspaceHostAdapter,
@@ -1790,6 +1791,7 @@ impl AppShell {
             platform_callbacks,
             repo_source_providers: Vec::new(),
             forge_registry: githunk_forge_api::ForgeRegistry::new(),
+            plugins: crate::plugin::PluginRegistry::new(),
             titlebar_view,
             sidebar_view,
             host_adapter,
@@ -1888,6 +1890,85 @@ impl AppShell {
     ) -> Self {
         self.forge_registry.register(provider);
         self
+    }
+
+    /// Registers a [`crate::plugin::WorkbenchPlugin`]. If the plugin also
+    /// provides an [`githunk_backend::OriginBackendProvider`], it is
+    /// automatically registered into the shell's [`githunk_backend::BackendRouter`].
+    pub fn with_plugin(mut self, plugin: Rc<dyn crate::plugin::WorkbenchPlugin>) -> Self {
+        if let Some(provider) = plugin.origin_backend() {
+            self.services.router.register_provider(provider);
+        }
+        self.plugins.register(plugin);
+        self
+    }
+
+    pub fn active_repo_info(&self, cx: &App) -> Option<crate::plugin::ActiveRepoInfo> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let (remotes, head_branch) = tab_ref.snapshot.as_ref().map_or_else(
+            || (Vec::new(), None),
+            |snapshot| {
+                let remotes = snapshot
+                    .remotes
+                    .iter()
+                    .map(|r| (r.name.clone(), r.fetch_url.clone()))
+                    .collect();
+                let head_branch = (!snapshot.branch.is_empty()).then(|| snapshot.branch.clone());
+                (remotes, head_branch)
+            },
+        );
+        Some(crate::plugin::ActiveRepoInfo {
+            origin: tab_ref.origin.clone(),
+            worktree_path: tab_ref.active_worktree.clone(),
+            remotes,
+            head_branch,
+        })
+    }
+
+    pub fn plugin_read_context(&self, cx: &App) -> crate::plugin::PluginReadContext<'_> {
+        crate::plugin::PluginReadContext {
+            active_repo: self.active_repo_info(cx),
+            host: &self.host,
+            router: &self.services.router,
+        }
+    }
+
+    pub fn execute_plugin_command(
+        &mut self,
+        command_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let app_open = cx.weak_entity();
+        let app_refresh = cx.weak_entity();
+        let app_notify = cx.weak_entity();
+        let ctx = crate::plugin::PluginContext {
+            active_repo: self.active_repo_info(cx),
+            host: Arc::clone(&self.host),
+            router: Rc::clone(&self.services.router),
+            reviews_dir: self.reviews_dir.clone(),
+            open_repository: Rc::new(move |origin, path, cx| {
+                app_open
+                    .update(cx, |app, cx| {
+                        app.open_repository_for_origin(origin, path, true, cx);
+                    })
+                    .ok();
+            }),
+            refresh_active_tab: Rc::new(move |cx| {
+                app_refresh
+                    .update(cx, |app, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            app.refresh_tab_with_fetch(tab, cx);
+                        }
+                    })
+                    .ok();
+            }),
+            notify: Rc::new(move |cx| {
+                app_notify.update(cx, |_, cx| cx.notify()).ok();
+            }),
+        };
+        self.plugins.dispatch_command(command_id, ctx, window, cx);
     }
 
     /// Resolves the active repository tab's remotes against host-registered

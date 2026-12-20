@@ -314,6 +314,9 @@ impl AppShell {
                 })
                 .collect(),
             forge,
+            plugin_commands: self
+                .plugins
+                .collect_commands(&self.plugin_read_context(cx)),
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,
@@ -535,6 +538,9 @@ impl AppShell {
                 self.open_forge_pull_requests_dialog(window, cx)
             }
             CommandPaletteAction::OpenForgeIssues => self.open_forge_issues_dialog(window, cx),
+            CommandPaletteAction::PluginCommand(id) => {
+                self.execute_plugin_command(&id, window, cx);
+            }
             CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
             CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
             CommandPaletteAction::OpenWorkspace => self.open_picker(window, cx),

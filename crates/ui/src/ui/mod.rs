@@ -40,8 +40,8 @@ pub use command_palette::{
     CommandPaletteCloseCallback, CommandPaletteExecuteCallback, CommandPaletteExternalApp,
     CommandPaletteForgeSnapshot, CommandPalettePetSnapshot, CommandPaletteRepoSnapshot,
     CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteSwitchModeCallback,
-    CommandPaletteView, CommandPaletteWorktree, PaletteQueryMode, create_inline_command_palette,
-    open_command_palette,
+    CommandPaletteView, CommandPaletteWorktree, PaletteQueryMode, PluginCommandItem,
+    create_inline_command_palette, open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
@@ -99,7 +99,8 @@ pub use githunk_file_tree::{
 };
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
-    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,
+    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, PluginActionItem,
+    render as render_hub,
 };
 pub use image_viewer::{
     ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,

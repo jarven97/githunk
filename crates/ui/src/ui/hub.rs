@@ -112,6 +112,13 @@ pub struct HubRepoSourceEntry {
     pub label: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginActionItem {
+    pub id: String,
+    pub label: String,
+    pub icon: IconName,
+}
+
 pub struct HubProps<'a> {
     pub navigation_rail: AnyElement,
     pub recent: Vec<PathBuf>,
@@ -131,6 +138,7 @@ pub struct HubProps<'a> {
     pub preferred_open_in_app: Option<HubExternalApp>,
     pub installed_open_in_apps: Rc<[HubExternalApp]>,
     pub repo_sources: Vec<HubRepoSourceEntry>,
+    pub plugin_actions: Vec<PluginActionItem>,
     pub origin_filter: HubOriginFilter,
     pub has_remote_repos: bool,
     pub local_repo_count: usize,
@@ -149,6 +157,7 @@ type HubOriginFilterFn = Rc<dyn Fn(HubOriginFilter, &mut Window, &mut App)>;
 pub struct HubCallbacks {
     pub on_open_picker: HubClickFn,
     pub on_open_repo_source: HubStringWindowFn,
+    pub on_plugin_action: HubStringWindowFn,
     pub on_clone_repo: HubClickFn,
     pub on_init_repo: HubClickFn,
     pub on_create_workspace: HubClickFn,
@@ -850,6 +859,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
 
     let on_open_picker = callbacks.on_open_picker.clone();
     let on_open_repo_source = callbacks.on_open_repo_source.clone();
+    let on_plugin_action = callbacks.on_plugin_action.clone();
     let on_clone_repo = callbacks.on_clone_repo.clone();
     let on_init_repo = callbacks.on_init_repo.clone();
     let on_create_workspace = callbacks.on_create_workspace.clone();
@@ -1337,6 +1347,17 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .outline()
                         .disabled(busy)
                         .on_click(move |_, w, cx| on_open_repo_source(id.clone(), w, cx))
+                }))
+                .children(props.plugin_actions.into_iter().map(|action| {
+                    let id = action.id.clone();
+                    let on_plugin_action = on_plugin_action.clone();
+                    Button::new(SharedString::from(format!("hub-plugin-action:{}", action.id)))
+                        .small()
+                        .icon(Icon::new(action.icon))
+                        .label(action.label)
+                        .outline()
+                        .disabled(busy)
+                        .on_click(move |_, w, cx| on_plugin_action(id.clone(), w, cx))
                 }))
                 .child(
                     Button::new("hub-new-workspace")

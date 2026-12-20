@@ -8,12 +8,17 @@ macro_rules! t {
 pub(crate) use t;
 
 pub mod mru;
+pub mod plugin;
 pub mod repo_source;
 pub mod shell;
 mod shell_ui;
 pub mod terminal_shim;
 
 pub use githunk_forge_api as forge_api;
+pub use plugin::{
+    ActiveRepoInfo, PluginContext, PluginReadContext, PluginRegistry, TextDecoration, UiSlot,
+    WorkbenchPlugin,
+};
 pub use repo_source::{RepoSourceConnectContext, RepoSourceProvider};
 pub use shell::AppShell;
 
