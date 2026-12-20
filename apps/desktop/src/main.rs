@@ -470,6 +470,44 @@ fn open_paths_in_main_window(paths: Vec<PathBuf>, cx: &mut App) {
     });
 }
 
+fn execute_cli_invocation_in_main_window(
+    invocation: githunk_workbench::CliInvocation,
+    reply: std::sync::mpsc::SyncSender<cli::IpcResponse>,
+    cx: &mut App,
+) {
+    with_main_window(cx, move |handle, app, cx| {
+        let response = match handle.update(cx, |_, window, cx| {
+            GitHunk::dispatch_cli_invocation(&app, &invocation, window, cx)
+        }) {
+            Ok(outcome) => cli::IpcResponse::from_outcome(&outcome),
+            Err(error) => {
+                cli::IpcResponse::error(1, format!("failed to access window: {error}"))
+            }
+        };
+        let _ = reply.send(response);
+    });
+}
+
+fn emit_ipc_response_and_exit(response: cli::IpcResponse) -> ! {
+    if let Some(stdout) = response.stdout
+        && !stdout.is_empty()
+    {
+        print!("{stdout}");
+        if !stdout.ends_with('\n') {
+            println!();
+        }
+    }
+    if let Some(stderr) = response.stderr
+        && !stderr.is_empty()
+    {
+        eprint!("{stderr}");
+        if !stderr.ends_with('\n') {
+            eprintln!();
+        }
+    }
+    std::process::exit(response.exit_code);
+}
+
 fn open_settings_in_main_window(cx: &mut App) {
     with_main_window(cx, |_, app, cx| {
         app.update(cx, |app, cx| app.open_settings(cx));
@@ -497,14 +535,19 @@ fn main() {
     githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cli_env_set = std::env::var_os(cli::CLI_ENV_FLAG).is_some();
-    let (cli_paths, cli_silent) =
-        match cli::parse_cli_args(std::env::args_os().skip(1), &cwd, cli_env_set) {
+    let known_commands = platform_host::desktop_cli_commands();
+    let (cli_paths, cli_invocation, cli_silent) =
+        match cli::parse_cli_args(std::env::args_os().skip(1), &cwd, cli_env_set, &known_commands) {
             cli::CliAction::PrintVersion => {
                 println!("{}", cli::version_text());
                 return;
             }
             cli::CliAction::PrintHelp => {
-                print!("{}", cli::help_text());
+                print!("{}", cli::help_text(&known_commands));
+                return;
+            }
+            cli::CliAction::PrintCommandHelp(spec) => {
+                print!("{}", cli::command_help_text(&spec));
                 return;
             }
             cli::CliAction::Launch {
@@ -513,13 +556,26 @@ fn main() {
                 silent,
                 ..
             } => {
-                if cli::try_forward_to_running_instance(&paths) {
+                if cli::try_forward_to_running_instance(&paths).is_some() {
                     return;
                 }
                 if detach && cli::spawn_detached_gui(&paths, silent).is_ok() {
                     return;
                 }
-                (paths, silent)
+                (paths, None, silent)
+            }
+            cli::CliAction::RunCommand {
+                invocation,
+                detach,
+                ..
+            } => {
+                if let Some(response) = cli::try_forward_command_to_running_instance(&invocation) {
+                    emit_ipc_response_and_exit(response);
+                }
+                if detach && cli::spawn_detached_gui_for_command(&invocation).is_ok() {
+                    return;
+                }
+                (Vec::new(), Some(invocation), false)
             }
         };
 
@@ -542,11 +598,22 @@ fn main() {
     let events_for_urls = events.clone();
     let events_for_ipc = events.clone();
     let ipc_guard = cli::start_ipc_server(move |request| {
+        if let Some(invocation) = request.invocation {
+            let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+            events_for_ipc.send(events::AppEvent::CliInvocation {
+                invocation,
+                reply: reply_tx,
+            });
+            return reply_rx.recv().unwrap_or_else(|_| {
+                cli::IpcResponse::error(1, "failed to deliver command to running instance")
+            });
+        }
         if !request.paths.is_empty() {
             events_for_ipc.send(events::AppEvent::OpenPaths(request.paths));
         } else if request.activate {
             events_for_ipc.send(events::AppEvent::Action(events::AppAction::ActivateWindow));
         }
+        cli::IpcResponse::ok()
     });
 
     let application = gpui_kit::application().with_assets(githunk_ui::assets::GitHunkAssets(
@@ -639,6 +706,7 @@ fn main() {
             events::AppAction::Refresh => refresh_in_main_window(cx),
         });
         events::set_open_paths_handler(cx, open_paths_in_main_window);
+        events::set_cli_invocation_handler(cx, execute_cli_invocation_in_main_window);
         events::set_tray_menu_handler(cx, tray::dispatch_menu);
         events::listen(receiver, cx);
 
@@ -650,7 +718,8 @@ fn main() {
         let dock_tray_ms = dock_tray_started.elapsed().as_millis() as u64;
 
         let start_silently = (cli_silent || startup_config.settings.silent_start)
-            && cli_paths.is_empty();
+            && cli_paths.is_empty()
+            && cli_invocation.is_none();
         if start_silently {
             githunk_updater::schedule_automatic_check(cx);
             app_log::timed(
@@ -681,7 +750,7 @@ fn main() {
             let open_res = open_task.await;
             let window_ms = window_started.elapsed().as_millis() as u64;
             cx.update(|cx| {
-                let (_, app, window_timings) =
+                let (handle, app, window_timings) =
                     finish_opening_main_window(open_res, cx).expect("failed to open GitHunk window");
                 githunk_updater::schedule_automatic_check(cx);
                 app_log::timed(
@@ -704,6 +773,18 @@ fn main() {
                 );
                 if !cli_paths.is_empty() {
                     app.update(cx, |app, cx| app.open_repositories(cli_paths, cx));
+                }
+                if let Some(invocation) = cli_invocation {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let outcome =
+                            GitHunk::dispatch_cli_invocation(&app, &invocation, window, cx);
+                        if let githunk_workbench::CliOutcome::Failed { message, .. } = outcome {
+                            log::warn!(
+                                "CLI command '{}' failed on cold start: {message}",
+                                invocation.command
+                            );
+                        }
+                    });
                 }
             });
         })

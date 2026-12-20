@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use githunk_workbench::{CliCommandSpec, CliInvocation, CliOutcome};
 use serde::{Deserialize, Serialize};
 
 use crate::settings;
@@ -20,19 +21,79 @@ const DEFAULT_UNIX_CLI_TARGET: &str = "/usr/local/bin/githunk";
 pub(crate) enum CliAction {
     PrintVersion,
     PrintHelp,
+    PrintCommandHelp(CliCommandSpec),
     Launch {
         paths: Vec<PathBuf>,
         detach: bool,
         foreground: bool,
         silent: bool,
     },
+    RunCommand {
+        invocation: CliInvocation,
+        detach: bool,
+        foreground: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct IpcRequest {
     pub(crate) token: String,
+    #[serde(default)]
     pub(crate) paths: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) invocation: Option<CliInvocation>,
     pub(crate) activate: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IpcResponse {
+    pub(crate) ok: bool,
+    pub(crate) exit_code: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stdout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stderr: Option<String>,
+}
+
+impl IpcResponse {
+    pub(crate) fn ok() -> Self {
+        Self {
+            ok: true,
+            exit_code: 0,
+            stdout: None,
+            stderr: None,
+        }
+    }
+
+    pub(crate) fn error(exit_code: i32, message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            exit_code,
+            stdout: None,
+            stderr: Some(message.into()),
+        }
+    }
+
+    pub(crate) fn from_outcome(outcome: &CliOutcome) -> Self {
+        match outcome {
+            CliOutcome::Handled {
+                exit_code,
+                stdout,
+                stderr,
+            } => Self {
+                ok: *exit_code == 0,
+                exit_code: *exit_code,
+                stdout: stdout.clone(),
+                stderr: stderr.clone(),
+            },
+            CliOutcome::Failed { exit_code, message } => Self {
+                ok: false,
+                exit_code: *exit_code,
+                stdout: None,
+                stderr: Some(message.clone()),
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,12 +107,23 @@ pub(crate) fn version_text() -> String {
     format!("githunk {}", env!("CARGO_PKG_VERSION"))
 }
 
-pub(crate) fn help_text() -> String {
-    format!(
+pub(crate) fn help_text(known_commands: &[CliCommandSpec]) -> String {
+    let mut out = format!(
         "GitHunk {}\n\n\
          USAGE:\n\
-         \x20   githunk [OPTIONS] [PATH...]\n\n\
-         ARGS:\n\
+         \x20   githunk [OPTIONS] [PATH...]\n\
+         \x20   githunk <COMMAND> [ARGS...]\n\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    if !known_commands.is_empty() {
+        out.push_str("COMMANDS:\n");
+        for spec in known_commands {
+            out.push_str(&format!("    {:<19} {}\n", spec.name, spec.summary));
+        }
+        out.push_str("\nRun 'githunk <COMMAND> --help' for command-specific usage.\n\n");
+    }
+    out.push_str(
+        "ARGS:\n\
          \x20   [PATH...]           One or more Git repository or folder paths to open\n\n\
          OPTIONS:\n\
          \x20   -h, --help          Print help information and exit\n\
@@ -60,14 +132,39 @@ pub(crate) fn help_text() -> String {
          \x20   --foreground        Run directly in the foreground (do not detach)\n\
          \x20   --detach            Detach immediately after launching the GUI\n\
          \x20   --silent            Start silently in the system tray without opening a window\n",
-        env!("CARGO_PKG_VERSION")
-    )
+    );
+    out
 }
 
-/// Parses CLI arguments before GPUI/Cocoa initialization so `--version` and
-/// `--help` return instantaneously and relative paths are resolved against the
-/// caller's working directory.
-pub(crate) fn parse_cli_args<I, S>(args: I, cwd: &Path, cli_env_set: bool) -> CliAction
+pub(crate) fn command_help_text(spec: &CliCommandSpec) -> String {
+    let mut out = format!("{}\n\nUSAGE:\n    {}\n", spec.summary, spec.usage);
+    if !spec.aliases.is_empty() {
+        out.push_str(&format!("\nALIASES:\n    {}\n", spec.aliases.join(", ")));
+    }
+    if !spec.examples.is_empty() {
+        out.push_str("\nEXAMPLES:\n");
+        for example in spec.examples {
+            out.push_str(&format!("    {example}\n"));
+        }
+    }
+    out
+}
+
+/// Parses CLI arguments before GPUI/Cocoa initialization so `--version`,
+/// `--help`, and `<command> --help` return instantaneously and relative paths
+/// are resolved against the caller's working directory.
+///
+/// Subcommand vs. path disambiguation:
+/// - After `--`, all remaining arguments are treated as paths.
+/// - Otherwise, if the first positional argument matches a known plugin
+///   subcommand (or alias) AND does not exist as a path in `cwd`, it is parsed
+///   as a [`CliAction::RunCommand`].
+pub(crate) fn parse_cli_args<I, S>(
+    args: I,
+    cwd: &Path,
+    cli_env_set: bool,
+    known_commands: &[CliCommandSpec],
+) -> CliAction
 where
     I: IntoIterator<Item = S>,
     S: Into<OsString>,
@@ -78,7 +175,8 @@ where
     let mut silent = false;
     let mut treat_rest_as_paths = false;
 
-    for raw in args {
+    let mut iter = args.into_iter();
+    while let Some(raw) = iter.next() {
         let arg: OsString = raw.into();
         if !treat_rest_as_paths && let Some(text) = arg.to_str() {
             if text.starts_with("-psn_") {
@@ -108,7 +206,38 @@ where
                     // never prevent launching the GUI.
                     continue;
                 }
-                _ => {}
+                _ => {
+                    if paths.is_empty()
+                        && let Some(spec) = known_commands.iter().find(|spec| spec.matches(text))
+                        && !cwd.join(text).exists()
+                    {
+                        let cmd_args: Vec<String> = iter
+                            .map(|rest| rest.into().to_string_lossy().into_owned())
+                            .collect();
+                        let mut wants_help = false;
+                        for token in &cmd_args {
+                            if token == "--" {
+                                break;
+                            }
+                            if token == "-h" || token == "--help" {
+                                wants_help = true;
+                                break;
+                            }
+                        }
+                        if wants_help {
+                            return CliAction::PrintCommandHelp(*spec);
+                        }
+                        return CliAction::RunCommand {
+                            invocation: CliInvocation {
+                                command: spec.name.to_owned(),
+                                args: cmd_args,
+                                cwd: cwd.to_path_buf(),
+                            },
+                            detach: detach && !foreground,
+                            foreground,
+                        };
+                    }
+                }
             }
         }
         let path = resolve_cli_path(Path::new(&arg), cwd);
@@ -163,6 +292,29 @@ pub(crate) fn spawn_detached_gui(paths: &[PathBuf], silent: bool) -> std::io::Re
     cmd.spawn().map(|_| ())
 }
 
+/// Spawns the current executable in detached foreground mode to execute a CLI
+/// subcommand on cold start, preserving the caller's working directory.
+pub(crate) fn spawn_detached_gui_for_command(invocation: &CliInvocation) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("--foreground")
+        .arg(&invocation.command)
+        .args(&invocation.args)
+        .current_dir(&invocation.cwd)
+        .env_remove(CLI_ENV_FLAG)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    }
+    cmd.spawn().map(|_| ())
+}
+
 // ---------------------------------------------------------------------------
 // Single-instance IPC
 // ---------------------------------------------------------------------------
@@ -191,18 +343,27 @@ fn read_bounded_ipc_line<R: Read>(stream: R) -> Option<String> {
     Some(line)
 }
 
-fn send_ipc_request_on<S: Read + Write>(stream: &mut S, request: &IpcRequest) -> bool {
+fn parse_ipc_response(line: &str) -> Option<IpcResponse> {
+    let trimmed = line.trim();
+    if trimmed == "OK" {
+        return Some(IpcResponse::ok());
+    }
+    serde_json::from_str::<IpcResponse>(trimmed).ok()
+}
+
+fn send_ipc_request_on<S: Read + Write>(stream: &mut S, request: &IpcRequest) -> Option<IpcResponse> {
     let Ok(mut payload) = serde_json::to_string(request) else {
-        return false;
+        return None;
     };
     payload.push('\n');
     if payload.len() as u64 > MAX_IPC_MESSAGE_BYTES {
-        return false;
+        return None;
     }
     if stream.write_all(payload.as_bytes()).is_err() || stream.flush().is_err() {
-        return false;
+        return None;
     }
-    read_bounded_ipc_line(&mut *stream).is_some_and(|response| response.trim() == "OK")
+    let line = read_bounded_ipc_line(&mut *stream)?;
+    parse_ipc_response(&line)
 }
 
 fn ct_eq(left: &[u8], right: &[u8]) -> bool {
@@ -219,7 +380,7 @@ fn ct_eq(left: &[u8], right: &[u8]) -> bool {
 fn handle_ipc_connection<S: Read + Write>(
     stream: &mut S,
     expected_token: Option<&str>,
-    on_request: &impl Fn(IpcRequest),
+    on_request: &impl Fn(IpcRequest) -> IpcResponse,
 ) {
     let Some(line) = read_bounded_ipc_line(&mut *stream) else {
         return;
@@ -227,8 +388,10 @@ fn handle_ipc_connection<S: Read + Write>(
     if let Ok(req) = serde_json::from_str::<IpcRequest>(line.trim())
         && expected_token.is_none_or(|token| ct_eq(req.token.as_bytes(), token.as_bytes()))
     {
-        on_request(req);
-        let _ = stream.write_all(b"OK\n");
+        let response = on_request(req);
+        let mut encoded = serde_json::to_string(&response).unwrap_or_else(|_| "OK".to_owned());
+        encoded.push('\n');
+        let _ = stream.write_all(encoded.as_bytes());
         let _ = stream.flush();
     }
 }
@@ -294,38 +457,60 @@ pub(crate) fn default_ipc_endpoint() -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
+pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> Option<IpcResponse> {
     try_forward_to_unix_socket(&default_ipc_endpoint(), paths)
 }
 
 #[cfg(unix)]
-pub(crate) fn try_forward_to_unix_socket(socket_path: &Path, paths: &[PathBuf]) -> bool {
+pub(crate) fn try_forward_command_to_running_instance(
+    invocation: &CliInvocation,
+) -> Option<IpcResponse> {
+    let request = IpcRequest {
+        token: String::new(),
+        paths: Vec::new(),
+        invocation: Some(invocation.clone()),
+        activate: true,
+    };
+    try_forward_request_to_unix_socket(&default_ipc_endpoint(), &request)
+}
+
+#[cfg(unix)]
+pub(crate) fn try_forward_to_unix_socket(
+    socket_path: &Path,
+    paths: &[PathBuf],
+) -> Option<IpcResponse> {
+    let request = IpcRequest {
+        token: String::new(),
+        paths: paths.to_vec(),
+        invocation: None,
+        activate: true,
+    };
+    try_forward_request_to_unix_socket(socket_path, &request)
+}
+
+#[cfg(unix)]
+pub(crate) fn try_forward_request_to_unix_socket(
+    socket_path: &Path,
+    request: &IpcRequest,
+) -> Option<IpcResponse> {
     use std::os::unix::net::UnixStream;
 
     if let Some(parent) = socket_path.parent()
         && verify_ipc_dir_owner(parent).is_err()
     {
-        return false;
+        return None;
     }
 
-    let Ok(mut stream) = UnixStream::connect(socket_path) else {
-        return false;
-    };
-    let timeout = Some(Duration::from_millis(1500));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
+    let mut stream = UnixStream::connect(socket_path).ok()?;
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
+    let _ = stream.set_read_timeout(None);
 
-    let request = IpcRequest {
-        token: String::new(),
-        paths: paths.to_vec(),
-        activate: true,
-    };
-    send_ipc_request_on(&mut stream, &request)
+    send_ipc_request_on(&mut stream, request)
 }
 
 #[cfg(unix)]
 pub(crate) fn start_ipc_server(
-    on_request: impl Fn(IpcRequest) + Send + 'static,
+    on_request: impl Fn(IpcRequest) -> IpcResponse + Send + 'static,
 ) -> Option<IpcServerGuard> {
     start_unix_ipc_server(default_ipc_endpoint(), on_request)
 }
@@ -333,7 +518,7 @@ pub(crate) fn start_ipc_server(
 #[cfg(unix)]
 pub(crate) fn start_unix_ipc_server(
     socket_path: PathBuf,
-    on_request: impl Fn(IpcRequest) + Send + 'static,
+    on_request: impl Fn(IpcRequest) -> IpcResponse + Send + 'static,
 ) -> Option<IpcServerGuard> {
     use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -419,37 +604,46 @@ fn generate_ipc_token() -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
+fn try_forward_request_to_windows_instance(mut request: IpcRequest) -> Option<IpcResponse> {
     use std::net::{SocketAddr, TcpStream};
 
-    let Some(endpoint_path) = default_ipc_endpoint() else {
-        return false;
-    };
-    let Ok(contents) = std::fs::read_to_string(&endpoint_path) else {
-        return false;
-    };
-    let Ok(endpoint) = serde_json::from_str::<WindowsIpcEndpoint>(&contents) else {
-        return false;
-    };
+    let endpoint_path = default_ipc_endpoint()?;
+    let contents = std::fs::read_to_string(&endpoint_path).ok()?;
+    let endpoint = serde_json::from_str::<WindowsIpcEndpoint>(&contents).ok()?;
     let addr = SocketAddr::from(([127, 0, 0, 1], endpoint.port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(800)) else {
-        return false;
-    };
-    let timeout = Some(Duration::from_millis(1500));
-    let _ = stream.set_read_timeout(timeout);
-    let _ = stream.set_write_timeout(timeout);
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
+    let _ = stream.set_read_timeout(None);
 
-    let request = IpcRequest {
-        token: endpoint.token,
-        paths: paths.to_vec(),
-        activate: true,
-    };
+    request.token = endpoint.token;
     send_ipc_request_on(&mut stream, &request)
 }
 
 #[cfg(windows)]
+pub(crate) fn try_forward_to_running_instance(paths: &[PathBuf]) -> Option<IpcResponse> {
+    try_forward_request_to_windows_instance(IpcRequest {
+        token: String::new(),
+        paths: paths.to_vec(),
+        invocation: None,
+        activate: true,
+    })
+}
+
+#[cfg(windows)]
+pub(crate) fn try_forward_command_to_running_instance(
+    invocation: &CliInvocation,
+) -> Option<IpcResponse> {
+    try_forward_request_to_windows_instance(IpcRequest {
+        token: String::new(),
+        paths: Vec::new(),
+        invocation: Some(invocation.clone()),
+        activate: true,
+    })
+}
+
+#[cfg(windows)]
 pub(crate) fn start_ipc_server(
-    on_request: impl Fn(IpcRequest) + Send + 'static,
+    on_request: impl Fn(IpcRequest) -> IpcResponse + Send + 'static,
 ) -> Option<IpcServerGuard> {
     use std::net::TcpListener;
 
@@ -828,20 +1022,30 @@ pub(crate) fn uninstall_cli() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use githunk_workbench::GIT_CLI_COMMANDS;
 
     #[test]
     fn parse_cli_args_handles_version_help_flags_and_relative_paths() {
         let cwd = std::env::temp_dir();
         assert_eq!(
-            parse_cli_args(["--version"], &cwd, true),
+            parse_cli_args(["--version"], &cwd, true, GIT_CLI_COMMANDS),
             CliAction::PrintVersion
         );
-        assert_eq!(parse_cli_args(["-V"], &cwd, false), CliAction::PrintVersion);
-        assert_eq!(parse_cli_args(["--help"], &cwd, true), CliAction::PrintHelp);
-        assert_eq!(parse_cli_args(["-h"], &cwd, false), CliAction::PrintHelp);
+        assert_eq!(
+            parse_cli_args(["-V"], &cwd, false, GIT_CLI_COMMANDS),
+            CliAction::PrintVersion
+        );
+        assert_eq!(
+            parse_cli_args(["--help"], &cwd, true, GIT_CLI_COMMANDS),
+            CliAction::PrintHelp
+        );
+        assert_eq!(
+            parse_cli_args(["-h"], &cwd, false, GIT_CLI_COMMANDS),
+            CliAction::PrintHelp
+        );
 
         assert_eq!(
-            parse_cli_args(["-psn_0_12345", "."], &cwd, true),
+            parse_cli_args(["-psn_0_12345", "."], &cwd, true, GIT_CLI_COMMANDS),
             CliAction::Launch {
                 paths: vec![std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone())],
                 detach: true,
@@ -851,7 +1055,7 @@ mod tests {
         );
 
         assert_eq!(
-            parse_cli_args(["--wait", "."], &cwd, true),
+            parse_cli_args(["--wait", "."], &cwd, true, GIT_CLI_COMMANDS),
             CliAction::Launch {
                 paths: vec![std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone())],
                 detach: false,
@@ -861,7 +1065,7 @@ mod tests {
         );
 
         assert_eq!(
-            parse_cli_args(["--detach", "--", "-weird-repo"], &cwd, false),
+            parse_cli_args(["--detach", "--", "-weird-repo"], &cwd, false, GIT_CLI_COMMANDS),
             CliAction::Launch {
                 paths: vec![cwd.join("-weird-repo")],
                 detach: true,
@@ -871,35 +1075,170 @@ mod tests {
         );
     }
 
+    #[test]
+    fn parse_cli_args_dispatches_subcommands_aliases_help_and_path_disambiguation() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let cwd = std::env::temp_dir().join(format!(
+            "githunk-cli-parse-test-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&cwd).expect("create temp cwd");
+
+        // Canonical subcommand
+        assert_eq!(
+            parse_cli_args(["show", "HEAD"], &cwd, true, GIT_CLI_COMMANDS),
+            CliAction::RunCommand {
+                invocation: CliInvocation {
+                    command: "show".into(),
+                    args: vec!["HEAD".into()],
+                    cwd: cwd.clone(),
+                },
+                detach: true,
+                foreground: false,
+            }
+        );
+
+        // Alias resolves to canonical command name
+        assert_eq!(
+            parse_cli_args(["workspace", "work"], &cwd, false, GIT_CLI_COMMANDS),
+            CliAction::RunCommand {
+                invocation: CliInvocation {
+                    command: "ws".into(),
+                    args: vec!["work".into()],
+                    cwd: cwd.clone(),
+                },
+                detach: false,
+                foreground: false,
+            }
+        );
+
+        // Per-command --help
+        assert_eq!(
+            parse_cli_args(["blame", "--help"], &cwd, true, GIT_CLI_COMMANDS),
+            CliAction::PrintCommandHelp(GIT_CLI_COMMANDS[1])
+        );
+
+        // `--` forces path interpretation even if name matches a subcommand
+        assert_eq!(
+            parse_cli_args(["--", "show"], &cwd, false, GIT_CLI_COMMANDS),
+            CliAction::Launch {
+                paths: vec![cwd.join("show")],
+                detach: false,
+                foreground: false,
+                silent: false,
+            }
+        );
+
+        // Existing directory named `show` in cwd is treated as a path, not a subcommand
+        let show_dir = cwd.join("show");
+        std::fs::create_dir_all(&show_dir).expect("create show dir");
+        assert_eq!(
+            parse_cli_args(["show"], &cwd, false, GIT_CLI_COMMANDS),
+            CliAction::Launch {
+                paths: vec![std::fs::canonicalize(&show_dir).unwrap_or(show_dir)],
+                detach: false,
+                foreground: false,
+                silent: false,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&cwd);
+    }
+
+    #[test]
+    fn help_text_includes_plugin_commands_and_command_help_renders_examples() {
+        let top = help_text(GIT_CLI_COMMANDS);
+        assert!(top.contains("COMMANDS:"));
+        assert!(top.contains("show"));
+        assert!(top.contains("blame"));
+        assert!(top.contains("log"));
+        assert!(top.contains("ws"));
+
+        let blame_help = command_help_text(&GIT_CLI_COMMANDS[1]);
+        assert!(blame_help.contains("githunk blame <file[:line]>"));
+        assert!(blame_help.contains("annotate"));
+        assert!(blame_help.contains("EXAMPLES:"));
+    }
+
     #[cfg(unix)]
     #[test]
-    fn unix_ipc_server_receives_forwarded_paths_and_cleans_up_socket() {
+    fn unix_ipc_server_receives_forwarded_paths_and_synchronous_command_replies() {
         use std::os::unix::net::UnixStream;
         use std::sync::mpsc;
 
-        // Always verify request/response framing and token checks over a socketpair
-        // (works even inside restricted macOS sandboxes that disallow AF_UNIX bind).
+        // 1. Path forwarding with token check & JSON IpcResponse
         let (mut client, mut server) = UnixStream::pair().expect("create unix socketpair");
         let (tx, rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
             handle_ipc_connection(&mut server, Some("secret"), &|req| {
                 let _ = tx.send(req);
+                IpcResponse::ok()
             });
         });
         let request = IpcRequest {
             token: "secret".to_owned(),
             paths: vec![PathBuf::from("/tmp/example-repo")],
+            invocation: None,
             activate: true,
         };
-        assert!(send_ipc_request_on(&mut client, &request));
+        assert_eq!(
+            send_ipc_request_on(&mut client, &request),
+            Some(IpcResponse::ok())
+        );
         handle.join().expect("join ipc server thread");
         let received = rx
             .recv_timeout(Duration::from_secs(2))
             .expect("receive IPC request");
         assert_eq!(received, request);
 
-        // When the host environment permits AF_UNIX bind, also exercise the full
-        // UnixListener + connect + guard cleanup lifecycle inside a per-test dir.
+        // 2. Plugin CLI command round-trip returning stdout and non-zero error exit code
+        let (mut cmd_client, mut cmd_server) = UnixStream::pair().expect("create unix socketpair");
+        let cmd_handle = std::thread::spawn(move || {
+            handle_ipc_connection(&mut cmd_server, None, &|req| {
+                let inv = req.invocation.expect("expected invocation");
+                assert_eq!(inv.command, "ws");
+                IpcResponse::from_outcome(&CliOutcome::ok_with_stdout("Work\t(2 repos)\n"))
+            });
+        });
+        let cmd_request = IpcRequest {
+            token: String::new(),
+            paths: Vec::new(),
+            invocation: Some(CliInvocation {
+                command: "ws".into(),
+                args: Vec::new(),
+                cwd: PathBuf::from("/tmp"),
+            }),
+            activate: true,
+        };
+        let resp = send_ipc_request_on(&mut cmd_client, &cmd_request).expect("receive reply");
+        cmd_handle.join().expect("join command ipc thread");
+        assert!(resp.ok);
+        assert_eq!(resp.exit_code, 0);
+        assert_eq!(resp.stdout.as_deref(), Some("Work\t(2 repos)\n"));
+
+        // 3. Error outcome propagates exit_code and stderr
+        let (mut err_client, mut err_server) = UnixStream::pair().expect("create unix socketpair");
+        let err_handle = std::thread::spawn(move || {
+            handle_ipc_connection(&mut err_server, None, &|_| {
+                IpcResponse::from_outcome(&CliOutcome::error("workspace not found: ghost"))
+            });
+        });
+        let err_resp = send_ipc_request_on(&mut err_client, &cmd_request).expect("receive error");
+        err_handle.join().expect("join error ipc thread");
+        assert!(!err_resp.ok);
+        assert_eq!(err_resp.exit_code, 1);
+        assert_eq!(
+            err_resp.stderr.as_deref(),
+            Some("workspace not found: ghost")
+        );
+
+        // 4. Legacy "OK" response remains backwards-compatible
+        assert_eq!(parse_ipc_response("OK\n"), Some(IpcResponse::ok()));
+
+        // 5. When the host environment permits AF_UNIX bind, exercise full socket lifecycle
         let socket_dir = PathBuf::from(format!(
             "/tmp/gh-ipc-t-{}-{}",
             std::process::id(),
@@ -912,6 +1251,7 @@ mod tests {
         let (tx2, rx2) = mpsc::channel();
         if let Some(guard) = start_unix_ipc_server(socket_path.clone(), move |req| {
             let _ = tx2.send(req);
+            IpcResponse::ok()
         }) {
             let can_connect = match UnixStream::connect(&socket_path) {
                 Ok(_) => true,
@@ -919,10 +1259,10 @@ mod tests {
                 Err(_) => true,
             };
             if can_connect {
-                assert!(try_forward_to_unix_socket(
-                    &socket_path,
-                    &[PathBuf::from("/tmp/example-repo")]
-                ));
+                assert_eq!(
+                    try_forward_to_unix_socket(&socket_path, &[PathBuf::from("/tmp/example-repo")]),
+                    Some(IpcResponse::ok())
+                );
                 let received = rx2
                     .recv_timeout(Duration::from_secs(2))
                     .expect("receive IPC request from unix socket");
@@ -934,12 +1274,13 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&socket_dir);
 
-        // Oversized IPC frames exceeding MAX_IPC_MESSAGE_BYTES must be rejected.
+        // 6. Oversized IPC frames exceeding MAX_IPC_MESSAGE_BYTES must be rejected.
         let (mut big_client, mut big_server) = UnixStream::pair().expect("create unix socketpair");
         let (tx3, rx3) = mpsc::channel();
         let big_handle = std::thread::spawn(move || {
             handle_ipc_connection(&mut big_server, None, &|req| {
                 let _ = tx3.send(req);
+                IpcResponse::ok()
             });
         });
         let huge = format!("{}\n", "a".repeat((MAX_IPC_MESSAGE_BYTES as usize) + 64));
@@ -1005,7 +1346,7 @@ mod tests {
     fn parse_silent_flag() {
         let cwd = Path::new("/tmp");
         assert_eq!(
-            parse_cli_args(["--silent"], cwd, false),
+            parse_cli_args(["--silent"], cwd, false, GIT_CLI_COMMANDS),
             CliAction::Launch {
                 paths: Vec::new(),
                 detach: false,
@@ -1014,7 +1355,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_cli_args(["--minimized"], cwd, false),
+            parse_cli_args(["--minimized"], cwd, false, GIT_CLI_COMMANDS),
             CliAction::Launch {
                 paths: Vec::new(),
                 detach: false,

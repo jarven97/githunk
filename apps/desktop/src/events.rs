@@ -6,11 +6,15 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use githunk_workbench::CliInvocation;
 use gpui_kit::{App, Global};
 use tray_icon::menu::MenuEvent;
+
+use crate::cli::IpcResponse;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AppAction {
@@ -21,12 +25,16 @@ pub(crate) enum AppAction {
     Refresh,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum AppEvent {
     TrayMenu(String),
     CheckUpdates,
     Action(AppAction),
     OpenPaths(Vec<PathBuf>),
+    CliInvocation {
+        invocation: CliInvocation,
+        reply: SyncSender<IpcResponse>,
+    },
 }
 
 impl AppEvent {
@@ -69,6 +77,11 @@ struct OpenPathsHandler(Arc<OpenPathsCallback>);
 
 impl Global for OpenPathsHandler {}
 
+type CliInvocationCallback = dyn Fn(CliInvocation, SyncSender<IpcResponse>, &mut App) + Send + Sync;
+struct CliInvocationHandler(Arc<CliInvocationCallback>);
+
+impl Global for CliInvocationHandler {}
+
 pub(crate) fn set_tray_menu_handler(
     cx: &mut App,
     handler: impl Fn(&str, &mut App) + Send + Sync + 'static,
@@ -92,6 +105,14 @@ pub(crate) fn set_open_paths_handler(
     handler: impl Fn(Vec<PathBuf>, &mut App) + Send + Sync + 'static,
 ) {
     cx.set_global(OpenPathsHandler(Arc::new(handler)));
+}
+
+/// Install a handler for plugin CLI subcommand invocations forwarded over IPC.
+pub(crate) fn set_cli_invocation_handler(
+    cx: &mut App,
+    handler: impl Fn(CliInvocation, SyncSender<IpcResponse>, &mut App) + Send + Sync + 'static,
+) {
+    cx.set_global(CliInvocationHandler(Arc::new(handler)));
 }
 
 pub(crate) fn perform_action(action: &AppAction, cx: &mut App) {
@@ -155,6 +176,23 @@ pub(crate) fn dispatch(event: AppEvent, cx: &mut App) {
                 log::warn!("No open-paths handler installed for {} paths", paths.len());
             }
         }
+        AppEvent::CliInvocation { invocation, reply } => {
+            if let Some(handler) = cx
+                .try_global::<CliInvocationHandler>()
+                .map(|handler| handler.0.clone())
+            {
+                handler(invocation, reply, cx);
+            } else {
+                log::warn!(
+                    "No CLI invocation handler installed for command '{}'",
+                    invocation.command
+                );
+                let _ = reply.send(IpcResponse::error(
+                    1,
+                    "CLI command handler is not initialized",
+                ));
+            }
+        }
     }
 }
 
@@ -164,23 +202,23 @@ mod tests {
 
     #[test]
     fn every_tray_command_has_an_event() {
-        assert_eq!(
+        assert!(matches!(
             AppEvent::from_tray_menu_id("open-repository"),
             Some(AppEvent::Action(AppAction::OpenRepository)),
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             AppEvent::from_tray_menu_id("settings"),
             Some(AppEvent::Action(AppAction::OpenSettings)),
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             AppEvent::from_tray_menu_id("refresh"),
             Some(AppEvent::Action(AppAction::Refresh)),
-        );
-        assert_eq!(
+        ));
+        assert!(matches!(
             AppEvent::from_tray_menu_id("check-updates"),
             Some(AppEvent::CheckUpdates),
-        );
-        assert_eq!(AppEvent::from_tray_menu_id("unknown"), None);
+        ));
+        assert!(AppEvent::from_tray_menu_id("unknown").is_none());
     }
 
     #[test]
@@ -190,10 +228,10 @@ mod tests {
         events.send(AppEvent::Action(AppAction::OpenRepository));
         events.send(AppEvent::CheckUpdates);
         events.send(AppEvent::TrayMenu("quit".into()));
-        assert_eq!(
-            receiver.try_recv().unwrap(),
-            AppEvent::Action(AppAction::OpenRepository),
-        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(AppEvent::Action(AppAction::OpenRepository)),
+        ));
         assert!(matches!(receiver.try_recv(), Ok(AppEvent::CheckUpdates)));
         assert!(matches!(receiver.try_recv(), Ok(AppEvent::TrayMenu(id)) if id == "quit"));
         drop(events);

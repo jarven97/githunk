@@ -8,6 +8,12 @@ use githunk_platform::{
     HostCapabilities, PlatformError,
 };
 
+/// Static CLI subcommands contributed by desktop plugins, collected before
+/// GPUI/Cocoa initialization so `--help` and subcommand parsing stay instant.
+pub(crate) fn desktop_cli_commands() -> Vec<githunk_workbench::CliCommandSpec> {
+    githunk_workbench::GIT_CLI_COMMANDS.to_vec()
+}
+
 pub(crate) fn load_startup_config() -> crate::app::StartupConfig {
     if cfg!(test) {
         return crate::app::StartupConfig {
@@ -249,7 +255,8 @@ pub(crate) fn new_desktop_app(
         githunk_terminal::TerminalPlugin::new()
             .with_backend_factory(Rc::new(crate::terminal_pty::PtyTerminalFactory)),
     ))
-    .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()));
+    .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()))
+    .with_plugin(Rc::new(githunk_workbench::GitCliPlugin));
 
     #[cfg(feature = "plugin-review")]
     let app = app.with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
