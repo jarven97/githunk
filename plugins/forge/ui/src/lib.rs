@@ -33,7 +33,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, FontWeight, Render, SharedString, Window, div, px};
 use rust_i18n::t;
 
-rust_i18n::i18n!("../../../crates/ui/locales", fallback = "en");
+rust_i18n::i18n!("locales", fallback = "en");
 
 pub use githunk_plugin_forge_api as api;
 pub use githunk_plugin_forge_vfs as vfs;
@@ -339,7 +339,7 @@ impl WorkbenchPlugin for ForgePlugin {
         let detail_auth = (!provider_names.is_empty()).then(|| provider_names.join(" / "));
         let target_detail = active_target.as_ref().map(|(_, repo)| repo.full_name());
 
-        let category = t!("command_palette.category.forge").to_string();
+        let category = t!("forge.category").to_string();
         vec![
             CommandSpec::for_marker::<ForgeAuthCommand>(
                 category.clone(),
@@ -3134,7 +3134,7 @@ fn open_forge_remote_repo_dialog(
                     DialogFooter::new()
                         .child(
                             DialogClose::new().trigger(|b| {
-                                b.label(t!("common.cancel").to_string()).disabled(st.busy)
+                                b.label(t!("forge.common.cancel").to_string()).disabled(st.busy)
                             }),
                         )
                         .child(

@@ -943,7 +943,6 @@ command_palette.category.terminal: Terminal
 command_palette.category.logs: Logs
 command_palette.category.settings: Settings
 command_palette.category.pet: Pet
-command_palette.category.forge: Forge
 command_palette.action.refresh: Refresh Repository
 command_palette.action.commit: Commit Staged Changes
 command_palette.action.stash: Stash Changes
@@ -1341,26 +1340,3 @@ hub.remote_status_connecting: "Connecting to remote..."
 hub.remote_status_disconnected: "Remote disconnected (connects on open)"
 hub.remote_status_error: "Remote connection error: %{error}"
 hub.empty_filtered: "No repositories match the current filter."
-forge.display_name: "Forge (GitHub / GitLab)"
-forge.cmd.auth: "Connect / Manage GitHub & GitLab Accounts"
-forge.cmd.open_remote_repo: "Open Remote GitHub / GitLab Repository (No Clone)"
-forge.cmd.pull_requests: "Pull Requests / Merge Requests"
-forge.cmd.issues: "Issues"
-forge.hub.accounts: "GitHub / GitLab"
-forge.hub.accounts_tooltip: "Connect or manage GitHub / GitLab accounts"
-forge.hub.open_remote_repo: "Remote GitHub / GitLab"
-forge.hub.open_remote_repo_tooltip: "Open a GitHub / GitLab repository directly without cloning"
-forge.toolbar.connected: "%{provider} Connected"
-forge.toolbar.connect_provider: "Connect %{provider}"
-forge.toolbar.tooltip: "Connect or manage GitHub / GitLab accounts"
-forge.sidebar.pull_requests: "Pull Requests"
-forge.sidebar.issues: "Issues"
-forge.remote_repo.title: "Open Remote GitHub / GitLab Repository"
-forge.remote_repo.subtitle: "Browse branches, commit history, file tree, diffs, and PRs/Issues directly via the plugin virtual workspace without cloning."
-forge.remote_repo.input_label: "Repository URL or owner/repo"
-forge.remote_repo.input_placeholder: "e.g. owner/repo or full HTTPS / SSH repository URL"
-forge.remote_repo.host_label: "Host (optional, supports self-hosted instances)"
-forge.remote_repo.connect: "Open Remote"
-forge.remote_repo.connecting: "Connecting to remote repository…"
-forge.remote_repo.invalid_input: "Please enter a valid repository URL or owner/repo (e.g. org/repo)."
-forge.remote_repo.unsupported_provider: "No registered forge provider matched; switch platform or check the host."
