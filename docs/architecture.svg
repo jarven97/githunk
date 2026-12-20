@@ -22,7 +22,7 @@
     <rect x="92" y="2" width="14" height="14" rx="3" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
     <text x="112" y="13">Trait 抽象边界</text>
     <rect x="218" y="2" width="14" height="14" rx="3" fill="#ffedd5" stroke="#ea580c" stroke-width="1.2" stroke-dasharray="3 2"/>
-    <text x="238" y="13">可插拔远程扩展</text>
+    <text x="238" y="13">可插拔插件扩展</text>
     <rect x="342" y="2" width="14" height="14" rx="3" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.2"/>
     <text x="362" y="13">横切支撑</text>
   </g>
@@ -43,7 +43,7 @@
     <rect x="176" y="86" width="260" height="8" fill="#dbeafe"/>
     <text x="306" y="86" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">apps/desktop (githunk)</text>
     <text x="306" y="114" text-anchor="middle" font-size="12" fill="#334155">macOS / Windows 原生桌面壳层</text>
-    <text x="306" y="134" text-anchor="middle" font-size="11" fill="#64748b">窗口 · 托盘/Dock · 热键 · 桌宠浮窗 · 宿主装配</text>
+    <text x="306" y="134" text-anchor="middle" font-size="11" fill="#64748b">窗口 · 托盘/Dock · 热键 · 桌宠 · 插件装配</text>
 
     <!-- Web card -->
     <rect x="452" y="68" width="260" height="84" rx="7" fill="#ffffff" stroke="#3b82f6" stroke-width="1.4" filter="url(#card-shadow)"/>
@@ -77,11 +77,11 @@
 
     <!-- Subgroup 1: 共享核心工作台 -->
     <rect x="174" y="208" width="274" height="140" rx="7" fill="#ecfeff" stroke="#0891b2" stroke-width="1.2" stroke-dasharray="5 3"/>
-    <text x="311" y="227" text-anchor="middle" font-size="12" font-weight="700" fill="#155e75">共享核心工作台（零远程依赖）</text>
+    <text x="311" y="227" text-anchor="middle" font-size="12" font-weight="700" fill="#155e75">共享核心工作台（零插件依赖）</text>
 
     <rect x="188" y="238" width="246" height="46" rx="6" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3" filter="url(#card-shadow)"/>
     <text x="311" y="258" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">crates/workbench (AppShell)</text>
-    <text x="311" y="275" text-anchor="middle" font-size="11" fill="#475569">多仓库标签 · 工作区 · 命令面板 · 实时刷新</text>
+    <text x="311" y="275" text-anchor="middle" font-size="11" fill="#475569">多仓库标签 · PluginRegistry · 通用 UI 槽位</text>
 
     <rect x="188" y="292" width="246" height="46" rx="6" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3" filter="url(#card-shadow)"/>
     <text x="311" y="312" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">crates/ui</text>
@@ -107,15 +107,17 @@
     <text x="674" y="312" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">crates/terminal</text>
     <text x="674" y="329" text-anchor="middle" font-size="10.5" fill="#475569">内嵌 PTY (非 WASM)</text>
 
-    <!-- Subgroup 3: 可插拔 UI 扩展 -->
+    <!-- Subgroup 3: 可插拔工作台插件 -->
     <rect x="766" y="208" width="224" height="140" rx="7" fill="#fff7ed" stroke="#ea580c" stroke-width="1.4" stroke-dasharray="5 3"/>
-    <text x="878" y="227" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">可插拔 UI 扩展</text>
+    <text x="878" y="227" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">可插拔工作台插件</text>
 
-    <rect x="780" y="242" width="196" height="92" rx="6" fill="#ffffff" stroke="#ea580c" stroke-width="1.3" stroke-dasharray="5 2" filter="url(#card-shadow)"/>
-    <text x="878" y="266" text-anchor="middle" font-size="12.5" font-weight="700" fill="#9a3412">crates/remote_ui</text>
-    <text x="878" y="286" text-anchor="middle" font-size="11.5" fill="#7c2d12">SshRepoSourceProvider</text>
-    <text x="878" y="306" text-anchor="middle" font-size="10.5" fill="#9a3412">Remote-SSH 连接弹窗</text>
-    <text x="878" y="322" text-anchor="middle" font-size="10.5" fill="#9a3412">通过宿主注入 AppShell</text>
+    <rect x="780" y="238" width="196" height="46" rx="6" fill="#ffffff" stroke="#ea580c" stroke-width="1.3" stroke-dasharray="5 2" filter="url(#card-shadow)"/>
+    <text x="878" y="258" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">crates/remote_ui</text>
+    <text x="878" y="275" text-anchor="middle" font-size="10.5" fill="#7c2d12">SshRemotePlugin · SSH 后端+弹窗</text>
+
+    <rect x="780" y="292" width="196" height="46" rx="6" fill="#ffffff" stroke="#ea580c" stroke-width="1.3" stroke-dasharray="5 2" filter="url(#card-shadow)"/>
+    <text x="878" y="312" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">crates/forge_ui</text>
+    <text x="878" y="329" text-anchor="middle" font-size="10.5" fill="#7c2d12">ForgePlugin · OAuth/PR/Issue/链接</text>
   </g>
 
   <!-- Downward arrow L2 -> L3 -->
@@ -131,25 +133,25 @@
     <!-- Main band -->
     <rect x="156" y="388" width="852" height="122" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
 
-    <!-- Card 1: RepoSourceProvider -->
+    <!-- Card 1: WorkbenchPlugin -->
     <rect x="174" y="404" width="194" height="90" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.4" filter="url(#card-shadow)"/>
-    <text x="271" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">RepoSourceProvider</text>
-    <text x="271" y="448" text-anchor="middle" font-size="11" fill="#475569">仓库源 UI 插件 Trait</text>
-    <text x="271" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">Hub 按钮 · 命令面板</text>
-    <text x="271" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">连接弹窗分发上下文</text>
+    <text x="271" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">WorkbenchPlugin</text>
+    <text x="271" y="448" text-anchor="middle" font-size="11" fill="#475569">统一工作台插件契约</text>
+    <text x="271" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">命令面板 · UiSlot · 文本装饰</text>
+    <text x="271" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">自动注册 OriginBackendProvider</text>
 
     <!-- Card 2: crates/backend -->
     <rect x="382" y="404" width="210" height="90" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.4" filter="url(#card-shadow)"/>
     <text x="487" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">crates/backend</text>
-    <text x="487" y="448" text-anchor="middle" font-size="11" fill="#475569">BackendRouter · AppServices</text>
-    <text x="487" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">AsyncGitService 统一异步 Trait</text>
-    <text x="487" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">按 RepoOrigin 路由本地/远端</text>
+    <text x="487" y="448" text-anchor="middle" font-size="11" fill="#475569">CompositeBackendRouter</text>
+    <text x="487" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">OriginBackendProvider 动态分发</text>
+    <text x="487" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">AsyncGitService · AppServices</text>
 
     <!-- Card 3: crates/platform -->
     <rect x="606" y="404" width="184" height="90" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.4" filter="url(#card-shadow)"/>
     <text x="698" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">crates/platform</text>
     <text x="698" y="448" text-anchor="middle" font-size="11" fill="#475569">AppHost 宿主能力抽象</text>
-    <text x="698" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">HostCapabilities · 文件系统</text>
+    <text x="698" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">HostCapabilities · Keychain/FS</text>
     <text x="698" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">本地 / 内存配置持久化</text>
 
     <!-- Card 4: Domain models -->
@@ -192,17 +194,17 @@
     <text x="602" y="628" text-anchor="middle" font-size="11" fill="#475569">纯内存 Git 模拟</text>
     <text x="602" y="648" text-anchor="middle" font-size="10.5" fill="#64748b">零配置一键体验</text>
 
-    <!-- Subgroup 3: 可插拔远程实现 -->
+    <!-- Subgroup 3: 可插拔远程与 Forge 实现 -->
     <rect x="710" y="550" width="280" height="134" rx="7" fill="#fff7ed" stroke="#ea580c" stroke-width="1.4" stroke-dasharray="5 3"/>
-    <text x="850" y="569" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">可插拔远程实现（SSH / WebSocket）</text>
+    <text x="850" y="569" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">可插拔远程与 Forge 实现</text>
 
     <rect x="724" y="580" width="252" height="42" rx="6" fill="#ffffff" stroke="#ea580c" stroke-width="1.3" stroke-dasharray="5 2" filter="url(#card-shadow)"/>
-    <text x="850" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">crates/remote_client</text>
-    <text x="850" y="614" text-anchor="middle" font-size="10.5" fill="#7c2d12">原生 UDS/SSH · wasm32 WS RPC 客户端</text>
+    <text x="850" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">remote_client + remote_proto</text>
+    <text x="850" y="614" text-anchor="middle" font-size="10.5" fill="#7c2d12">UDS/SSH · wasm32 WS · 二进制帧协议</text>
 
     <rect x="724" y="628" width="252" height="42" rx="6" fill="#ffffff" stroke="#ea580c" stroke-width="1.3" stroke-dasharray="5 2" filter="url(#card-shadow)"/>
-    <text x="850" y="646" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">crates/remote_proto</text>
-    <text x="850" y="662" text-anchor="middle" font-size="10.5" fill="#7c2d12">二进制帧协议 · zstd/deflate · 路径安全校验</text>
+    <text x="850" y="646" text-anchor="middle" font-size="12" font-weight="700" fill="#9a3412">forge_api · github · gitlab · vfs</text>
+    <text x="850" y="662" text-anchor="middle" font-size="10.5" fill="#7c2d12">OAuth · PR/Issue · 零 Clone 虚拟工作区</text>
   </g>
 
   <!-- ==================== RIGHT CROSS-CUTTING SIDEBAR ==================== -->
