@@ -123,25 +123,27 @@ impl Render for ForgeSidebarPanelView {
                     .child(
                         div()
                             .relative()
-                            .child(
+                            .child({
+                                let auth_tooltip = if self.authenticated {
+                                    if is_zh_locale() {
+                                        format!("账号管理（已连接 {provider_name}）")
+                                    } else {
+                                        format!("Accounts ({provider_name} connected)")
+                                    }
+                                } else {
+                                    tr(
+                                        "账号管理（未连接，点击登录或添加账号）",
+                                        "Accounts (not connected, click to sign in)",
+                                    )
+                                    .to_owned()
+                                };
                                 Button::new(SharedString::from(format!("{prefix}-auth")))
                                     .icon(Icon::new(AssetIconName::Globe).size_3p5())
                                     .ghost()
                                     .xsmall()
                                     .p_0p5()
-                                    .tooltip(if self.authenticated {
-                                        if is_zh_locale() {
-                                            format!("账号管理（已连接 {provider_name}）")
-                                        } else {
-                                            format!("Accounts ({provider_name} connected)")
-                                        }
-                                    } else {
-                                        tr(
-                                            "账号管理（未连接，点击登录或添加账号）",
-                                            "Accounts (not connected, click to sign in)",
-                                        )
-                                        .to_owned()
-                                    })
+                                    .tooltip(auth_tooltip.clone())
+                                    .accessibility_label(auth_tooltip)
                                     .text_color(if self.authenticated {
                                         colors.foreground
                                     } else {
@@ -149,8 +151,8 @@ impl Render for ForgeSidebarPanelView {
                                     })
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.open_auth(window, cx);
-                                    })),
-                            )
+                                    }))
+                            })
                             .child(
                                 div()
                                     .absolute()
@@ -167,23 +169,27 @@ impl Render for ForgeSidebarPanelView {
                     .when(self.target.is_some(), |actions| {
                         actions
                             .child(
-                                Button::new(SharedString::from(format!("{prefix}-create-toggle")))
-                                    .icon(
-                                        Icon::new(if self.creating {
-                                            AssetIconName::X
-                                        } else {
-                                            AssetIconName::Plus
-                                        })
-                                        .size_3p5(),
-                                    )
-                                    .ghost()
-                                    .xsmall()
-                                    .p_0p5()
-                                    .tooltip(if self.creating {
+                                {
+                                    let create_label = if self.creating {
                                         tr("返回列表", "Back")
                                     } else {
                                         tr("新建", "New")
-                                    })
+                                    };
+                                    Button::new(SharedString::from(format!("{prefix}-create-toggle")))
+                                        .icon(
+                                            Icon::new(if self.creating {
+                                                AssetIconName::X
+                                            } else {
+                                                AssetIconName::Plus
+                                            })
+                                            .size_3p5(),
+                                        )
+                                        .ghost()
+                                        .xsmall()
+                                        .p_0p5()
+                                        .tooltip(create_label)
+                                        .accessibility_label(create_label)
+                                        .aria_expanded(self.creating)
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.creating = !view.creating;
                                         view.error = None;
@@ -248,20 +254,23 @@ impl Render for ForgeSidebarPanelView {
                                             }
                                         }
                                         cx.notify();
-                                    })),
+                                        }))
+                                }
                             )
-                            .child(
+                            .child({
+                                let refresh_label = tr("刷新", "Refresh");
                                 Button::new(SharedString::from(format!("{prefix}-refresh")))
                                     .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                                     .ghost()
                                     .xsmall()
                                     .p_0p5()
                                     .disabled(self.loading)
-                                    .tooltip(tr("刷新", "Refresh"))
+                                    .tooltip(refresh_label)
+                                    .accessibility_label(refresh_label)
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.restore_from_cache_or_load(true, cx);
-                                    })),
-                            )
+                                    }))
+                            })
                     }),
             );
 
@@ -321,7 +330,8 @@ impl Render for ForgeSidebarPanelView {
                 let mut btn = Button::new(SharedString::from(format!("{prefix}-remote-{idx}")))
                     .xsmall()
                     .label(label)
-                    .tooltip(tooltip);
+                    .tooltip(tooltip)
+                    .aria_selected(is_selected);
                 if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
                     btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
                 }
@@ -391,7 +401,8 @@ impl Render for ForgeSidebarPanelView {
                         let btn =
                             Button::new(SharedString::from(format!("{prefix}-filter-{label}")))
                                 .xsmall()
-                                .label(label);
+                                .label(label)
+                                .aria_selected(self.filter == f);
                         let btn = if self.filter == f {
                             btn.primary()
                         } else {
@@ -429,7 +440,8 @@ impl Render for ForgeSidebarPanelView {
                     let btn =
                         Button::new(SharedString::from(format!("{prefix}-switch-account-{idx}")))
                             .xsmall()
-                            .label(format!("@{}", acc.login));
+                            .label(format!("@{}", acc.login))
+                            .aria_selected(is_active);
                     let btn = if is_active {
                         btn.primary()
                     } else {

@@ -28,7 +28,8 @@ impl AppShell {
                     .small()
                     .ghost()
                     .icon(Icon::new(item.icon).size_3p5())
-                    .tooltip(tooltip)
+                    .tooltip(tooltip.clone())
+                    .accessibility_label(tooltip)
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.execute_plugin_command(&cmd_id, window, cx);
                     }));

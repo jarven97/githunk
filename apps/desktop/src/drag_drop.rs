@@ -232,12 +232,13 @@ impl<V: Render> DropTarget<V> {
 }
 
 impl<V: Render> Render for DropTarget<V> {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.cache_content {
-            self.content
-                .clone()
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element()
+            gpui_kit::base::cached_unless_a11y(
+                self.content.clone().into(),
+                StyleRefinement::default().size_full(),
+                window,
+            )
         } else {
             self.content.clone().into_any_element()
         };

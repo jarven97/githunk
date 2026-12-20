@@ -404,6 +404,7 @@ pub(super) fn open_connect_dialog(
                 .xsmall()
                 .disabled(is_connecting)
                 .label(t!("remote_ssh.mode_ssh").to_string())
+                .aria_selected(mode == ConnectMode::Ssh)
                 .on_click(move |_, window, cx| {
                     mode_to_ssh.update(cx, |m, cx| {
                         *m = ConnectMode::Ssh;
@@ -425,6 +426,7 @@ pub(super) fn open_connect_dialog(
                 .xsmall()
                 .disabled(is_connecting)
                 .label(t!("remote_ssh.mode_wss").to_string())
+                .aria_selected(mode == ConnectMode::WebSocket)
                 .on_click(move |_, window, cx| {
                     mode_to_ws.update(cx, |m, cx| {
                         *m = ConnectMode::WebSocket;
@@ -485,6 +487,7 @@ pub(super) fn open_connect_dialog(
                         .xsmall()
                         .outline()
                         .disabled(is_connecting)
+                        .accessibility_label(label.clone())
                         .child(
                             h_flex()
                                 .items_center()
@@ -531,6 +534,7 @@ pub(super) fn open_connect_dialog(
                         .xsmall()
                         .outline()
                         .disabled(is_connecting)
+                        .accessibility_label(label.clone())
                         .child(
                             h_flex()
                                 .items_center()
@@ -630,7 +634,10 @@ pub(super) fn open_connect_dialog(
                                 .text_color(colors.muted_foreground)
                                 .child(t!("remote_ssh.ws_url_label").to_string()),
                         )
-                        .child(Input::new(&ws_url_for_ui)),
+                        .child(
+                            Input::new(&ws_url_for_ui)
+                                .aria_label(t!("remote_ssh.ws_url_label").to_string()),
+                        ),
                 )
                 .child(
                     v_flex()
@@ -641,7 +648,10 @@ pub(super) fn open_connect_dialog(
                                 .text_color(colors.muted_foreground)
                                 .child(t!("remote_ssh.ws_token_label").to_string()),
                         )
-                        .child(Input::new(&ws_token_for_ui)),
+                        .child(
+                            Input::new(&ws_token_for_ui)
+                                .aria_label(t!("remote_ssh.ws_token_label").to_string()),
+                        ),
                 )
         });
         #[cfg(target_family = "wasm")]
@@ -668,7 +678,10 @@ pub(super) fn open_connect_dialog(
                                         .text_color(colors.muted_foreground)
                                         .child(t!("remote_ssh.destination_label").to_string()),
                                 )
-                                .child(Input::new(&dest_input)),
+                                .child(
+                                    Input::new(&dest_input)
+                                        .aria_label(t!("remote_ssh.destination_label").to_string()),
+                                ),
                         )
                     })
                     .child(
@@ -680,7 +693,10 @@ pub(super) fn open_connect_dialog(
                                     .text_color(colors.muted_foreground)
                                     .child(t!("remote_ssh.path_label").to_string()),
                             )
-                            .child(Input::new(&repo_path_input)),
+                            .child(
+                                Input::new(&repo_path_input)
+                                    .aria_label(t!("remote_ssh.path_label").to_string()),
+                            ),
                     )
                     .when(!is_ws_mode && !cfg!(target_family = "wasm"), |col| {
                         col.child(
@@ -708,22 +724,32 @@ pub(super) fn open_connect_dialog(
                                                     .text_color(colors.muted_foreground)
                                                     .child(t!("remote_ssh.alias_label").to_string()),
                                             )
-                                            .child(Input::new(&ssh_alias_input)),
+                                            .child(
+                                                Input::new(&ssh_alias_input)
+                                                    .aria_label(t!("remote_ssh.alias_label").to_string()),
+                                            ),
                                     )
                                 }),
                         )
                     })
                     .when(!is_ws_mode, |col| {
+                        let advanced_label = t!("remote_ssh.advanced_options").to_string();
                         col.child(
                             h_flex()
                                 .id("remote-ssh-advanced-toggle")
+                                .aria_label(advanced_label.clone())
+                                .aria_expanded(show_advanced)
                                 .items_center()
                                 .gap_1()
                                 .pt_1()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black())
                                 .cursor_pointer()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .hover(|s| s.text_color(colors.foreground))
+                                .focus_visible(|s| s.border_color(colors.ring))
                                 .on_click(move |_, window, cx| {
                                     toggle_advanced.update(cx, |open, cx| {
                                         *open = !*open;
@@ -764,7 +790,10 @@ pub(super) fn open_connect_dialog(
                                                             t!("remote_ssh.port_label").to_string(),
                                                         ),
                                                 )
-                                                .child(Input::new(&ssh_port_input)),
+                                                .child(
+                                                    Input::new(&ssh_port_input)
+                                                        .aria_label(t!("remote_ssh.port_label").to_string()),
+                                                ),
                                         )
                                         .child(
                                             v_flex()
@@ -779,7 +808,10 @@ pub(super) fn open_connect_dialog(
                                                                 .to_string(),
                                                         ),
                                                 )
-                                                .child(Input::new(&ssh_socket_input)),
+                                                .child(
+                                                    Input::new(&ssh_socket_input)
+                                                        .aria_label(t!("remote_ssh.socket_label").to_string()),
+                                                ),
                                         ),
                                 )
                                 .child(
@@ -793,7 +825,10 @@ pub(super) fn open_connect_dialog(
                                                     t!("remote_ssh.identity_label").to_string(),
                                                 ),
                                         )
-                                        .child(Input::new(&ssh_identity_input)),
+                                        .child(
+                                            Input::new(&ssh_identity_input)
+                                                .aria_label(t!("remote_ssh.identity_label").to_string()),
+                                        ),
                                 ),
                         )
                     })

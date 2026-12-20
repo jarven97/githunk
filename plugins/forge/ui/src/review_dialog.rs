@@ -113,7 +113,8 @@ pub(crate) fn open_push_review_dialog(
                 let btn = Button::new(SharedString::from(format!("forge-review-decision-{idx}")))
                     .small()
                     .disabled(st.submitting)
-                    .label(label);
+                    .label(label)
+                    .aria_selected(is_selected);
                 let btn = if is_selected {
                     btn.primary()
                 } else {
@@ -230,7 +231,12 @@ pub(crate) fn open_push_review_dialog(
                                 .text_color(colors.muted_foreground)
                                 .child(tr("评审说明", "Review Summary")),
                         )
-                        .child(div().h(px(140.0)).child(Textarea::new(&body_input))),
+                        .child(
+                            div().h(px(140.0)).child(
+                                Textarea::new(&body_input)
+                                    .aria_label(tr("评审说明", "Review Summary")),
+                            ),
+                        ),
                 );
 
             if let Some(err_msg) = st.error.clone() {

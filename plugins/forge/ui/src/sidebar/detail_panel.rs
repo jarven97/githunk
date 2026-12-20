@@ -33,13 +33,30 @@ impl ForgeSidebarPanelView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Input::new(&self.title_input).small());
+                .child(
+                    Input::new(&self.title_input)
+                        .small()
+                        .aria_label(tr("标题", "Title")),
+                );
             if self.mode == ForgeSidebarMode::PullRequests {
                 form = form
-                    .child(Input::new(&self.source_input).small())
-                    .child(Input::new(&self.target_input).small());
+                    .child(
+                        Input::new(&self.source_input)
+                            .small()
+                            .aria_label(tr("源分支", "Source branch")),
+                    )
+                    .child(
+                        Input::new(&self.target_input)
+                            .small()
+                            .aria_label(tr("目标分支", "Target branch")),
+                    );
             }
-            form.child(div().h(px(120.0)).child(Textarea::new(&self.body_input)))
+            form.child(
+                div().h(px(120.0)).child(
+                    Textarea::new(&self.body_input)
+                        .aria_label(tr("描述", "Description")),
+                ),
+            )
                 .child(
                     div()
                         .flex()

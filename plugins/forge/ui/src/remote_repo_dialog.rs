@@ -375,7 +375,8 @@ pub(crate) fn open_forge_remote_repo_dialog(
                         Button::new(SharedString::from(format!("forge-remote-account-{idx}")))
                             .xsmall()
                             .disabled(st.busy)
-                            .label(pill_label);
+                            .label(pill_label)
+                            .aria_selected(is_selected);
                     let btn = if is_selected {
                         btn.primary()
                     } else {
@@ -408,7 +409,8 @@ pub(crate) fn open_forge_remote_repo_dialog(
                 let anon_btn = Button::new("forge-remote-account-anonymous")
                     .xsmall()
                     .disabled(st.busy)
-                    .label(t!("forge.remote_repo.account_anonymous").to_string());
+                    .label(t!("forge.remote_repo.account_anonymous").to_string())
+                    .aria_selected(is_anonymous);
                 let anon_btn = if is_anonymous {
                     anon_btn.primary()
                 } else {
@@ -458,7 +460,11 @@ pub(crate) fn open_forge_remote_repo_dialog(
                             .text_color(colors.muted_foreground)
                             .child(t!("forge.remote_repo.input_label").to_string()),
                     )
-                    .child(Input::new(&repo_input).small()),
+                    .child(
+                        Input::new(&repo_input)
+                            .small()
+                            .aria_label(t!("forge.remote_repo.input_label").to_string()),
+                    ),
             );
 
             if let Some(acc_for_refresh) = selected_account.clone() {
@@ -561,15 +567,21 @@ pub(crate) fn open_forge_remote_repo_dialog(
                             .filter(|s| !s.is_empty())
                             .map(str::to_owned);
 
+                        let row_aria_label = format!("{full_name} ({badge_label})");
                         rows = rows.child(
                             div()
                                 .id(SharedString::from(format!("forge-remote-repo-row-{idx}")))
+                                .aria_label(row_aria_label)
+                                .aria_selected(is_selected_row)
                                 .px_2()
                                 .py_1p5()
                                 .rounded_sm()
+                                .border_1()
+                                .border_color(gpui_kit::transparent_black())
                                 .cursor_pointer()
                                 .when(is_selected_row, |el| el.bg(colors.accent.opacity(0.25)))
                                 .hover(|s| s.bg(colors.list_hover))
+                                .focus_visible(|s| s.border_color(colors.ring))
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()

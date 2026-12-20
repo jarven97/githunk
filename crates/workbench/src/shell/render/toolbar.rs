@@ -718,7 +718,8 @@ impl AppShell {
                     .rounded_sm()
                     .icon(Icon::new(item.icon).size_3p5())
                     .label(item.label)
-                    .tooltip(tooltip)
+                    .tooltip(tooltip.clone())
+                    .accessibility_label(tooltip)
                     .on_click(move |_, window, cx| {
                         app.update(cx, |app, cx| {
                             app.execute_plugin_command(&cmd_id, window, cx);

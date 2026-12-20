@@ -139,7 +139,8 @@ pub(crate) fn open_forge_auth_dialog(
                     let label = p.display_name().to_owned();
                     let mut btn = Button::new(SharedString::from(format!("forge-auth-prov-{idx}")))
                         .small()
-                        .label(label);
+                        .label(label)
+                        .aria_selected(selected);
                     if let Some(icon_path) = provider_icon_path(p.id()) {
                         btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3p5());
                     }
@@ -411,7 +412,7 @@ pub(crate) fn open_forge_auth_dialog(
                                     "Host (supports self-hosted GitHub Enterprise / GitLab)",
                                 )),
                         )
-                        .child(Input::new(&host_input).small()),
+                        .child(Input::new(&host_input).small().aria_label("Host")),
                 )
                 .child(
                     div()
@@ -427,7 +428,11 @@ pub(crate) fn open_forge_auth_dialog(
                                     "SSH Host aliases (optional, matches ~/.ssh/config Host)",
                                 )),
                         )
-                        .child(Input::new(&ssh_aliases_input).small()),
+                        .child(
+                            Input::new(&ssh_aliases_input)
+                                .small()
+                                .aria_label(tr("SSH Host 别名", "SSH Host aliases")),
+                        ),
                 );
 
             match &auth_method {
@@ -861,7 +866,13 @@ pub(crate) fn open_forge_auth_dialog(
                                 .flex()
                                 .flex_row()
                                 .gap_2()
-                                .child(div().flex_1().child(Input::new(&pat_input).small()))
+                                .child(
+                                    div().flex_1().child(
+                                        Input::new(&pat_input)
+                                            .small()
+                                            .aria_label("Personal Access Token"),
+                                    ),
+                                )
                                 .child(
                                     Button::new("forge-pat-save")
                                         .secondary()
