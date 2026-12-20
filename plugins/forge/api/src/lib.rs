@@ -277,6 +277,17 @@ pub trait ForgeProvider: 'static {
     }
 }
 
+/// A resolved Forge remote entry associating a Git remote name (e.g. `"origin"`,
+/// `"upstream"`) with its matched [`ForgeProvider`], [`ForgeRepoRef`], and optional
+/// `~/.ssh/config` `Host` alias.
+#[derive(Clone)]
+pub struct ResolvedForgeRemote {
+    pub remote_name: String,
+    pub provider: Rc<dyn ForgeProvider>,
+    pub repo: ForgeRepoRef,
+    pub ssh_alias: Option<String>,
+}
+
 /// Registry held by `AppShell` that matches repository remotes against all
 /// host-registered [`ForgeProvider`] plugins.
 #[derive(Default)]
@@ -340,6 +351,52 @@ impl ForgeRegistry {
             return Some((provider, repo_ref, alias));
         }
         None
+    }
+
+    /// Resolves all matching remotes from a repository's remote list while
+    /// expanding `~/.ssh/config` `Host` aliases. `"origin"` is placed first
+    /// when present; remaining remotes keep their input order.
+    pub fn resolve_all_remotes_with_ssh_aliases<'a, I>(
+        &self,
+        remotes: I,
+        ssh_aliases: &BTreeMap<String, String>,
+    ) -> Vec<ResolvedForgeRemote>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        let mut origin_entries = Vec::new();
+        let mut other_entries = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        for (name, url) in remotes {
+            if let Some((provider, repo, ssh_alias)) =
+                self.resolve_remote_with_ssh_aliases(url, ssh_aliases)
+            {
+                let dedup_key = (
+                    name.to_owned(),
+                    provider.id().to_owned(),
+                    repo.host.clone(),
+                    repo.full_name(),
+                );
+                if !seen.insert(dedup_key) {
+                    continue;
+                }
+                let entry = ResolvedForgeRemote {
+                    remote_name: name.to_owned(),
+                    provider,
+                    repo,
+                    ssh_alias,
+                };
+                if name == "origin" {
+                    origin_entries.push(entry);
+                } else {
+                    other_entries.push(entry);
+                }
+            }
+        }
+
+        origin_entries.extend(other_entries);
+        origin_entries
     }
 
     /// Resolves the first matching remote from a repository's remote list,
@@ -442,5 +499,115 @@ mod service_key_tests {
             .get::<ForgeContextKey>()
             .expect("ForgeContextKey should resolve after self-registration");
         assert_eq!(found.provider_names(), vec!["GitHub".to_owned()]);
+    }
+
+    struct PrefixProvider {
+        id: &'static str,
+        host: &'static str,
+    }
+
+    impl ForgeProvider for PrefixProvider {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> &'static str {
+            self.id
+        }
+        fn capabilities(&self) -> ForgeCapabilities {
+            ForgeCapabilities::default()
+        }
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+        fn match_remote(&self, remote_url: &str) -> Option<ForgeRepoRef> {
+            let parsed = parse_git_remote_url(remote_url)?;
+            if parsed.host.eq_ignore_ascii_case(self.host) {
+                Some(ForgeRepoRef {
+                    provider_id: self.id.to_owned(),
+                    host: parsed.host.to_ascii_lowercase(),
+                    namespace: parsed.namespace,
+                    name: parsed.name,
+                })
+            } else {
+                None
+            }
+        }
+        fn set_token(&self, _host: &str, _token: Option<String>) {}
+        fn has_token(&self, _host: &str) -> bool {
+            false
+        }
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> ForgeFuture<PullRequestDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreatePrRequest,
+        ) -> ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+            _request: SubmitReviewRequest,
+        ) -> ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn list_issues(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> ForgeFuture<Vec<IssueSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_issue(&self, _repo: &ForgeRepoRef, _number: u64) -> ForgeFuture<IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreateIssueRequest,
+        ) -> ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+    }
+
+    #[test]
+    fn resolve_all_remotes_places_origin_first_and_skips_unsupported() {
+        let mut registry = ForgeRegistry::new();
+        registry.register(Rc::new(PrefixProvider {
+            id: "github",
+            host: "gh.example",
+        }));
+        registry.register(Rc::new(PrefixProvider {
+            id: "gitlab",
+            host: "gl.example",
+        }));
+
+        let remotes = vec![
+            ("upstream", "git@gh.example:org/main.git"),
+            ("origin", "git@gh.example:me/fork.git"),
+            ("corp-gl", "git@gl.example:team/app.git"),
+            ("mirror-gl", "git@gl.example:backup/app.git"),
+            ("other", "git@bitbucket.example:team/other.git"),
+        ];
+
+        let resolved = registry.resolve_all_remotes_with_ssh_aliases(remotes, &BTreeMap::new());
+        let names: Vec<&str> = resolved.iter().map(|r| r.remote_name.as_str()).collect();
+        assert_eq!(names, vec!["origin", "upstream", "corp-gl", "mirror-gl"]);
+        assert_eq!(resolved[0].provider.id(), "github");
+        assert_eq!(resolved[2].provider.id(), "gitlab");
     }
 }

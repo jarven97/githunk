@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use githunk_plugin_api::{
 };
 use githunk_plugin_forge_api::{
     AutolinkSpan, ForgeContextProvider, ForgeProvider, ForgeRegistry, ForgeRepoRef,
-    load_user_ssh_config_aliases, parse_autolinks,
+    ForgeRepositorySummary, load_user_ssh_config_aliases, parse_autolinks,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::{App, Entity, Window};
@@ -44,6 +44,8 @@ use sidebar::{ForgeSidebarMode, ForgeSidebarPanelView, render_or_create_sidebar_
 pub const GITHUB_ICON_PATH: &str = "icons/github.svg";
 pub const GITLAB_ICON_PATH: &str = "icons/gitlab.svg";
 
+pub(crate) type AccountReposCache = Rc<RefCell<HashMap<String, Vec<ForgeRepositorySummary>>>>;
+
 pub(crate) fn provider_icon_path(provider_id: &str) -> Option<&'static str> {
     match provider_id {
         "github" => Some(GITHUB_ICON_PATH),
@@ -59,6 +61,8 @@ pub struct ForgePlugin {
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
     ssh_aliases: Rc<BTreeMap<String, String>>,
+    selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
+    account_repos_cache: AccountReposCache,
     pr_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
     issues_sidebar_view: Rc<RefCell<Option<Entity<ForgeSidebarPanelView>>>>,
 }
@@ -113,6 +117,8 @@ impl ForgePlugin {
             ssh_aliases: Rc::new(load_user_ssh_config_aliases(
                 std::env::var_os("HOME").map(PathBuf::from).as_deref(),
             )),
+            selected_remote_by_worktree: Rc::new(RefCell::new(HashMap::new())),
+            account_repos_cache: Rc::new(RefCell::new(HashMap::new())),
             pr_sidebar_view: Rc::new(RefCell::new(None)),
             issues_sidebar_view: Rc::new(RefCell::new(None)),
         }
@@ -221,6 +227,7 @@ impl WorkbenchPlugin for ForgePlugin {
             let pr_registry = Rc::clone(&self.registry);
             let pr_auth_rev = Rc::clone(&self.auth_revision);
             let pr_ssh_aliases = Rc::clone(&self.ssh_aliases);
+            let pr_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
             let pr_slot = Rc::clone(&self.pr_sidebar_view);
             registrar.register_view(ViewContribution {
                 id: Self::VIEW_PULL_REQUESTS,
@@ -236,6 +243,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         &pr_registry,
                         &pr_auth_rev,
                         &pr_ssh_aliases,
+                        &pr_selected_remote,
                         ctx,
                         window,
                         cx,
@@ -246,6 +254,7 @@ impl WorkbenchPlugin for ForgePlugin {
             let issues_registry = Rc::clone(&self.registry);
             let issues_auth_rev = Rc::clone(&self.auth_revision);
             let issues_ssh_aliases = Rc::clone(&self.ssh_aliases);
+            let issues_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
             let issues_slot = Rc::clone(&self.issues_sidebar_view);
             registrar.register_view(ViewContribution {
                 id: Self::VIEW_ISSUES,
@@ -261,6 +270,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         &issues_registry,
                         &issues_auth_rev,
                         &issues_ssh_aliases,
+                        &issues_selected_remote,
                         ctx,
                         window,
                         cx,
@@ -331,7 +341,24 @@ impl WorkbenchPlugin for ForgePlugin {
         }
     }
 
-    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
+    fn origin_display_path(&self, origin: &githunk_git_types::RepoOrigin) -> Option<String> {
+        let githunk_git_types::RepoOrigin::Virtual {
+            provider_id,
+            locator,
+            ..
+        } = origin
+        else {
+            return None;
+        };
+        if provider_id != githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID {
+            return None;
+        }
+        let repo = githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
+        let scheme = "https";
+        Some(format!("{scheme}://{}/{}", repo.host, repo.full_name()))
+    }
+
+    fn ui_items(&self, slot: UiSlot, ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         if self.registry.is_empty() {
             return Vec::new();
         }
@@ -361,11 +388,14 @@ impl WorkbenchPlugin for ForgePlugin {
                 items
             }
             UiSlot::HubHeader => {
-                let mut accounts = UiItemContribution::new(
-                    Self::CMD_AUTH,
-                    t!("forge.hub.accounts").to_string(),
-                    AssetIconName::Globe,
-                );
+                let account_count = load_forge_config(ctx.settings).accounts.len();
+                let label = if account_count > 0 {
+                    t!("forge.hub.accounts_with_count", count = account_count).to_string()
+                } else {
+                    t!("forge.hub.accounts").to_string()
+                };
+                let mut accounts =
+                    UiItemContribution::new(Self::CMD_AUTH, label, AssetIconName::Globe);
                 accounts.tooltip = Some(t!("forge.hub.accounts_tooltip").to_string());
                 vec![accounts]
             }
@@ -520,6 +550,12 @@ impl WorkbenchPlugin for ForgePlugin {
     ) -> bool {
         match command_id {
             Self::CMD_AUTH => {
+                let repos_cache = Rc::clone(&self.account_repos_cache);
+                let notify = Rc::clone(&ctx.notify);
+                let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+                    repos_cache.borrow_mut().clear();
+                    notify(cx);
+                });
                 open_forge_auth_dialog(
                     &self.registry,
                     &ctx.host,
@@ -527,7 +563,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     &self.ssh_aliases,
                     ctx.active_repo.as_ref(),
                     Rc::clone(&self.auth_revision),
-                    Some(Rc::clone(&ctx.notify)),
+                    Some(on_changed),
                     window,
                     cx,
                 );
@@ -540,6 +576,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     &ctx.host,
                     Rc::clone(&ctx.settings),
                     &self.ssh_aliases,
+                    Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
                     Rc::clone(&ctx.open_repository),
                     window,
@@ -554,6 +591,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     &ctx.host,
                     Rc::clone(&ctx.settings),
                     &self.ssh_aliases,
+                    Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
                     Rc::clone(&ctx.open_repository),
                     window,

@@ -10,11 +10,13 @@ use githunk_plugin_forge_api::{
 };
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, FontWeight, SharedString, Window, div, px};
 
@@ -23,6 +25,7 @@ use crate::accounts::{
     finalize_account_authentication, load_forge_config, parse_ssh_aliases_input,
     restore_token_from_host, save_forge_config, sync_custom_hosts_from_config,
 };
+use crate::provider_icon_path;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_forge_auth_dialog(
@@ -73,8 +76,8 @@ pub(crate) fn open_forge_auth_dialog(
         input
     });
     let ssh_aliases_input = cx.new(|cx| {
-        let mut input =
-            InputState::new(window, cx).placeholder("SSH Host 别名，如 github-work（可选，逗号分隔）");
+        let mut input = InputState::new(window, cx)
+            .placeholder("SSH Host 别名，如 github-work（可选，逗号分隔）");
         if !initial_ssh_alias.is_empty() {
             input.set_value(initial_ssh_alias, window, cx);
         }
@@ -136,9 +139,12 @@ pub(crate) fn open_forge_auth_dialog(
                     let providers_rc = Rc::clone(&providers_rc);
                     let host_api = Arc::clone(&host_api);
                     let label = p.display_name().to_owned();
-                    let btn = Button::new(SharedString::from(format!("forge-auth-prov-{idx}")))
+                    let mut btn = Button::new(SharedString::from(format!("forge-auth-prov-{idx}")))
                         .small()
                         .label(label);
+                    if let Some(icon_path) = provider_icon_path(p.id()) {
+                        btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3p5());
+                    }
                     let btn = if selected {
                         btn.primary()
                     } else {
@@ -166,59 +172,28 @@ pub(crate) fn open_forge_auth_dialog(
                 })
                 .collect();
 
-            let mut body = div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .child(div().flex().flex_row().gap_2().children(provider_buttons))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(if is_connected {
-                                    colors.success
-                                } else {
-                                    colors.muted_foreground
-                                })
-                                .child(if host_account_count > 0 {
-                                    format!("{host_account_count} 个账号已连接 ({current_host})")
-                                } else if is_connected {
-                                    format!("已连接 ({current_host})")
-                                } else {
-                                    "未连接".to_owned()
-                                }),
-                        ),
-                );
+            let mut body = div().flex().flex_col().gap(px(10.0));
 
-            if !config.accounts.is_empty() {
-                let mut accounts_list = div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
+            // Connected accounts management section (add, switch default, delete)
+            let accounts_section = if config.accounts.is_empty() {
+                div()
+                    .p_2p5()
                     .rounded_md()
                     .border_1()
                     .border_color(colors.border)
-                    .bg(colors.muted.opacity(0.35))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.muted_foreground)
-                            .child(format!("已连接账号 ({})", config.accounts.len())),
-                    );
-
+                    .bg(colors.muted.opacity(0.3))
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child("尚未添加任何 GitHub / GitLab 账号，请在下方选择平台登录或粘贴 Token。")
+            } else {
+                let mut rows = div().flex().flex_col().gap_1();
                 for (idx, acc) in config.accounts.iter().enumerate() {
                     let acc_id_default = acc.id.clone();
                     let acc_id_remove = acc.id.clone();
                     let acc_provider = acc.provider.clone();
                     let acc_host = acc.host.clone();
                     let acc_login = acc.login.clone();
+                    let acc_login_remove = acc.login.clone();
                     let settings_default = Rc::clone(&settings);
                     let settings_remove = Rc::clone(&settings);
                     let notify_default = Rc::clone(&notify_auth_changed);
@@ -227,8 +202,14 @@ pub(crate) fn open_forge_auth_dialog(
                     let state_remove = state.clone();
                     let providers_remove = Rc::clone(&providers_rc);
                     let host_api_remove = Arc::clone(&host_api);
+                    let icon_path = provider_icon_path(&acc.provider);
 
-                    let mut subtitle = format!("{} · {}", acc.provider, acc.host);
+                    let provider_label = match acc.provider.as_str() {
+                        "github" => "GitHub",
+                        "gitlab" => "GitLab",
+                        other => other,
+                    };
+                    let mut subtitle = format!("{provider_label} · {}", acc.host);
                     if acc.is_default {
                         subtitle.push_str(" · 默认");
                     }
@@ -236,33 +217,52 @@ pub(crate) fn open_forge_auth_dialog(
                         subtitle.push_str(&format!(" · SSH: {}", acc.ssh_hosts.join(", ")));
                     }
 
-                    accounts_list = accounts_list.child(
+                    rows = rows.child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .py_0p5()
+                            .px_1p5()
+                            .py_1()
+                            .rounded_sm()
+                            .hover(|s| s.bg(colors.list_hover))
                             .child(
                                 div()
                                     .min_w_0()
                                     .flex_1()
                                     .flex()
-                                    .flex_col()
+                                    .items_center()
+                                    .gap_2()
+                                    .when_some(icon_path, |row, path| {
+                                        row.child(
+                                            Icon::empty()
+                                                .path(SharedString::from(path))
+                                                .size_4()
+                                                .flex_shrink_0(),
+                                        )
+                                    })
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(colors.foreground)
-                                            .child(format!("@{}", acc.login)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .truncate()
-                                            .text_color(colors.muted_foreground)
-                                            .child(subtitle),
+                                            .min_w_0()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(colors.foreground)
+                                                    .child(format!("@{}", acc.login)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .truncate()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(subtitle),
+                                            ),
                                     ),
                             )
                             .child(
@@ -301,7 +301,7 @@ pub(crate) fn open_forge_auth_dialog(
                                         )))
                                         .danger()
                                         .xsmall()
-                                        .label("断开")
+                                        .label("删除")
                                         .on_click(move |_, window, cx| {
                                             if let Some(p) = providers_remove
                                                 .iter()
@@ -319,7 +319,9 @@ pub(crate) fn open_forge_auth_dialog(
                                             save_forge_config(&settings_remove, &next);
                                             state_remove.update(cx, |s, cx| {
                                                 s.error = None;
-                                                s.status = Some("已断开账号".into());
+                                                s.status = Some(format!(
+                                                    "已删除账号 @{acc_login_remove}"
+                                                ));
                                                 cx.notify();
                                             });
                                             notify_remove(cx);
@@ -330,10 +332,65 @@ pub(crate) fn open_forge_auth_dialog(
                     );
                 }
 
-                body = body.child(accounts_list);
-            }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.muted.opacity(0.35))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.muted_foreground)
+                            .child(format!("已添加账号 ({})", config.accounts.len())),
+                    )
+                    .child(div().max_h(px(180.0)).overflow_y_scrollbar().child(rows))
+            };
 
             body = body
+                .child(accounts_section)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child("添加账号"),
+                                )
+                                .children(provider_buttons),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if is_connected {
+                                    colors.success
+                                } else {
+                                    colors.muted_foreground
+                                })
+                                .child(if host_account_count > 0 {
+                                    format!("{host_account_count} 个已登录 ({current_host})")
+                                } else if is_connected {
+                                    format!("已登录 ({current_host})")
+                                } else {
+                                    "未登录".to_owned()
+                                }),
+                        ),
+                )
                 .child(
                     div()
                         .flex()
@@ -366,12 +423,12 @@ pub(crate) fn open_forge_auth_dialog(
                     let prov_start = Rc::clone(&provider);
                     let host_start = current_host.clone();
                     let state_start = state.clone();
-                    let mut oauth_row = div().flex().flex_row().gap_2().child(
+                    let mut oauth_row = div().flex().flex_row().flex_wrap().gap_2().child(
                         Button::new("forge-device-start")
                             .primary()
                             .small()
                             .disabled(st.busy)
-                            .label("Start OAuth Device Login")
+                            .label("浏览器 OAuth 登录")
                             .on_click(move |_, _window, cx| {
                                 let prov = Rc::clone(&prov_start);
                                 let host = host_start.clone();
@@ -379,7 +436,7 @@ pub(crate) fn open_forge_auth_dialog(
                                 state.update(cx, |s, cx| {
                                     s.busy = true;
                                     s.error = None;
-                                    s.status = Some("Requesting device code...".into());
+                                    s.status = Some("正在请求设备授权码...".into());
                                     cx.notify();
                                 });
                                 cx.spawn(async move |cx| {
@@ -390,7 +447,7 @@ pub(crate) fn open_forge_auth_dialog(
                                             match res {
                                                 Ok(challenge) => {
                                                     s.status = Some(format!(
-                                                        "Enter code {} in your browser, then click Complete Sign-In.",
+                                                        "请在浏览器中输入授权码 {}，完成后点击「完成登录」。",
                                                         challenge.user_code
                                                     ));
                                                     s.device_challenge = Some(challenge);
@@ -416,7 +473,7 @@ pub(crate) fn open_forge_auth_dialog(
                             Button::new("forge-device-open")
                                 .secondary()
                                 .small()
-                                .label(format!("Copy {} & Open Browser", challenge.user_code))
+                                .label(format!("复制 {} 并打开浏览器", challenge.user_code))
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         code_for_copy.clone(),
@@ -438,7 +495,7 @@ pub(crate) fn open_forge_auth_dialog(
                                 .primary()
                                 .small()
                                 .disabled(st.busy)
-                                .label("Complete Sign-In")
+                                .label("完成登录")
                                 .on_click(move |_, _window, cx| {
                                     let prov = Rc::clone(&prov_poll);
                                     let host = host_poll.clone();
@@ -477,7 +534,7 @@ pub(crate) fn open_forge_auth_dialog(
                                                                 authed = true;
                                                                 s.device_challenge = None;
                                                                 s.status = Some(format!(
-                                                                    "已连接账号 @{} ({})",
+                                                                    "已添加账号 @{} ({})",
                                                                     acc.login, acc.host
                                                                 ));
                                                             }
@@ -497,28 +554,26 @@ pub(crate) fn open_forge_auth_dialog(
                                                         match other {
                                                             Ok(DevicePollOutcome::Pending) => {
                                                                 s.status = Some(
-                                                                    "Waiting for browser authorization..."
-                                                                        .into(),
+                                                                    "等待浏览器完成授权...".into(),
                                                                 );
                                                             }
                                                             Ok(DevicePollOutcome::SlowDown {
                                                                 next_interval_secs,
                                                             }) => {
                                                                 s.status = Some(format!(
-                                                                    "Please wait {next_interval_secs}s and retry."
+                                                                    "请等待 {next_interval_secs} 秒后重试。"
                                                                 ));
                                                             }
                                                             Ok(DevicePollOutcome::Denied) => {
                                                                 s.device_challenge = None;
                                                                 s.error = Some(
-                                                                    "Authorization was denied."
-                                                                        .into(),
+                                                                    "授权已被拒绝。".into(),
                                                                 );
                                                             }
                                                             Ok(DevicePollOutcome::Expired) => {
                                                                 s.device_challenge = None;
                                                                 s.error = Some(
-                                                                    "Device code expired. Start again."
+                                                                    "授权码已过期，请重新开始。"
                                                                         .into(),
                                                                 );
                                                             }
@@ -557,7 +612,7 @@ pub(crate) fn open_forge_auth_dialog(
                                 .small()
                                 .disabled(st.busy)
                                 .label(format!(
-                                    "Sign in with {} (Browser OAuth PKCE)",
+                                    "使用 {} 浏览器登录 (OAuth PKCE)",
                                     provider.display_name()
                                 ))
                                 .on_click(move |_, _window, cx| {
@@ -606,9 +661,7 @@ pub(crate) fn open_forge_auth_dialog(
                                     state.update(cx, |s, cx| {
                                         s.busy = true;
                                         s.error = None;
-                                        s.status = Some(
-                                            "Waiting for browser OAuth callback...".into(),
-                                        );
+                                        s.status = Some("等待浏览器 OAuth 回调...".into());
                                         cx.notify();
                                     });
                                     let expected_state = pkce.state.clone();
@@ -657,7 +710,7 @@ pub(crate) fn open_forge_auth_dialog(
                                                     Ok(acc) => {
                                                         authed = true;
                                                         s.status = Some(format!(
-                                                            "已连接账号 @{} ({})",
+                                                            "已添加账号 @{} ({})",
                                                             acc.login, acc.host
                                                         ));
                                                     }
@@ -683,7 +736,7 @@ pub(crate) fn open_forge_auth_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Local loopback OAuth is desktop-only; use a Personal Access Token below in Web mode."),
+                                .child("Web 模式下不支持本地 OAuth 回调，请使用下方 Personal Access Token 添加账号。"),
                         );
                     }
                 }
@@ -694,7 +747,7 @@ pub(crate) fn open_forge_auth_dialog(
                         Button::new("forge-open-pat-url")
                             .secondary()
                             .small()
-                            .label("Create Personal Access Token in Browser")
+                            .label("在浏览器中创建 Personal Access Token")
                             .on_click(move |_, _, _| {
                                 let _ = host_open.open_url(&url);
                             }),
@@ -727,7 +780,7 @@ pub(crate) fn open_forge_auth_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Personal Access Token (Self-Hosted / Multi-Account)"),
+                                .child("Personal Access Token（支持自建域名与多账号）"),
                         )
                         .child(
                             div()
@@ -740,14 +793,14 @@ pub(crate) fn open_forge_auth_dialog(
                                         .secondary()
                                         .small()
                                         .disabled(st.busy)
-                                        .label("添加 / 保存账号")
+                                        .label("添加账号")
                                         .on_click(move |_, window, cx| {
                                             let token =
                                                 pat_save.read(cx).value().trim().to_owned();
                                             if token.is_empty() {
                                                 state_save.update(cx, |s, cx| {
                                                     s.error =
-                                                        Some("Token cannot be empty.".into());
+                                                        Some("Token 不能为空。".into());
                                                     cx.notify();
                                                 });
                                                 return;
@@ -796,7 +849,7 @@ pub(crate) fn open_forge_auth_dialog(
                                                                 ok = true;
                                                                 s.error = None;
                                                                 s.status = Some(format!(
-                                                                    "已保存账号 @{} ({})",
+                                                                    "已添加账号 @{} ({})",
                                                                     acc.login, acc.host
                                                                 ));
                                                             }
@@ -822,7 +875,7 @@ pub(crate) fn open_forge_auth_dialog(
                         Button::new("forge-disconnect")
                             .danger()
                             .small()
-                            .label(format!("Disconnect {current_host}"))
+                            .label(format!("移除 {current_host} 旧版凭据"))
                             .on_click(move |_, window, cx| {
                                 let res = clear_token_from_host(
                                     host_api_clear.as_ref(),
@@ -834,7 +887,7 @@ pub(crate) fn open_forge_auth_dialog(
                                     match res {
                                         Ok(()) => {
                                             s.error = None;
-                                            s.status = Some("Disconnected.".into());
+                                            s.status = Some("已移除旧版凭据。".into());
                                         }
                                         Err(err) => s.error = Some(err),
                                     }
@@ -856,12 +909,11 @@ pub(crate) fn open_forge_auth_dialog(
 
             dialog
                 .width(px(580.0))
-                .title("管理 GitHub / GitLab 多账号")
+                .title("账号管理（GitHub / GitLab）")
                 .child(body)
                 .footer(
-                    DialogFooter::new().child(DialogClose::new().trigger(|b| b.label("Close"))),
+                    DialogFooter::new().child(DialogClose::new().trigger(|b| b.label("关闭"))),
                 )
         });
     });
 }
-

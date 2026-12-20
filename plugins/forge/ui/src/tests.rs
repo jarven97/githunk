@@ -223,6 +223,7 @@ use std::sync::{Arc, Mutex};
                 side: Some("modified".into()),
                 start_line: Some(10),
                 end_line: Some(14),
+                code_excerpt: None,
                 severity: ReviewSeverity::Blocker,
                 category: ReviewCategory::Bug,
                 body: "Avoid unwrap here".into(),
@@ -236,6 +237,7 @@ use std::sync::{Arc, Mutex};
                 side: Some("modified".into()),
                 start_line: Some(20),
                 end_line: Some(20),
+                code_excerpt: None,
                 severity: ReviewSeverity::Note,
                 category: ReviewCategory::General,
                 body: "Already fixed".into(),
@@ -561,6 +563,7 @@ use std::sync::{Arc, Mutex};
         let registry_for_view = Rc::clone(&registry);
         let auth_rev_for_view = Rc::clone(&auth_revision);
         let ssh_for_view = Rc::clone(&ssh_aliases);
+        let selected_remotes = Rc::new(RefCell::new(HashMap::new()));
         let (_root, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| {
                 ForgeSidebarPanelView::new(
@@ -568,6 +571,7 @@ use std::sync::{Arc, Mutex};
                     registry_for_view,
                     auth_rev_for_view,
                     ssh_for_view,
+                    selected_remotes,
                     window,
                     cx,
                 )
@@ -985,6 +989,7 @@ use std::sync::{Arc, Mutex};
         let registry_for_view = Rc::clone(&registry);
         let auth_rev_for_view = Rc::clone(&auth_revision);
         let ssh_for_view = Rc::clone(&ssh_aliases);
+        let selected_remotes = Rc::new(RefCell::new(HashMap::new()));
         let (_root, cx) = cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| {
                 ForgeSidebarPanelView::new(
@@ -992,6 +997,7 @@ use std::sync::{Arc, Mutex};
                     registry_for_view,
                     auth_rev_for_view,
                     ssh_for_view,
+                    selected_remotes,
                     window,
                     cx,
                 )
@@ -1233,5 +1239,38 @@ use std::sync::{Arc, Mutex};
         // Invalid input rejected
         assert!(parse_remote_repo_input(&registry, "not-a-repo", "dummy", None, &ssh_aliases).is_err());
         assert!(parse_remote_repo_input(&registry, "", "dummy", None, &ssh_aliases).is_err());
+    }
+
+    #[test]
+    fn origin_display_path_returns_https_url_for_forge_virtual_repos() {
+        let plugin = ForgePlugin::new();
+        let gh_host = ["github", "com"].join(".");
+        let gh_origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+            &ForgeRepoRef {
+                provider_id: "github".into(),
+                host: gh_host.clone(),
+                namespace: "jarven97".into(),
+                name: "githunk".into(),
+            },
+            None,
+        );
+        let scheme = "https";
+        assert_eq!(
+            plugin.origin_display_path(&gh_origin),
+            Some(format!("{scheme}://{gh_host}/jarven97/githunk"))
+        );
+        assert!(plugin.origin_display_path(&githunk_git_types::RepoOrigin::Local).is_none());
+    }
+
+    #[test]
+    fn merge_paginated_items_by_number_deduplicates_overlapping_pages() {
+        let mut items = vec![(10u64, "a"), (9, "b")];
+        let added = sidebar::merge_paginated_items_by_number(
+            &mut items,
+            vec![(9, "b-dup"), (8, "c"), (7, "d")],
+            |item| item.0,
+        );
+        assert_eq!(added, 2);
+        assert_eq!(items, vec![(10, "a"), (9, "b"), (8, "c"), (7, "d")]);
     }
 

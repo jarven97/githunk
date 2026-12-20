@@ -725,26 +725,21 @@ impl AppShell {
                 .map(|(path, (state, _))| (path.clone(), state.clone()))
                 .collect();
             let mut repo_sync_meta: HashMap<PathBuf, ui::HubRepoSyncMeta> = HashMap::new();
-            for path in self.tab_state.workspaces.repository_paths() {
-                if let Some(id) = self
-                    .tab_state
-                    .workspaces
-                    .repo_id_for_path_with(&path, |p| self.host.normalize_path(p))
-                {
-                    if self.sync_registry.is_syncing(id) {
-                        repo_statuses.insert(path.clone(), ui::HubRepoBadgeState::Loading);
-                    }
-                    let last_fetched_at = self.tab_state.workspaces.last_fetched_at(id);
-                    let last_error = self.sync_registry.last_error(id).map(str::to_owned);
-                    if last_fetched_at.is_some() || last_error.is_some() {
-                        repo_sync_meta.insert(
-                            path,
-                            ui::HubRepoSyncMeta {
-                                last_fetched_at,
-                                last_error,
-                            },
-                        );
-                    }
+            for entry in self.tab_state.workspaces.repositories() {
+                let id = entry.id.as_str();
+                if self.sync_registry.is_syncing(id) {
+                    repo_statuses.insert(entry.path.clone(), ui::HubRepoBadgeState::Loading);
+                }
+                let last_fetched_at = self.tab_state.workspaces.last_fetched_at(id);
+                let last_error = self.sync_registry.last_error(id).map(str::to_owned);
+                if last_fetched_at.is_some() || last_error.is_some() {
+                    repo_sync_meta.insert(
+                        entry.path.clone(),
+                        ui::HubRepoSyncMeta {
+                            last_fetched_at,
+                            last_error,
+                        },
+                    );
                 }
             }
             let mut repo_origin_meta: HashMap<PathBuf, ui::HubRepoOriginMeta> = HashMap::new();
@@ -782,6 +777,7 @@ impl AppShell {
                         is_remote,
                         badge_label: entry.origin.short_badge_label(),
                         connection_state,
+                        display_path: self.plugins.origin_display_path(&entry.origin),
                     },
                 );
             }

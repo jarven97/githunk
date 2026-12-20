@@ -741,7 +741,8 @@ pub fn render(
                     menu
                 })
                 .occlude(true)
-                .child(
+                .child({
+                    let on_activate_btn = Rc::clone(&on_activate);
                     Button::new((element_kind, key))
                         .label(name.clone())
                         .custom(tab_button_variant)
@@ -759,12 +760,13 @@ pub fn render(
                         .when(selected, |tab| tab.text_color(colors.accent_foreground))
                         .when(!selected, |tab| tab.text_color(colors.muted_foreground))
                         .on_click(move |_: &ClickEvent, window, cx| {
-                            on_activate(index, window, cx);
-                        }),
-                )
+                            on_activate_btn(index, window, cx);
+                        })
+                })
                 .when_some(remote_icon_path, |tab, icon_path| {
                     let icon_id = SharedString::from(format!("tab-origin-icon-{}", key));
                     let tooltip_text = remote_icon_tooltip.clone();
+                    let on_activate_icon = Rc::clone(&on_activate);
                     let icon_color = if selected {
                         colors.accent_foreground
                     } else {
@@ -777,7 +779,11 @@ pub fn render(
                             .flex()
                             .items_center()
                             .flex_shrink_0()
+                            .cursor_pointer()
                             .text_color(icon_color)
+                            .on_click(move |_, window, cx| {
+                                on_activate_icon(index, window, cx);
+                            })
                             .when_some(tooltip_text, |el, tip| {
                                 el.tooltip(move |window, cx| {
                                     gpui_kit::component::tooltip::Tooltip::new(tip.clone())
@@ -788,8 +794,10 @@ pub fn render(
                     )
                 })
                 .when_some(remote_badge, |tab, badge| {
+                    let on_activate_badge = Rc::clone(&on_activate);
                     tab.child(
                         div()
+                            .id(SharedString::from(format!("tab-origin-badge-{key}")))
                             .px_1p5()
                             .py(px(1.0))
                             .mr_1()
@@ -800,6 +808,10 @@ pub fn render(
                             .text_xs()
                             .text_color(colors.muted_foreground)
                             .flex_shrink_0()
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| {
+                                on_activate_badge(index, window, cx);
+                            })
                             .child(badge),
                     )
                 })

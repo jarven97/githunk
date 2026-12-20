@@ -104,6 +104,7 @@ pub struct HubRepoOriginMeta {
     pub is_remote: bool,
     pub badge_label: Option<String>,
     pub connection_state: Option<HubOriginConnectionState>,
+    pub display_path: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,9 +185,14 @@ fn render_badge_pill(bg: Hsla, fg: Hsla, text: impl Into<SharedString>) -> AnyEl
         .into_any_element()
 }
 
-fn render_repo_status_badges(state: Option<&HubRepoBadgeState>, cx: &App) -> AnyElement {
+fn render_repo_status_badges(
+    state: Option<&HubRepoBadgeState>,
+    is_remote: bool,
+    cx: &App,
+) -> AnyElement {
     let colors = cx.theme().colors;
     match state {
+        None if is_remote => div().into_any_element(),
         None | Some(HubRepoBadgeState::Loading) => h_flex()
             .items_center()
             .gap_1()
@@ -434,6 +440,10 @@ fn render_repo_row(
     let colors = theme.colors;
     let is_remote = origin_meta.is_some_and(|m| m.is_remote);
     let full_path = path.display().to_string();
+    let display_path = origin_meta
+        .and_then(|m| m.display_path.as_deref())
+        .unwrap_or(&full_path)
+        .to_owned();
     let name = custom_alias
         .map(str::trim)
         .filter(|alias| !alias.is_empty())
@@ -446,7 +456,7 @@ fn render_repo_row(
         });
     let id = SharedString::from(format!("{id_prefix}:{full_path}"));
     let hover_group = SharedString::from(format!("hub-repo-hover:{id_prefix}:{full_path}"));
-    let tooltip = SharedString::from(full_path.clone());
+    let tooltip = SharedString::from(display_path.clone());
 
     let preferred_action = (!is_remote).then(|| preferred_app).flatten().map(|app| {
         let tooltip = crate::t!("open_in.tooltip", app = app.label.as_str()).to_string();
@@ -478,7 +488,7 @@ fn render_repo_row(
     let menu_rename_cb = on_rename_repo;
     let menu_remove_path = path.clone();
     let menu_remove_cb = on_remove_repo;
-    let menu_copy_path = full_path.clone();
+    let menu_copy_path = display_path;
     let drag_payload = DraggedHubRepo {
         path: path.clone(),
         name: name.clone(),
@@ -718,7 +728,7 @@ fn render_repo_row(
                         .items_center()
                         .flex_wrap()
                         .gap_1()
-                        .child(render_repo_status_badges(badge_state, cx))
+                        .child(render_repo_status_badges(badge_state, is_remote, cx))
                         .when_some(pull_state, |row, state| {
                             row.child(render_batch_pull_pill(state, cx))
                         }),
@@ -1598,6 +1608,7 @@ mod tests {
                 is_remote: false,
                 badge_label: None,
                 connection_state: None,
+                display_path: None,
             },
         );
         meta.insert(
@@ -1606,6 +1617,7 @@ mod tests {
                 is_remote: true,
                 badge_label: Some("dev-box".to_owned()),
                 connection_state: Some(HubOriginConnectionState::Connected),
+                display_path: None,
             },
         );
 

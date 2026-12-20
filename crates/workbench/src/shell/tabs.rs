@@ -2539,9 +2539,9 @@ impl AppShell {
         let app_weak = cx.weak_entity();
         ui::open_clone_repository_dialog(
             Arc::clone(&self.host),
-            std::rc::Rc::new(move |url, destination, branch, recursive, cx| {
+            std::rc::Rc::new(move |url, destination, options, cx| {
                 match app_weak.update(cx, |app, cx| {
-                    app.start_clone_repository(url, destination, branch, recursive, cx)
+                    app.start_clone_repository(url, destination, options, cx)
                 }) {
                     Ok(task) => task,
                     Err(_) => Task::ready(Err("workbench unavailable".to_owned())),
@@ -2572,8 +2572,7 @@ impl AppShell {
         &mut self,
         url: String,
         destination: PathBuf,
-        branch: Option<String>,
-        recursive: bool,
+        options: githunk_git_types::CloneOptions,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
         self.tab_state.open_error = None;
@@ -2601,7 +2600,7 @@ impl AppShell {
         cx.spawn(async move |_, cx| {
             let result = bundle
                 .advanced
-                .clone_repository(url.clone(), destination.clone(), branch, recursive)
+                .clone_repository(url.clone(), destination.clone(), options)
                 .await;
             app.update(cx, |app, cx| {
                 app.tab_state.open_busy = None;
@@ -2637,8 +2636,17 @@ impl AppShell {
         recursive: bool,
         cx: &mut Context<Self>,
     ) {
-        self.start_clone_repository(url, destination, branch, recursive, cx)
-            .detach();
+        self.start_clone_repository(
+            url,
+            destination,
+            githunk_git_types::CloneOptions {
+                branch,
+                recursive,
+                ..githunk_git_types::CloneOptions::default()
+            },
+            cx,
+        )
+        .detach();
     }
 
     pub fn init_repository_at(
@@ -2909,14 +2917,38 @@ impl AppShell {
         }
     }
 
-    pub fn remove_repository_from_hub(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let canonical = self.host.normalize_path(path);
-        let removed_repo_id = self
+    fn hub_repo_entry_for_path(&self, path: &Path) -> Option<workspaces::RepositoryEntry> {
+        if let Some(id) = self
             .tab_state
             .workspaces
             .repo_id_for_path_with(path, |p| self.host.normalize_path(p))
-            .or_else(|| self.tab_state.workspaces.repo_id_for_path(&canonical))
-            .map(str::to_owned);
+            && let Some(entry) = self.tab_state.workspaces.repo_entry(id)
+        {
+            return Some(entry.clone());
+        }
+        self.tab_state
+            .workspaces
+            .repositories()
+            .iter()
+            .find(|entry| entry.path == path)
+            .cloned()
+    }
+
+    pub fn remove_repository_from_hub(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let entry = self.hub_repo_entry_for_path(path);
+        let canonical = match &entry {
+            Some(e) => self.normalize_path_for_origin(&e.origin, &e.path),
+            None => self.host.normalize_path(path),
+        };
+        let removed_repo_id = entry
+            .as_ref()
+            .map(|e| e.id.clone())
+            .or_else(|| {
+                self.tab_state
+                    .workspaces
+                    .repo_id_for_path(&canonical)
+                    .map(str::to_owned)
+            });
         let tab_indices: Vec<usize> = self
             .tab_state
             .tabs
@@ -2927,11 +2959,17 @@ impl AppShell {
                 let matches_id = removed_repo_id
                     .as_deref()
                     .is_some_and(|rid| rid == repo.session_id);
-                let matches_path = repo.origin.is_local()
+                let matches_entry = entry.as_ref().is_some_and(|e| {
+                    repo.origin == e.origin
+                        && (self.persisted_tab_path_for(repo) == canonical
+                            || repo.owns_origin_and_worktree(&e.origin, path))
+                });
+                let matches_local = entry.is_none()
+                    && repo.origin.is_local()
                     && (self.persisted_tab_path_for(repo) == canonical
                         || repo.owns_worktree(path)
                         || repo.owns_worktree(&canonical));
-                (matches_id || matches_path).then_some(idx)
+                (matches_id || matches_entry || matches_local).then_some(idx)
             })
             .rev()
             .collect();
@@ -2940,13 +2978,27 @@ impl AppShell {
         }
 
         let host = &self.host;
-        self.tab_state
-            .workspaces
-            .remove_repository_with(path, |p| host.normalize_path(p));
-        if canonical != path {
+        if let Some(entry) = &entry {
+            self.tab_state.workspaces.remove_repository_with_origin(
+                &entry.origin,
+                &entry.path,
+                |p| {
+                    if entry.origin.is_local() {
+                        host.normalize_path(p)
+                    } else {
+                        githunk_platform::normalize_lexical_path(p)
+                    }
+                },
+            );
+        } else {
             self.tab_state
                 .workspaces
-                .remove_repository_with(&canonical, |p| host.normalize_path(p));
+                .remove_repository_with(path, |p| host.normalize_path(p));
+            if canonical != path {
+                self.tab_state
+                    .workspaces
+                    .remove_repository_with(&canonical, |p| host.normalize_path(p));
+            }
         }
         if self
             .tab_state
@@ -3129,14 +3181,7 @@ impl AppShell {
     /// background sync finishes so Hub cards stay fresh without rescanning
     /// every other repository.
     pub fn refresh_hub_repo_badge_for_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(repo_id) = self
-            .tab_state
-            .workspaces
-            .repo_id_for_path_with(&path, |p| self.host.normalize_path(p))
-        else {
-            return;
-        };
-        let Some(entry) = self.tab_state.workspaces.repo_entry(repo_id).cloned() else {
+        let Some(entry) = self.hub_repo_entry_for_path(&path) else {
             return;
         };
         let Some(bundle) = self.bundle_for_origin(&entry.origin) else {
@@ -3153,12 +3198,7 @@ impl AppShell {
             };
             let completed_at = Instant::now();
             let _ = this.update(cx, |app, cx| {
-                if app
-                    .tab_state
-                    .workspaces
-                    .repo_id_for_path_with(&canonical_path, |p| app.host.normalize_path(p))
-                    .is_some()
-                {
+                if app.hub_repo_entry_for_path(&canonical_path).is_some() {
                     app.tab_state.hub_repo_statuses.insert(
                         canonical_path,
                         (ui::HubRepoBadgeState::Loaded(status), completed_at),
@@ -3429,11 +3469,17 @@ impl AppShell {
         let now = Instant::now();
 
         for path in all_paths {
-            let host = &self.host;
-            let repo_id = self
-                .tab_state
-                .workspaces
-                .ensure_repository_with(&path, |p| host.normalize_path(p));
+            let repo_id = if let Some(entry) = self.hub_repo_entry_for_path(&path) {
+                if entry.origin.is_remote() && self.bundle_for_origin(&entry.origin).is_none() {
+                    continue;
+                }
+                entry.id
+            } else {
+                let host = &self.host;
+                self.tab_state
+                    .workspaces
+                    .ensure_repository_with(&path, |p| host.normalize_path(p))
+            };
             let outcome = self.sync_registry.enqueue_background(
                 repo_id,
                 path.clone(),
@@ -3491,11 +3537,8 @@ impl AppShell {
             };
             if needs_scan {
                 let origin = self
-                    .tab_state
-                    .workspaces
-                    .repo_id_for_path_with(&path, |p| self.host.normalize_path(p))
-                    .and_then(|id| self.tab_state.workspaces.repo_entry(id))
-                    .map(|entry| entry.origin.clone())
+                    .hub_repo_entry_for_path(&path)
+                    .map(|entry| entry.origin)
                     .unwrap_or_else(|| default_origin.clone());
                 if let Some(bundle) = self.bundle_for_origin(&origin) {
                     to_scan.push((path, bundle));
@@ -3599,11 +3642,8 @@ impl AppShell {
             .into_iter()
             .filter_map(|path| {
                 let origin = self
-                    .tab_state
-                    .workspaces
-                    .repo_id_for_path_with(&path, |p| self.host.normalize_path(p))
-                    .and_then(|id| self.tab_state.workspaces.repo_entry(id))
-                    .map(|entry| entry.origin.clone())
+                    .hub_repo_entry_for_path(&path)
+                    .map(|entry| entry.origin)
                     .unwrap_or_else(|| default_origin.clone());
                 self.bundle_for_origin(&origin).map(|bundle| (path, bundle))
             })

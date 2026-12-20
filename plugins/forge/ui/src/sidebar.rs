@@ -1,15 +1,15 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsStore};
 use githunk_plugin_forge_api::{
-    AccountMatchReason, CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeProvider,
-    ForgeRegistry, ForgeRepoRef, ForgeStateFilter, IssueSummary, ListIssueQuery, ListPrQuery,
-    PullRequestSummary, ReviewDecision, branch_name_for_issue, read_git_user_email,
-    resolve_account_for_repo,
+    AccountMatchReason, CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeItemState,
+    ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeStateFilter, IssueSummary, ListIssueQuery,
+    ListPrQuery, PullRequestSummary, ResolvedForgeRemote, ReviewDecision, branch_name_for_issue,
+    read_git_user_email, resolve_account_for_repo,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -20,7 +20,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Entity, FontWeight, Render, SharedString, Window, div, px};
+use gpui_kit::{
+    App, ClipboardItem, Context, Entity, FontWeight, Render, ScrollHandle, SharedString, Window,
+    div, point, px,
+};
 
 use crate::accounts::{
     build_submit_review_request_from_comments, ci_badge_label, is_access_denied_error,
@@ -29,6 +32,63 @@ use crate::accounts::{
     sync_custom_hosts_from_config,
 };
 use crate::auth_dialog::open_forge_auth_dialog;
+use crate::provider_icon_path;
+
+const PAGE_SIZE: u32 = 30;
+
+type SidebarCacheKey = (String, Option<String>, ForgeStateFilter);
+
+#[derive(Clone)]
+struct SidebarListCacheEntry<T> {
+    items: Vec<T>,
+    page: u32,
+    has_more: bool,
+}
+
+/// Appends paginated items into `existing`, skipping duplicates by item number.
+/// Returns the number of newly inserted items.
+pub(crate) fn merge_paginated_items_by_number<T, F>(
+    existing: &mut Vec<T>,
+    incoming: Vec<T>,
+    number_of: F,
+) -> usize
+where
+    F: Fn(&T) -> u64,
+{
+    let mut seen: HashSet<u64> = existing.iter().map(&number_of).collect();
+    let mut added = 0usize;
+    for item in incoming {
+        let num = number_of(&item);
+        if seen.insert(num) {
+            existing.push(item);
+            added += 1;
+        }
+    }
+    added
+}
+
+fn compute_has_more(
+    provider_id: &str,
+    mode: ForgeSidebarMode,
+    page: u32,
+    fetched_len: usize,
+    added: usize,
+) -> bool {
+    if fetched_len == 0 {
+        return false;
+    }
+    if page > 1 && added == 0 {
+        return false;
+    }
+    // GitHub's `/issues` endpoint includes PRs in its `per_page` window and we
+    // filter PRs out client-side, so a non-empty page with `< PAGE_SIZE` issues
+    // can still have additional pages.
+    if provider_id == "github" && mode == ForgeSidebarMode::Issues {
+        true
+    } else {
+        fetched_len >= PAGE_SIZE as usize
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ForgeSidebarMode {
@@ -57,10 +117,14 @@ pub(crate) struct ForgeSidebarPanelView {
     registry: Rc<ForgeRegistry>,
     auth_revision: Rc<Cell<u64>>,
     ssh_aliases: Rc<BTreeMap<String, String>>,
+    selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
     last_auth_revision: u64,
     active_repo: Option<ActiveRepoInfo>,
     host: Option<Arc<dyn githunk_platform::AppHost>>,
     settings: Option<Rc<PluginSettingsStore>>,
+    all_remotes: Vec<ResolvedForgeRemote>,
+    unsupported_remotes: Vec<String>,
+    selected_remote_name: Option<String>,
     target: Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)>,
     matched_ssh_alias: Option<String>,
     resolved_account: Option<(ForgeAccountRecord, AccountMatchReason)>,
@@ -70,13 +134,19 @@ pub(crate) struct ForgeSidebarPanelView {
     filter: ForgeStateFilter,
     prs: Vec<PullRequestSummary>,
     issues: Vec<IssueSummary>,
+    page: u32,
+    has_more: bool,
     loading: bool,
+    loading_more: bool,
     creating: bool,
     status: Option<String>,
     error: Option<String>,
     error_needs_auth: bool,
     error_is_access_denied: bool,
     load_gen: u64,
+    pr_cache: HashMap<SidebarCacheKey, SidebarListCacheEntry<PullRequestSummary>>,
+    issue_cache: HashMap<SidebarCacheKey, SidebarListCacheEntry<IssueSummary>>,
+    list_scroll: ScrollHandle,
     title_input: Entity<InputState>,
     source_input: Entity<InputState>,
     target_input: Entity<InputState>,
@@ -90,6 +160,7 @@ pub(crate) fn render_or_create_sidebar_view(
     registry: &Rc<ForgeRegistry>,
     auth_revision: &Rc<Cell<u64>>,
     ssh_aliases: &Rc<BTreeMap<String, String>>,
+    selected_remote_by_worktree: &Rc<RefCell<HashMap<PathBuf, String>>>,
     ctx: &PluginReadContext<'_>,
     window: &mut Window,
     cx: &mut App,
@@ -105,6 +176,7 @@ pub(crate) fn render_or_create_sidebar_view(
                     Rc::clone(registry),
                     Rc::clone(auth_revision),
                     Rc::clone(ssh_aliases),
+                    Rc::clone(selected_remote_by_worktree),
                     window,
                     cx,
                 )
@@ -128,6 +200,7 @@ impl ForgeSidebarPanelView {
         registry: Rc<ForgeRegistry>,
         auth_revision: Rc<Cell<u64>>,
         ssh_aliases: Rc<BTreeMap<String, String>>,
+        selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -154,10 +227,14 @@ impl ForgeSidebarPanelView {
             registry,
             auth_revision,
             ssh_aliases,
+            selected_remote_by_worktree,
             last_auth_revision: initial_rev,
             active_repo: None,
             host: None,
             settings: None,
+            all_remotes: Vec::new(),
+            unsupported_remotes: Vec::new(),
+            selected_remote_name: None,
             target: None,
             matched_ssh_alias: None,
             resolved_account: None,
@@ -167,18 +244,44 @@ impl ForgeSidebarPanelView {
             filter: ForgeStateFilter::Open,
             prs: Vec::new(),
             issues: Vec::new(),
+            page: 0,
+            has_more: false,
             loading: false,
+            loading_more: false,
             creating: false,
             status: None,
             error: None,
             error_needs_auth: false,
             error_is_access_denied: false,
             load_gen: 0,
+            pr_cache: HashMap::new(),
+            issue_cache: HashMap::new(),
+            list_scroll: ScrollHandle::new(),
             title_input,
             source_input,
             target_input,
             body_input,
         }
+    }
+
+    fn remote_key_for(entry: &ResolvedForgeRemote) -> String {
+        format!(
+            "{}:{}:{}/{}@{}",
+            entry.remote_name,
+            entry.provider.id(),
+            entry.repo.host,
+            entry.repo.full_name(),
+            entry.ssh_alias.as_deref().unwrap_or("")
+        )
+    }
+
+    fn current_cache_key(&self) -> Option<SidebarCacheKey> {
+        let repo_key = self.repo_key.clone()?;
+        let account_id = self
+            .resolved_account
+            .as_ref()
+            .map(|(acc, _)| acc.id.clone());
+        Some((repo_key, account_id, self.filter))
     }
 
     fn resolve_and_restore_active_account(&mut self) {
@@ -247,8 +350,37 @@ impl ForgeSidebarPanelView {
         self.error = None;
         self.error_needs_auth = false;
         self.error_is_access_denied = false;
-        self.resolve_and_restore_active_account();
-        self.load_items(cx);
+        self.restore_from_cache_or_load(true, cx);
+    }
+
+    fn select_remote(&mut self, remote_name: &str, cx: &mut Context<Self>) {
+        let Some(chosen) = self
+            .all_remotes
+            .iter()
+            .find(|r| r.remote_name == remote_name)
+            .cloned()
+        else {
+            return;
+        };
+        if let Some(worktree) = self.active_repo.as_ref().map(|r| r.worktree_path.clone()) {
+            self.selected_remote_by_worktree
+                .borrow_mut()
+                .insert(worktree, chosen.remote_name.clone());
+        }
+        let next_key = Some(Self::remote_key_for(&chosen));
+        if next_key == self.repo_key {
+            return;
+        }
+        self.selected_remote_name = Some(chosen.remote_name);
+        self.target = Some((chosen.provider, chosen.repo));
+        self.matched_ssh_alias = chosen.ssh_alias;
+        self.repo_key = next_key;
+        self.status = None;
+        self.error = None;
+        self.error_needs_auth = false;
+        self.error_is_access_denied = false;
+        self.creating = false;
+        self.restore_from_cache_or_load(false, cx);
     }
 
     pub(crate) fn sync(
@@ -263,25 +395,59 @@ impl ForgeSidebarPanelView {
         self.settings = Some(Rc::clone(&settings));
         let config = load_forge_config(&settings);
         sync_custom_hosts_from_config(&self.registry, &config);
-        let resolved = active_repo.as_ref().and_then(|repo| {
-            self.registry.resolve_remotes_with_ssh_aliases(
-                repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
-                &self.ssh_aliases,
-            )
+
+        let all_remotes = active_repo
+            .as_ref()
+            .map(|repo| {
+                self.registry.resolve_all_remotes_with_ssh_aliases(
+                    repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+                    &self.ssh_aliases,
+                )
+            })
+            .unwrap_or_default();
+
+        let matched_names: HashSet<&str> = all_remotes
+            .iter()
+            .map(|entry| entry.remote_name.as_str())
+            .collect();
+        let unsupported_remotes: Vec<String> = active_repo
+            .as_ref()
+            .map(|repo| {
+                let mut names = Vec::new();
+                for (name, _) in &repo.remotes {
+                    if !matched_names.contains(name.as_str()) && !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+                names
+            })
+            .unwrap_or_default();
+
+        let preferred_remote_name = active_repo.as_ref().and_then(|repo| {
+            self.selected_remote_by_worktree
+                .borrow()
+                .get(&repo.worktree_path)
+                .cloned()
         });
-        let (target, ssh_alias) = match resolved {
-            Some((provider, repo, alias)) => (Some((provider, repo)), alias),
-            None => (None, None),
+        let chosen = preferred_remote_name
+            .as_deref()
+            .and_then(|name| all_remotes.iter().find(|r| r.remote_name == name))
+            .or_else(|| all_remotes.first())
+            .cloned();
+
+        let (selected_remote_name, target, ssh_alias, next_key) = match chosen {
+            Some(entry) => {
+                let key = Self::remote_key_for(&entry);
+                (
+                    Some(entry.remote_name),
+                    Some((entry.provider, entry.repo)),
+                    entry.ssh_alias,
+                    Some(key),
+                )
+            }
+            None => (None, None, None, None),
         };
-        let next_key = target.as_ref().map(|(provider, repo)| {
-            format!(
-                "{}:{}/{}@{}",
-                provider.id(),
-                repo.host,
-                repo.full_name(),
-                ssh_alias.as_deref().unwrap_or("")
-            )
-        });
+
         let auth_rev = self.auth_revision.get();
         let repo_changed = next_key != self.repo_key;
         let auth_changed = auth_rev != self.last_auth_revision;
@@ -299,37 +465,131 @@ impl ForgeSidebarPanelView {
         }
 
         self.active_repo = active_repo;
+        self.all_remotes = all_remotes;
+        self.unsupported_remotes = unsupported_remotes;
+        self.selected_remote_name = selected_remote_name;
         self.target = target;
         self.matched_ssh_alias = ssh_alias;
         self.repo_key = next_key;
         self.last_auth_revision = auth_rev;
+
+        if auth_changed {
+            self.pr_cache.clear();
+            self.issue_cache.clear();
+        }
 
         if repo_changed || auth_changed {
             self.status = None;
             self.error = None;
             self.error_needs_auth = false;
             self.error_is_access_denied = false;
-            self.resolve_and_restore_active_account();
             if self.target.is_some() {
-                self.load_items(cx);
+                self.restore_from_cache_or_load(auth_changed, cx);
             } else {
+                self.resolve_and_restore_active_account();
                 self.prs.clear();
                 self.issues.clear();
+                self.page = 0;
+                self.has_more = false;
                 self.loading = false;
+                self.loading_more = false;
             }
         }
     }
 
-    fn load_items(&mut self, cx: &mut Context<Self>) {
+    fn restore_from_cache_or_load(&mut self, force_refresh: bool, cx: &mut Context<Self>) {
+        self.resolve_and_restore_active_account();
+        if self.target.is_none() {
+            return;
+        }
+        if !force_refresh && let Some(cache_key) = self.current_cache_key() {
+            match self.mode {
+                ForgeSidebarMode::PullRequests => {
+                    if let Some(entry) = self.pr_cache.get(&cache_key).cloned() {
+                        self.load_gen = self.load_gen.wrapping_add(1);
+                        self.prs = entry.items;
+                        self.page = entry.page;
+                        self.has_more = entry.has_more;
+                        self.loading = false;
+                        self.loading_more = false;
+                        self.error = None;
+                        self.error_needs_auth = false;
+                        self.error_is_access_denied = false;
+                        self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                        return;
+                    }
+                }
+                ForgeSidebarMode::Issues => {
+                    if let Some(entry) = self.issue_cache.get(&cache_key).cloned() {
+                        self.load_gen = self.load_gen.wrapping_add(1);
+                        self.issues = entry.items;
+                        self.page = entry.page;
+                        self.has_more = entry.has_more;
+                        self.loading = false;
+                        self.loading_more = false;
+                        self.error = None;
+                        self.error_needs_auth = false;
+                        self.error_is_access_denied = false;
+                        self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Immediately clear stale items from any previous tab/remote before fetching
+        // so the user never sees old tab data flash under the new filter.
+        if !force_refresh {
+            match self.mode {
+                ForgeSidebarMode::PullRequests => self.prs.clear(),
+                ForgeSidebarMode::Issues => self.issues.clear(),
+            }
+            self.page = 0;
+            self.has_more = false;
+            self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
+
+        self.fetch_page(1, false, cx);
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.loading_more || !self.has_more {
+            return;
+        }
+        let next_page = self.page.saturating_add(1).max(1);
+        self.fetch_page(next_page, true, cx);
+    }
+
+    fn maybe_load_more_on_scroll(&mut self, cx: &mut Context<Self>) {
+        if self.loading || self.loading_more || !self.has_more || self.error.is_some() {
+            return;
+        }
+        let max_y = self.list_scroll.max_offset().y;
+        let off_y = self.list_scroll.offset().y;
+        if max_y > px(0.0) && (max_y + off_y) <= px(140.0) {
+            self.load_more(cx);
+        }
+    }
+
+    fn fetch_page(&mut self, page: u32, append: bool, cx: &mut Context<Self>) {
         let Some((provider, repo)) = self.target.clone() else {
             return;
         };
         self.resolve_and_restore_active_account();
+        let cache_key = self.current_cache_key();
         self.load_gen = self.load_gen.wrapping_add(1);
         let load_gen = self.load_gen;
         let filter = self.filter;
         let mode = self.mode;
-        self.loading = true;
+        let provider_id = provider.id().to_owned();
+        if append {
+            self.loading_more = true;
+        } else {
+            self.loading = true;
+            self.loading_more = false;
+        }
         self.error = None;
         self.error_needs_auth = false;
         self.error_is_access_denied = false;
@@ -342,8 +602,8 @@ impl ForgeSidebarPanelView {
                         &repo,
                         ListPrQuery {
                             state: filter,
-                            page: 1,
-                            per_page: 30,
+                            page,
+                            per_page: PAGE_SIZE,
                         },
                     )
                     .await;
@@ -352,12 +612,36 @@ impl ForgeSidebarPanelView {
                         return;
                     }
                     view.loading = false;
+                    view.loading_more = false;
                     match res {
                         Ok(items) => {
-                            view.prs = items;
+                            let fetched_len = items.len();
+                            let added = if append {
+                                merge_paginated_items_by_number(&mut view.prs, items, |pr| {
+                                    pr.number
+                                })
+                            } else {
+                                view.prs.clear();
+                                merge_paginated_items_by_number(&mut view.prs, items, |pr| {
+                                    pr.number
+                                })
+                            };
+                            view.page = page;
+                            view.has_more =
+                                compute_has_more(&provider_id, mode, page, fetched_len, added);
                             view.error = None;
                             view.error_needs_auth = false;
                             view.error_is_access_denied = false;
+                            if let Some(key) = cache_key {
+                                view.pr_cache.insert(
+                                    key,
+                                    SidebarListCacheEntry {
+                                        items: view.prs.clone(),
+                                        page: view.page,
+                                        has_more: view.has_more,
+                                    },
+                                );
+                            }
                         }
                         Err(err) => {
                             view.error_needs_auth = is_auth_recoverable_error(&err);
@@ -374,8 +658,8 @@ impl ForgeSidebarPanelView {
                         &repo,
                         ListIssueQuery {
                             state: filter,
-                            page: 1,
-                            per_page: 30,
+                            page,
+                            per_page: PAGE_SIZE,
                         },
                     )
                     .await;
@@ -384,12 +668,36 @@ impl ForgeSidebarPanelView {
                         return;
                     }
                     view.loading = false;
+                    view.loading_more = false;
                     match res {
                         Ok(items) => {
-                            view.issues = items;
+                            let fetched_len = items.len();
+                            let added = if append {
+                                merge_paginated_items_by_number(&mut view.issues, items, |issue| {
+                                    issue.number
+                                })
+                            } else {
+                                view.issues.clear();
+                                merge_paginated_items_by_number(&mut view.issues, items, |issue| {
+                                    issue.number
+                                })
+                            };
+                            view.page = page;
+                            view.has_more =
+                                compute_has_more(&provider_id, mode, page, fetched_len, added);
                             view.error = None;
                             view.error_needs_auth = false;
                             view.error_is_access_denied = false;
+                            if let Some(key) = cache_key {
+                                view.issue_cache.insert(
+                                    key,
+                                    SidebarListCacheEntry {
+                                        items: view.issues.clone(),
+                                        page: view.page,
+                                        has_more: view.has_more,
+                                    },
+                                );
+                            }
                         }
                         Err(err) => {
                             view.error_needs_auth = is_auth_recoverable_error(&err);
@@ -416,8 +724,9 @@ impl ForgeSidebarPanelView {
         let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
             this.update(cx, |view, cx| {
                 view.last_auth_revision = view.auth_revision.get();
-                view.resolve_and_restore_active_account();
-                view.load_items(cx);
+                view.pr_cache.clear();
+                view.issue_cache.clear();
+                view.restore_from_cache_or_load(true, cx);
             })
             .ok();
         });
@@ -480,8 +789,9 @@ impl ForgeSidebarPanelView {
                                 view.status = Some(format!("已创建 PR #{}", pr.number));
                                 view.error = None;
                                 view.error_needs_auth = false;
+                                view.pr_cache.clear();
                                 view.filter = ForgeStateFilter::Open;
-                                view.load_items(cx);
+                                view.restore_from_cache_or_load(true, cx);
                             }
                             Err(err) => {
                                 view.error_needs_auth = is_auth_recoverable_error(&err);
@@ -516,8 +826,9 @@ impl ForgeSidebarPanelView {
                                 view.status = Some(format!("已创建 Issue #{}", issue.number));
                                 view.error = None;
                                 view.error_needs_auth = false;
+                                view.issue_cache.clear();
                                 view.filter = ForgeStateFilter::Open;
-                                view.load_items(cx);
+                                view.restore_from_cache_or_load(true, cx);
                             }
                             Err(err) => {
                                 view.error_needs_auth = is_auth_recoverable_error(&err);
@@ -531,6 +842,32 @@ impl ForgeSidebarPanelView {
             }
         }
     }
+}
+
+fn render_state_badge(
+    state: ForgeItemState,
+    is_draft: bool,
+    colors: &gpui_kit::component::ThemeColor,
+) -> gpui_kit::AnyElement {
+    let label = state_badge_label(state, is_draft);
+    let (bg, fg) = if is_draft && state == ForgeItemState::Open {
+        (colors.secondary, colors.muted_foreground)
+    } else {
+        match state {
+            ForgeItemState::Open => (colors.success.opacity(0.16), colors.success),
+            ForgeItemState::Merged => (colors.accent.opacity(0.18), colors.accent),
+            ForgeItemState::Closed => (colors.danger.opacity(0.15), colors.danger),
+        }
+    };
+    div()
+        .px_1p5()
+        .py(px(1.0))
+        .rounded_sm()
+        .bg(bg)
+        .text_color(fg)
+        .font_weight(FontWeight::MEDIUM)
+        .child(label)
+        .into_any_element()
 }
 
 impl Render for ForgeSidebarPanelView {
@@ -547,6 +884,12 @@ impl Render for ForgeSidebarPanelView {
             .as_ref()
             .map(|(p, _)| p.display_name().to_owned())
             .unwrap_or_else(|| "Forge".to_owned());
+
+        let auth_status_dot_color = if self.authenticated {
+            colors.success
+        } else {
+            colors.warning
+        };
 
         let header = div()
             .flex_none()
@@ -591,24 +934,40 @@ impl Render for ForgeSidebarPanelView {
                     .items_center()
                     .gap_0p5()
                     .child(
-                        Button::new(SharedString::from(format!("{prefix}-auth")))
-                            .icon(Icon::new(AssetIconName::Globe).size_3p5())
-                            .ghost()
-                            .xsmall()
-                            .p_0p5()
-                            .tooltip(if self.authenticated {
-                                format!("{provider_name} 已连接（点击管理）")
-                            } else {
-                                "连接 GitHub / GitLab 账号".to_owned()
-                            })
-                            .text_color(if self.authenticated {
-                                colors.success
-                            } else {
-                                colors.muted_foreground
-                            })
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.open_auth(window, cx);
-                            })),
+                        div()
+                            .relative()
+                            .child(
+                                Button::new(SharedString::from(format!("{prefix}-auth")))
+                                    .icon(Icon::new(AssetIconName::Globe).size_3p5())
+                                    .ghost()
+                                    .xsmall()
+                                    .p_0p5()
+                                    .tooltip(if self.authenticated {
+                                        format!("账号管理（已连接 {provider_name}）")
+                                    } else {
+                                        "账号管理（未连接，点击登录或添加账号）".to_owned()
+                                    })
+                                    .text_color(if self.authenticated {
+                                        colors.foreground
+                                    } else {
+                                        colors.muted_foreground
+                                    })
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.open_auth(window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(1.0))
+                                    .bottom(px(1.0))
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .bg(auth_status_dot_color)
+                                    .border_1()
+                                    .border_color(colors.sidebar),
+                            ),
                     )
                     .when(self.target.is_some(), |actions| {
                         actions
@@ -645,7 +1004,7 @@ impl Render for ForgeSidebarPanelView {
                                     .disabled(self.loading)
                                     .tooltip("刷新")
                                     .on_click(cx.listener(|view, _, _, cx| {
-                                        view.load_items(cx);
+                                        view.restore_from_cache_or_load(true, cx);
                                     })),
                             )
                     }),
@@ -676,12 +1035,73 @@ impl Render for ForgeSidebarPanelView {
                                 .secondary()
                                 .small()
                                 .icon(Icon::new(AssetIconName::Globe).size_3p5())
-                                .label("连接 GitHub / GitLab 账号")
+                                .label("账号管理")
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.open_auth(window, cx);
                                 })),
                         ),
                 );
+        };
+
+        let remote_switcher = if self.all_remotes.len() >= 2
+            || (!self.all_remotes.is_empty() && !self.unsupported_remotes.is_empty())
+        {
+            let mut pills = div().flex().flex_wrap().items_center().gap_1();
+            for (idx, remote) in self.all_remotes.iter().enumerate() {
+                let is_selected = self
+                    .selected_remote_name
+                    .as_deref()
+                    .is_some_and(|n| n == remote.remote_name);
+                let remote_name = remote.remote_name.clone();
+                let label = format!("{} · {}", remote.remote_name, remote.repo.full_name());
+                let tooltip = format!(
+                    "{} ({}/{})",
+                    remote.provider.display_name(),
+                    remote.repo.host,
+                    remote.repo.full_name()
+                );
+                let mut btn = Button::new(SharedString::from(format!(
+                    "{prefix}-remote-{idx}"
+                )))
+                .xsmall()
+                .label(label)
+                .tooltip(tooltip);
+                if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
+                    btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
+                }
+                let btn = if is_selected {
+                    btn.primary()
+                } else {
+                    btn.ghost()
+                };
+                pills = pills.child(btn.on_click(cx.listener(move |view, _, _, cx| {
+                    view.select_remote(&remote_name, cx);
+                })));
+            }
+            if !self.unsupported_remotes.is_empty() {
+                let names = self.unsupported_remotes.join(", ");
+                pills = pills.child(
+                    div()
+                        .px_1p5()
+                        .py(px(1.0))
+                        .rounded_sm()
+                        .bg(colors.muted.opacity(0.45))
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(format!("未支持: {names}")),
+                );
+            }
+            Some(
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(colors.sidebar_border)
+                    .child(pills),
+            )
+        } else {
+            None
         };
 
         let item_count = match self.mode {
@@ -720,9 +1140,10 @@ impl Render for ForgeSidebarPanelView {
                         };
                         btn.on_click(cx.listener(move |view, _, _, cx| {
                             if view.filter != f || view.error.is_some() {
+                                let force = view.filter == f && view.error.is_some();
                                 view.filter = f;
                                 view.creating = false;
-                                view.load_items(cx);
+                                view.restore_from_cache_or_load(force, cx);
                             }
                         }))
                     }),
@@ -732,7 +1153,11 @@ impl Render for ForgeSidebarPanelView {
                 div()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(format!("{item_count}")),
+                    .child(if self.has_more && item_count > 0 {
+                        format!("{item_count}+")
+                    } else {
+                        format!("{item_count}")
+                    }),
             );
 
         let active_account_id = self
@@ -875,56 +1300,17 @@ impl Render for ForgeSidebarPanelView {
                         div()
                             .text_xs()
                             .text_color(colors.muted_foreground)
-                            .child("未登录请求受限于公共 IP 速率配额，连接账号后可提升额度并访问私有仓库。"),
+                            .child("未登录请求受限于公共 IP 速率配额，登录账号后可提升额度并访问私有仓库。"),
                     )
                     .when_some(self.error.clone(), |box_el, detail| {
-                        box_el.child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.danger)
-                                .child(detail),
-                        )
+                        box_el.child(div().text_xs().text_color(colors.danger).child(detail))
                     })
                     .child(
                         Button::new(SharedString::from(format!("{prefix}-connect-ratelimit")))
                             .primary()
                             .xsmall()
                             .icon(Icon::new(AssetIconName::Globe).size_3())
-                            .label("立即连接账号")
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.open_auth(window, cx);
-                            })),
-                    ),
-            )
-        } else if !self.authenticated {
-            Some(
-                div()
-                    .flex_none()
-                    .mx_2()
-                    .mt_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded_md()
-                    .bg(colors.muted.opacity(0.5))
-                    .border_1()
-                    .border_color(colors.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child("未连接账号（受匿名速率限制）"),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("{prefix}-connect-hint")))
-                            .secondary()
-                            .xsmall()
-                            .label("连接")
+                            .label("立即登录账号")
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.open_auth(window, cx);
                             })),
@@ -985,6 +1371,9 @@ impl Render for ForgeSidebarPanelView {
             div()
                 .flex_1()
                 .p_3()
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(match self.mode {
@@ -996,6 +1385,9 @@ impl Render for ForgeSidebarPanelView {
             div()
                 .flex_1()
                 .p_3()
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(match self.mode {
@@ -1005,10 +1397,20 @@ impl Render for ForgeSidebarPanelView {
                 .into_any_element()
         } else {
             let host_api = self.host.clone();
+            let remote_name_for_fetch = self
+                .selected_remote_name
+                .as_deref()
+                .unwrap_or("origin")
+                .to_owned();
             let mut list = div()
+                .id(SharedString::from(format!("{prefix}-list-scroll")))
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scrollbar()
+                .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
+                .on_scroll(cx.listener(|view, _, _, cx| {
+                    view.maybe_load_more_on_scroll(cx);
+                }))
                 .p_2()
                 .flex()
                 .flex_col()
@@ -1026,8 +1428,8 @@ impl Render for ForgeSidebarPanelView {
                         let number = pr.number;
                         let url = pr.url.clone();
                         let refspec = provider.pr_fetch_refspec(number);
-                        let fetch_cmd = format!("git fetch origin {refspec}:pr-{number}");
-                        let badge = state_badge_label(pr.state, pr.is_draft);
+                        let fetch_cmd =
+                            format!("git fetch {remote_name_for_fetch} {refspec}:pr-{number}");
                         let ci_label = ci_badge_label(pr.ci_state);
                         let prov_rev = Rc::clone(&provider);
                         let repo_rev = repo.clone();
@@ -1059,7 +1461,7 @@ impl Render for ForgeSidebarPanelView {
                                         .gap_1p5()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(badge)
+                                        .child(render_state_badge(pr.state, pr.is_draft, &colors))
                                         .when_some(ci_label, |el, ci| el.child(ci))
                                         .child(format!("@{}", pr.author.login)),
                                 )
@@ -1155,7 +1557,6 @@ impl Render for ForgeSidebarPanelView {
                             "git checkout -b {}",
                             branch_name_for_issue(number, &issue.title, "issue")
                         );
-                        let badge = state_badge_label(issue.state, false);
                         let host_open = host_api.clone();
 
                         list = list.child(
@@ -1182,7 +1583,7 @@ impl Render for ForgeSidebarPanelView {
                                         .gap_1p5()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(badge)
+                                        .child(render_state_badge(issue.state, false, &colors))
                                         .child(format!("@{}", issue.author.login)),
                                 )
                                 .child(
@@ -1226,7 +1627,51 @@ impl Render for ForgeSidebarPanelView {
                 }
             }
 
-            list.into_any_element()
+            if self.loading_more {
+                list = list.child(
+                    div()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child("正在加载更多..."),
+                );
+            } else if self.has_more {
+                list = list.child(
+                    div().py_1().flex().items_center().justify_center().child(
+                        Button::new(SharedString::from(format!("{prefix}-load-more")))
+                            .ghost()
+                            .xsmall()
+                            .label("加载更多")
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.load_more(cx);
+                            })),
+                    ),
+                );
+            } else {
+                list = list.child(
+                    div()
+                        .py_1p5()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(format!("已加载全部 ({item_count})")),
+                );
+            }
+
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(list)
+                .vertical_scrollbar(&self.list_scroll)
+                .into_any_element()
         };
 
         div()
@@ -1236,6 +1681,7 @@ impl Render for ForgeSidebarPanelView {
             .min_h_0()
             .bg(colors.sidebar)
             .child(header)
+            .when_some(remote_switcher, |panel, bar| panel.child(bar))
             .child(filter_bar)
             .when_some(account_bar, |panel, bar| panel.child(bar))
             .when_some(auth_banner, |panel, banner| panel.child(banner))
@@ -1270,4 +1716,3 @@ impl Render for ForgeSidebarPanelView {
             })
     }
 }
-

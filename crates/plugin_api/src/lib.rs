@@ -288,6 +288,12 @@ pub trait WorkbenchPlugin: 'static {
         None
     }
 
+    /// Optional human-readable display path (for example a canonical HTTPS URL)
+    /// rendered in the Hub for a plugin-provided [`githunk_git_types::RepoOrigin`].
+    fn origin_display_path(&self, _origin: &githunk_git_types::RepoOrigin) -> Option<String> {
+        None
+    }
+
     /// Dynamic commands evaluated against the current read-only snapshot.
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         Vec::new()
@@ -759,6 +765,20 @@ impl PluginHost {
             }
             if let Some(ws) = entry.plugin.origin_default_workspace(origin) {
                 return Some(ws);
+            }
+        }
+        None
+    }
+
+    /// Queries active plugins for a display path (e.g. HTTPS URL) for
+    /// [`githunk_git_types::RepoOrigin`].
+    pub fn origin_display_path(&self, origin: &githunk_git_types::RepoOrigin) -> Option<String> {
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            if let Some(path) = entry.plugin.origin_display_path(origin) {
+                return Some(path);
             }
         }
         None

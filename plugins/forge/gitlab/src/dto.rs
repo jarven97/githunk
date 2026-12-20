@@ -111,8 +111,8 @@ pub(crate) struct GlMergeRequest {
 
 impl GlMergeRequest {
     pub(crate) fn into_summary(self) -> PullRequestSummary {
-        let state = match self.state.as_str() {
-            "opened" => ForgeItemState::Open,
+        let state = match self.state.to_ascii_lowercase().as_str() {
+            "opened" | "open" => ForgeItemState::Open,
             "merged" => ForgeItemState::Merged,
             _ => ForgeItemState::Closed,
         };
@@ -168,7 +168,9 @@ pub(crate) struct GlIssue {
 
 impl GlIssue {
     pub(crate) fn into_summary(self) -> IssueSummary {
-        let state = if self.state == "opened" {
+        let state = if self.state.eq_ignore_ascii_case("opened")
+            || self.state.eq_ignore_ascii_case("open")
+        {
             ForgeItemState::Open
         } else {
             ForgeItemState::Closed

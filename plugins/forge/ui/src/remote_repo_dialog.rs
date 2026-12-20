@@ -8,6 +8,7 @@ use githunk_plugin_forge_api::{
     ForgeAccountRecord, ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeRepositorySummary,
     parse_git_remote_url, resolve_account_for_repo,
 };
+use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
@@ -25,7 +26,7 @@ use crate::accounts::{
     default_host_for_provider, load_forge_config, repo_binding_key,
     restore_account_token_from_host, save_forge_config, sync_custom_hosts_from_config,
 };
-use crate::provider_icon_path;
+use crate::{AccountReposCache, provider_icon_path};
 
 /// Parses a user-entered remote repository URL or `owner/repo` slug (including
 /// nested GitLab groups) into a resolved [`ForgeProvider`] and [`ForgeRepoRef`].
@@ -173,12 +174,15 @@ struct RemoteRepoDialogState {
     error: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_load_account_repos(
     state: Entity<RemoteRepoDialogState>,
     provider: Rc<dyn ForgeProvider>,
     host_api: Arc<dyn githunk_platform::AppHost>,
+    repos_cache: AccountReposCache,
     account: Option<ForgeAccountRecord>,
     single_account_on_host: bool,
+    force_refresh: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -194,6 +198,20 @@ fn trigger_load_account_repos(
         return;
     };
 
+    if !force_refresh
+        && let Some(cached) = repos_cache.borrow().get(&account.id).cloned()
+    {
+        state.update(cx, |s, cx| {
+            s.repos_gen = s.repos_gen.wrapping_add(1);
+            s.repos = cached;
+            s.repos_loading = false;
+            s.repos_error = None;
+            cx.notify();
+        });
+        window.refresh();
+        return;
+    }
+
     provider.register_custom_host(&account.host);
     restore_account_token_from_host(
         host_api.as_ref(),
@@ -205,13 +223,16 @@ fn trigger_load_account_repos(
 
     let next_gen = state.update(cx, |s, cx| {
         s.repos_gen = s.repos_gen.wrapping_add(1);
-        s.repos.clear();
+        if !force_refresh {
+            s.repos.clear();
+        }
         s.repos_loading = true;
         s.repos_error = None;
         cx.notify();
         s.repos_gen
     });
     let host_name = account.host.clone();
+    let account_id = account.id.clone();
     window
         .spawn(cx, async move |cx| {
             let res = provider.list_user_repositories(&host_name, 1, 100).await;
@@ -223,6 +244,7 @@ fn trigger_load_account_repos(
                     s.repos_loading = false;
                     match res {
                         Ok(items) => {
+                            repos_cache.borrow_mut().insert(account_id, items.clone());
                             s.repos = items;
                             s.repos_error = None;
                         }
@@ -246,6 +268,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
     host: &Arc<dyn githunk_platform::AppHost>,
     settings: Rc<PluginSettingsStore>,
     ssh_aliases: &Rc<BTreeMap<String, String>>,
+    account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
     open_repository: Rc<dyn Fn(githunk_git_types::RepoOrigin, PathBuf, &mut App)>,
     window: &mut Window,
@@ -282,7 +305,6 @@ pub(crate) fn open_forge_remote_repo_dialog(
         ..RemoteRepoDialogState::default()
     });
 
-    // Keep live repository filtering responsive as the user types in the URL input.
     let _input_sub: Rc<Subscription> = Rc::new(window.subscribe(
         &repo_input,
         cx,
@@ -302,8 +324,10 @@ pub(crate) fn open_forge_remote_repo_dialog(
             state.clone(),
             Rc::clone(&provider),
             Arc::clone(host),
+            Rc::clone(&account_repos_cache),
             Some(acc),
             single_on_host,
+            false,
             window,
             cx,
         );
@@ -362,6 +386,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
                     let state_click = state.clone();
                     let provider_click = Rc::clone(&provider_rc);
                     let host_click = Arc::clone(&host_api);
+                    let cache_click = Rc::clone(&account_repos_cache);
                     let acc_click = acc.clone();
                     let accounts_click = Rc::clone(&accounts_rc);
                     let btn = Button::new(SharedString::from(format!(
@@ -390,19 +415,21 @@ pub(crate) fn open_forge_remote_repo_dialog(
                             state_click.clone(),
                             Rc::clone(&provider_click),
                             Arc::clone(&host_click),
+                            Rc::clone(&cache_click),
                             Some(acc_click.clone()),
                             single_on_host,
+                            false,
                             window,
                             cx,
                         );
                     }));
                 }
 
-                // Allow opting out of account auth for anonymous public repos.
                 let is_anonymous = st.selected_account_id.is_none();
                 let state_anon = state.clone();
                 let provider_anon = Rc::clone(&provider_rc);
                 let host_anon = Arc::clone(&host_api);
+                let cache_anon = Rc::clone(&account_repos_cache);
                 let anon_btn = Button::new("forge-remote-account-anonymous")
                     .xsmall()
                     .disabled(st.busy)
@@ -422,7 +449,9 @@ pub(crate) fn open_forge_remote_repo_dialog(
                         state_anon.clone(),
                         Rc::clone(&provider_anon),
                         Arc::clone(&host_anon),
+                        Rc::clone(&cache_anon),
                         None,
+                        false,
                         false,
                         window,
                         cx,
@@ -458,23 +487,64 @@ pub(crate) fn open_forge_remote_repo_dialog(
                     .child(Input::new(&repo_input).small()),
             );
 
-            if selected_account.is_some() {
+            if let Some(acc_for_refresh) = selected_account.clone() {
                 let filtered = filter_user_repositories(&st.repos, &current_query);
+                let state_refresh = state.clone();
+                let provider_refresh = Rc::clone(&provider_rc);
+                let host_refresh = Arc::clone(&host_api);
+                let cache_refresh = Rc::clone(&account_repos_cache);
+                let accounts_refresh = Rc::clone(&accounts_rc);
                 let mut picker_box = div()
                     .flex()
                     .flex_col()
                     .gap_1()
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
+                            .flex()
+                            .items_center()
+                            .justify_between()
                             .child(
-                                t!("forge.remote_repo.repo_list_label", count = filtered.len())
-                                    .to_string(),
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(
+                                        t!(
+                                            "forge.remote_repo.repo_list_label",
+                                            count = filtered.len()
+                                        )
+                                        .to_string(),
+                                    ),
+                            )
+                            .child(
+                                Button::new("forge-remote-repo-refresh")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(AssetIconName::RefreshCw).size_3())
+                                    .label(t!("forge.remote_repo.refresh").to_string())
+                                    .disabled(st.repos_loading || st.busy)
+                                    .on_click(move |_, window, cx| {
+                                        let single_on_host = accounts_refresh
+                                            .iter()
+                                            .filter(|other| other.host == acc_for_refresh.host)
+                                            .count()
+                                            <= 1;
+                                        trigger_load_account_repos(
+                                            state_refresh.clone(),
+                                            Rc::clone(&provider_refresh),
+                                            Arc::clone(&host_refresh),
+                                            Rc::clone(&cache_refresh),
+                                            Some(acc_for_refresh.clone()),
+                                            single_on_host,
+                                            true,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
                             ),
                     );
 
-                let list_content: gpui_kit::AnyElement = if st.repos_loading {
+                let list_content: gpui_kit::AnyElement = if st.repos_loading && st.repos.is_empty()
+                {
                     div()
                         .py_4()
                         .w_full()

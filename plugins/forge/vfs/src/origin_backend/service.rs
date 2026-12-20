@@ -4,7 +4,7 @@ use std::sync::Arc;
 use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService, BackendError, BoxFuture};
 use githunk_git_types::{
     ChangeKind, CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility,
-    LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoContext, RepoFilePreview,
+    LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoFilePreview,
     RepoFilePreviewContent, RepoSnapshot, ResolvedRepoTarget, SnapshotRefreshTimings,
     WatchScope, oid_hex, sidebar_fingerprint,
 };
@@ -423,6 +423,26 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         _context: RepoContext,
     ) -> BoxFuture<'_, Result<bool, BackendError>> {
         Box::pin(async { Ok(true) })
+    }
+
+    fn inspect_repo_badge_status(
+        &self,
+        _path: PathBuf,
+    ) -> BoxFuture<'_, Result<RepoBadgeStatus, BackendError>> {
+        let base_branch = self.overlay.borrow().base_branch.clone();
+        let changes = self.overlay_file_changes();
+        let staged = changes.iter().filter(|c| c.staged.is_some()).count();
+        let unstaged = changes.iter().filter(|c| c.unstaged.is_some()).count();
+        Box::pin(async move {
+            Ok(RepoBadgeStatus {
+                missing: false,
+                branch: (!base_branch.is_empty()).then_some(base_branch),
+                has_upstream: true,
+                staged,
+                unstaged,
+                ..RepoBadgeStatus::default()
+            })
+        })
     }
 }
 
