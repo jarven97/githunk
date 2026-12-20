@@ -1124,10 +1124,13 @@ repo_dialog.clone_branch_label: Branch (optional)
 repo_dialog.clone_branch_placeholder: Default branch
 repo_dialog.clone_recursive: Initialize submodules (--recurse-submodules)
 repo_dialog.clone_submit: Clone
+repo_dialog.clone_submitting: Cloning…
+repo_dialog.clone_in_background: Run in Background
 repo_dialog.clone_url_required: Please enter a repository URL.
 repo_dialog.clone_url_invalid: Repository URL is invalid or uses an unsupported transport helper.
 repo_dialog.clone_dir_not_empty: "Destination %{path} already exists and is not empty."
 repo_dialog.cloning_status: "Cloning into %{target}…"
+repo_dialog.cloning_hint: "The repository tab will open automatically once cloning completes."
 repo_dialog.init_title: Initialize repository
 repo_dialog.init_dir_label: Directory
 repo_dialog.init_dir_placeholder: Choose or enter a folder path

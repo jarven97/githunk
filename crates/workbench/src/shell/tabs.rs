@@ -2511,11 +2511,12 @@ impl AppShell {
         ui::open_clone_repository_dialog(
             Arc::clone(&self.host),
             std::rc::Rc::new(move |url, destination, branch, recursive, cx| {
-                app_weak
-                    .update(cx, |app, cx| {
-                        app.clone_repository_into(url, destination, branch, recursive, cx);
-                    })
-                    .ok();
+                match app_weak.update(cx, |app, cx| {
+                    app.start_clone_repository(url, destination, branch, recursive, cx)
+                }) {
+                    Ok(task) => task,
+                    Err(_) => Task::ready(Err("workbench unavailable".to_owned())),
+                }
             }),
             window,
             cx,
@@ -2538,19 +2539,20 @@ impl AppShell {
         );
     }
 
-    pub fn clone_repository_into(
+    pub fn start_clone_repository(
         &mut self,
         url: String,
         destination: PathBuf,
         branch: Option<String>,
         recursive: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<Result<(), String>> {
         self.tab_state.open_error = None;
         let Some(bundle) = self.bundle_for_origin(&self.default_origin()) else {
-            self.tab_state.open_error = Some("backend unavailable".to_owned());
+            let err = "backend unavailable".to_owned();
+            self.tab_state.open_error = Some(err.clone());
             cx.notify();
-            return;
+            return Task::ready(Err(err));
         };
         self.tab_state.open_busy = Some(
             t!(
@@ -2578,6 +2580,7 @@ impl AppShell {
                     Ok(()) => {
                         app_log::info("repo", "clone-complete", destination.display().to_string());
                         app.open_repository(destination, cx);
+                        Ok(())
                     }
                     Err(error) => {
                         let message = error.to_string();
@@ -2585,16 +2588,28 @@ impl AppShell {
                         app.tab_state.open_error = Some(message.clone());
                         if let Some(tab) = app.active_tab() {
                             tab.update(cx, |tab, cx| {
-                                tab.error = Some(message);
+                                tab.error = Some(message.clone());
                                 cx.notify();
                             });
                         }
                         cx.notify();
+                        Err(message)
                     }
                 }
-            });
+            })
         })
-        .detach();
+    }
+
+    pub fn clone_repository_into(
+        &mut self,
+        url: String,
+        destination: PathBuf,
+        branch: Option<String>,
+        recursive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_clone_repository(url, destination, branch, recursive, cx)
+            .detach();
     }
 
     pub fn init_repository_at(

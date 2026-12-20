@@ -1124,10 +1124,13 @@ repo_dialog.clone_branch_label: 分支（选填）
 repo_dialog.clone_branch_placeholder: 默认分支
 repo_dialog.clone_recursive: 同时初始化子模块（--recurse-submodules）
 repo_dialog.clone_submit: 克隆
+repo_dialog.clone_submitting: 克隆中…
+repo_dialog.clone_in_background: 后台运行
 repo_dialog.clone_url_required: 请输入仓库地址。
 repo_dialog.clone_url_invalid: 仓库地址格式无效或包含不受支持的协议。
 repo_dialog.clone_dir_not_empty: "目标路径 %{path} 已存在且非空。"
 repo_dialog.cloning_status: "正在克隆到 %{target}…"
+repo_dialog.cloning_hint: "克隆完成后将自动打开仓库标签页。"
 repo_dialog.init_title: 初始化仓库
 repo_dialog.init_dir_label: 目录路径
 repo_dialog.init_dir_placeholder: 选择或输入要初始化的目录
