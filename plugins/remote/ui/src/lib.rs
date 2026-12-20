@@ -22,7 +22,7 @@ pub use githunk_plugin_remote_api::RemoteSessionKey;
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_backend::{SshConnectorFn, SshOnCloseFn, SshOriginBackendProvider};
 
-rust_i18n::i18n!("../../../crates/ui/locales", fallback = "en");
+rust_i18n::i18n!("locales", fallback = "en");
 
 use rust_i18n::t;
 
@@ -99,7 +99,7 @@ impl WorkbenchPlugin for SshRemotePlugin {
     }
 
     fn display_name(&self) -> String {
-        t!("hub.remote_ssh").to_string()
+        t!("remote_ssh.display_name").to_string()
     }
 
     fn on_mount(
@@ -122,7 +122,7 @@ impl WorkbenchPlugin for SshRemotePlugin {
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         vec![
             CommandSpec::for_marker::<RemoteSshConnectCommand>(
-                t!("command_palette.category.repo").to_string(),
+                t!("remote_ssh.category").to_string(),
                 t!("remote_ssh.connect").to_string(),
                 AssetIconName::Globe,
             )
@@ -140,7 +140,7 @@ impl WorkbenchPlugin for SshRemotePlugin {
         if slot == UiSlot::HubHeader {
             vec![UiItemContribution::new(
                 Self::CMD_CONNECT,
-                t!("hub.remote_ssh").to_string(),
+                t!("remote_ssh.display_name").to_string(),
                 AssetIconName::Globe,
             )]
         } else {
@@ -258,7 +258,7 @@ fn open_connect_dialog(ctx: PluginContext, window: &mut Window, cx: &mut App) {
         let footer = DialogFooter::new()
             .child(DialogClose::new().trigger(|button| {
                 button
-                    .label(t!("common.cancel").to_string())
+                    .label(t!("remote_ssh.cancel").to_string())
                     .disabled(is_connecting)
             }))
             .child(
@@ -740,7 +740,13 @@ mod tests {
         let cmds = plugin.commands(&ctx);
         assert_eq!(cmds.len(), 1);
         assert_eq!(cmds[0].id, SshRemotePlugin::CMD_CONNECT);
+        assert_eq!(cmds[0].category, "Repo");
         assert!(cmds[0].keywords.iter().any(|k| k == "ssh"));
+
+        rust_i18n::set_locale("zh-CN");
+        assert_eq!(plugin.display_name(), "远程 SSH");
+        assert_eq!(plugin.commands(&ctx)[0].category, "仓库");
+        rust_i18n::set_locale("en");
 
         let hub_items = plugin.ui_items(UiSlot::HubHeader, &ctx);
         assert_eq!(hub_items.len(), 1);
