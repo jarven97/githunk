@@ -2610,14 +2610,14 @@ impl<C: AsyncRpcCaller> AsyncRepoAdvancedService for RpcAsyncGitService<C> {
         &self,
         url: String,
         destination: PathBuf,
-        branch: Option<String>,
-        recursive: bool,
+        options: githunk_git_types::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.call_unit(RpcRequest::CloneRepository {
             url,
             destination: destination.to_string_lossy().into_owned(),
-            branch,
-            recursive,
+            branch: options.branch.clone(),
+            recursive: options.recursive,
+            options: Some(options),
         })
     }
 

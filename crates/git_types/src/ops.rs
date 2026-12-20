@@ -134,6 +134,113 @@ pub enum BatchPullOutcome {
     Failed(String),
 }
 
+/// History truncation strategy for shallow `git clone`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShallowHistoryLimit {
+    /// `--depth <n>` (must be >= 1).
+    Depth(u32),
+    /// `--shallow-since=<date>` (ISO date or git approxidate).
+    SinceDate(String),
+}
+
+/// Advanced options passed to `git clone`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloneOptions {
+    pub branch: Option<String>,
+    pub recursive: bool,
+    pub shallow: bool,
+    pub history_limit: Option<ShallowHistoryLimit>,
+    pub custom_flags: Vec<String>,
+    pub sparse_checkout: bool,
+    pub blobless: bool,
+    pub sparse_paths: Vec<String>,
+}
+
+/// Parses shell-style custom `git clone` flags into individual CLI arguments.
+/// Supports single/double quotes and backslash escaping; rejects unclosed quotes
+/// and control characters (`\0`, `\r`, `\n`).
+pub fn parse_clone_custom_flags(input: &str) -> Result<Vec<String>, String> {
+    if input.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+        return Err("Custom flags cannot contain newlines or control characters.".to_owned());
+    }
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+        } else if in_double {
+            if ch == '"' {
+                in_double = false;
+            } else if ch == '\\' {
+                if let Some(&next) = chars.peek()
+                    && matches!(next, '"' | '\\' | '$' | '`')
+                {
+                    current.push(chars.next().unwrap());
+                } else {
+                    current.push(ch);
+                }
+            } else {
+                current.push(ch);
+            }
+        } else {
+            match ch {
+                '\'' => {
+                    in_single = true;
+                    in_token = true;
+                }
+                '"' => {
+                    in_double = true;
+                    in_token = true;
+                }
+                '\\' => {
+                    in_token = true;
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    } else {
+                        return Err("Trailing backslash in custom flags.".to_owned());
+                    }
+                }
+                c if c.is_whitespace() => {
+                    if in_token {
+                        args.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                }
+                _ => {
+                    in_token = true;
+                    current.push(ch);
+                }
+            }
+        }
+    }
+    if in_single || in_double {
+        return Err("Unclosed quote in custom flags.".to_owned());
+    }
+    if in_token {
+        args.push(current);
+    }
+    Ok(args)
+}
+
+/// Parses newline-separated sparse-checkout paths, trimming whitespace and
+/// skipping empty lines.
+pub fn parse_sparse_checkout_paths(input: &str) -> Vec<String> {
+    input
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.contains('\0'))
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorktreeRemovalBlocker {
     Changes,
@@ -355,5 +462,35 @@ pub fn classify_worktree_removal_blocker_stderr(stderr: &str) -> Option<Worktree
         Some(WorktreeRemovalBlocker::Submodules)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod clone_options_tests {
+    use super::*;
+
+    #[test]
+    fn parse_clone_custom_flags_handles_quotes_and_escapes() {
+        let flags = parse_clone_custom_flags(
+            r#"--config core.symlinks=true -c "user.name=Jane Doe" --single-branch"#,
+        )
+        .expect("valid flags");
+        assert_eq!(
+            flags,
+            vec![
+                "--config",
+                "core.symlinks=true",
+                "-c",
+                "user.name=Jane Doe",
+                "--single-branch"
+            ]
+        );
+        assert!(parse_clone_custom_flags("--config \"unterminated").is_err());
+    }
+
+    #[test]
+    fn parse_sparse_checkout_paths_trims_and_skips_blank_lines() {
+        let paths = parse_sparse_checkout_paths("  src/\n\n  docs/ \nREADME.md\n");
+        assert_eq!(paths, vec!["src/", "docs/", "README.md"]);
     }
 }

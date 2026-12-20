@@ -943,8 +943,12 @@ pub enum RpcRequest {
     CloneRepository {
         url: String,
         destination: String,
+        #[serde(default)]
         branch: Option<String>,
+        #[serde(default)]
         recursive: bool,
+        #[serde(default)]
+        options: Option<githunk_git_types::CloneOptions>,
     },
     InitRepository {
         path: String,

@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_types::infer_repo_name_from_url;
+use githunk_git_types::{
+    CloneOptions, ShallowHistoryLimit, infer_repo_name_from_url, parse_clone_custom_flags,
+    parse_sparse_checkout_paths,
+};
 use githunk_platform::AppHost;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -12,13 +15,20 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, PathPromptOptions, Task, Window, div};
+use gpui_kit::{App, Entity, Focusable, PathPromptOptions, Task, Window, div, px};
 
 pub type CloneRepositoryCallback =
-    Rc<dyn Fn(String, PathBuf, Option<String>, bool, &mut App) -> Task<Result<(), String>>>;
+    Rc<dyn Fn(String, PathBuf, CloneOptions, &mut App) -> Task<Result<(), String>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShallowLimitMode {
+    Depth,
+    SinceDate,
+}
 pub type InitRepositoryCallback = Rc<dyn Fn(PathBuf, Option<String>, &mut App)>;
 
 pub fn resolve_clone_destination(url: &str, dir_input: &str) -> Option<PathBuf> {
@@ -126,7 +136,28 @@ pub fn open_clone_repository_dialog(
         InputState::new(window, cx)
             .placeholder(crate::t!("repo_dialog.clone_branch_placeholder").to_string())
     });
+    let depth_input = cx.new(|cx| {
+        let mut input = InputState::new(window, cx).placeholder("50".to_owned());
+        input.set_value("50".to_owned(), window, cx);
+        input
+    });
+    let since_date_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(crate::t!("repo_dialog.clone_since_date_placeholder").to_string())
+    });
+    let custom_flags_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(crate::t!("repo_dialog.clone_custom_flags_placeholder").to_string())
+    });
+    let sparse_paths_input = cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .placeholder(crate::t!("repo_dialog.clone_sparse_paths_placeholder").to_string())
+    });
     let recursive_state: Entity<bool> = cx.new(|_| false);
+    let shallow_state: Entity<bool> = cx.new(|_| false);
+    let shallow_mode_state: Entity<ShallowLimitMode> = cx.new(|_| ShallowLimitMode::Depth);
+    let sparse_state: Entity<bool> = cx.new(|_| false);
+    let blobless_state: Entity<bool> = cx.new(|_| false);
     let validation_error: Entity<Option<String>> = cx.new(|_| None);
     let cloning_target: Entity<Option<PathBuf>> = cx.new(|_| None);
     let dialog_dismissed = Rc::new(Cell::new(false));
@@ -134,7 +165,15 @@ pub fn open_clone_repository_dialog(
     let submit_url = url_input.clone();
     let submit_dir = dir_input.clone();
     let submit_branch = branch_input.clone();
+    let submit_depth = depth_input.clone();
+    let submit_since = since_date_input.clone();
+    let submit_custom_flags = custom_flags_input.clone();
+    let submit_sparse_paths = sparse_paths_input.clone();
     let submit_recursive = recursive_state.clone();
+    let submit_shallow = shallow_state.clone();
+    let submit_shallow_mode = shallow_mode_state.clone();
+    let submit_sparse = sparse_state.clone();
+    let submit_blobless = blobless_state.clone();
     let submit_error = validation_error.clone();
     let submit_cloning = cloning_target.clone();
     let submit_dismissed = Rc::clone(&dialog_dismissed);
@@ -149,8 +188,78 @@ pub fn open_clone_repository_dialog(
             (!b.is_empty()).then_some(b)
         };
         let recursive = *submit_recursive.read(cx);
+        let shallow = *submit_shallow.read(cx);
+        let shallow_mode = *submit_shallow_mode.read(cx);
+        let sparse_checkout = *submit_sparse.read(cx);
+        let blobless = *submit_blobless.read(cx);
+
+        let history_limit = if shallow {
+            match shallow_mode {
+                ShallowLimitMode::Depth => {
+                    let raw = submit_depth.read(cx).value().trim().to_string();
+                    let parsed = raw.parse::<u32>().ok().filter(|&n| n >= 1);
+                    match parsed {
+                        Some(depth) => Some(ShallowHistoryLimit::Depth(depth)),
+                        None => {
+                            submit_error.update(cx, |slot, cx| {
+                                *slot = Some(
+                                    crate::t!("repo_dialog.clone_depth_invalid").to_string(),
+                                );
+                                cx.notify();
+                            });
+                            window.refresh();
+                            return;
+                        }
+                    }
+                }
+                ShallowLimitMode::SinceDate => {
+                    let since = submit_since.read(cx).value().trim().to_string();
+                    if since.is_empty() {
+                        submit_error.update(cx, |slot, cx| {
+                            *slot = Some(
+                                crate::t!("repo_dialog.clone_since_date_required").to_string(),
+                            );
+                            cx.notify();
+                        });
+                        window.refresh();
+                        return;
+                    }
+                    Some(ShallowHistoryLimit::SinceDate(since))
+                }
+            }
+        } else {
+            None
+        };
+
+        let custom_flags = match parse_clone_custom_flags(&submit_custom_flags.read(cx).value()) {
+            Ok(flags) => flags,
+            Err(err) => {
+                submit_error.update(cx, |slot, cx| {
+                    *slot = Some(err);
+                    cx.notify();
+                });
+                window.refresh();
+                return;
+            }
+        };
+        let sparse_paths = if sparse_checkout {
+            parse_sparse_checkout_paths(&submit_sparse_paths.read(cx).value())
+        } else {
+            Vec::new()
+        };
+
         match validate_clone_form(host.as_ref(), &url, &dir, branch.as_deref()) {
             Ok(destination) => {
+                let options = CloneOptions {
+                    branch,
+                    recursive,
+                    shallow,
+                    history_limit,
+                    custom_flags,
+                    sparse_checkout,
+                    blobless: sparse_checkout && blobless,
+                    sparse_paths,
+                };
                 submit_error.update(cx, |slot, cx| {
                     *slot = None;
                     cx.notify();
@@ -161,7 +270,7 @@ pub fn open_clone_repository_dialog(
                 });
                 window.refresh();
 
-                let task = on_clone(url, destination, branch, recursive, cx);
+                let task = on_clone(url, destination, options, cx);
                 let cloning_done = submit_cloning.clone();
                 let error_done = submit_error.clone();
                 let dismissed_done = Rc::clone(&submit_dismissed);
@@ -215,6 +324,10 @@ pub fn open_clone_repository_dialog(
             let active_clone_target = cloning_target.read(cx).clone();
             let is_cloning = active_clone_target.is_some();
             let recursive = *recursive_state.read(cx);
+            let shallow = *shallow_state.read(cx);
+            let shallow_mode = *shallow_mode_state.read(cx);
+            let sparse_checkout = *sparse_state.read(cx);
+            let blobless = *blobless_state.read(cx);
             let url_val = url_input.read(cx).value().to_string();
             let dir_val = dir_input.read(cx).value().to_string();
             let preview_dest = resolve_clone_destination(&url_val, &dir_val)
@@ -222,23 +335,29 @@ pub fn open_clone_repository_dialog(
             let submit = submit.clone();
             let browse_dir = dir_input.clone();
             let toggle_recursive = recursive_state.clone();
+            let toggle_shallow = shallow_state.clone();
+            let set_mode_depth = shallow_mode_state.clone();
+            let set_mode_since = shallow_mode_state.clone();
+            let toggle_sparse = sparse_state.clone();
+            let toggle_blobless = blobless_state.clone();
             let dismissed_on_close = Rc::clone(&dialog_dismissed);
             dialog
                 .title(crate::t!("repo_dialog.clone_title").to_string())
+                .w(px(540.0))
                 .child(
-                    div()
+                    v_flex()
+                        .id("clone-dialog-scroll")
                         .w_full()
                         .min_w_0()
-                        .flex()
-                        .flex_col()
+                        .max_h(px(540.0))
+                        .overflow_y_scrollbar()
+                        .pr_1()
                         .gap_3()
                         .text_sm()
                         .child(
-                            div()
+                            v_flex()
                                 .w_full()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
@@ -258,11 +377,9 @@ pub fn open_clone_repository_dialog(
                                 ),
                         )
                         .child(
-                            div()
+                            v_flex()
                                 .w_full()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
@@ -270,9 +387,8 @@ pub fn open_clone_repository_dialog(
                                         .child(crate::t!("repo_dialog.clone_dir_label")),
                                 )
                                 .child(
-                                    div()
+                                    h_flex()
                                         .w_full()
-                                        .flex()
                                         .items_center()
                                         .gap_2()
                                         .child(
@@ -352,11 +468,9 @@ pub fn open_clone_repository_dialog(
                                 }),
                         )
                         .child(
-                            div()
+                            v_flex()
                                 .w_full()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
@@ -373,6 +487,12 @@ pub fn open_clone_repository_dialog(
                                         .cleanable(!is_cloning)
                                         .disabled(is_cloning)
                                         .w_full(),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::t!("repo_dialog.clone_branch_hint")),
                                 ),
                         )
                         .child(
@@ -387,6 +507,294 @@ pub fn open_clone_repository_dialog(
                                     });
                                     window.refresh();
                                 }),
+                        )
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap_2()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(colors.border.opacity(0.6))
+                                .child(
+                                    Checkbox::new("clone-shallow-checkbox")
+                                        .checked(shallow)
+                                        .disabled(is_cloning)
+                                        .label(crate::t!("repo_dialog.clone_shallow").to_string())
+                                        .on_click(move |checked, window, cx| {
+                                            toggle_shallow.update(cx, |slot, cx| {
+                                                *slot = *checked;
+                                                cx.notify();
+                                            });
+                                            window.refresh();
+                                        }),
+                                )
+                                .when(shallow, |sec| {
+                                    let is_depth = shallow_mode == ShallowLimitMode::Depth;
+                                    sec.child(
+                                        v_flex()
+                                            .w_full()
+                                            .pl_5()
+                                            .gap_2p5()
+                                            .child(
+                                                v_flex()
+                                                    .w_full()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_limit_history_by"
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        h_flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child({
+                                                                let btn = Button::new(
+                                                                    "clone-shallow-mode-depth",
+                                                                )
+                                                                .xsmall()
+                                                                .disabled(is_cloning)
+                                                                .label(
+                                                                    crate::t!(
+                                                                        "repo_dialog.clone_limit_depth"
+                                                                    )
+                                                                    .to_string(),
+                                                                )
+                                                                .on_click(move |_, window, cx| {
+                                                                    set_mode_depth.update(
+                                                                        cx,
+                                                                        |m, cx| {
+                                                                            *m = ShallowLimitMode::Depth;
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                    window.refresh();
+                                                                });
+                                                                if is_depth {
+                                                                    btn.primary()
+                                                                } else {
+                                                                    btn.outline()
+                                                                }
+                                                            })
+                                                            .child({
+                                                                let btn = Button::new(
+                                                                    "clone-shallow-mode-since",
+                                                                )
+                                                                .xsmall()
+                                                                .disabled(is_cloning)
+                                                                .label(
+                                                                    crate::t!(
+                                                                        "repo_dialog.clone_limit_since_date"
+                                                                    )
+                                                                    .to_string(),
+                                                                )
+                                                                .on_click(move |_, window, cx| {
+                                                                    set_mode_since.update(
+                                                                        cx,
+                                                                        |m, cx| {
+                                                                            *m = ShallowLimitMode::SinceDate;
+                                                                            cx.notify();
+                                                                        },
+                                                                    );
+                                                                    window.refresh();
+                                                                });
+                                                                if !is_depth {
+                                                                    btn.primary()
+                                                                } else {
+                                                                    btn.outline()
+                                                                }
+                                                            }),
+                                                    ),
+                                            )
+                                            .child(if is_depth {
+                                                v_flex()
+                                                    .w_full()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_depth_label"
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Input::new(&depth_input)
+                                                            .id("clone-depth-input")
+                                                            .disabled(is_cloning)
+                                                            .w(px(140.0)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_depth_hint"
+                                                            )),
+                                                    )
+                                                    .into_any_element()
+                                            } else {
+                                                v_flex()
+                                                    .w_full()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_since_date_label"
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Input::new(&since_date_input)
+                                                            .id("clone-since-date-input")
+                                                            .cleanable(!is_cloning)
+                                                            .disabled(is_cloning)
+                                                            .w_full(),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_since_date_hint"
+                                                            )),
+                                                    )
+                                                    .into_any_element()
+                                            }),
+                                    )
+                                }),
+                        )
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .gap_2()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(colors.border.opacity(0.6))
+                                .child(
+                                    Checkbox::new("clone-sparse-checkbox")
+                                        .checked(sparse_checkout)
+                                        .disabled(is_cloning)
+                                        .label(
+                                            crate::t!("repo_dialog.clone_sparse_checkout")
+                                                .to_string(),
+                                        )
+                                        .on_click(move |checked, window, cx| {
+                                            toggle_sparse.update(cx, |slot, cx| {
+                                                *slot = *checked;
+                                                cx.notify();
+                                            });
+                                            window.refresh();
+                                        }),
+                                )
+                                .when(sparse_checkout, |sec| {
+                                    sec.child(
+                                        v_flex()
+                                            .w_full()
+                                            .pl_5()
+                                            .gap_2p5()
+                                            .child(
+                                                v_flex()
+                                                    .w_full()
+                                                    .gap_1()
+                                                    .child(
+                                                        Checkbox::new("clone-blobless-checkbox")
+                                                            .checked(blobless)
+                                                            .disabled(is_cloning)
+                                                            .label(
+                                                                crate::t!(
+                                                                    "repo_dialog.clone_blobless"
+                                                                )
+                                                                .to_string(),
+                                                            )
+                                                            .on_click(move |checked, window, cx| {
+                                                                toggle_blobless.update(
+                                                                    cx,
+                                                                    |slot, cx| {
+                                                                        *slot = *checked;
+                                                                        cx.notify();
+                                                                    },
+                                                                );
+                                                                window.refresh();
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .pl_5()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_blobless_hint"
+                                                            )),
+                                                    ),
+                                            )
+                                            .child(
+                                                v_flex()
+                                                    .w_full()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_sparse_paths_label"
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .id("clone-sparse-paths-input")
+                                                            .h(px(92.0))
+                                                            .w_full()
+                                                            .child(
+                                                                Textarea::new(&sparse_paths_input)
+                                                                    .disabled(is_cloning)
+                                                                    .h_full()
+                                                                    .w_full(),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(crate::t!(
+                                                                "repo_dialog.clone_sparse_paths_hint"
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                }),
+                        )
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap_1()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(colors.border.opacity(0.6))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .child(crate::t!("repo_dialog.clone_custom_flags_label")),
+                                )
+                                .child(
+                                    Input::new(&custom_flags_input)
+                                        .id("clone-custom-flags-input")
+                                        .cleanable(!is_cloning)
+                                        .disabled(is_cloning)
+                                        .w_full(),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::t!("repo_dialog.clone_custom_flags_hint")),
+                                ),
                         )
                         .when_some(active_clone_target, |container, dest| {
                             container.child(
@@ -766,7 +1174,7 @@ mod tests {
         view.update_in(cx, |_, window, cx| {
             open_clone_repository_dialog(
                 Arc::new(TestHost),
-                Rc::new(move |_url, _dest, _branch, _recursive, cx| {
+                Rc::new(move |_url, _dest, _options, cx| {
                     let sig = signals_cb.borrow_mut().pop().expect("signal");
                     cx.spawn(async move |_| sig.await)
                 }),

@@ -1239,21 +1239,21 @@ impl ServerState {
                 destination,
                 branch,
                 recursive,
+                options,
             } => {
                 self.ensure_writable()?;
                 validate_server_remote_url(&url, self.config.allowed_root.is_some())?;
-                if let Some(b) = branch.as_deref() {
+                let opts = options.unwrap_or_else(|| githunk_git_types::CloneOptions {
+                    branch: branch.clone(),
+                    recursive,
+                    ..githunk_git_types::CloneOptions::default()
+                });
+                if let Some(b) = opts.branch.as_deref() {
                     validate_ref_arg(b, "branch")?;
                 }
                 let dest = self.validate_new_target_path(&destination)?;
-                githunk_git_core::clone_repository(
-                    &self.cli,
-                    &url,
-                    &dest,
-                    branch.as_deref().map(str::trim),
-                    recursive,
-                )
-                .map_err(git_err)?;
+                githunk_git_core::clone_repository_with_options(&self.cli, &url, &dest, &opts)
+                    .map_err(git_err)?;
                 Ok(RpcResponse::Unit)
             }
             RpcRequest::InitRepository {

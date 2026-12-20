@@ -1561,10 +1561,9 @@ pub trait AsyncRepoAdvancedService {
         &self,
         url: String,
         destination: PathBuf,
-        branch: Option<String>,
-        recursive: bool,
+        options: githunk_git_types::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let _ = (url, destination, branch, recursive);
+        let _ = (url, destination, options);
         unsupported_fut("clone_repository")
     }
 
@@ -2369,6 +2368,7 @@ mod tests {
                     side: Some("modified".to_owned()),
                     start_line: Some(1),
                     end_line: Some(1),
+                    code_excerpt: None,
                     severity: ReviewSeverity::Note,
                     category: ReviewCategory::General,
                     body: "Nice".to_owned(),

@@ -1122,7 +1122,28 @@ repo_dialog.clone_dir_placeholder: 选择克隆保存的父目录
 repo_dialog.clone_target_preview: "将克隆到 %{path}"
 repo_dialog.clone_branch_label: 分支（选填）
 repo_dialog.clone_branch_placeholder: 默认分支
+repo_dialog.clone_branch_hint: 默认分支通常为 main 或 master，也可指定其他分支。
 repo_dialog.clone_recursive: 同时初始化子模块（--recurse-submodules）
+repo_dialog.clone_shallow: 浅克隆（Shallow Clone）
+repo_dialog.clone_limit_history_by: 限制历史方式
+repo_dialog.clone_limit_depth: 提交深度
+repo_dialog.clone_limit_since_date: 起始日期
+repo_dialog.clone_depth_label: 深度
+repo_dialog.clone_depth_hint: 从目标分支克隆最近多少条提交。
+repo_dialog.clone_depth_invalid: 提交深度必须是大于 0 的整数。
+repo_dialog.clone_since_date_label: 起始日期
+repo_dialog.clone_since_date_placeholder: "例如 2025-01-01 或 2 weeks ago"
+repo_dialog.clone_since_date_hint: 仅克隆指定日期之后的提交历史（--shallow-since）。
+repo_dialog.clone_since_date_required: 请输入有效的起始日期。
+repo_dialog.clone_custom_flags_label: 自定义参数
+repo_dialog.clone_custom_flags_placeholder: "例如 --single-branch --no-tags"
+repo_dialog.clone_custom_flags_hint: 可传递任何额外的 git clone 命令行参数，格式与终端输入一致。
+repo_dialog.clone_sparse_checkout: 稀疏检出（Sparse Checkout）
+repo_dialog.clone_blobless: 无 Blob 克隆（Blobless Clone）
+repo_dialog.clone_blobless_hint: 初始仅拉取树与提交对象而不下载文件内容，按需拉取以显著减小克隆体积。
+repo_dialog.clone_sparse_paths_label: 包含路径
+repo_dialog.clone_sparse_paths_placeholder: "例如\nsrc/\ndocs/\nREADME.md"
+repo_dialog.clone_sparse_paths_hint: 每行输入一个路径，工作区仅检出这些路径；留空时仅检出根目录文件。
 repo_dialog.clone_submit: 克隆
 repo_dialog.clone_submitting: 克隆中…
 repo_dialog.clone_in_background: 后台运行

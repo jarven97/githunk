@@ -703,6 +703,7 @@ mod tests {
                         destination: dest.clone(),
                         branch: None,
                         recursive: false,
+                        options: None,
                     },
                 },
             );

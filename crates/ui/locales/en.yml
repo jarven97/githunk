@@ -1120,9 +1120,30 @@ repo_dialog.clone_url_placeholder: "https://github.com/org/repo.git"
 repo_dialog.clone_dir_label: Destination folder
 repo_dialog.clone_dir_placeholder: Choose a folder to clone into
 repo_dialog.clone_target_preview: "Will clone into %{path}"
-repo_dialog.clone_branch_label: Branch (optional)
-repo_dialog.clone_branch_placeholder: Default branch
+repo_dialog.clone_branch_label: Branch to clone
+repo_dialog.clone_branch_placeholder: default branch
+repo_dialog.clone_branch_hint: The default branch is usually main or master, but you can specify a different one.
 repo_dialog.clone_recursive: Initialize submodules (--recurse-submodules)
+repo_dialog.clone_shallow: Shallow Clone
+repo_dialog.clone_limit_history_by: Limit history by
+repo_dialog.clone_limit_depth: Commit depth
+repo_dialog.clone_limit_since_date: Since date
+repo_dialog.clone_depth_label: Depth
+repo_dialog.clone_depth_hint: How many commits to clone from the target branch.
+repo_dialog.clone_depth_invalid: Commit depth must be a positive integer.
+repo_dialog.clone_since_date_label: Since date
+repo_dialog.clone_since_date_placeholder: "e.g. 2025-01-01 or 2 weeks ago"
+repo_dialog.clone_since_date_hint: Clone commits created after this date (--shallow-since).
+repo_dialog.clone_since_date_required: Please enter a valid start date.
+repo_dialog.clone_custom_flags_label: Custom flags
+repo_dialog.clone_custom_flags_placeholder: "e.g. --single-branch --no-tags"
+repo_dialog.clone_custom_flags_hint: Here you can pass any additional flags you may need to git clone. Enter them exactly as you would on the command line.
+repo_dialog.clone_sparse_checkout: Sparse Checkout
+repo_dialog.clone_blobless: Blobless clone
+repo_dialog.clone_blobless_hint: Fetches trees and commits without blobs initially, reducing clone size. Blobs are fetched on-demand when needed.
+repo_dialog.clone_sparse_paths_label: Paths to include
+repo_dialog.clone_sparse_paths_placeholder: "e.g.\nsrc/\ndocs/\nREADME.md"
+repo_dialog.clone_sparse_paths_hint: Enter one path per line. Only these paths will be checked out in your working directory. If no paths are provided, only root files will be checked out.
 repo_dialog.clone_submit: Clone
 repo_dialog.clone_submitting: Cloning…
 repo_dialog.clone_in_background: Run in Background

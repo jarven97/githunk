@@ -3276,14 +3276,12 @@ pub fn init_repository(
     }
 }
 
-/// Clones a Git repository from `url` into `destination`.
-pub fn clone_repository(
-    cli: &GitCli,
+/// Builds the validated `git clone` argument list for [`clone_repository_with_options`].
+pub fn build_clone_args(
     url: &str,
     destination: &Path,
-    branch: Option<&str>,
-    recursive: bool,
-) -> Result<(), CliError> {
+    options: &githunk_git_types::CloneOptions,
+) -> Result<Vec<std::ffi::OsString>, CliError> {
     validate_remote_url(url)?;
     let url = url.trim();
     if destination.as_os_str().is_empty() {
@@ -3295,7 +3293,11 @@ pub fn clone_repository(
             ),
         });
     }
-    let branch = branch.map(str::trim).filter(|value| !value.is_empty());
+    let branch = options
+        .branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     if let Some(branch) = branch
         && (branch.starts_with('-') || branch.chars().any(|c| c.is_whitespace() || c.is_control()))
     {
@@ -3304,6 +3306,85 @@ pub fn clone_repository(
             source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid branch name"),
         });
     }
+
+    let mut args: Vec<std::ffi::OsString> = vec!["clone".into(), "--progress".into()];
+    if options.recursive {
+        args.push("--recurse-submodules".into());
+    }
+    if let Some(branch) = branch {
+        args.push("--branch".into());
+        args.push(branch.into());
+    }
+    if options.shallow {
+        match &options.history_limit {
+            Some(githunk_git_types::ShallowHistoryLimit::Depth(depth)) => {
+                if *depth == 0 {
+                    return Err(CliError::Output {
+                        program: "git clone".to_owned(),
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "shallow clone depth must be at least 1",
+                        ),
+                    });
+                }
+                args.push("--depth".into());
+                args.push(depth.to_string().into());
+            }
+            Some(githunk_git_types::ShallowHistoryLimit::SinceDate(since)) => {
+                let since = since.trim();
+                if since.is_empty() || since.chars().any(|c| c.is_control()) {
+                    return Err(CliError::Output {
+                        program: "git clone".to_owned(),
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "invalid shallow-since date",
+                        ),
+                    });
+                }
+                args.push(format!("--shallow-since={since}").into());
+            }
+            None => {
+                args.push("--depth".into());
+                args.push("50".into());
+            }
+        }
+    }
+    if options.sparse_checkout {
+        args.push("--sparse".into());
+        if options.blobless {
+            args.push("--filter=blob:none".into());
+        }
+    }
+    for flag in &options.custom_flags {
+        let trimmed = flag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
+            return Err(CliError::Output {
+                program: "git clone".to_owned(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "custom flag contains invalid control characters",
+                ),
+            });
+        }
+        args.push(trimmed.into());
+    }
+    args.push("--".into());
+    args.push(url.into());
+    args.push(destination.as_os_str().to_os_string());
+    Ok(args)
+}
+
+/// Clones a Git repository from `url` into `destination` with full [`CloneOptions`].
+pub fn clone_repository_with_options(
+    cli: &GitCli,
+    url: &str,
+    destination: &Path,
+    options: &githunk_git_types::CloneOptions,
+) -> Result<(), CliError> {
+    let args = build_clone_args(url, destination, options)?;
     let cwd = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -3314,18 +3395,50 @@ pub fn clone_repository(
         source: err,
     })?;
 
-    let mut args: Vec<&OsStr> = vec![OsStr::new("clone"), OsStr::new("--progress")];
-    if recursive {
-        args.push(OsStr::new("--recurse-submodules"));
+    let arg_refs: Vec<&OsStr> = args.iter().map(std::ffi::OsString::as_os_str).collect();
+    cli.run(&cwd, &arg_refs)?;
+
+    if options.sparse_checkout {
+        let paths: Vec<&str> = options
+            .sparse_paths
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|p| !p.is_empty() && !p.contains('\0'))
+            .collect();
+        if !paths.is_empty() {
+            let mut sparse_args: Vec<&OsStr> = vec![
+                OsStr::new("sparse-checkout"),
+                OsStr::new("set"),
+                OsStr::new("--"),
+            ];
+            for path in paths {
+                sparse_args.push(OsStr::new(path));
+            }
+            cli.run(destination, &sparse_args)?;
+        }
     }
-    if let Some(branch) = branch {
-        args.push(OsStr::new("--branch"));
-        args.push(OsStr::new(branch));
-    }
-    args.push(OsStr::new("--"));
-    args.push(OsStr::new(url));
-    args.push(destination.as_os_str());
-    cli.run(&cwd, &args)
+    Ok(())
+}
+
+/// Clones a Git repository from `url` into `destination`.
+pub fn clone_repository(
+    cli: &GitCli,
+    url: &str,
+    destination: &Path,
+    branch: Option<&str>,
+    recursive: bool,
+) -> Result<(), CliError> {
+    clone_repository_with_options(
+        cli,
+        url,
+        destination,
+        &githunk_git_types::CloneOptions {
+            branch: branch.map(ToOwned::to_owned),
+            recursive,
+            ..githunk_git_types::CloneOptions::default()
+        },
+    )
 }
 
 #[cfg(test)]

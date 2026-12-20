@@ -2271,12 +2271,11 @@ impl AsyncRepoAdvancedService for LocalAsyncGitService {
         &self,
         url: String,
         destination: PathBuf,
-        branch: Option<String>,
-        recursive: bool,
+        options: githunk_git_types::CloneOptions,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         let cli = self.cli();
         self.spawn_git(GitExecutorPool::Interactive, move || {
-            crate::clone_repository(&cli, &url, &destination, branch.as_deref(), recursive)
+            crate::clone_repository_with_options(&cli, &url, &destination, &options)
                 .map_err(map_cli_err)
         })
     }
