@@ -13,6 +13,7 @@ pub mod shell;
 mod shell_ui;
 pub mod terminal_shim;
 
+pub use githunk_forge_api as forge_api;
 pub use repo_source::{RepoSourceConnectContext, RepoSourceProvider};
 pub use shell::AppShell;
 

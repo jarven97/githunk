@@ -2621,6 +2621,8 @@ dependencies = [
  "githunk-backend",
  "githunk-executor",
  "githunk-external-apps",
+ "githunk-forge-github",
+ "githunk-forge-gitlab",
  "githunk-git-core",
  "githunk-git-types",
  "githunk-logger",
@@ -2702,6 +2704,36 @@ dependencies = [
  "githunk-git-types",
  "gpui-kit",
  "rust-i18n",
+]
+
+[[package]]
+name = "githunk-forge-api"
+version = "0.0.1-beta.1"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "githunk-forge-github"
+version = "0.0.1-beta.1"
+dependencies = [
+ "futures",
+ "githunk-forge-api",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "githunk-forge-gitlab"
+version = "0.0.1-beta.1"
+dependencies = [
+ "futures",
+ "githunk-forge-api",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2943,6 +2975,7 @@ dependencies = [
  "githunk-backend",
  "githunk-executor",
  "githunk-file-tree",
+ "githunk-forge-api",
  "githunk-git-core",
  "githunk-git-types",
  "githunk-logger",

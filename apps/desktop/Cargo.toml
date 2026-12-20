@@ -10,6 +10,8 @@ githunk-activity = { path = "../../crates/activity" }
 githunk-backend = { path = "../../crates/backend" }
 githunk-executor = { path = "../../crates/executor" }
 githunk-external-apps = { path = "../../crates/external_apps" }
+githunk-forge-github = { path = "../../crates/forge_github" }
+githunk-forge-gitlab = { path = "../../crates/forge_gitlab" }
 githunk-git-core = { path = "../../crates/git_core" }
 githunk-git-types = { path = "../../crates/git_types" }
 githunk-logger = { path = "../../crates/logger" }

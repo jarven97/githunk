@@ -1256,6 +1256,7 @@ pub struct AppShell {
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub platform_callbacks: githunk_ui::ShellPlatformCallbacks,
     pub repo_source_providers: Vec<Rc<dyn crate::RepoSourceProvider>>,
+    pub forge_registry: githunk_forge_api::ForgeRegistry,
     pub titlebar_view: Entity<render::TitlebarView>,
     pub sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub host_adapter: githunk_ui::WorkspaceHostAdapter,
@@ -1787,6 +1788,7 @@ impl AppShell {
             host,
             platform_callbacks,
             repo_source_providers: Vec::new(),
+            forge_registry: githunk_forge_api::ForgeRegistry::new(),
             titlebar_view,
             sidebar_view,
             host_adapter,
@@ -1877,6 +1879,34 @@ impl AppShell {
     ) -> Self {
         self.repo_source_providers.push(provider);
         self
+    }
+
+    pub fn with_forge_provider(
+        mut self,
+        provider: Rc<dyn githunk_forge_api::ForgeProvider>,
+    ) -> Self {
+        self.forge_registry.register(provider);
+        self
+    }
+
+    /// Resolves the active repository tab's remotes against host-registered
+    /// [`githunk_forge_api::ForgeProvider`] plugins (preferring `origin`).
+    pub fn active_forge_target(
+        &self,
+        cx: &App,
+    ) -> Option<(
+        Rc<dyn githunk_forge_api::ForgeProvider>,
+        githunk_forge_api::ForgeRepoRef,
+    )> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let snapshot = tab_ref.snapshot.as_ref()?;
+        self.forge_registry.resolve_remotes(
+            snapshot
+                .remotes
+                .iter()
+                .map(|r| (r.name.as_str(), r.fetch_url.as_str())),
+        )
     }
 
     pub fn ui_zoom(&self) -> f32 {

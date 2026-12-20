@@ -241,6 +241,8 @@ pub(crate) fn new_desktop_app(
         cx,
     )
     .with_repo_source_provider(Rc::new(githunk_remote_ui::SshRepoSourceProvider::new()))
+    .with_forge_provider(Rc::new(githunk_forge_github::GitHubForgeProvider::new()))
+    .with_forge_provider(Rc::new(githunk_forge_gitlab::GitLabForgeProvider::new()))
 }
 
 /// Desktop implementation of [`AppHost`] backed by native OS integrations.
