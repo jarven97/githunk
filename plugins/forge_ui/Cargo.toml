@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 githunk-backend = { path = "../../crates/backend" }
-githunk-forge-api = { path = "../forge_api" }
+githunk-forge-api = { path = "../forge_api", features = ["plugin-api"] }
 githunk-forge-vfs = { path = "../forge_vfs" }
 githunk-git-types = { path = "../../crates/git_types" }
 githunk-platform = { path = "../../crates/platform" }

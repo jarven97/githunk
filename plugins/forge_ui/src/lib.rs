@@ -10,7 +10,7 @@ use githunk_forge_api::{
 };
 use githunk_plugin_api::{
     ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext,
-    PluginRegistrar, ServiceKey, TextDecoration, WorkbenchPlugin,
+    PluginRegistrar, TextDecoration, WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -101,9 +101,9 @@ impl ForgePlugin {
         parse_autolinks(text, &[])
     }
 
-    /// Returns a strongly-typed [`ForgeContextProvider`] handle suitable for
-    /// direct compile-time Composition Root constructor injection into
-    /// downstream plugins (e.g. an AI Review plugin).
+    /// Returns a strongly-typed [`ForgeContextProvider`] handle registered into
+    /// [`githunk_plugin_api::ServiceRegistry`] via [`ForgeContextKey`] during
+    /// [`WorkbenchPlugin::on_mount`].
     pub fn context_service(&self) -> Rc<dyn ForgeContextProvider> {
         Rc::new(ForgeContextService {
             registry: Rc::clone(&self.registry),
@@ -111,13 +111,11 @@ impl ForgePlugin {
     }
 }
 
-/// Strongly-typed [`ServiceKey`] binding [`ForgeContextProvider`] in
-/// [`githunk_plugin_api::ServiceRegistry`] for optional, loosely coupled
-/// cross-plugin discovery with graceful degradation.
-pub struct ForgeContextKey;
-impl ServiceKey for ForgeContextKey {
-    type Service = dyn ForgeContextProvider;
-}
+/// Re-export of [`githunk_forge_api::ForgeContextKey`] for callers already
+/// importing from `githunk-forge-ui`. Downstream plugins should prefer
+/// importing directly from `githunk-forge-api` (with `features = ["plugin-api"]`)
+/// to avoid depending on `githunk-forge-ui`.
+pub use githunk_forge_api::ForgeContextKey;
 
 /// Concrete implementation of [`ForgeContextProvider`] backed by [`ForgeRegistry`].
 pub struct ForgeContextService {

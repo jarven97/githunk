@@ -328,13 +328,57 @@ impl ForgeRegistry {
 
 /// Pure, zero-UI cross-plugin contract trait enabling other plugins (for
 /// example an AI Review or Issue Tracker plugin) to query active Forge
-/// repository metadata either via compile-time constructor injection
-/// (`Rc<dyn ForgeContextProvider>`) or optional [`ServiceKey`] lookup without
-/// depending on `githunk-forge-ui` or `githunk-workbench`.
+/// repository metadata via [`ForgeContextKey`] self-registration/discovery
+/// without depending on `githunk-forge-ui` or `githunk-workbench`.
 pub trait ForgeContextProvider: 'static {
     /// Resolves the active repository's remotes to a matched [`ForgeRepoRef`].
     fn resolve_repo_for_remotes(&self, remotes: &[(String, String)]) -> Option<ForgeRepoRef>;
 
     /// Lists human-readable names of registered Forge providers (e.g. GitHub, GitLab).
     fn provider_names(&self) -> Vec<String>;
+}
+
+/// Strongly-typed [`githunk_plugin_api::ServiceKey`] binding
+/// [`ForgeContextProvider`] in [`githunk_plugin_api::ServiceRegistry`].
+///
+/// Downstream plugins (e.g. an AI Review or Issue Tracker plugin) only need to
+/// depend on `githunk-forge-api` with `features = ["plugin-api"]` and look up
+/// `ctx.service::<ForgeContextKey>()` — no dependency on `githunk-forge-ui`
+/// and no manual wiring in `apps/desktop` or `apps/web`.
+#[cfg(feature = "plugin-api")]
+pub struct ForgeContextKey;
+
+#[cfg(feature = "plugin-api")]
+impl githunk_plugin_api::ServiceKey for ForgeContextKey {
+    type Service = dyn ForgeContextProvider;
+}
+
+#[cfg(all(test, feature = "plugin-api"))]
+mod service_key_tests {
+    use super::*;
+    use std::rc::Rc;
+
+    struct StubForgeContext;
+
+    impl ForgeContextProvider for StubForgeContext {
+        fn resolve_repo_for_remotes(&self, _remotes: &[(String, String)]) -> Option<ForgeRepoRef> {
+            None
+        }
+
+        fn provider_names(&self) -> Vec<String> {
+            vec!["GitHub".to_owned()]
+        }
+    }
+
+    #[test]
+    fn forge_context_key_roundtrips_via_service_registry_without_forge_ui() {
+        let registry = githunk_plugin_api::ServiceRegistry::new();
+        assert!(registry.get::<ForgeContextKey>().is_none());
+
+        registry.provide::<ForgeContextKey>(Rc::new(StubForgeContext));
+        let found = registry
+            .get::<ForgeContextKey>()
+            .expect("ForgeContextKey should resolve after self-registration");
+        assert_eq!(found.provider_names(), vec!["GitHub".to_owned()]);
+    }
 }
