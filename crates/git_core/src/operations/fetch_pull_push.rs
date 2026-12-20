@@ -474,7 +474,9 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
         PullMode::FastForwardOnly => "--ff-only",
         PullMode::Rebase => "--rebase",
     };
-    if let Some((remote, remote_branch)) = current_branch_upstream_remote_and_branch(context) {
+    let pull_result = if let Some((remote, remote_branch)) =
+        current_branch_upstream_remote_and_branch(context)
+    {
         run_merge_ort_command(
             cli,
             context,
@@ -486,9 +488,15 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
                 &remote,
                 &remote_branch,
             ],
-        )?;
+        )
     } else {
-        run_merge_ort_command(cli, context, &["pull", mode_flag, "--progress"])?;
+        run_merge_ort_command(cli, context, &["pull", mode_flag, "--progress"])
+    };
+    if let Err(err) = pull_result {
+        if old_head.is_some() {
+            sync_auto_merged_submodules_during_merge(cli, context);
+        }
+        return Err(err);
     }
     update_submodules_after_pull(cli, context, old_head.as_deref());
     Ok(())
@@ -784,11 +792,16 @@ pub fn pull_from_remote_branch_and_track(
     } else {
         None
     };
-    run_merge_ort_command(
+    if let Err(err) = run_merge_ort_command(
         cli,
         context,
         &["pull", mode_flag, "--progress", "--", remote, remote_branch],
-    )?;
+    ) {
+        if old_head.is_some() {
+            sync_auto_merged_submodules_during_merge(cli, context);
+        }
+        return Err(err);
+    }
     update_submodules_after_pull(cli, context, old_head.as_deref());
     if let Some(local) = local_branch {
         let tracking = format!("{remote}/{remote_branch}");

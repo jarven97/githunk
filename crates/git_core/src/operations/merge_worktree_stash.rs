@@ -22,11 +22,17 @@ pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result
     } else {
         HashMap::new()
     };
-    run_merge_ort_command(
+    let merge_result = run_merge_ort_command(
         cli,
         context,
         &["merge", "--no-ff", "--no-edit", "--no-stat", "--", branch],
-    )?;
+    );
+    if let Err(err) = merge_result {
+        if has_submodules {
+            sync_auto_merged_submodules_during_merge(cli, context);
+        }
+        return Err(err);
+    }
     if has_submodules {
         update_submodules_after_head_change(cli, context, old_head.as_deref(), &prev_branches);
         let current_branch = current_local_branch(&context.work_dir);

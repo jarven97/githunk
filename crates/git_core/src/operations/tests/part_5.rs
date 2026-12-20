@@ -447,9 +447,73 @@ fn completing_merge_with_updated_submodule_updates_submodule_worktree() {
         )
         .unwrap();
 
+        let expected_v1 = String::from_utf8(
+            cli.output(&sub_worktree, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+
         let ctx = RepoContext::open(&parent).unwrap();
-        // Merging main conflicts on conflict.txt while auto-merging earth-web in index (MM).
+        // Merging main conflicts on conflict.txt while auto-merging earth-web in index.
+        // Non-conflicted earth-web must immediately sync to v2 on disk so it appears as
+        // pure staged (`M  earth-web`), not `MM earth-web`.
         assert!(merge_branch(&cli, &ctx, "main").is_err());
+
+        let during_merge_sub_head = String::from_utf8(
+            cli.output(&sub_worktree, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        assert_eq!(
+            during_merge_sub_head, expected_v2,
+            "non-conflicted submodule worktree should sync immediately when merge pauses on conflict"
+        );
+        let during_merge_status = String::from_utf8(
+            cli.output(&parent, &["status", "--porcelain"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert!(
+            during_merge_status.lines().any(|line| line == "M  earth-web"),
+            "non-conflicted submodule should be pure staged (M ), got: {during_merge_status:?}"
+        );
+
+        if use_commit_fn {
+            // Also verify aborting rolls the synced submodule back to v1 cleanly.
+            abort_merge(&cli, &ctx).unwrap();
+            let after_abort_sub_head = String::from_utf8(
+                cli.output(&sub_worktree, &["rev-parse", "HEAD"], None)
+                    .unwrap()
+                    .stdout,
+            )
+            .unwrap()
+            .trim()
+            .to_owned();
+            assert_eq!(
+                after_abort_sub_head, expected_v1,
+                "abort_merge should roll synced submodule worktree back to HEAD (v1)"
+            );
+            let after_abort_status = String::from_utf8(
+                cli.output(&parent, &["status", "--porcelain"], None)
+                    .unwrap()
+                    .stdout,
+            )
+            .unwrap();
+            assert!(
+                after_abort_status.trim().is_empty(),
+                "parent worktree should be clean after abort_merge, got: {after_abort_status:?}"
+            );
+
+            // Re-run merge to verify completing via commit().
+            assert!(merge_branch(&cli, &ctx, "main").is_err());
+        }
 
         // Resolve conflict.txt and complete the merge.
         write_resolved_file(&cli, &ctx, Path::new("conflict.txt"), "resolved\n").unwrap();

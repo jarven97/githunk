@@ -175,6 +175,86 @@ pub(super) fn update_submodules_after_pull(
     update_submodules_after_head_change(cli, context, old_head, &HashMap::new());
 }
 
+/// Syncs clean, non-conflicted submodules whose index gitlink was auto-merged
+/// by an in-progress merge (`MERGE_HEAD` present).
+///
+/// When `git merge` pauses due to conflicts in other files, Git updates the
+/// index (stage 0) for non-conflicted submodules without checking out the new
+/// commit in the submodule worktree, leaving `git status` as `MM` (staged new
+/// pointer + unstaged old worktree). Checking out the merged index OID while
+/// keeping it detached turns those submodules into pure staged (`M `) changes
+/// (matching GitKraken's automatic submodule sync) while preserving
+/// `abort_merge`'s ability to roll them back to `HEAD`.
+pub(super) fn sync_auto_merged_submodules_during_merge(cli: &GitCli, context: &RepoContext) {
+    if !context.git_dir.join("MERGE_HEAD").exists() {
+        return;
+    }
+    let gitmodules_entries = read_gitmodules_entries(context);
+    if gitmodules_entries.is_empty() {
+        return;
+    }
+    let Ok(repo) = gix::open(&context.work_dir) else {
+        return;
+    };
+    let Ok(index) = repo.index_or_empty() else {
+        return;
+    };
+    let paths: Vec<String> = gitmodules_entries.iter().map(|(p, _)| p.clone()).collect();
+    let head_gitlinks = submodule_gitlink_oids(context, "HEAD", &paths);
+
+    for (sub_path, _) in &gitmodules_entries {
+        let sub_dir = context.work_dir.join(sub_path);
+        if !sub_dir.join(".git").exists() {
+            continue;
+        }
+        let normalized = sub_path.replace('\\', "/");
+        let mut stage0_oid: Option<gix::ObjectId> = None;
+        let mut is_conflicted = false;
+        for entry in index.entries() {
+            if entry.path(&index) == normalized.as_bytes() {
+                if entry.stage() != gix::index::entry::Stage::Unconflicted {
+                    is_conflicted = true;
+                    break;
+                }
+                if entry.mode == gix::index::entry::Mode::COMMIT {
+                    stage0_oid = Some(entry.id);
+                }
+            }
+        }
+        if is_conflicted {
+            continue;
+        }
+        let Some(index_oid) = stage0_oid else {
+            continue;
+        };
+        let Some(&head_oid) = head_gitlinks.get(sub_path) else {
+            continue;
+        };
+        if index_oid == head_oid {
+            continue;
+        }
+        let (_, cur_oid) = submodule_head_state(&sub_dir);
+        if cur_oid != Some(head_oid) || !is_submodule_worktree_clean(cli, &sub_dir) {
+            continue;
+        }
+        let oid_hex = index_oid.to_string();
+        let checked_out = cli
+            .output_unchecked(
+                &sub_dir,
+                &["checkout", "--quiet", "--detach", "--", &oid_hex],
+                None,
+            )
+            .is_ok_and(|out| out.status.success());
+        if !checked_out {
+            let _ = cli.output_unchecked(
+                &context.work_dir,
+                &["submodule", "update", "--", sub_path],
+                None,
+            );
+        }
+    }
+}
+
 pub(crate) fn current_local_branch(dir: &Path) -> Option<String> {
     let repo = gix::open(dir).ok()?;
     let name = repo.head_name().ok().flatten()?;
