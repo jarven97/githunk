@@ -2291,6 +2291,50 @@ impl AppShell {
             .collect_diff_annotations(rel.as_ref(), &self.plugin_read_context(cx))
     }
 
+    /// Queries active plugins for an inline diff popover anchored in `path`.
+    pub fn active_plugin_diff_popover(
+        &self,
+        path: &Path,
+        cx: &App,
+    ) -> Option<crate::plugin::DiffInlinePopoverSpec> {
+        let rel = path.to_string_lossy();
+        self.plugins
+            .active_diff_popover(rel.as_ref(), &self.plugin_read_context(cx))
+    }
+
+    /// Renders a plugin-provided inline diff popover by `popover_key`.
+    pub fn render_plugin_diff_popover(
+        &self,
+        popover_key: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui_kit::AnyElement> {
+        let read_ctx = self.plugin_read_context(cx);
+        self.plugins
+            .render_diff_popover(popover_key, &read_ctx, window, cx)
+    }
+
+    /// Dispatches a diff selection action to active plugins, returning `true`
+    /// if a plugin handled it.
+    pub fn dispatch_plugin_diff_selection_action(
+        &mut self,
+        action_id: &str,
+        anchor: &crate::plugin::DiffAnchor,
+        code_excerpt: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let ctx = self.build_plugin_context(cx);
+        self.plugins.dispatch_diff_selection_action(
+            action_id,
+            anchor,
+            code_excerpt,
+            ctx,
+            window,
+            cx,
+        )
+    }
+
     /// Collects read-only [`crate::plugin::TextDecoration`] items (e.g. `#123`
     /// or `!45` autolinks) from active plugins for the given text.
     pub fn decorate_text(&self, text: &str, cx: &App) -> Vec<crate::plugin::TextDecoration> {

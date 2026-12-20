@@ -212,9 +212,7 @@ pub enum SidebarStashAction {
 pub enum SidebarGitAction {
     CheckoutBranch(String),
     CheckoutRemoteBranch(String),
-    #[allow(dead_code)]
     CheckoutTag(String),
-    #[allow(dead_code)]
     DeleteTag(String),
     Stash {
         reference: String,

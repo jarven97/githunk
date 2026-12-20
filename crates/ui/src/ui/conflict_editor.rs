@@ -1129,8 +1129,6 @@ enum InlineDisplayRow {
         choice: ConflictHunkChoice,
     },
     SectionLabel {
-        #[allow(dead_code)]
-        hunk_index: usize,
         side: Option<ConflictSide>,
         label: SharedString,
     },
@@ -1241,7 +1239,6 @@ fn inline_display_rows_for(
                 match hunk.choice {
                     ConflictHunkChoice::Unresolved => {
                         rows.push(InlineDisplayRow::SectionLabel {
-                            hunk_index: hunk.index,
                             side: Some(ConflictSide::Current),
                             label: SharedString::from(format!(
                                 "{} ({})",
@@ -1270,7 +1267,6 @@ fn inline_display_rows_for(
 
                         if show_base && let Some(base_lines) = hunk.base_lines.as_deref() {
                             rows.push(InlineDisplayRow::SectionLabel {
-                                hunk_index: hunk.index,
                                 side: None,
                                 label: SharedString::from(
                                     crate::t!("conflict.base_ancestor").to_string(),
@@ -1294,7 +1290,6 @@ fn inline_display_rows_for(
                         }
 
                         rows.push(InlineDisplayRow::SectionLabel {
-                            hunk_index: hunk.index,
                             side: Some(ConflictSide::Incoming),
                             label: SharedString::from(format!(
                                 "{} ({})",
@@ -2541,7 +2536,7 @@ fn render_inline_pane(
                                                 )
                                                 .into_any_element()
                                         }
-                                        InlineDisplayRow::SectionLabel { side, label, .. } => {
+                                        InlineDisplayRow::SectionLabel { side, label } => {
                                             let accent = match side {
                                                 Some(ConflictSide::Current) => colors.success,
                                                 Some(ConflictSide::Incoming) => colors.info,

@@ -992,6 +992,84 @@ impl PluginHost {
         out.sort_by_key(|a| a.line);
         out
     }
+
+    /// Queries active plugins for an inline diff popover anchored in `file_path`.
+    pub fn active_diff_popover(
+        &self,
+        file_path: &str,
+        ctx: &PluginReadContext<'_>,
+    ) -> Option<DiffInlinePopoverSpec> {
+        for entry in &self.entries {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
+                continue;
+            }
+            if let Some(spec) = entry.plugin.active_diff_popover(file_path, ctx) {
+                return Some(spec);
+            }
+        }
+        None
+    }
+
+    /// Renders an inline diff popover identified by `popover_key` from the
+    /// first active plugin that recognizes it.
+    pub fn render_diff_popover(
+        &self,
+        popover_key: &str,
+        ctx: &PluginReadContext<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui_kit::AnyElement> {
+        for entry in &self.entries {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
+                continue;
+            }
+            if let Some(element) = entry
+                .plugin
+                .render_diff_popover(popover_key, ctx, window, cx)
+            {
+                return Some(element);
+            }
+        }
+        None
+    }
+
+    /// Dispatches an action triggered on a selected line range in the diff
+    /// viewer to active plugins, returning `true` if any plugin handled it.
+    pub fn dispatch_diff_selection_action(
+        &mut self,
+        action_id: &str,
+        anchor: &DiffAnchor,
+        code_excerpt: Option<&str>,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        for plugin in candidates {
+            if plugin.on_diff_selection_action(
+                action_id,
+                anchor,
+                code_excerpt,
+                ctx.clone(),
+                window,
+                cx,
+            ) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -1566,5 +1644,129 @@ mod tests {
             )
         });
         assert_eq!(unknown, None);
+    }
+
+    type RecordedDiffAction = (String, String, Option<String>);
+
+    struct DiffHookPlugin {
+        actions_seen: Rc<std::cell::RefCell<Vec<RecordedDiffAction>>>,
+    }
+
+    impl WorkbenchPlugin for DiffHookPlugin {
+        fn id(&self) -> &'static str {
+            "test.diff-hooks"
+        }
+        fn display_name(&self) -> String {
+            "Diff Hooks".into()
+        }
+        fn active_diff_popover(
+            &self,
+            file_path: &str,
+            _ctx: &PluginReadContext<'_>,
+        ) -> Option<DiffInlinePopoverSpec> {
+            (file_path == "src/lib.rs").then(|| DiffInlinePopoverSpec {
+                plugin_id: "test.diff-hooks".to_owned(),
+                anchor: DiffAnchor {
+                    file_path: file_path.to_owned(),
+                    side: DiffLineSide::Modified,
+                    start_line: 10,
+                    end_line: 12,
+                },
+                popover_key: "review.comment.1".to_owned(),
+            })
+        }
+        fn render_diff_popover(
+            &self,
+            popover_key: &str,
+            _ctx: &PluginReadContext<'_>,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> Option<gpui_kit::AnyElement> {
+            use gpui_kit::IntoElement as _;
+            (popover_key == "review.comment.1").then(|| gpui_kit::div().into_any_element())
+        }
+        fn on_diff_selection_action(
+            &self,
+            action_id: &str,
+            anchor: &DiffAnchor,
+            code_excerpt: Option<&str>,
+            _ctx: PluginContext,
+            _window: &mut Window,
+            _cx: &mut App,
+        ) -> bool {
+            if action_id != "test.explain" {
+                return false;
+            }
+            self.actions_seen.borrow_mut().push((
+                action_id.to_owned(),
+                anchor.file_path.clone(),
+                code_excerpt.map(str::to_owned),
+            ));
+            true
+        }
+    }
+
+    #[gpui_kit::test]
+    fn plugin_host_forwards_diff_popover_and_selection_action_hooks(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut host = PluginHost::new();
+        host.register(Rc::new(DiffHookPlugin {
+            actions_seen: Rc::clone(&seen),
+        }));
+        cx.update(|cx| {
+            host.mount_all(cx).unwrap();
+        });
+
+        let ctx = dummy_plugin_context(&host);
+        let read_ctx = ctx.read();
+        let spec = host
+            .active_diff_popover("src/lib.rs", &read_ctx)
+            .expect("matching popover");
+        assert_eq!(spec.popover_key, "review.comment.1");
+        assert!(host.active_diff_popover("other.rs", &read_ctx).is_none());
+
+        let window = cx.add_empty_window();
+        let rendered = window.update(|window, cx| {
+            let some = host
+                .render_diff_popover("review.comment.1", &read_ctx, window, cx)
+                .is_some();
+            let none = host
+                .render_diff_popover("unknown", &read_ctx, window, cx)
+                .is_none();
+            (some, none)
+        });
+        assert_eq!(rendered, (true, true));
+
+        let anchor = DiffAnchor {
+            file_path: "src/lib.rs".to_owned(),
+            side: DiffLineSide::Modified,
+            start_line: 3,
+            end_line: 5,
+        };
+        let (handled, unhandled) = window.update(|window, cx| {
+            let h = host.dispatch_diff_selection_action(
+                "test.explain",
+                &anchor,
+                Some("let x = 1;"),
+                ctx.clone(),
+                window,
+                cx,
+            );
+            let u =
+                host.dispatch_diff_selection_action("test.other", &anchor, None, ctx, window, cx);
+            (h, u)
+        });
+        assert!(handled);
+        assert!(!unhandled);
+        assert_eq!(
+            *seen.borrow(),
+            vec![(
+                "test.explain".to_owned(),
+                "src/lib.rs".to_owned(),
+                Some("let x = 1;".to_owned()),
+            )]
+        );
     }
 }

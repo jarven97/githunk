@@ -117,6 +117,7 @@ pub struct DiffContextMenuSnapshot {
     pub can_blame: bool,
     pub can_open_default: bool,
     pub partial_actions: Vec<DiffPartialMenuAction>,
+    pub plugin_items: Vec<crate::plugin::UiItemContribution>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,6 +328,8 @@ impl AppShell {
                 .as_ref()
                 .is_some_and(|s| self.host.path_exists(&s.context.work_dir.join(&path_buf)));
 
+        let plugin_items =
+            self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
         Some(DiffContextMenuSnapshot {
             path: Some(path),
             target: normalized_range,
@@ -339,6 +342,7 @@ impl AppShell {
             can_blame: !change_is_conflict && caps.supports_blame,
             can_open_default: (is_worktree && can_open_external) || worktree_file_exists,
             partial_actions,
+            plugin_items,
         })
     }
 
@@ -523,6 +527,46 @@ impl AppShell {
                     })
                     .ok();
                 }));
+            }
+        }
+
+        if !snap.plugin_items.is_empty() {
+            menu = menu.separator();
+            for item in &snap.plugin_items {
+                let app = app_weak.clone();
+                let command_id = item.id.clone();
+                let anchor = snap.target.as_ref().map(|range| crate::plugin::DiffAnchor {
+                    file_path: range.path().to_string(),
+                    side: match range.side() {
+                        DiffSide::Original => crate::plugin::DiffLineSide::Original,
+                        DiffSide::Modified => crate::plugin::DiffLineSide::Modified,
+                    },
+                    start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
+                    end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
+                });
+                let excerpt = snap.copy_text.clone();
+                menu = menu.item(PopupMenuItem::new(item.label.clone()).on_click(
+                    move |_, window, cx| {
+                        let cmd = command_id.clone();
+                        let anchor = anchor.clone();
+                        let excerpt = excerpt.clone();
+                        app.update(cx, |app, cx| {
+                            let handled = anchor.as_ref().is_some_and(|a| {
+                                app.dispatch_plugin_diff_selection_action(
+                                    &cmd,
+                                    a,
+                                    excerpt.as_deref(),
+                                    window,
+                                    cx,
+                                )
+                            });
+                            if !handled {
+                                app.execute_plugin_command(&cmd, window, cx);
+                            }
+                        })
+                        .ok();
+                    },
+                ));
             }
         }
 
