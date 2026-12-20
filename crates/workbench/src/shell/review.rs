@@ -886,12 +886,26 @@ impl AppShell {
         };
         let severity = self.review.pending_severity;
         let category = self.review.pending_category;
+        let captured_excerpt = self.capture_code_excerpt_from_active_diff(
+            &pending.path,
+            pending.side.as_deref(),
+            pending.start_line,
+            pending.end_line,
+            cx,
+        );
         if let Some(edit_id) = self.review.editing_comment_id.take() {
             let draft = self.review_ensure_draft(&context);
             if let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id) {
                 comment.body = body;
                 comment.severity = severity;
                 comment.category = category;
+                if comment
+                    .code_excerpt
+                    .as_deref()
+                    .is_none_or(|s| s.trim().is_empty())
+                {
+                    comment.code_excerpt = captured_excerpt;
+                }
             }
             draft.updated_at = now_ts();
         } else {
@@ -902,6 +916,7 @@ impl AppShell {
                 side: pending.side,
                 start_line: pending.start_line,
                 end_line: pending.end_line,
+                code_excerpt: captured_excerpt,
                 severity,
                 category,
                 body,
@@ -1067,13 +1082,20 @@ impl AppShell {
         let Some(comment) = draft.comments.iter().find(|c| c.id == comment_id).cloned() else {
             return;
         };
-        if let Some(excerpt) = self.capture_code_excerpt_from_active_diff(
-            &comment.path,
-            comment.side.as_deref(),
-            comment.start_line,
-            comment.end_line,
-            cx,
-        ) {
+        let immediate_excerpt = comment
+            .code_excerpt
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                self.capture_code_excerpt_from_active_diff(
+                    &comment.path,
+                    comment.side.as_deref(),
+                    comment.start_line,
+                    comment.end_line,
+                    cx,
+                )
+            });
+        if let Some(excerpt) = immediate_excerpt {
             let markdown = format_single_comment_markdown(
                 &context.repo_name,
                 &context.target,
@@ -2577,17 +2599,33 @@ pub async fn extract_excerpts_async(
     comments: &[ReviewComment],
 ) -> HashMap<String, String> {
     let mut excerpts = HashMap::new();
-    let Some(work_dir) = work_dir else {
-        return excerpts;
-    };
     if comments.is_empty() {
         return excerpts;
     }
 
+    // Reuse persisted code excerpts first so exports still include snippets
+    // even if the local or remote repository has been removed.
+    for comment in comments {
+        if let Some(saved) = comment
+            .code_excerpt
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            excerpts.insert(comment.id.clone(), saved.to_owned());
+        }
+    }
+
+    let Some(work_dir) = work_dir else {
+        return excerpts;
+    };
+
     let mut seen_paths = HashSet::new();
     let mut changes = Vec::new();
     for comment in comments {
-        if comment.start_line.is_some() && seen_paths.insert(comment.path.clone()) {
+        if !excerpts.contains_key(&comment.id)
+            && comment.start_line.is_some()
+            && seen_paths.insert(comment.path.clone())
+        {
             changes.push(FileChange {
                 path: PathBuf::from(&comment.path),
                 old_path: None,
@@ -3141,6 +3179,7 @@ mod tests {
             side: None,
             start_line: Some(1),
             end_line: Some(1),
+            code_excerpt: None,
             severity: ReviewSeverity::Blocker,
             category: ReviewCategory::Bug,
             body: "fix".into(),
@@ -3191,6 +3230,7 @@ mod tests {
             side: Some("modified".into()),
             start_line: Some(1),
             end_line: Some(2),
+            code_excerpt: None,
             severity: ReviewSeverity::Suggestion,
             category: ReviewCategory::General,
             body: "note".into(),

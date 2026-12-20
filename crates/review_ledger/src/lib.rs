@@ -50,6 +50,7 @@ mod tests {
                     side: Some("modified".to_owned()),
                     start_line: Some(42),
                     end_line: Some(48),
+                    code_excerpt: None,
                     severity: ReviewSeverity::Blocker,
                     category: ReviewCategory::Bug,
                     body: "扣款重试路径未做幂等键校验。".to_owned(),
@@ -63,6 +64,7 @@ mod tests {
                     side: Some("modified".to_owned()),
                     start_line: Some(91),
                     end_line: Some(91),
+                    code_excerpt: None,
                     severity: ReviewSeverity::Note,
                     category: ReviewCategory::General,
                     body: "这里命名很清晰。".to_owned(),
@@ -256,6 +258,7 @@ mod tests {
             side: Some("original".to_owned()),
             start_line: Some(10),
             end_line: Some(10),
+            code_excerpt: None,
             severity: ReviewSeverity::Major,
             category: ReviewCategory::Security,
             body: "Avoid unwrap here".to_owned(),
@@ -289,6 +292,7 @@ mod tests {
             side: Some("modified".to_owned()),
             start_line: Some(12),
             end_line: Some(12),
+            code_excerpt: None,
             severity: ReviewSeverity::Blocker,
             category: ReviewCategory::Bug,
             body: "Mismatch field name".to_owned(),
@@ -306,6 +310,7 @@ mod tests {
             side: Some("modified".to_owned()),
             start_line: Some(45),
             end_line: Some(48),
+            code_excerpt: None,
             severity: ReviewSeverity::Suggestion,
             category: ReviewCategory::Design,
             body: "Extract helper".to_owned(),
@@ -357,6 +362,7 @@ mod tests {
             side: Some("modified".to_owned()),
             start_line: Some(1),
             end_line: Some(3),
+            code_excerpt: None,
             severity: ReviewSeverity::Note,
             category: ReviewCategory::General,
             body: "Nested fence test".to_owned(),
@@ -384,5 +390,46 @@ mod tests {
             None,
         );
         assert!(multi.contains("| `repo\\|one` | `feat\\|branch line`"));
+    }
+
+    #[test]
+    fn persisted_code_excerpt_exports_even_when_live_excerpts_map_is_empty() {
+        let mut rec = sample_record("r-excerpt", "repo-deleted", 1_700_000_000);
+        rec.comments = vec![ReviewComment {
+            id: "c-saved".to_owned(),
+            path: "src/pay.rs".to_owned(),
+            side: Some("modified".to_owned()),
+            start_line: Some(10),
+            end_line: Some(12),
+            code_excerpt: Some("fn charge(amount: u64) {\n    process(amount);\n}".to_owned()),
+            severity: ReviewSeverity::Blocker,
+            category: ReviewCategory::Bug,
+            body: "Missing idempotency guard".to_owned(),
+            target_author: None,
+            resolved: false,
+            created_at: 1_700_000_000,
+        }];
+
+        // Roundtrip serialization preserves `code_excerpt`.
+        let serialized = serde_json::to_string(&rec).expect("serialize");
+        let restored: ReviewRecord = serde_json::from_str(&serialized).expect("deserialize");
+        assert_eq!(
+            restored.comments[0].code_excerpt.as_deref(),
+            Some("fn charge(amount: u64) {\n    process(amount);\n}")
+        );
+
+        // Even with an empty live excerpts map (e.g. deleted repo/remote), Markdown export includes it.
+        let empty = HashMap::new();
+        let full_md = format_review_markdown(&restored, "deleted-repo", &empty);
+        assert!(full_md.contains("fn charge(amount: u64)"));
+        assert!(full_md.contains("process(amount);"));
+
+        let single_md = format_single_comment_markdown(
+            "deleted-repo",
+            &restored.target,
+            &restored.comments[0],
+            None,
+        );
+        assert!(single_md.contains("fn charge(amount: u64)"));
     }
 }

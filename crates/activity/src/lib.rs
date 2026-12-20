@@ -344,6 +344,7 @@ mod tests {
                 side: Some("modified".to_owned()),
                 start_line: Some(12),
                 end_line: Some(18),
+                code_excerpt: None,
                 severity: ReviewSeverity::Blocker,
                 category: ReviewCategory::Bug,
                 body: "Missing check, \"quoted\" line".to_owned(),

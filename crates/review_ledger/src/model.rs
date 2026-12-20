@@ -118,6 +118,8 @@ pub struct ReviewComment {
     pub start_line: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_excerpt: Option<String>,
     pub severity: ReviewSeverity,
     pub category: ReviewCategory,
     pub body: String,
