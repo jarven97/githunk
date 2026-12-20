@@ -1442,10 +1442,20 @@ pub fn render_diff(
             .into_any_element()
     } else if selected_path.is_some() {
         div()
+            .debug_selector(|| "diff-loading".into())
             .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
             .p_6()
             .text_sm()
             .text_color(colors.muted_foreground)
+            .child(
+                Icon::new(AssetIconName::Loader)
+                    .size_4()
+                    .text_color(colors.muted_foreground),
+            )
             .child(crate::t!("diff.loading").to_string())
             .into_any_element()
     } else {

@@ -54,32 +54,6 @@ pub(super) fn compare_file_to_change(file: &ForgeCompareFile) -> FileChange {
     }
 }
 
-pub(super) fn filter_and_build_compare_diffs(
-    files: &[ForgeCompareFile],
-    requested: &[FileChange],
-) -> Vec<FileDiff> {
-    files
-        .iter()
-        .filter(|file| {
-            requested.is_empty()
-                || requested
-                    .iter()
-                    .any(|change| change.path.to_string_lossy() == file.path)
-        })
-        .map(|file| {
-            let patch = file.patch.as_deref().unwrap_or("");
-            build_file_diff(
-                PathBuf::from(&file.path),
-                file.previous_path.as_ref().map(PathBuf::from),
-                Some(file.status.as_str()),
-                patch,
-                file.additions,
-                file.deletions,
-            )
-        })
-        .collect()
-}
-
 pub(super) fn normalize_unified_patch(
     path: &Path,
     old_path: Option<&Path>,
@@ -121,6 +95,35 @@ pub(super) fn normalize_unified_patch(
         out.push('\n');
     }
     out
+}
+
+pub(super) fn build_blob_file_diff(
+    path: PathBuf,
+    old_path: Option<PathBuf>,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+) -> Option<FileDiff> {
+    let blob_diff =
+        githunk_review_model::diff_blobs_with_presence(&path, before, after).ok()?;
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    blob_diff.patch.hash(&mut hasher);
+    blob_diff.full_patch.hash(&mut hasher);
+    Some(FileDiff {
+        path,
+        old_path,
+        rows: blob_diff.rows,
+        patch: Arc::new(blob_diff.patch),
+        full_patch: Arc::new(blob_diff.full_patch),
+        added: blob_diff.added,
+        removed: blob_diff.removed,
+        fingerprint: hasher.finish(),
+        submodule: None,
+        image: None,
+        markdown_preview: None,
+        markdown_before: None,
+        conflict_stages: None,
+    })
 }
 
 pub(super) fn build_file_diff(

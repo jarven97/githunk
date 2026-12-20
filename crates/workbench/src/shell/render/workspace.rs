@@ -458,17 +458,17 @@ impl AppShell {
         tab_ref.active_worktree.hash(&mut h);
         let target = tab_ref.active_diff_target();
         target.hash(&mut h);
-        tab_ref.diff().is_some().hash(&mut h);
+        let active_diff = match target.as_ref() {
+            Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff(),
+            _ => tab_ref.diff(),
+        };
+        active_diff.is_some().hash(&mut h);
         tab_ref.error.hash(&mut h);
         tab_ref.busy.is_some().hash(&mut h);
         tab_ref
             .active_toolbar_op
             .map(|op| std::mem::discriminant(&op))
             .hash(&mut h);
-        let active_diff = match target.as_ref() {
-            Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff(),
-            _ => tab_ref.diff(),
-        };
         if let Some(diff) = active_diff {
             diff.path.hash(&mut h);
             diff.added.hash(&mut h);
@@ -850,7 +850,6 @@ impl AppShell {
         }
         let target = tab.read(cx).active_diff_target();
         let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
-        let has_diff = tab.read(cx).diff().is_some();
         let error = tab.read(cx).error.clone();
         let is_worktree = matches!(target, Some(ActiveDiff::Worktree { .. }));
         let change = match target.as_ref() {
@@ -1123,6 +1122,7 @@ impl AppShell {
                 })),
             }
         });
+        let has_diff = active_diff.is_some();
         ui::render_diff(
             ui::DiffViewerProps {
                 selected_path,

@@ -1,6 +1,7 @@
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use githunk_git_types::FileDiff;
 use githunk_plugin_forge_api::{ForgeCompareFile, ForgeTreeEntry};
 use lru::LruCache;
 use parking_lot::Mutex;
@@ -13,12 +14,14 @@ pub struct CacheStats {
 }
 
 /// Bounded in-memory LRU cache for immutable Git objects fetched from a Forge
-/// API (trees keyed by commit/tree SHA, blobs keyed by `(sha, path)`, and
-/// compare diffs keyed by `(base_sha, head_sha)`).
+/// API (trees keyed by commit/tree SHA, blobs keyed by `(sha, path)`, compare
+/// file lists keyed by `(base_sha, head_sha)`, and computed full [`FileDiff`]s
+/// keyed by `(base_sha, head_sha, path)`).
 pub struct ImmutableShaCache {
     trees: Mutex<LruCache<String, Vec<ForgeTreeEntry>>>,
     blobs: Mutex<LruCache<(String, String), String>>,
     compares: Mutex<LruCache<(String, String), Vec<ForgeCompareFile>>>,
+    file_diffs: Mutex<LruCache<(String, String, String), FileDiff>>,
     hits: AtomicU64,
     misses: AtomicU64,
 }
@@ -31,6 +34,7 @@ impl Default for ImmutableShaCache {
 
 impl ImmutableShaCache {
     pub fn new(tree_cap: usize, blob_cap: usize, compare_cap: usize) -> Self {
+        let diff_cap = blob_cap.clamp(32, 256);
         Self {
             trees: Mutex::new(LruCache::new(
                 NonZeroUsize::new(tree_cap.max(1)).expect("non-zero tree cap"),
@@ -40,6 +44,9 @@ impl ImmutableShaCache {
             )),
             compares: Mutex::new(LruCache::new(
                 NonZeroUsize::new(compare_cap.max(1)).expect("non-zero compare cap"),
+            )),
+            file_diffs: Mutex::new(LruCache::new(
+                NonZeroUsize::new(diff_cap).expect("non-zero diff cap"),
             )),
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
@@ -100,9 +107,28 @@ impl ImmutableShaCache {
         self.compares.lock().put((base_sha, head_sha), files);
     }
 
+    pub fn get_file_diff(&self, base_sha: &str, head_sha: &str, path: &str) -> Option<FileDiff> {
+        let mut cache = self.file_diffs.lock();
+        let key = (base_sha.to_owned(), head_sha.to_owned(), path.to_owned());
+        if let Some(diff) = cache.get(&key) {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            Some(diff.clone())
+        } else {
+            self.misses.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+
+    pub fn put_file_diff(&self, base_sha: String, head_sha: String, path: String, diff: FileDiff) {
+        self.file_diffs
+            .lock()
+            .put((base_sha, head_sha, path), diff);
+    }
+
     pub fn clear(&self) {
         self.trees.lock().clear();
         self.blobs.lock().clear();
         self.compares.lock().clear();
+        self.file_diffs.lock().clear();
     }
 }

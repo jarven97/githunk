@@ -10,8 +10,101 @@ use githunk_git_types::{
 };
 use githunk_plugin_forge_api::{AtomicCommitRequest, ForgeTreeEntryKind};
 
-use super::diff::{build_file_diff, compare_file_to_change, filter_and_build_compare_diffs};
+use super::diff::{build_blob_file_diff, build_file_diff, compare_file_to_change};
 use super::{ForgeVirtualBackendService, map_forge_err, parse_sha_or_zero};
+
+impl ForgeVirtualBackendService {
+    async fn fetch_blob_cached(&self, sha: &str, path: &str) -> Result<String, BackendError> {
+        if let Some(cached) = self.cache.get_blob(sha, path) {
+            return Ok(cached);
+        }
+        let fetched = self
+            .provider
+            .get_blob(&self.repo, path, sha)
+            .await
+            .map_err(map_forge_err)?;
+        self.cache
+            .put_blob(sha.to_owned(), path.to_owned(), fetched.clone());
+        Ok(fetched)
+    }
+
+    async fn load_compare_file_diffs(
+        &self,
+        base_hex: &str,
+        head_hex: &str,
+        requested: &[FileChange],
+    ) -> Result<Vec<FileDiff>, BackendError> {
+        let files = self.compare_cached(base_hex, head_hex).await?;
+        let mut out = Vec::new();
+        for file in files.iter().filter(|file| {
+            requested.is_empty()
+                || requested
+                    .iter()
+                    .any(|change| change.path.to_string_lossy() == file.path)
+        }) {
+            if let Some(cached) = self.cache.get_file_diff(base_hex, head_hex, &file.path) {
+                out.push(cached);
+                continue;
+            }
+
+            let status_lower = file.status.to_ascii_lowercase();
+            let is_added = matches!(status_lower.as_str(), "added" | "new");
+            let is_deleted = matches!(status_lower.as_str(), "removed" | "deleted");
+            let old_path_str = file.previous_path.as_deref().unwrap_or(&file.path);
+
+            let before = if is_added {
+                Ok(None)
+            } else {
+                self.fetch_blob_cached(base_hex, old_path_str)
+                    .await
+                    .map(Some)
+            };
+            let after = if is_deleted {
+                Ok(None)
+            } else {
+                self.fetch_blob_cached(head_hex, &file.path).await.map(Some)
+            };
+
+            let path_buf = PathBuf::from(&file.path);
+            let old_path_buf = file.previous_path.as_ref().map(PathBuf::from);
+            let diff = match (before, after) {
+                (Ok(before_text), Ok(after_text)) => build_blob_file_diff(
+                    path_buf.clone(),
+                    old_path_buf.clone(),
+                    before_text.as_deref().map(str::as_bytes),
+                    after_text.as_deref().map(str::as_bytes),
+                )
+                .unwrap_or_else(|| {
+                    build_file_diff(
+                        path_buf,
+                        old_path_buf,
+                        Some(file.status.as_str()),
+                        file.patch.as_deref().unwrap_or(""),
+                        file.additions,
+                        file.deletions,
+                    )
+                }),
+                _ => build_file_diff(
+                    path_buf,
+                    old_path_buf,
+                    Some(file.status.as_str()),
+                    file.patch.as_deref().unwrap_or(""),
+                    file.additions,
+                    file.deletions,
+                ),
+            };
+
+            self.cache.put_file_diff(
+                base_hex.to_owned(),
+                head_hex.to_owned(),
+                file.path.clone(),
+                diff.clone(),
+            );
+            out.push(diff);
+        }
+        Ok(out)
+    }
+}
 
 impl AsyncRepoReadService for ForgeVirtualBackendService {
     fn try_resolve_repository_target_sync(
@@ -299,8 +392,8 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                 return Ok(Vec::new());
             };
             let head_hex = oid_hex(&oid);
-            let files = self.compare_cached(&parent_hex, &head_hex).await?;
-            Ok(filter_and_build_compare_diffs(&files, &changes))
+            self.load_compare_file_diffs(&parent_hex, &head_hex, &changes)
+                .await
         })
     }
 
@@ -313,8 +406,8 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         Box::pin(async move {
             let base_hex = oid_hex(&pair.base);
             let target_hex = oid_hex(&pair.target);
-            let files = self.compare_cached(&base_hex, &target_hex).await?;
-            Ok(filter_and_build_compare_diffs(&files, &changes))
+            self.load_compare_file_diffs(&base_hex, &target_hex, &changes)
+                .await
         })
     }
 
