@@ -4,7 +4,7 @@ use gpui_kit::component::diff::{DiffFile, DiffSide};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Entity, Window, div, px, relative};
+use gpui_kit::{AnyElement, Entity, MouseButton, Window, div, px, relative};
 use regex::RegexBuilder;
 use std::ops::Range;
 use std::rc::Rc;
@@ -291,6 +291,10 @@ pub(super) fn render_single_search_bar(
             el.right(relative(0.5)).mr_3()
         })
         .when(!split_mode || side == DiffSide::Modified, |el| el.right_4())
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
         .flex()
         .items_center()
         .gap_1()

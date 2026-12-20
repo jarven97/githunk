@@ -3,9 +3,10 @@ use std::rc::Rc;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Element, ElementId, Entity, GlobalElementId, InputEvent as _, InspectorElementId,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position,
-    ScrollDelta, ScrollEvent, Style, Window, div, point, px, relative, size,
+    App, Bounds, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior,
+    InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, Style, Window, div, point, px,
+    relative, size,
 };
 
 use super::types::DiffSplitRatioCallback;
@@ -185,7 +186,7 @@ pub(super) fn split_divider_overlay(
 
 impl Element for SplitDividerOverlay {
     type RequestLayoutState = ();
-    type PrepaintState = (Bounds<Pixels>, Entity<SplitDividerDragState>);
+    type PrepaintState = (Bounds<Pixels>, Hitbox, Entity<SplitDividerDragState>);
 
     fn id(&self) -> Option<ElementId> {
         Some(ElementId::Name("diff-split-divider-overlay".into()))
@@ -220,6 +221,7 @@ impl Element for SplitDividerOverlay {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let state = window.use_keyed_state(
             ElementId::Name("diff-split-divider-drag-state".into()),
             cx,
@@ -228,7 +230,7 @@ impl Element for SplitDividerOverlay {
                 last_ratio: crate::settings::DEFAULT_DIFF_SPLIT_RATIO,
             },
         );
-        (bounds, state)
+        (bounds, hitbox, state)
     }
 
     fn paint(
@@ -237,11 +239,12 @@ impl Element for SplitDividerOverlay {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        (bounds, state): &mut Self::PrepaintState,
+        (bounds, hitbox, state): &mut Self::PrepaintState,
         window: &mut Window,
         _: &mut App,
     ) {
         let bounds = *bounds;
+        let hitbox = hitbox.clone();
         let split_ratio = self.split_ratio;
         let on_set_split_ratio = self.on_set_split_ratio.clone();
 
@@ -252,7 +255,10 @@ impl Element for SplitDividerOverlay {
                 if !phase.capture() || event.button != MouseButton::Left {
                     return;
                 }
-                if !bounds.contains(&event.position) || bounds.size.width <= px(1.0) {
+                if !hitbox.is_hovered(window)
+                    || !bounds.contains(&event.position)
+                    || bounds.size.width <= px(1.0)
+                {
                     return;
                 }
                 let seam_x = bounds.left() + bounds.size.width * split_ratio;
@@ -343,7 +349,7 @@ pub fn selection_auto_scroll(split_mode: bool, split_ratio: f32) -> impl IntoEle
 
 impl Element for SelectionAutoScroll {
     type RequestLayoutState = ();
-    type PrepaintState = (Bounds<Pixels>, Entity<SelectionAutoScrollState>);
+    type PrepaintState = (Bounds<Pixels>, Hitbox, Entity<SelectionAutoScrollState>);
 
     fn id(&self) -> Option<ElementId> {
         Some(ElementId::Name("diff-selection-auto-scroll".into()))
@@ -378,12 +384,13 @@ impl Element for SelectionAutoScroll {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let state = window.use_keyed_state(
             ElementId::Name("diff-selection-auto-scroll-state".into()),
             cx,
             |_, _| SelectionAutoScrollState::default(),
         );
-        (bounds, state)
+        (bounds, hitbox, state)
     }
 
     fn paint(
@@ -392,21 +399,22 @@ impl Element for SelectionAutoScroll {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        (bounds, state): &mut Self::PrepaintState,
+        (bounds, hitbox, state): &mut Self::PrepaintState,
         window: &mut Window,
         _: &mut App,
     ) {
         let bounds = *bounds;
+        let hitbox = hitbox.clone();
         let split_mode = self.split_mode;
         let split_ratio = self.split_ratio;
 
         window.on_mouse_event({
             let state = state.clone();
-            move |event: &MouseDownEvent, phase, _, cx| {
+            move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.capture() || event.button != MouseButton::Left {
                     return;
                 }
-                if bounds.contains(&event.position) {
+                if hitbox.is_hovered(window) && bounds.contains(&event.position) {
                     let mid_x = bounds.left() + bounds.size.width * split_ratio;
                     if split_mode
                         && (event.position.x - mid_x).abs() <= px(SPLIT_DIVIDER_HIT_HALF_WIDTH)
