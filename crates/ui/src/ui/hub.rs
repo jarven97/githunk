@@ -107,12 +107,6 @@ pub struct HubRepoOriginMeta {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HubRepoSourceEntry {
-    pub id: &'static str,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginActionItem {
     pub id: String,
     pub label: String,
@@ -137,7 +131,6 @@ pub struct HubProps<'a> {
     pub busy_message: Option<&'a str>,
     pub preferred_open_in_app: Option<HubExternalApp>,
     pub installed_open_in_apps: Rc<[HubExternalApp]>,
-    pub repo_sources: Vec<HubRepoSourceEntry>,
     pub plugin_actions: Vec<PluginActionItem>,
     pub origin_filter: HubOriginFilter,
     pub has_remote_repos: bool,
@@ -156,7 +149,6 @@ type HubOriginFilterFn = Rc<dyn Fn(HubOriginFilter, &mut Window, &mut App)>;
 
 pub struct HubCallbacks {
     pub on_open_picker: HubClickFn,
-    pub on_open_repo_source: HubStringWindowFn,
     pub on_plugin_action: HubStringWindowFn,
     pub on_clone_repo: HubClickFn,
     pub on_init_repo: HubClickFn,
@@ -858,7 +850,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
     let installed_apps = props.installed_open_in_apps;
 
     let on_open_picker = callbacks.on_open_picker.clone();
-    let on_open_repo_source = callbacks.on_open_repo_source.clone();
     let on_plugin_action = callbacks.on_plugin_action.clone();
     let on_clone_repo = callbacks.on_clone_repo.clone();
     let on_init_repo = callbacks.on_init_repo.clone();
@@ -1337,17 +1328,6 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .disabled(busy)
                         .on_click(move |e, w, cx| on_open_picker(e, w, cx)),
                 )
-                .children(props.repo_sources.into_iter().map(|source| {
-                    let id = source.id.to_owned();
-                    let on_open_repo_source = on_open_repo_source.clone();
-                    Button::new(SharedString::from(format!("hub-repo-source:{}", source.id)))
-                        .small()
-                        .icon(Icon::new(IconName::Globe))
-                        .label(source.label)
-                        .outline()
-                        .disabled(busy)
-                        .on_click(move |_, w, cx| on_open_repo_source(id.clone(), w, cx))
-                }))
                 .children(props.plugin_actions.into_iter().map(|action| {
                     let id = action.id.clone();
                     let on_plugin_action = on_plugin_action.clone();

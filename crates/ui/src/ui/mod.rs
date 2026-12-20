@@ -38,10 +38,10 @@ pub type RedrawCallback = std::rc::Rc<dyn Fn(&mut gpui_kit::App)>;
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteCatalog,
     CommandPaletteCloseCallback, CommandPaletteExecuteCallback, CommandPaletteExternalApp,
-    CommandPaletteForgeSnapshot, CommandPalettePetSnapshot, CommandPaletteRepoSnapshot,
-    CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteSwitchModeCallback,
-    CommandPaletteView, CommandPaletteWorktree, PaletteQueryMode, PluginCommandItem,
-    create_inline_command_palette, open_command_palette,
+    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteSubmodule, CommandPaletteSwitchModeCallback, CommandPaletteView,
+    CommandPaletteWorktree, PaletteQueryMode, PluginCommandItem, create_inline_command_palette,
+    open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,

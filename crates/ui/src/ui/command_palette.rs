@@ -54,10 +54,6 @@ pub enum CommandPaletteAction {
     CloseTabsToRight,
     CloseAllTabs,
     OpenRepository,
-    OpenRepoSource(String),
-    OpenForgeAuth,
-    OpenForgePullRequests,
-    OpenForgeIssues,
     PluginCommand(String),
     CloneRepository,
     InitRepository,
@@ -135,10 +131,6 @@ impl CommandPaletteAction {
             Self::CloseTabsToRight => "tab.close_right".into(),
             Self::CloseAllTabs => "tab.close_all".into(),
             Self::OpenRepository => "repo.open".into(),
-            Self::OpenRepoSource(id) => format!("repo.source:{id}"),
-            Self::OpenForgeAuth => "forge.auth".into(),
-            Self::OpenForgePullRequests => "forge.pull_requests".into(),
-            Self::OpenForgeIssues => "forge.issues".into(),
             Self::PluginCommand(id) => format!("plugin:{id}"),
             Self::CloneRepository => "repo.clone".into(),
             Self::InitRepository => "repo.init".into(),
@@ -248,20 +240,6 @@ pub struct CommandPalettePetSnapshot {
 }
 
 #[derive(Clone, Debug)]
-pub struct CommandPaletteRepoSource {
-    pub id: String,
-    pub label: String,
-    pub keywords: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct CommandPaletteForgeSnapshot {
-    pub provider_names: Vec<String>,
-    pub active_target_label: Option<String>,
-    pub active_provider_name: Option<String>,
-}
-
-#[derive(Clone, Debug)]
 pub struct PluginCommandItem {
     pub id: String,
     pub category: String,
@@ -277,8 +255,6 @@ pub struct CommandPaletteSnapshot {
     pub repo: Option<CommandPaletteRepoSnapshot>,
     pub tab_count: usize,
     pub active_tab_index: Option<usize>,
-    pub repo_sources: Vec<CommandPaletteRepoSource>,
-    pub forge: Option<CommandPaletteForgeSnapshot>,
     pub plugin_commands: Vec<PluginCommandItem>,
     pub default_pull: PullAction,
     pub external_apps: Vec<CommandPaletteExternalApp>,
@@ -979,78 +955,6 @@ impl CommandPaletteCatalog {
                 CommandPaletteAction::CreateWorkspace,
             ),
         ];
-
-        for source in &snapshot.repo_sources {
-            let kws: Vec<&str> = source.keywords.iter().map(String::as_str).collect();
-            nav_items.push(entry(
-                PaletteEntryKind::Command,
-                cat_repo.clone(),
-                source.label.clone(),
-                None,
-                None,
-                AssetIconName::Globe,
-                &kws,
-                false,
-                false,
-                CommandPaletteAction::OpenRepoSource(source.id.clone()),
-            ));
-        }
-
-        if let Some(forge) = &snapshot.forge {
-            let cat_forge: SharedString = "Forge".into();
-            let has_target = forge.active_target_label.is_some();
-            let detail_auth = if forge.provider_names.is_empty() {
-                None
-            } else {
-                Some(forge.provider_names.join(" / "))
-            };
-            let target_detail = forge.active_target_label.clone();
-            nav_items.push(entry(
-                PaletteEntryKind::Command,
-                cat_forge.clone(),
-                "Connect Forge Account (GitHub / GitLab)".into(),
-                detail_auth,
-                None,
-                AssetIconName::Globe,
-                &[
-                    "forge", "github", "gitlab", "oauth", "login", "auth", "token", "授权",
-                    "登录", "账号",
-                ],
-                false,
-                false,
-                CommandPaletteAction::OpenForgeAuth,
-            ));
-            nav_items.push(entry(
-                PaletteEntryKind::Command,
-                cat_forge.clone(),
-                "Pull Requests / Merge Requests".into(),
-                target_detail.clone(),
-                None,
-                AssetIconName::GitBranch,
-                &[
-                    "forge", "github", "gitlab", "pr", "mr", "pull", "merge", "request",
-                    "review", "拉取请求", "合并请求",
-                ],
-                false,
-                !has_target,
-                CommandPaletteAction::OpenForgePullRequests,
-            ));
-            nav_items.push(entry(
-                PaletteEntryKind::Command,
-                cat_forge,
-                "Issues".into(),
-                target_detail,
-                None,
-                AssetIconName::Search,
-                &[
-                    "forge", "github", "gitlab", "issue", "issues", "bug", "ticket",
-                    "问题", "议题",
-                ],
-                false,
-                !has_target,
-                CommandPaletteAction::OpenForgeIssues,
-            ));
-        }
 
         for cmd in &snapshot.plugin_commands {
             let kws: Vec<&str> = cmd.keywords.iter().map(String::as_str).collect();

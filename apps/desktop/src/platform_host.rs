@@ -24,26 +24,26 @@ pub(crate) fn load_startup_config() -> crate::app::StartupConfig {
 }
 
 pub(crate) fn desktop_platform_callbacks(
-    router: Rc<crate::backend_router::DesktopBackendRouter>,
+    local_service: Rc<githunk_git_core::LocalAsyncGitService>,
 ) -> githunk_ui::ShellPlatformCallbacks {
     #[cfg(windows)]
     let on_warmup_environment = {
-        let _ = &router;
+        let _ = &local_service;
         None
     };
     #[cfg(not(windows))]
     let on_warmup_environment = (!cfg!(test)).then(|| {
-        let router = Rc::clone(&router);
+        let local_service = Rc::clone(&local_service);
         let warmup: githunk_ui::WarmupEnvironmentCallback = Rc::new(move |on_ready, cx| {
             let shell = std::env::var_os("SHELL")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-            router.update_local_cli(githunk_git_core::GitCli::with_environment(
+            local_service.set_cli(githunk_git_core::GitCli::with_environment(
                 githunk_git_core::fallback_shell_environment(),
             ));
             on_ready(cx);
 
-            let router_for_update = Rc::clone(&router);
+            let local_service_for_update = Rc::clone(&local_service);
             let started = std::time::Instant::now();
             cx.spawn(async move |cx| {
                 let shell_for_capture = shell.clone();
@@ -63,7 +63,7 @@ pub(crate) fn desktop_platform_callbacks(
                             started,
                         );
                         cx.update(|cx| {
-                            router_for_update.update_local_cli(
+                            local_service_for_update.set_cli(
                                 githunk_git_core::GitCli::with_environment(environment),
                             );
                             on_ready(cx);
@@ -218,11 +218,15 @@ pub(crate) fn new_desktop_app(
 
     let activity: Option<Rc<dyn githunk_backend::AsyncActivityBackend>> =
         Some(parts.local_git_service.activity_backend());
-    let router = Rc::new(crate::backend_router::DesktopBackendRouter::new(
-        parts.local_git_service,
-        parts.delivery_runner,
-    ));
-    let platform_callbacks = desktop_platform_callbacks(Rc::clone(&router));
+    let platform_callbacks = desktop_platform_callbacks(Rc::clone(&parts.local_git_service));
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local)
+            .with_provider(Rc::new(githunk_backend::StaticOriginBackendProvider::new(
+                "local",
+                Rc::clone(&parts.local_git_service).into_bundle(),
+                githunk_backend::OriginConnectionState::Local,
+            ))),
+    );
     let services = githunk_backend::AppServices {
         router,
         review_store: parts.review_store,
@@ -240,9 +244,14 @@ pub(crate) fn new_desktop_app(
         window,
         cx,
     )
-    .with_repo_source_provider(Rc::new(githunk_remote_ui::SshRepoSourceProvider::new()))
-    .with_forge_provider(Rc::new(githunk_forge_github::GitHubForgeProvider::new()))
-    .with_forge_provider(Rc::new(githunk_forge_gitlab::GitLabForgeProvider::new()))
+    .with_plugin(Rc::new(githunk_remote_ui::SshRemotePlugin::new(
+        parts.delivery_runner,
+    )))
+    .with_plugin(Rc::new(
+        githunk_forge_ui::ForgePlugin::new()
+            .with_provider(Rc::new(githunk_forge_github::GitHubForgeProvider::new()))
+            .with_provider(Rc::new(githunk_forge_gitlab::GitLabForgeProvider::new())),
+    ))
 }
 
 /// Desktop implementation of [`AppHost`] backed by native OS integrations.

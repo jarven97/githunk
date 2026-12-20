@@ -7,20 +7,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use githunk_backend::{
-    AsyncDeliveryRunner, BackendError, BackendRouter, BoxFuture, GitBackendCapabilities,
+    AsyncDeliveryRunner, BackendError, BoxFuture, GitBackendCapabilities, OriginBackendProvider,
     OriginConnectionState, RepoServiceBundle,
 };
 use githunk_executor::{GitExecutor, GitExecutorPool};
-use githunk_git_core::{GitCli, LocalAsyncGitService};
 use githunk_git_types::RepoOrigin;
 use githunk_remote_client::{
-    DEFAULT_REMOTE_SOCKET, RemoteAsyncGitService, RemoteClient, ServerCapabilities,
-    SshProxyConfig, SshProxyTransport,
+    DEFAULT_REMOTE_SOCKET, RemoteAsyncGitService, RemoteClient, ServerCapabilities, SshProxyConfig,
+    SshProxyTransport,
 };
 
-pub(crate) type SshOnCloseFn = Arc<dyn Fn(String) + Send + Sync>;
+pub type SshOnCloseFn = Arc<dyn Fn(String) + Send + Sync>;
 
-pub(crate) type SshConnectorFn = Rc<
+pub type SshConnectorFn = Rc<
     dyn Fn(
         &RepoOrigin,
         Option<SshOnCloseFn>,
@@ -35,44 +34,30 @@ struct RemoteOriginSlot {
     intentional_disconnect: Arc<AtomicBool>,
 }
 
-/// Multi-origin [`BackendRouter`] for desktop windows hosting concurrent Local
-/// repositories and Remote SSH repositories.
-pub(crate) struct DesktopBackendRouter {
-    local_service: Rc<LocalAsyncGitService>,
-    local_bundle: Rc<RepoServiceBundle>,
+/// [`OriginBackendProvider`] managing Remote-SSH connections and transport
+/// lifecycle for [`RepoOrigin::RemoteSsh`].
+pub struct SshOriginBackendProvider {
     remotes: Rc<RefCell<HashMap<String, RemoteOriginSlot>>>,
     ssh_connector: SshConnectorFn,
     drop_tx: UnboundedSender<(String, String)>,
     drop_rx: Rc<RefCell<Option<UnboundedReceiver<(String, String)>>>>,
 }
 
-impl DesktopBackendRouter {
-    pub(crate) fn new(
-        local_service: Rc<LocalAsyncGitService>,
-        delivery_runner: Option<AsyncDeliveryRunner>,
-    ) -> Self {
-        let ssh_connector = default_ssh_connector(delivery_runner);
-        Self::with_ssh_connector(local_service, ssh_connector)
+impl SshOriginBackendProvider {
+    pub const ID: &'static str = "remote-ssh";
+
+    pub fn new(delivery_runner: Option<AsyncDeliveryRunner>) -> Self {
+        Self::with_connector(default_ssh_connector(delivery_runner))
     }
 
-    pub(crate) fn with_ssh_connector(
-        local_service: Rc<LocalAsyncGitService>,
-        ssh_connector: SshConnectorFn,
-    ) -> Self {
-        let local_bundle = Rc::clone(&local_service).into_bundle();
+    pub fn with_connector(ssh_connector: SshConnectorFn) -> Self {
         let (drop_tx, drop_rx) = mpsc::unbounded();
         Self {
-            local_service,
-            local_bundle,
             remotes: Rc::new(RefCell::new(HashMap::new())),
             ssh_connector,
             drop_tx,
             drop_rx: Rc::new(RefCell::new(Some(drop_rx))),
         }
-    }
-
-    pub(crate) fn update_local_cli(&self, cli: GitCli) {
-        self.local_service.set_cli(cli);
     }
 }
 
@@ -142,18 +127,18 @@ fn default_ssh_connector(delivery_runner: Option<AsyncDeliveryRunner>) -> SshCon
     })
 }
 
-impl BackendRouter for DesktopBackendRouter {
-    fn default_origin(&self) -> RepoOrigin {
-        RepoOrigin::Local
+impl OriginBackendProvider for SshOriginBackendProvider {
+    fn id(&self) -> &'static str {
+        Self::ID
     }
 
     fn supports(&self, origin: &RepoOrigin) -> bool {
-        matches!(origin, RepoOrigin::Local | RepoOrigin::RemoteSsh { .. })
+        origin.is_ssh()
     }
 
     fn resolve(&self, origin: &RepoOrigin) -> Option<Rc<RepoServiceBundle>> {
-        if origin.is_local() {
-            return Some(Rc::clone(&self.local_bundle));
+        if !origin.is_ssh() {
+            return None;
         }
         let key = origin.connection_key();
         self.remotes
@@ -166,9 +151,13 @@ impl BackendRouter for DesktopBackendRouter {
         &self,
         origin: RepoOrigin,
     ) -> BoxFuture<'_, Result<Rc<RepoServiceBundle>, BackendError>> {
-        if origin.is_local() {
-            let bundle = Rc::clone(&self.local_bundle);
-            return Box::pin(async move { Ok(bundle) });
+        if !origin.is_ssh() {
+            return Box::pin(async move {
+                Err(BackendError::Unsupported(format!(
+                    "origin {} is not supported by remote-ssh provider",
+                    origin.connection_key()
+                )))
+            });
         }
         let key = origin.connection_key();
         if let Some(existing) = self
@@ -238,7 +227,7 @@ impl BackendRouter for DesktopBackendRouter {
     }
 
     fn disconnect(&self, origin: &RepoOrigin) {
-        if origin.is_local() {
+        if !origin.is_ssh() {
             return;
         }
         if let Some(slot) = self.remotes.borrow_mut().remove(&origin.connection_key()) {
@@ -247,8 +236,8 @@ impl BackendRouter for DesktopBackendRouter {
     }
 
     fn connection_state(&self, origin: &RepoOrigin) -> OriginConnectionState {
-        if origin.is_local() {
-            return OriginConnectionState::Local;
+        if !origin.is_ssh() {
+            return OriginConnectionState::Disconnected;
         }
         let key = origin.connection_key();
         self.remotes
@@ -259,13 +248,12 @@ impl BackendRouter for DesktopBackendRouter {
     }
 
     fn connected_origins(&self) -> Vec<RepoOrigin> {
-        let mut origins = vec![RepoOrigin::Local];
-        for slot in self.remotes.borrow().values() {
-            if slot.bundle.is_some() {
-                origins.push(slot.origin.clone());
-            }
-        }
-        origins
+        self.remotes
+            .borrow()
+            .values()
+            .filter(|slot| slot.bundle.is_some())
+            .map(|slot| slot.origin.clone())
+            .collect()
     }
 
     fn wait_for_state_change(&self) -> BoxFuture<'static, bool> {
@@ -300,6 +288,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
+    use githunk_backend::{BackendRouter as _, CompositeBackendRouter};
     use githunk_remote_client::RpcTransport;
     use githunk_remote_client::proto::{
         MAX_FRAME_SIZE, MAX_IN_FLIGHT, PROTOCOL_VERSION, RequestEnvelope, ResponseEnvelope,
@@ -328,8 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn router_hosts_local_and_ssh_origins_concurrently_and_deduplicates_connections() {
-        let local_service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
+    fn ssh_provider_deduplicates_connections_and_disconnects_cleanly() {
         let connect_calls = Arc::new(AtomicUsize::new(0));
         let calls_for_closure = Arc::clone(&connect_calls);
 
@@ -357,20 +345,11 @@ mod tests {
             })
         });
 
-        let router = DesktopBackendRouter::with_ssh_connector(local_service, connector);
-        assert_eq!(router.default_origin(), RepoOrigin::Local);
-        assert!(router.resolve(&RepoOrigin::Local).is_some());
-        assert_eq!(
-            router.connection_state(&RepoOrigin::Local),
-            OriginConnectionState::Local
-        );
-
+        let router = CompositeBackendRouter::new(RepoOrigin::Local)
+            .with_provider(Rc::new(SshOriginBackendProvider::with_connector(connector)));
         let ssh = make_ssh_origin("dev@host-a");
+        assert!(router.supports(&ssh));
         assert!(router.resolve(&ssh).is_none());
-        assert_eq!(
-            router.connection_state(&ssh),
-            OriginConnectionState::Disconnected
-        );
 
         futures::executor::block_on(async {
             let first = router.connect(ssh.clone()).await.unwrap();
@@ -382,9 +361,6 @@ mod tests {
                     read_only: false,
                 }
             );
-            assert!(router.resolve(&RepoOrigin::Local).is_some());
-            assert!(router.resolve(&ssh).is_some());
-            assert_eq!(router.connected_origins().len(), 2);
 
             let _second = router.connect(ssh.clone()).await.unwrap();
             assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
@@ -395,14 +371,11 @@ mod tests {
                 router.connection_state(&ssh),
                 OriginConnectionState::Disconnected
             );
-            assert!(router.resolve(&RepoOrigin::Local).is_some());
-            assert_eq!(router.connected_origins(), vec![RepoOrigin::Local]);
         });
     }
 
     #[test]
-    fn router_records_error_state_on_connection_failure() {
-        let local_service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
+    fn ssh_provider_records_error_state_on_connection_failure() {
         let connector: SshConnectorFn = Rc::new(|origin, _on_close| {
             let origin = origin.clone();
             Box::pin(async move {
@@ -412,7 +385,8 @@ mod tests {
                 )))
             })
         });
-        let router = DesktopBackendRouter::with_ssh_connector(local_service, connector);
+        let router = CompositeBackendRouter::new(RepoOrigin::Local)
+            .with_provider(Rc::new(SshOriginBackendProvider::with_connector(connector)));
         let ssh = make_ssh_origin("dev@down");
 
         futures::executor::block_on(async {
@@ -426,13 +400,11 @@ mod tests {
                 OriginConnectionState::Error(msg) if msg.contains("refused")
             ));
             assert!(router.resolve(&ssh).is_none());
-            assert_eq!(router.connected_origins(), vec![RepoOrigin::Local]);
         });
     }
 
     #[test]
     fn unexpected_ssh_drop_transitions_slot_to_error_and_clears_bundle() {
-        let local_service = Rc::new(LocalAsyncGitService::new(GitCli::default()));
         let captured_on_close: Arc<Mutex<Option<SshOnCloseFn>>> = Arc::new(Mutex::new(None));
         let capture_clone = Arc::clone(&captured_on_close);
 
@@ -459,14 +431,14 @@ mod tests {
             })
         });
 
-        let router = DesktopBackendRouter::with_ssh_connector(local_service, connector);
+        let router = CompositeBackendRouter::new(RepoOrigin::Local)
+            .with_provider(Rc::new(SshOriginBackendProvider::with_connector(connector)));
         let ssh = make_ssh_origin("dev@drop-test");
 
         futures::executor::block_on(async {
             router.connect(ssh.clone()).await.unwrap();
             assert!(router.resolve(&ssh).is_some());
 
-            // Simulate unexpected SSH transport EOF from background thread.
             let cb = captured_on_close.lock().unwrap().clone().unwrap();
             cb("SSH remote closed connection\nBroken pipe".to_owned());
 
@@ -476,7 +448,6 @@ mod tests {
                 router.connection_state(&ssh),
                 OriginConnectionState::Error(msg) if msg.contains("Broken pipe")
             ));
-            assert_eq!(router.connected_origins(), vec![RepoOrigin::Local]);
         });
     }
 }

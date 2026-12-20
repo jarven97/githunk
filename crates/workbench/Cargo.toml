@@ -14,8 +14,6 @@ githunk-activity = { path = "../activity" }
 githunk-backend = { path = "../backend" }
 githunk-executor = { path = "../executor" }
 githunk-file-tree = { path = "../file_tree" }
-githunk-forge-api = { path = "../forge_api" }
-githunk-forge-vfs = { path = "../forge_vfs" }
 githunk-git-types = { path = "../git_types" }
 githunk-logger = { path = "../logger" }
 githunk-pet = { path = "../pet" }

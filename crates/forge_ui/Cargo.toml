@@ -1,0 +1,21 @@
+[package]
+name = "githunk-forge-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-backend = { path = "../backend" }
+githunk-forge-api = { path = "../forge_api" }
+githunk-forge-vfs = { path = "../forge_vfs" }
+githunk-git-types = { path = "../git_types" }
+githunk-platform = { path = "../platform" }
+githunk-review-ledger = { path = "../review_ledger" }
+githunk-ui = { path = "../ui" }
+githunk-workbench = { path = "../workbench" }
+gpui-kit.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

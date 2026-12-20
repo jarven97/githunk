@@ -3931,27 +3931,6 @@ impl AppShell {
         self.finish_startup(cx);
     }
 
-    pub fn open_repo_source_dialog(
-        &mut self,
-        provider_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(provider) = self
-            .repo_source_providers
-            .iter()
-            .find(|p| p.id() == provider_id)
-            .cloned()
-        else {
-            return;
-        };
-        let connect_ctx = crate::RepoSourceConnectContext {
-            app: cx.weak_entity(),
-            router: std::rc::Rc::clone(&self.services.router),
-        };
-        provider.open_connect_dialog(connect_ctx, window, cx);
-    }
-
     pub fn finish_startup(&mut self, cx: &mut Context<Self>) {
         if self.has_recent_repositories() {
             self.restore_repositories(cx);

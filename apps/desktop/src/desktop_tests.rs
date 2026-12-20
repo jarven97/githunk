@@ -644,7 +644,7 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             GitCli::default(),
             Arc::clone(&runner),
         ));
-        let connector: crate::backend_router::SshConnectorFn = Rc::new({
+        let connector: githunk_remote_ui::SshConnectorFn = Rc::new({
             let runner = Arc::clone(&runner);
             let stage_calls = Arc::clone(&stage_calls);
             let commit_calls = Arc::clone(&commit_calls);
@@ -682,10 +682,15 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             }
         });
         let router: Rc<dyn BackendRouter> = Rc::new(
-            crate::backend_router::DesktopBackendRouter::with_ssh_connector(
-                local_service,
-                connector,
-            ),
+            githunk_backend::CompositeBackendRouter::new(RepoOrigin::Local)
+                .with_provider(Rc::new(githunk_backend::StaticOriginBackendProvider::new(
+                    "local",
+                    local_service.into_bundle(),
+                    githunk_backend::OriginConnectionState::Local,
+                )))
+                .with_provider(Rc::new(
+                    githunk_remote_ui::SshOriginBackendProvider::with_connector(connector),
+                )),
         );
         let temp_base =
             std::env::temp_dir().join(format!("githunk-mixed-origin-test-{}", std::process::id()));

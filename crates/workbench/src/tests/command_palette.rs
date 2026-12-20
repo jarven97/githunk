@@ -59,8 +59,6 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         }),
         tab_count: 2,
         active_tab_index: Some(0),
-        repo_sources: Vec::new(),
-        forge: None,
         plugin_commands: Vec::new(),
         default_pull: PullAction::FastForwardIfPossible,
         external_apps: vec![
@@ -970,83 +968,6 @@ fn command_palette_exposes_submodules_and_return_to_parent() {
             path: PathBuf::from("/tmp/repo"),
         } && !disabled
     }));
-}
-
-#[test]
-fn command_palette_repo_sources_follow_registered_providers() {
-    rust_i18n::set_locale("en");
-    let empty_snapshot = sample_snapshot();
-    let empty_catalog = CommandPaletteCatalog::build(&empty_snapshot);
-    assert!(
-        !empty_catalog
-            .filter(">")
-            .all_actions()
-            .iter()
-            .any(|(a, _)| matches!(a, CommandPaletteAction::OpenRepoSource(_))),
-        "no OpenRepoSource action should appear when no providers are registered"
-    );
-
-    let mut snapshot = sample_snapshot();
-    snapshot.repo_sources.push(crate::ui::CommandPaletteRepoSource {
-        id: "remote-ssh".into(),
-        label: "Connect Remote SSH...".into(),
-        keywords: vec!["remote".into(), "ssh".into(), "connect".into()],
-    });
-    let catalog = CommandPaletteCatalog::build(&snapshot);
-    let results = catalog.filter("> ssh");
-    let expected = CommandPaletteAction::OpenRepoSource("remote-ssh".into());
-    assert_eq!(expected.mru_key(), "repo.source:remote-ssh");
-    assert!(results
-        .all_actions()
-        .iter()
-        .any(|(a, disabled)| *a == expected && !disabled));
-}
-
-#[test]
-fn command_palette_forge_commands_follow_registered_providers() {
-    rust_i18n::set_locale("en");
-    let empty_snapshot = sample_snapshot();
-    let empty_catalog = CommandPaletteCatalog::build(&empty_snapshot);
-    assert!(
-        !empty_catalog.filter(">").all_actions().iter().any(|(a, _)| {
-            matches!(
-                a,
-                CommandPaletteAction::OpenForgeAuth
-                    | CommandPaletteAction::OpenForgePullRequests
-                    | CommandPaletteAction::OpenForgeIssues
-            )
-        }),
-        "no Forge actions should appear when no Forge providers are registered"
-    );
-
-    let mut snapshot = sample_snapshot();
-    snapshot.forge = Some(crate::ui::CommandPaletteForgeSnapshot {
-        provider_names: vec!["GitHub".into(), "GitLab".into()],
-        active_target_label: Some("jarven97/githunk".into()),
-        active_provider_name: Some("GitHub".into()),
-    });
-    let catalog = CommandPaletteCatalog::build(&snapshot);
-    let pr_results = catalog.filter("> pull request");
-    assert!(
-        pr_results
-            .all_actions()
-            .iter()
-            .any(|(a, disabled)| *a == CommandPaletteAction::OpenForgePullRequests && !disabled)
-    );
-    let issue_results = catalog.filter("> issues");
-    assert!(
-        issue_results
-            .all_actions()
-            .iter()
-            .any(|(a, disabled)| *a == CommandPaletteAction::OpenForgeIssues && !disabled)
-    );
-    let auth_results = catalog.filter("> github");
-    assert!(
-        auth_results
-            .all_actions()
-            .iter()
-            .any(|(a, disabled)| *a == CommandPaletteAction::OpenForgeAuth && !disabled)
-    );
 }
 
 #[test]

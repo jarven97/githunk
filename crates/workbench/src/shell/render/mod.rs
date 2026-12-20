@@ -656,7 +656,6 @@ impl AppShell {
                 cx,
             );
             let app_open_picker = app_handle.clone();
-            let app_open_repo_source = app_handle.clone();
             let app_plugin_action = app_handle.clone();
             let app_clone_repo = app_handle.clone();
             let app_init_repo = app_handle.clone();
@@ -800,14 +799,6 @@ impl AppShell {
                     busy_message: open_busy.as_deref(),
                     preferred_open_in_app,
                     installed_open_in_apps,
-                    repo_sources: self
-                        .repo_source_providers
-                        .iter()
-                        .map(|p| ui::HubRepoSourceEntry {
-                            id: p.id(),
-                            label: p.hub_label(),
-                        })
-                        .collect(),
                     plugin_actions: self
                         .plugins
                         .collect_ui_items(crate::plugin::UiSlot::HubHeader, &self.plugin_read_context(cx)),
@@ -820,11 +811,6 @@ impl AppShell {
                     on_open_picker: std::rc::Rc::new(move |_, window, cx| {
                         app_open_picker
                             .update(cx, |app, cx| app.open_picker(window, cx))
-                            .ok();
-                    }),
-                    on_open_repo_source: std::rc::Rc::new(move |id, window, cx| {
-                        app_open_repo_source
-                            .update(cx, |app, cx| app.open_repo_source_dialog(&id, window, cx))
                             .ok();
                     }),
                     on_plugin_action: std::rc::Rc::new(move |id, window, cx| {

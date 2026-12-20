@@ -276,44 +276,10 @@ impl AppShell {
             focus_running: pet_ctrl.runtime.focus.is_active(),
         };
 
-        let forge = if self.forge_registry.is_empty() {
-            None
-        } else {
-            let active_target = self.active_forge_target(cx);
-            Some(ui::CommandPaletteForgeSnapshot {
-                provider_names: self
-                    .forge_registry
-                    .providers()
-                    .iter()
-                    .map(|p| p.display_name().to_owned())
-                    .collect(),
-                active_target_label: active_target
-                    .as_ref()
-                    .map(|(_, repo)| repo.full_name()),
-                active_provider_name: active_target
-                    .as_ref()
-                    .map(|(p, _)| p.display_name().to_owned()),
-            })
-        };
-
         ui::CommandPaletteSnapshot {
             repo,
             tab_count,
             active_tab_index,
-            repo_sources: self
-                .repo_source_providers
-                .iter()
-                .map(|p| ui::CommandPaletteRepoSource {
-                    id: p.id().to_owned(),
-                    label: p.command_palette_label(),
-                    keywords: p
-                        .command_palette_keywords()
-                        .iter()
-                        .map(|s| (*s).to_owned())
-                        .collect(),
-                })
-                .collect(),
-            forge,
             plugin_commands: self
                 .plugins
                 .collect_commands(&self.plugin_read_context(cx)),
@@ -530,14 +496,6 @@ impl AppShell {
             }
             CommandPaletteAction::CloseAllTabs => self.close_all_tabs(cx),
             CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
-            CommandPaletteAction::OpenRepoSource(id) => {
-                self.open_repo_source_dialog(&id, window, cx)
-            }
-            CommandPaletteAction::OpenForgeAuth => self.open_forge_auth_dialog(window, cx),
-            CommandPaletteAction::OpenForgePullRequests => {
-                self.open_forge_pull_requests_dialog(window, cx)
-            }
-            CommandPaletteAction::OpenForgeIssues => self.open_forge_issues_dialog(window, cx),
             CommandPaletteAction::PluginCommand(id) => {
                 self.execute_plugin_command(&id, window, cx);
             }

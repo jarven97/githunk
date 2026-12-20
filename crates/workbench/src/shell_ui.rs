@@ -7,9 +7,9 @@ pub use githunk_ui::ui::{
 pub use crate::terminal_shim::{TerminalView, TerminalViewEvent};
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPaletteForgeSnapshot, CommandPalettePetSnapshot, CommandPaletteRepoSnapshot,
-    CommandPaletteRepoSource, CommandPaletteSnapshot, CommandPaletteSubmodule, CommandPaletteView,
-    CommandPaletteWorktree, create_inline_command_palette, open_command_palette,
+    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteSubmodule, CommandPaletteView, CommandPaletteWorktree,
+    create_inline_command_palette, open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
@@ -61,8 +61,7 @@ pub use githunk_file_tree::{
 };
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
-    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSourceEntry, HubRepoSyncMeta,
-    render as render_hub,
+    HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,
 };
 pub use image_viewer::{
     ImageViewCallbacks, ImageViewState, clear_image_viewer_cache, image_view_key_for_diff,
