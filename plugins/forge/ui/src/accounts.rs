@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use githunk_plugin_api::PluginSettingsStore;
 use githunk_plugin_forge_api::{
-    AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState, ForgePluginConfig,
-    ForgeProvider, ForgeRegistry, ForgeRepoRef, InlineReviewComment, OAuthTokenSet, ReviewDecision,
-    SubmitReviewRequest, secret_key_for_account, secret_key_for_host,
+    AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState,
+    ForgePluginConfig, ForgeProvider, ForgeRegistry, ForgeRepoRef, InlineReviewComment,
+    OAuthTokenSet, ReviewDecision, SubmitReviewRequest, secret_key_for_account,
 };
 
 use crate::ForgePlugin;
@@ -133,31 +133,12 @@ fn extract_access_token(raw: String) -> Option<String> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
-/// Restores a saved token from `host` into `provider` for `host_name` (legacy host key).
-pub fn restore_token_from_host(
-    host: &dyn githunk_platform::AppHost,
-    provider: &dyn ForgeProvider,
-    host_name: &str,
-) -> bool {
-    let key = secret_key_for_host(provider.id(), host_name);
-    let Ok(Some(raw)) = host.get_secret(&key) else {
-        return provider.has_token(host_name);
-    };
-    let Some(access_token) = extract_access_token(raw) else {
-        return false;
-    };
-    provider.set_token(host_name, Some(access_token));
-    true
-}
-
-/// Restores a specific account's token from `host` into `provider`, with optional
-/// fallback to the legacy per-host Keychain entry.
+/// Restores a specific account's token from `host` into `provider`.
 pub fn restore_account_token_from_host(
     host: &dyn githunk_platform::AppHost,
     provider: &dyn ForgeProvider,
     host_name: &str,
     account_id: Option<&str>,
-    fallback_legacy: bool,
 ) -> bool {
     if let Some(acc_id) = account_id {
         let key = secret_key_for_account(provider.id(), host_name, acc_id);
@@ -167,28 +148,9 @@ pub fn restore_account_token_from_host(
             provider.set_token(host_name, Some(token));
             return true;
         }
-        if !fallback_legacy {
-            provider.set_token(host_name, None);
-            return false;
-        }
     }
-    restore_token_from_host(host, provider, host_name)
-}
-
-/// Persists an `OAuthTokenSet` to `host` and updates `provider`'s in-memory token (legacy host key).
-pub fn persist_token_set_to_host(
-    host: &dyn githunk_platform::AppHost,
-    provider: &dyn ForgeProvider,
-    host_name: &str,
-    token_set: &OAuthTokenSet,
-) -> Result<(), String> {
-    let key = secret_key_for_host(provider.id(), host_name);
-    let serialized = serde_json::to_string(token_set)
-        .map_err(|err| format!("failed to serialize token: {err}"))?;
-    host.set_secret(&key, &serialized)
-        .map_err(|err| err.to_string())?;
-    provider.set_token(host_name, Some(token_set.access_token.clone()));
-    Ok(())
+    provider.set_token(host_name, None);
+    false
 }
 
 /// Persists a per-account `OAuthTokenSet` to `host` and updates `provider`'s in-memory token.
@@ -205,18 +167,6 @@ pub fn persist_account_token_to_host(
     host.set_secret(&key, &serialized)
         .map_err(|err| err.to_string())?;
     provider.set_token(host_name, Some(token_set.access_token.clone()));
-    Ok(())
-}
-
-/// Deletes a persisted token from `host` and clears `provider`'s in-memory token (legacy host key).
-pub fn clear_token_from_host(
-    host: &dyn githunk_platform::AppHost,
-    provider: &dyn ForgeProvider,
-    host_name: &str,
-) -> Result<(), String> {
-    let key = secret_key_for_host(provider.id(), host_name);
-    host.delete_secret(&key).map_err(|err| err.to_string())?;
-    provider.set_token(host_name, None);
     Ok(())
 }
 

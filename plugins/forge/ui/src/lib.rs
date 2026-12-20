@@ -28,10 +28,9 @@ mod sidebar;
 mod tests;
 
 pub use accounts::{
-    build_submit_review_request_from_comments, clear_account_token_from_host,
-    clear_token_from_host, load_forge_config, persist_account_token_to_host,
-    persist_token_set_to_host, restore_account_token_from_host, restore_token_from_host,
-    save_forge_config, sync_custom_hosts_from_config,
+    build_submit_review_request_from_comments, clear_account_token_from_host, load_forge_config,
+    persist_account_token_to_host, restore_account_token_from_host, save_forge_config,
+    sync_custom_hosts_from_config,
 };
 pub use githunk_plugin_forge_api as api;
 pub use githunk_plugin_forge_api::ForgeContextKey;
@@ -105,7 +104,7 @@ impl CommandMarker for ForgeCloneToLocalCommand {
 }
 
 impl ForgePlugin {
-    pub const ID: &'static str = "githunk.forge";
+    pub const ID: &'static str = "forge";
     pub const CMD_AUTH: &'static str = ForgeAuthCommand::ID;
     pub const CMD_OPEN_GITHUB_REPO: &'static str = ForgeOpenGitHubRepoCommand::ID;
     pub const CMD_OPEN_GITLAB_REPO: &'static str = ForgeOpenGitLabRepoCommand::ID;

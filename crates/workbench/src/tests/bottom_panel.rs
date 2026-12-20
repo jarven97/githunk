@@ -526,11 +526,15 @@ fn run_log_panel_height_is_unrestricted_and_persists_dock_settings(
         "bottom log panel height should not be capped"
     );
 
-    let saved = crate::settings::AppSettings::load(&settings_path);
+    let raw_json: serde_json::Value = serde_json::from_slice(
+        &fs::read(&settings_path).expect("read saved dock settings json"),
+    )
+    .expect("parse saved dock settings json");
     assert!(
-        !saved.dock.bottom_open,
+        raw_json["dock"].get("bottom_open").is_none(),
         "bottom panel open state must not be persisted across restarts"
     );
+    let saved = crate::settings::AppSettings::load(&settings_path);
     assert_eq!(saved.dock.bottom_tab, BottomPanelTab::Terminal);
     assert_eq!(saved.dock.bottom_height, Some(640.0));
     assert!(saved.dock.right_collapsed);

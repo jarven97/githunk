@@ -21,9 +21,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, FontWeight, SharedString, Window, div, px};
 
 use crate::accounts::{
-    clear_account_token_from_host, clear_token_from_host, default_host_for_provider,
-    finalize_account_authentication, load_forge_config, parse_ssh_aliases_input,
-    restore_token_from_host, save_forge_config, sync_custom_hosts_from_config,
+    clear_account_token_from_host, default_host_for_provider, finalize_account_authentication,
+    load_forge_config, parse_ssh_aliases_input, save_forge_config, sync_custom_hosts_from_config,
 };
 use crate::provider_icon_path;
 
@@ -64,11 +63,6 @@ pub(crate) fn open_forge_auth_dialog(
         .as_ref()
         .and_then(|(_, _, alias)| alias.clone())
         .unwrap_or_default();
-    restore_token_from_host(
-        host.as_ref(),
-        providers[initial_provider_idx].as_ref(),
-        &initial_host,
-    );
 
     let host_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx).placeholder("github.com / gitlab.com");
@@ -126,7 +120,7 @@ pub(crate) fn open_forge_auth_dialog(
             };
             let config = load_forge_config(&settings);
             let host_account_count = config.accounts_for_host(provider.id(), &current_host).len();
-            let is_connected = host_account_count > 0 || provider.has_token(&current_host);
+            let is_connected = host_account_count > 0;
             let auth_method = provider.auth_method(&current_host);
 
             let provider_buttons: Vec<_> = providers_rc
@@ -137,7 +131,6 @@ pub(crate) fn open_forge_auth_dialog(
                     let state = state.clone();
                     let host_input = host_input.clone();
                     let providers_rc = Rc::clone(&providers_rc);
-                    let host_api = Arc::clone(&host_api);
                     let label = p.display_name().to_owned();
                     let mut btn = Button::new(SharedString::from(format!("forge-auth-prov-{idx}")))
                         .small()
@@ -152,11 +145,6 @@ pub(crate) fn open_forge_auth_dialog(
                     };
                     btn.on_click(move |_, window, cx| {
                         let next_host = default_host_for_provider(providers_rc[idx].id());
-                        restore_token_from_host(
-                            host_api.as_ref(),
-                            providers_rc[idx].as_ref(),
-                            &next_host,
-                        );
                         host_input.update(cx, |input, cx| {
                             input.set_value(next_host, window, cx);
                         });
@@ -384,8 +372,6 @@ pub(crate) fn open_forge_auth_dialog(
                                 })
                                 .child(if host_account_count > 0 {
                                     format!("{host_account_count} 个已登录 ({current_host})")
-                                } else if is_connected {
-                                    format!("已登录 ({current_host})")
                                 } else {
                                     "未登录".to_owned()
                                 }),
@@ -764,11 +750,6 @@ pub(crate) fn open_forge_auth_dialog(
             let settings_save = Rc::clone(&settings);
             let notify_save = Rc::clone(&notify_auth_changed);
 
-            let prov_clear = Rc::clone(&provider);
-            let host_clear = current_host.clone();
-            let state_clear = state.clone();
-            let host_api_clear = Arc::clone(&host_api);
-            let notify_clear = Rc::clone(&notify_auth_changed);
 
             body = body
                 .child(
@@ -870,36 +851,6 @@ pub(crate) fn open_forge_auth_dialog(
                                 ),
                         ),
                 )
-                .when(is_connected && host_account_count == 0, |el| {
-                    el.child(
-                        Button::new("forge-disconnect")
-                            .danger()
-                            .small()
-                            .label(format!("移除 {current_host} 旧版凭据"))
-                            .on_click(move |_, window, cx| {
-                                let res = clear_token_from_host(
-                                    host_api_clear.as_ref(),
-                                    prov_clear.as_ref(),
-                                    &host_clear,
-                                );
-                                let ok = res.is_ok();
-                                state_clear.update(cx, |s, cx| {
-                                    match res {
-                                        Ok(()) => {
-                                            s.error = None;
-                                            s.status = Some("已移除旧版凭据。".into());
-                                        }
-                                        Err(err) => s.error = Some(err),
-                                    }
-                                    cx.notify();
-                                });
-                                if ok {
-                                    notify_clear(cx);
-                                }
-                                window.refresh();
-                            }),
-                    )
-                })
                 .when_some(st.status, |el, msg| {
                     el.child(div().text_xs().text_color(colors.success).child(msg))
                 })

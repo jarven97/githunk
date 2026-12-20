@@ -54,7 +54,7 @@ impl CommandMarker for RemoteSshConnectCommand {
 }
 
 impl SshRemotePlugin {
-    pub const ID: &'static str = "githunk.remote_ssh";
+    pub const ID: &'static str = "remote_ssh";
     pub const CMD_CONNECT: &'static str = RemoteSshConnectCommand::ID;
 
     pub fn new(delivery_runner: Option<AsyncDeliveryRunner>) -> Self {

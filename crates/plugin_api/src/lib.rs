@@ -1017,19 +1017,19 @@ mod tests {
         );
 
         let settings = PluginSettingsStore::default();
-        settings.set("githunk.pet", "quiet", serde_json::json!(true));
-        settings.set("githunk.forge", "quiet", serde_json::json!(false));
+        settings.set("pet", "quiet", serde_json::json!(true));
+        settings.set("forge", "quiet", serde_json::json!(false));
         assert_eq!(
-            settings.get("githunk.pet", "quiet"),
+            settings.get("pet", "quiet"),
             Some(serde_json::json!(true))
         );
         assert_eq!(
-            settings.get("githunk.forge", "quiet"),
+            settings.get("forge", "quiet"),
             Some(serde_json::json!(false))
         );
         assert_eq!(
-            plugin_secret_key("githunk.forge", "github.com"),
-            "plugin:githunk.forge:github.com"
+            plugin_secret_key("forge", "github.com"),
+            "plugin:forge:github.com"
         );
     }
 

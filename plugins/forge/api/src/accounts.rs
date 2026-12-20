@@ -19,7 +19,7 @@ pub struct ForgeUserIdentity {
 }
 
 /// Non-secret metadata for a single connected Forge account persisted in
-/// `settings.plugins["githunk.forge"]`. The access token itself lives strictly
+/// `settings.plugins["forge"]`. The access token itself lives strictly
 /// in the OS Keychain under [`crate::secret_key_for_account`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeAccountRecord {
@@ -75,7 +75,7 @@ impl ForgeAccountRecord {
 }
 
 /// Persisted multi-account Forge plugin configuration stored in
-/// `settings.plugins["githunk.forge"]["config"]`.
+/// `settings.plugins["forge"]["config"]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgePluginConfig {
     #[serde(default)]

@@ -42,7 +42,7 @@ pub struct TerminalPlugin {
 }
 
 impl TerminalPlugin {
-    pub const ID: &'static str = "githunk.terminal";
+    pub const ID: &'static str = "terminal";
 
     pub fn new() -> Self {
         Self {

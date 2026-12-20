@@ -47,7 +47,7 @@ pub struct PetPlugin {
 }
 
 impl PetPlugin {
-    pub const ID: &'static str = "githunk.pet";
+    pub const ID: &'static str = "pet";
 
     pub fn new() -> Self {
         Self::default()

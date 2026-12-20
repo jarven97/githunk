@@ -16,7 +16,7 @@ pub use accounts::{
 };
 pub use auth::{
     DeviceCodeChallenge, DevicePollOutcome, ForgeAuthMethod, ForgeOAuthConfig, OAuthTokenSet,
-    PkceChallenge, percent_encode_query, secret_key_for_account, secret_key_for_host,
+    PkceChallenge, percent_encode_query, secret_key_for_account,
 };
 pub use autolink::{
     AutolinkRule, AutolinkSpan, AutolinkTarget, branch_name_for_issue, find_pr_template_path,

@@ -29,7 +29,7 @@ pub struct ActivityPlugin {
 }
 
 impl ActivityPlugin {
-    pub const ID: &'static str = "githunk.activity";
+    pub const ID: &'static str = "activity";
 
     pub fn new() -> Self {
         Self::default()

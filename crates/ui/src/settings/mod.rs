@@ -358,7 +358,6 @@ where
 #[serde(rename_all = "snake_case")]
 pub enum SidebarPanel {
     #[default]
-    #[serde(alias = "remote", alias = "branches")]
     Local,
     Stashes,
     Tags,
@@ -415,10 +414,6 @@ pub struct DockSettings {
     pub right_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom_height: Option<f32>,
-    #[serde(default, skip_serializing)]
-    pub bottom_open: bool,
-    #[serde(default, skip_serializing)]
-    pub bottom_minimized: bool,
     #[serde(
         default,
         serialize_with = "serialize_bottom_panel_tab",
@@ -427,8 +422,6 @@ pub struct DockSettings {
     pub bottom_tab: BottomPanelTab,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_box_height: Option<f32>,
-    #[serde(default, skip_serializing)]
-    pub commit_box_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_tree_expanded_items: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -900,12 +893,11 @@ pub enum DiffInlineMode {
 }
 
 impl DiffInlineMode {
-    pub fn from_wire(value: Option<&str>, legacy_char_inline: bool) -> Self {
+    pub fn from_wire(value: Option<&str>) -> Self {
         match value {
-            Some("words" | "word") => Self::Words,
-            Some("characters" | "character" | "char") => Self::Characters,
-            Some("whole-lines" | "whole_lines" | "lines" | "none") => Self::WholeLines,
-            _ if legacy_char_inline => Self::Characters,
+            Some("words") => Self::Words,
+            Some("characters") => Self::Characters,
+            Some("whole-lines") => Self::WholeLines,
             _ => Self::Words,
         }
     }
@@ -1062,8 +1054,6 @@ struct AppSettingsWire {
     #[serde(default)]
     diff_inline_mode: Option<String>,
     #[serde(default)]
-    diff_char_inline: bool,
-    #[serde(default)]
     diff_markdown_preview: bool,
     #[serde(default)]
     pull_action: Option<String>,
@@ -1131,10 +1121,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             conflict_show_base: wire.conflict_show_base,
             diff_split_ratio: sanitize_diff_split_ratio(wire.diff_split_ratio),
             diff_full_context: wire.diff_full_context,
-            diff_inline_mode: DiffInlineMode::from_wire(
-                wire.diff_inline_mode.as_deref(),
-                wire.diff_char_inline,
-            ),
+            diff_inline_mode: DiffInlineMode::from_wire(wire.diff_inline_mode.as_deref()),
             diff_markdown_preview: wire.diff_markdown_preview,
             pull_action: wire
                 .pull_action

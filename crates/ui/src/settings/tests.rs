@@ -406,15 +406,13 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
             right_width: Some(340.0),
             right_collapsed: true,
             bottom_height: Some(680.0),
-            bottom_open: false,
-            bottom_minimized: false,
             bottom_tab: BottomPanelTab::Terminal,
             commit_box_height: Some(220.0),
-            commit_box_collapsed: false,
             file_tree_expanded_items: Some(vec![
                 "group:unstaged".to_owned(),
                 "dir:unstaged:src".to_owned(),
             ]),
+            activity_bar_order: Vec::new(),
         },
         ..AppSettings::default()
     };
@@ -427,13 +425,12 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
     assert!(json["dock"].get("bottom_minimized").is_none());
     assert!(json["dock"].get("commit_box_collapsed").is_none());
 
-    let raw = r#"{"dock":{"left_width":-10,"right_width":0,"bottom_height":520.5,"bottom_open":true,"bottom_tab":"unknown","commit_box_height":-5}}"#;
+    let raw = r#"{"dock":{"left_width":-10,"right_width":0,"bottom_height":520.5,"bottom_tab":"unknown","commit_box_height":-5}}"#;
     fs::write(&path, raw.as_bytes()).expect("write dock settings");
     let loaded = AppSettings::load(&path);
     assert_eq!(loaded.dock.left_width, None);
     assert_eq!(loaded.dock.right_width, None);
     assert_eq!(loaded.dock.bottom_height, Some(520.5));
-    assert!(loaded.dock.bottom_open);
     assert_eq!(loaded.dock.bottom_tab, BottomPanelTab::RepoLog);
     assert_eq!(loaded.dock.commit_box_height, None);
 }
@@ -631,7 +628,7 @@ fn auto_refresh_interval_secs_round_trips_and_sanitizes_zero() {
 }
 
 #[test]
-fn diff_inline_mode_persists_all_three_modes_and_migrates_legacy_bool() {
+fn diff_inline_mode_persists_all_three_modes() {
     let directory = TestDirectory::new();
     let path = directory.path("settings.json");
 
@@ -657,12 +654,6 @@ fn diff_inline_mode_persists_all_three_modes_and_migrates_legacy_bool() {
         Some(gpui_kit::component::diff::DiffInlineUnit::Character)
     );
     assert_eq!(DiffInlineMode::WholeLines.to_inline_unit(), None);
-
-    fs::write(&path, r#"{"version":1,"diff_char_inline":true}"#).expect("write legacy bool");
-    assert_eq!(
-        AppSettings::load(&path).diff_inline_mode,
-        DiffInlineMode::Characters
-    );
 }
 
 #[test]

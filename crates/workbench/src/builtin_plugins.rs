@@ -37,7 +37,7 @@ impl SettingKey for LogPanelAutoScrollSetting {
 pub struct LogPanelPlugin;
 
 impl LogPanelPlugin {
-    pub const ID: &'static str = "githunk.log_panel";
+    pub const ID: &'static str = "log_panel";
 
     pub fn new() -> Self {
         Self

@@ -21,7 +21,7 @@ use crate::language_icons::file_icon_for_path;
 pub struct BuiltinFileIconProvider;
 
 impl BuiltinFileIconProvider {
-    pub const ID: &'static str = "githunk.icons.builtin";
+    pub const ID: &'static str = "icons.builtin";
 }
 
 impl FileIconProvider for BuiltinFileIconProvider {
@@ -58,7 +58,7 @@ impl FileIconProvider for BuiltinFileIconProvider {
 pub struct BuiltinIconPackPlugin;
 
 impl BuiltinIconPackPlugin {
-    pub const ID: &'static str = "githunk.icons";
+    pub const ID: &'static str = "icons";
 }
 
 impl WorkbenchPlugin for BuiltinIconPackPlugin {

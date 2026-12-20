@@ -353,7 +353,6 @@ impl ForgeSidebarPanelView {
             local_email.as_deref(),
         )
         .map(|r| (r.account.clone(), r.reason));
-        let fallback_legacy = self.host_accounts.len() <= 1;
         if let Some(host) = self.host.as_ref() {
             self.authenticated = restore_account_token_from_host(
                 host.as_ref(),
@@ -362,7 +361,6 @@ impl ForgeSidebarPanelView {
                 self.resolved_account
                     .as_ref()
                     .map(|(acc, _)| acc.id.as_str()),
-                fallback_legacy,
             );
         }
     }
