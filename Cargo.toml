@@ -43,7 +43,7 @@ githunk-updater = { path = "crates/updater" }
 githunk-workbench = { path = "crates/workbench" }
 
 alacritty_terminal = "0.26.0"
-gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 gix = { version = "=0.91.0", default-features = false, features = ["revision", "max-performance", "sha1", "status", "worktree-mutation", "blob-diff"] }
 gix-imara-diff = "0.3.4"
 notify = "9.0"
