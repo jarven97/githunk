@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(feature = "plugin-remote")]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,6 +11,7 @@ use gpui_kit::{AppContext as _, Entity};
 
 use crate::app::{AppTabId, StartupConfig};
 
+#[cfg(feature = "plugin-remote")]
 fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit::App) -> R) -> R {
     cx.update(|_, cx| read(cx))
 }
@@ -365,6 +367,7 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
     cx.run_until_parked();
 }
 
+#[cfg(feature = "plugin-remote")]
 #[gpui_kit::test]
 fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routing(
     cx: &mut gpui_kit::TestAppContext,

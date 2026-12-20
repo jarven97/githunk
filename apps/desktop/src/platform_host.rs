@@ -235,7 +235,7 @@ pub(crate) fn new_desktop_app(
         terminal: None,
     };
     let host: Arc<dyn AppHost> = Arc::new(DesktopAppHost);
-    crate::GitHunk::new_with_services(
+    let app = crate::GitHunk::new_with_services(
         startup,
         paths,
         services,
@@ -250,15 +250,30 @@ pub(crate) fn new_desktop_app(
         githunk_terminal::TerminalPlugin::new()
             .with_backend_factory(Rc::new(crate::terminal_pty::PtyTerminalFactory)),
     ))
-    .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()))
-    .with_plugin(Rc::new(githunk_plugin_remote_ui::SshRemotePlugin::new(
+    .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()));
+
+    #[cfg(feature = "plugin-remote")]
+    let app = app.with_plugin(Rc::new(githunk_plugin_remote_ui::SshRemotePlugin::new(
         parts.delivery_runner,
-    )))
-    .with_plugin(Rc::new(
-        githunk_plugin_forge_ui::ForgePlugin::new()
-            .with_provider(Rc::new(githunk_plugin_forge_github::GitHubForgeProvider::new()))
-            .with_provider(Rc::new(githunk_plugin_forge_gitlab::GitLabForgeProvider::new())),
-    ))
+    )));
+    #[cfg(not(feature = "plugin-remote"))]
+    let _ = parts.delivery_runner;
+
+    #[cfg(any(feature = "plugin-github", feature = "plugin-gitlab"))]
+    let app = {
+        let forge = githunk_plugin_forge_ui::ForgePlugin::new();
+        #[cfg(feature = "plugin-github")]
+        let forge = forge.with_provider(Rc::new(
+            githunk_plugin_forge_github::GitHubForgeProvider::new(),
+        ));
+        #[cfg(feature = "plugin-gitlab")]
+        let forge = forge.with_provider(Rc::new(
+            githunk_plugin_forge_gitlab::GitLabForgeProvider::new(),
+        ));
+        app.with_plugin(Rc::new(forge))
+    };
+
+    app
 }
 
 /// Desktop implementation of [`AppHost`] backed by native OS integrations.
