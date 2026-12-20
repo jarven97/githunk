@@ -84,6 +84,9 @@ pub struct ForgePluginConfig {
     /// explicit [`ForgeAccountRecord::id`].
     #[serde(default)]
     pub repo_account_bindings: BTreeMap<String, String>,
+    /// Optional custom autolink rules (e.g. Jira `PROJ-\d+` -> URL template).
+    #[serde(default)]
+    pub autolink_rules: Vec<crate::AutolinkRule>,
 }
 
 impl ForgePluginConfig {

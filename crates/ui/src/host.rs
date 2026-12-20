@@ -823,6 +823,8 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |cx| h.close_commit_detail(cx)
             }),
+            on_decorate_text: None,
+            on_open_url: None,
         }
     }
 

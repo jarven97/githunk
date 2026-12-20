@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsStore};
 use githunk_plugin_forge_api::{
-    AccountMatchReason, CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeItemState,
-    ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeStateFilter, IssueSummary, ListIssueQuery,
-    ListPrQuery, PullRequestSummary, ResolvedForgeRemote, branch_name_for_issue,
+    AccountMatchReason, CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest,
+    ForgeAccountRecord, ForgeItemState, ForgeProvider, ForgeRegistry, ForgeRepoRef,
+    ForgeStateFilter, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail,
+    PullRequestSummary, ResolvedForgeRemote, branch_name_for_issue, find_pr_template_path,
     read_git_user_email, resolve_account_for_repo,
 };
 use gpui_kit::assets::IconName as AssetIconName;
@@ -178,6 +179,12 @@ pub(crate) struct ForgeSidebarPanelView {
     loading: bool,
     loading_more: bool,
     creating: bool,
+    detail_loading: bool,
+    selected_pr_detail: Option<PullRequestDetail>,
+    selected_issue_detail: Option<IssueDetail>,
+    detail_gen: u64,
+    branch_ci: Option<(String, CiStatusSummary)>,
+    ci_gen: u64,
     status: Option<String>,
     error: Option<String>,
     error_needs_auth: bool,
@@ -287,6 +294,12 @@ impl ForgeSidebarPanelView {
             loading: false,
             loading_more: false,
             creating: false,
+            detail_loading: false,
+            selected_pr_detail: None,
+            selected_issue_detail: None,
+            detail_gen: 0,
+            branch_ci: None,
+            ci_gen: 0,
             status: None,
             error: None,
             error_needs_auth: false,
@@ -416,6 +429,10 @@ impl ForgeSidebarPanelView {
         self.error_needs_auth = false;
         self.error_is_access_denied = false;
         self.creating = false;
+        self.detail_loading = false;
+        self.selected_pr_detail = None;
+        self.selected_issue_detail = None;
+        self.branch_ci = None;
         self.restore_from_cache_or_load(false, cx);
     }
 
@@ -609,11 +626,123 @@ impl ForgeSidebarPanelView {
         }
     }
 
+    fn close_detail(&mut self, cx: &mut Context<Self>) {
+        self.detail_gen = self.detail_gen.wrapping_add(1);
+        self.detail_loading = false;
+        self.selected_pr_detail = None;
+        self.selected_issue_detail = None;
+        cx.notify();
+    }
+
+    fn open_pr_detail(&mut self, number: u64, cx: &mut Context<Self>) {
+        let Some((provider, repo)) = self.target.clone() else {
+            return;
+        };
+        self.resolve_and_restore_active_account();
+        self.detail_gen = self.detail_gen.wrapping_add(1);
+        let detail_gen = self.detail_gen;
+        self.creating = false;
+        self.detail_loading = true;
+        self.selected_pr_detail = None;
+        self.selected_issue_detail = None;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = provider.get_pull_request(&repo, number).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.detail_gen != detail_gen {
+                    return;
+                }
+                view.detail_loading = false;
+                match res {
+                    Ok(detail) => view.selected_pr_detail = Some(detail),
+                    Err(err) => {
+                        view.error_needs_auth = is_auth_recoverable_error(&err);
+                        view.error_is_access_denied = is_access_denied_error(&err);
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_issue_detail(&mut self, number: u64, cx: &mut Context<Self>) {
+        let Some((provider, repo)) = self.target.clone() else {
+            return;
+        };
+        self.resolve_and_restore_active_account();
+        self.detail_gen = self.detail_gen.wrapping_add(1);
+        let detail_gen = self.detail_gen;
+        self.creating = false;
+        self.detail_loading = true;
+        self.selected_pr_detail = None;
+        self.selected_issue_detail = None;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = provider.get_issue(&repo, number).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.detail_gen != detail_gen {
+                    return;
+                }
+                view.detail_loading = false;
+                match res {
+                    Ok(detail) => view.selected_issue_detail = Some(detail),
+                    Err(err) => {
+                        view.error_needs_auth = is_auth_recoverable_error(&err);
+                        view.error_is_access_denied = is_access_denied_error(&err);
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn fetch_branch_ci(&mut self, cx: &mut Context<Self>) {
+        if self.mode != ForgeSidebarMode::PullRequests {
+            return;
+        }
+        let Some((provider, repo)) = self.target.clone() else {
+            return;
+        };
+        let Some(branch) = self
+            .active_repo
+            .as_ref()
+            .and_then(|r| r.head_branch.clone())
+            .filter(|b| !b.is_empty())
+        else {
+            self.branch_ci = None;
+            return;
+        };
+        self.ci_gen = self.ci_gen.wrapping_add(1);
+        let ci_gen = self.ci_gen;
+        cx.spawn(async move |this, cx| {
+            let res = provider.get_branch_ci_status(&repo, &branch).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.ci_gen != ci_gen {
+                    return;
+                }
+                if let Ok(summary) = res {
+                    view.branch_ci = Some((branch, summary));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn fetch_page(&mut self, page: u32, append: bool, cx: &mut Context<Self>) {
         let Some((provider, repo)) = self.target.clone() else {
             return;
         };
         self.resolve_and_restore_active_account();
+        if !append {
+            self.fetch_branch_ci(cx);
+        }
         let cache_key = self.current_cache_key();
         self.load_gen = self.load_gen.wrapping_add(1);
         let load_gen = self.load_gen;
@@ -961,7 +1090,44 @@ impl Render for ForgeSidebarPanelView {
                                 .text_color(colors.muted_foreground)
                                 .child(slug.clone()),
                         )
-                    }),
+                    })
+                    .when_some(
+                        self.branch_ci
+                            .as_ref()
+                            .filter(|(_, ci)| ci.state != CiState::Unknown)
+                            .cloned(),
+                        |row, (branch, ci)| {
+                            let host_for_ci = self.host.clone();
+                            let ci_url = ci.target_url.clone();
+                            let badge = ci_badge_label(ci.state).unwrap_or("CI");
+                            let ci_label = format!("{badge} {branch}");
+                            let ci_tip = format!(
+                                "分支 {branch} CI: {badge} ({}/{} 通过)",
+                                ci.passed_count, ci.total_count
+                            );
+                            let ci_color = match ci.state {
+                                CiState::Success => colors.success,
+                                CiState::Failure => colors.danger,
+                                CiState::Pending => colors.warning,
+                                CiState::Neutral | CiState::Unknown => colors.muted_foreground,
+                            };
+                            row.child(
+                                Button::new(SharedString::from(format!("{prefix}-branch-ci")))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(ci_label)
+                                    .text_color(ci_color)
+                                    .tooltip(ci_tip)
+                                    .on_click(move |_, _, _| {
+                                        if let (Some(host), Some(url)) =
+                                            (host_for_ci.as_ref(), ci_url.as_deref())
+                                        {
+                                            let _ = host.open_url(url);
+                                        }
+                                    }),
+                            )
+                        },
+                    ),
             )
             .child(
                 div()
@@ -1025,9 +1191,30 @@ impl Render for ForgeSidebarPanelView {
                                     } else {
                                         "新建"
                                     })
-                                    .on_click(cx.listener(|view, _, _, cx| {
+                                    .on_click(cx.listener(|view, _, window, cx| {
                                         view.creating = !view.creating;
                                         view.error = None;
+                                        if view.creating {
+                                            view.selected_pr_detail = None;
+                                            view.selected_issue_detail = None;
+                                            view.detail_loading = false;
+                                            if view.mode == ForgeSidebarMode::PullRequests
+                                                && view
+                                                    .body_input
+                                                    .read(cx)
+                                                    .value()
+                                                    .trim()
+                                                    .is_empty()
+                                                && let Some(repo) = view.active_repo.as_ref()
+                                                && let Some(tpl) = load_pr_template_from_worktree(
+                                                    &repo.worktree_path,
+                                                )
+                                            {
+                                                view.body_input.update(cx, |input, cx| {
+                                                    input.set_value(tpl, window, cx);
+                                                });
+                                            }
+                                        }
                                         cx.notify();
                                     })),
                             )
@@ -1395,6 +1582,11 @@ impl Render for ForgeSidebarPanelView {
                         ),
                 )
                 .into_any_element()
+        } else if self.detail_loading
+            || self.selected_pr_detail.is_some()
+            || self.selected_issue_detail.is_some()
+        {
+            self.render_inline_detail_panel(prefix, &colors, cx)
         } else if self.loading && item_count == 0 {
             div()
                 .flex_1()
@@ -1570,6 +1762,17 @@ let on_submitted: Rc<
                                         )
                                         .child(
                                             Button::new(SharedString::from(format!(
+                                                "{prefix}-detail-{number}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("详情")
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.open_pr_detail(number, cx);
+                                            })),
+                                        )
+                                        .child(
+                                            Button::new(SharedString::from(format!(
                                                 "{prefix}-open-{number}"
                                             )))
                                             .secondary()
@@ -1642,6 +1845,17 @@ let on_submitted: Rc<
                                                 view.status =
                                                     Some(format!("已复制 #{number} 分支命令"));
                                                 cx.notify();
+                                            })),
+                                        )
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "{prefix}-detail-{number}"
+                                            )))
+                                            .ghost()
+                                            .xsmall()
+                                            .label("详情")
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                view.open_issue_detail(number, cx);
                                             })),
                                         )
                                         .child(
@@ -1753,6 +1967,286 @@ let on_submitted: Rc<
     }
 }
 
+impl ForgeSidebarPanelView {
+    fn render_inline_detail_panel(
+        &self,
+        prefix: &str,
+        colors: &gpui_kit::component::ThemeColor,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let back_btn = Button::new(SharedString::from(format!("{prefix}-detail-back")))
+            .ghost()
+            .xsmall()
+            .label("← 返回列表")
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.close_detail(cx);
+            }));
+
+        if self.detail_loading {
+            return div()
+                .flex_1()
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().flex().items_center().child(back_btn))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child("正在加载详情..."),
+                )
+                .into_any_element();
+        }
+
+        let host_api = self.host.clone();
+        let mut content = div()
+            .id(SharedString::from(format!("{prefix}-detail-scroll")))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2p5()
+            .flex()
+            .flex_col()
+            .gap_2();
+
+        if let Some(detail) = &self.selected_pr_detail {
+            let url = detail.summary.url.clone();
+            let header_row = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .child(back_btn)
+                .child(
+                    Button::new(SharedString::from(format!("{prefix}-detail-open-pr")))
+                        .secondary()
+                        .xsmall()
+                        .label("在浏览器打开")
+                        .on_click(move |_, _, _| {
+                            if let Some(host) = host_api.as_ref() {
+                                let _ = host.open_url(&url);
+                            }
+                        }),
+                );
+            content = content
+                .child(header_row)
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .child(format!(
+                            "#{} {}",
+                            detail.summary.number, detail.summary.title
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(render_state_badge(
+                            detail.summary.state,
+                            detail.summary.is_draft,
+                            colors,
+                        ))
+                        .child(format!("@{}", detail.summary.author.login))
+                        .child(format!(
+                            "{} → {}",
+                            detail.summary.source_branch, detail.summary.target_branch
+                        ))
+                        .when_some(detail.mergeable, |row, mergeable| {
+                            row.child(if mergeable {
+                                "可合并"
+                            } else {
+                                "存在冲突"
+                            })
+                        }),
+                )
+                .child(
+                    div()
+                        .p_2()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(colors.sidebar_border)
+                        .bg(colors.background.opacity(0.45))
+                        .text_xs()
+                        .text_color(colors.foreground)
+                        .whitespace_normal()
+                        .child(if detail.body.trim().is_empty() {
+                            "（无描述）".to_owned()
+                        } else {
+                            detail.body.clone()
+                        }),
+                );
+            if !detail.comments.is_empty() {
+                content = content.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.muted_foreground)
+                        .child(format!("评论 ({})", detail.comments.len())),
+                );
+                for comment in &detail.comments {
+                    content = content.child(
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(colors.sidebar_border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .child(format!("@{}", comment.author.login)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.foreground)
+                                    .whitespace_normal()
+                                    .child(comment.body.clone()),
+                            ),
+                    );
+                }
+            }
+        } else if let Some(detail) = &self.selected_issue_detail {
+            let url = detail.summary.url.clone();
+            let header_row = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .child(back_btn)
+                .child(
+                    Button::new(SharedString::from(format!("{prefix}-detail-open-issue")))
+                        .secondary()
+                        .xsmall()
+                        .label("在浏览器打开")
+                        .on_click(move |_, _, _| {
+                            if let Some(host) = host_api.as_ref() {
+                                let _ = host.open_url(&url);
+                            }
+                        }),
+                );
+            content = content
+                .child(header_row)
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .child(format!(
+                            "#{} {}",
+                            detail.summary.number, detail.summary.title
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(render_state_badge(detail.summary.state, false, colors))
+                        .child(format!("@{}", detail.summary.author.login)),
+                )
+                .child(
+                    div()
+                        .p_2()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(colors.sidebar_border)
+                        .bg(colors.background.opacity(0.45))
+                        .text_xs()
+                        .text_color(colors.foreground)
+                        .whitespace_normal()
+                        .child(if detail.body.trim().is_empty() {
+                            "（无描述）".to_owned()
+                        } else {
+                            detail.body.clone()
+                        }),
+                );
+            if !detail.comments.is_empty() {
+                content = content.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.muted_foreground)
+                        .child(format!("评论 ({})", detail.comments.len())),
+                );
+                for comment in &detail.comments {
+                    content = content.child(
+                        div()
+                            .p_2()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(colors.sidebar_border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .child(format!("@{}", comment.author.login)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.foreground)
+                                    .whitespace_normal()
+                                    .child(comment.body.clone()),
+                            ),
+                    );
+                }
+            }
+        } else {
+            content = content.child(back_btn);
+        }
+
+        content.into_any_element()
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn load_pr_template_from_worktree(worktree: &std::path::Path) -> Option<String> {
+    const CANDIDATES: &[&str] = &[
+        ".github/pull_request_template.md",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "pull_request_template.md",
+        "PULL_REQUEST_TEMPLATE.md",
+        "docs/pull_request_template.md",
+        "docs/PULL_REQUEST_TEMPLATE.md",
+        ".gitlab/merge_request_templates/default.md",
+        ".gitlab/merge_request_templates/Default.md",
+    ];
+    let existing: Vec<&str> = CANDIDATES
+        .iter()
+        .copied()
+        .filter(|rel| worktree.join(rel).is_file())
+        .collect();
+    let chosen = find_pr_template_path(&existing)?;
+    let content = std::fs::read_to_string(worktree.join(chosen)).ok()?;
+    let trimmed = content.trim();
+    (!trimmed.is_empty()).then_some(content)
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn load_pr_template_from_worktree(_worktree: &std::path::Path) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod sidebar_cache_tests {
     use super::{BoundedSidebarCache, SidebarListCacheEntry};
@@ -1781,5 +2275,26 @@ mod sidebar_cache_tests {
         assert_eq!(cache.get(&k3).map(|e| e.items), Some(vec![3]));
         cache.clear();
         assert!(cache.get(&k1).is_none());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn loads_pr_template_from_worktree_when_present() {
+        let dir = std::env::temp_dir().join(format!("githunk-pr-tpl-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let github_dir = dir.join(".github");
+        std::fs::create_dir_all(&github_dir).expect("create .github");
+        assert!(super::load_pr_template_from_worktree(&dir).is_none());
+
+        std::fs::write(
+            github_dir.join("pull_request_template.md"),
+            "## Summary\n- [ ] Tested\n",
+        )
+        .expect("write template");
+        assert_eq!(
+            super::load_pr_template_from_worktree(&dir).as_deref(),
+            Some("## Summary\n- [ ] Tested\n")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

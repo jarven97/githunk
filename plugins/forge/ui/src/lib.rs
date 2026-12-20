@@ -687,20 +687,29 @@ impl WorkbenchPlugin for ForgePlugin {
     }
 
     fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
-        let Some((provider, repo)) = self.resolve_active_target(ctx.active_repo.as_ref()) else {
-            return Vec::new();
-        };
+        let config = load_forge_config(ctx.settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let active_target = ctx.active_repo.as_ref().and_then(|repo| {
+            self.registry
+                .resolve_remotes_with_ssh_aliases(
+                    repo.remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())),
+                    &self.ssh_aliases,
+                )
+                .map(|(provider, repo, _)| (provider, repo))
+        });
+
         let scheme = "https";
-        let default_repo = repo.full_name();
-        let is_gitlab = provider.id() == "gitlab";
-        parse_autolinks(text, &[])
+        let spans = parse_autolinks(text, &config.autolink_rules);
+        spans
             .into_iter()
-            .map(|span| {
+            .filter_map(|span| {
                 let url = match span.target {
                     githunk_plugin_forge_api::AutolinkTarget::GitLabMr {
                         number,
                         repo_override,
                     } => {
+                        let (_, repo) = active_target.as_ref()?;
+                        let default_repo = repo.full_name();
                         let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
                         format!(
                             "{scheme}://{}/{target_repo}/-/merge_requests/{number}",
@@ -711,8 +720,10 @@ impl WorkbenchPlugin for ForgePlugin {
                         number,
                         repo_override,
                     } => {
+                        let (provider, repo) = active_target.as_ref()?;
+                        let default_repo = repo.full_name();
                         let target_repo = repo_override.as_deref().unwrap_or(&default_repo);
-                        if is_gitlab {
+                        if provider.id() == "gitlab" {
                             format!("{scheme}://{}/{target_repo}/-/issues/{number}", repo.host)
                         } else {
                             format!("{scheme}://{}/{target_repo}/issues/{number}", repo.host)
@@ -720,13 +731,237 @@ impl WorkbenchPlugin for ForgePlugin {
                     }
                     githunk_plugin_forge_api::AutolinkTarget::Custom { url, .. } => url,
                 };
-                TextDecoration {
+                Some(TextDecoration {
                     range: span.start..span.end,
                     label: span.text,
                     url: Some(url),
                     command_id: None,
-                }
+                })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod decorate_text_tests {
+    use super::*;
+    use githunk_backend::BackendRouter;
+    use githunk_git_types::RepoOrigin;
+    use githunk_plugin_api::{
+        ActiveRepoInfo, PluginReadContext, PluginSettingsStore, ServiceRegistry,
+    };
+    use githunk_plugin_forge_api::{
+        AutolinkRule, CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeAuthMethod,
+        ForgeCapabilities, ForgeError, ForgeFuture, ForgePluginConfig, ForgeProvider, ForgeRepoRef,
+        IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail,
+        PullRequestSummary, SubmitReviewRequest, parse_git_remote_url,
+    };
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    struct CustomHostGitLabProvider {
+        hosts: RefCell<Vec<String>>,
+    }
+
+    impl CustomHostGitLabProvider {
+        fn new() -> Self {
+            Self {
+                hosts: RefCell::new(vec!["gitlab.com".to_owned()]),
+            }
+        }
+    }
+
+    impl ForgeProvider for CustomHostGitLabProvider {
+        fn id(&self) -> &'static str {
+            "gitlab"
+        }
+
+        fn display_name(&self) -> &'static str {
+            "GitLab"
+        }
+
+        fn capabilities(&self) -> ForgeCapabilities {
+            ForgeCapabilities::default()
+        }
+
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::PkceLoopback
+        }
+
+        fn register_custom_host(&self, host: &str) {
+            let mut hosts = self.hosts.borrow_mut();
+            let normalized = host.trim().to_ascii_lowercase();
+            if !hosts.iter().any(|h| h == &normalized) {
+                hosts.push(normalized);
+            }
+        }
+
+        fn match_remote(&self, url: &str) -> Option<ForgeRepoRef> {
+            let parsed = parse_git_remote_url(url)?;
+            self.hosts
+                .borrow()
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&parsed.host))
+                .then(|| ForgeRepoRef {
+                    provider_id: "gitlab".to_owned(),
+                    host: parsed.host,
+                    namespace: parsed.namespace,
+                    name: parsed.name,
+                })
+        }
+
+        fn set_token(&self, _host: &str, _token: Option<String>) {}
+
+        fn has_token(&self, _host: &str) -> bool {
+            false
+        }
+
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> ForgeFuture<PullRequestDetail> {
+            Box::pin(async { Err(ForgeError::NotFound("none".into())) })
+        }
+
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _req: CreatePrRequest,
+        ) -> ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::NotFound("none".into())) })
+        }
+
+        fn list_issues(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> ForgeFuture<Vec<IssueSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_issue(&self, _repo: &ForgeRepoRef, _number: u64) -> ForgeFuture<IssueDetail> {
+            Box::pin(async { Err(ForgeError::NotFound("none".into())) })
+        }
+
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _req: CreateIssueRequest,
+        ) -> ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::NotFound("none".into())) })
+        }
+
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _pr_number: u64,
+            _req: SubmitReviewRequest,
+        ) -> ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn pr_fetch_refspec(&self, pr_number: u64) -> String {
+            format!("refs/merge-requests/{pr_number}/head")
+        }
+    }
+
+    #[test]
+    fn decorate_text_supports_custom_gitlab_host_and_custom_autolink_rules() {
+        let plugin = ForgePlugin::new().with_provider(Rc::new(CustomHostGitLabProvider::new()));
+        let store = Rc::new(PluginSettingsStore::default());
+        let custom_host = "gitlab.corp.local";
+        let tracker_host = "tracker.corp.local";
+        let mut config = ForgePluginConfig {
+            autolink_rules: vec![AutolinkRule {
+                name: "Tracker".to_owned(),
+                pattern: r"JIRA-\d+".to_owned(),
+                url_template: format!("https://{tracker_host}/browse/{{key}}"),
+            }],
+            ..ForgePluginConfig::default()
+        };
+        config.upsert_account(ForgeAccountRecord::new("gitlab", custom_host, "alice"));
+        crate::accounts::save_forge_config(&store, &config);
+
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(githunk_platform::NoopAppHost);
+        let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
+            RepoOrigin::Local,
+        ));
+        let services = Rc::new(ServiceRegistry::new());
+        let active_repo = ActiveRepoInfo {
+            origin: RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/repo"),
+            remotes: vec![(
+                "origin".to_owned(),
+                format!("git@{custom_host}:team/service.git"),
+            )],
+            head_branch: Some("main".to_owned()),
+        };
+        let ctx = PluginReadContext {
+            active_repo: Some(active_repo),
+            host: &host,
+            router: &router,
+            services: &services,
+            settings: &store,
+        };
+        let decs = plugin.decorate_text("Fixes #12 and !34 (JIRA-567)", &ctx);
+        assert_eq!(decs.len(), 3);
+        assert_eq!(
+            decs[0].url.as_deref(),
+            Some(format!("https://{custom_host}/team/service/-/issues/12").as_str())
+        );
+        assert_eq!(
+            decs[1].url.as_deref(),
+            Some(format!("https://{custom_host}/team/service/-/merge_requests/34").as_str())
+        );
+        assert_eq!(
+            decs[2].url.as_deref(),
+            Some(format!("https://{tracker_host}/browse/JIRA-567").as_str())
+        );
+    }
+
+    #[test]
+    fn decorate_text_applies_custom_rules_without_active_forge_repo() {
+        let plugin = ForgePlugin::new();
+        let store = Rc::new(PluginSettingsStore::default());
+        let tracker_host = "issues.corp.local";
+        let config = ForgePluginConfig {
+            autolink_rules: vec![AutolinkRule {
+                name: "Issues".to_owned(),
+                pattern: r"ENG-\d+".to_owned(),
+                url_template: format!("https://{tracker_host}/issue/{{key}}"),
+            }],
+            ..ForgePluginConfig::default()
+        };
+        crate::accounts::save_forge_config(&store, &config);
+
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(githunk_platform::NoopAppHost);
+        let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
+            RepoOrigin::Local,
+        ));
+        let services = Rc::new(ServiceRegistry::new());
+        let ctx = PluginReadContext {
+            active_repo: None,
+            host: &host,
+            router: &router,
+            services: &services,
+            settings: &store,
+        };
+        let decs = plugin.decorate_text("Refs #99 and ENG-101", &ctx);
+        assert_eq!(decs.len(), 1);
+        assert_eq!(decs[0].label, "ENG-101");
+        assert_eq!(
+            decs[0].url.as_deref(),
+            Some(format!("https://{tracker_host}/issue/ENG-101").as_str())
+        );
     }
 }

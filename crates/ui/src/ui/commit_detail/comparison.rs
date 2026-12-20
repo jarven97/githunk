@@ -159,6 +159,7 @@ pub(super) fn render_comparison_panes(
                 &ref_metadata,
                 colors.info,
                 colors,
+                callbacks,
                 cx,
             ))
             .child(
@@ -189,6 +190,7 @@ pub(super) fn render_comparison_panes(
                 &ref_metadata,
                 colors.success,
                 colors,
+                callbacks,
                 cx,
             ))
             .into_any_element()
@@ -212,6 +214,7 @@ pub(super) fn render_comparison_panes(
                 &ref_metadata,
                 colors.info,
                 colors,
+                callbacks,
                 cx,
             ))
             .child(div().text_color(colors.muted_foreground).child(format!(
@@ -297,6 +300,102 @@ pub(super) fn working_tree_card(accent: gpui_kit::Hsla, colors: ThemeColor) -> A
         .into_any_element()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DecoratedSegment {
+    Plain(String),
+    Link {
+        text: String,
+        url: String,
+        tooltip: Option<String>,
+    },
+}
+
+pub(crate) fn segment_decorated_text(
+    text: &str,
+    decorations: &[githunk_plugin_api::TextDecoration],
+) -> Vec<DecoratedSegment> {
+    let mut valid: Vec<&githunk_plugin_api::TextDecoration> = decorations
+        .iter()
+        .filter(|d| {
+            d.url.is_some()
+                && d.range.start < d.range.end
+                && d.range.end <= text.len()
+                && text.is_char_boundary(d.range.start)
+                && text.is_char_boundary(d.range.end)
+        })
+        .collect();
+    if valid.is_empty() {
+        return Vec::new();
+    }
+    valid.sort_by_key(|d| d.range.start);
+    let mut segments = Vec::new();
+    let mut cursor = 0usize;
+    for dec in valid {
+        if dec.range.start < cursor {
+            continue;
+        }
+        if dec.range.start > cursor {
+            segments.push(DecoratedSegment::Plain(
+                text[cursor..dec.range.start].to_owned(),
+            ));
+        }
+        if let Some(url) = dec.url.clone() {
+            segments.push(DecoratedSegment::Link {
+                text: text[dec.range.start..dec.range.end].to_owned(),
+                url,
+                tooltip: Some(dec.label.clone()),
+            });
+        }
+        cursor = dec.range.end;
+    }
+    if cursor < text.len() {
+        segments.push(DecoratedSegment::Plain(text[cursor..].to_owned()));
+    }
+    segments
+}
+
+fn render_decorated_line(
+    id_prefix: &str,
+    segments: Vec<DecoratedSegment>,
+    on_open_url: &CommitOpenUrlCallback,
+    colors: ThemeColor,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .min_w_0()
+        .children(
+            segments
+                .into_iter()
+                .enumerate()
+                .map(|(idx, seg)| match seg {
+                    DecoratedSegment::Plain(plain) => div().child(plain).into_any_element(),
+                    DecoratedSegment::Link { text, url, tooltip } => {
+                        let open_url = Rc::clone(on_open_url);
+                        let click_url = url.clone();
+                        let tip_text = tooltip.unwrap_or_else(|| url.clone());
+                        div()
+                            .id(gpui_kit::ElementId::Name(
+                                format!("{id_prefix}-link-{idx}").into(),
+                            ))
+                            .cursor_pointer()
+                            .text_color(colors.primary)
+                            .underline()
+                            .hover(|s| s.opacity(0.8))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tip_text.clone()).build(window, cx)
+                            })
+                            .on_click(move |_, _, cx| open_url(click_url.clone(), cx))
+                            .child(text)
+                            .into_any_element()
+                    }
+                }),
+        )
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn commit_card(
     label: Option<&str>,
     commit: &CommitInfo,
@@ -304,6 +403,7 @@ pub(super) fn commit_card(
     ref_metadata: &RefSlotMetadata,
     accent: gpui_kit::Hsla,
     colors: ThemeColor,
+    callbacks: &CommitDetailCallbacks,
     cx: &App,
 ) -> AnyElement {
     let tab = tab_entity.read(cx);
@@ -610,12 +710,34 @@ pub(super) fn commit_card(
                             .whitespace_normal()
                             .build(window, cx)
                         })
-                        .child(SelectableText::new(
-                            gpui_kit::ElementId::Name(
-                                format!("{selector}-message-{oid_key}").into(),
-                            ),
-                            commit.subject.to_string(),
-                        )),
+                        .child({
+                            let subject_str = commit.subject.as_ref();
+                            let subject_segments = callbacks
+                                .on_decorate_text
+                                .as_ref()
+                                .zip(callbacks.on_open_url.as_ref())
+                                .map(|(decorate, open_url)| {
+                                    let decs = decorate(subject_str, cx);
+                                    (segment_decorated_text(subject_str, &decs), open_url)
+                                })
+                                .filter(|(segs, _)| !segs.is_empty());
+                            if let Some((segs, open_url)) = subject_segments {
+                                render_decorated_line(
+                                    &format!("{selector}-subject-{oid_key}"),
+                                    segs,
+                                    open_url,
+                                    colors,
+                                )
+                            } else {
+                                SelectableText::new(
+                                    gpui_kit::ElementId::Name(
+                                        format!("{selector}-message-{oid_key}").into(),
+                                    ),
+                                    commit.subject.to_string(),
+                                )
+                                .into_any_element()
+                            }
+                        }),
                 )
                 .child(
                     div()
@@ -632,6 +754,44 @@ pub(super) fn commit_card(
                 ),
         )
         .when(!trimmed_body.is_empty(), |card| {
+            let body_decorated = callbacks
+                .on_decorate_text
+                .as_ref()
+                .zip(callbacks.on_open_url.as_ref())
+                .and_then(|(decorate, open_url)| {
+                    let lines: Vec<(&str, Vec<DecoratedSegment>)> = trimmed_body
+                        .lines()
+                        .map(|line| {
+                            let decs = decorate(line, cx);
+                            (line, segment_decorated_text(line, &decs))
+                        })
+                        .collect();
+                    if lines.iter().any(|(_, segs)| !segs.is_empty()) {
+                        Some(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .children(lines.into_iter().enumerate().map(
+                                    |(line_idx, (line, segs))| {
+                                        if segs.is_empty() {
+                                            div().child(line.to_owned()).into_any_element()
+                                        } else {
+                                            render_decorated_line(
+                                                &format!("{selector}-body-{oid_key}-l{line_idx}"),
+                                                segs,
+                                                open_url,
+                                                colors,
+                                            )
+                                        }
+                                    },
+                                ))
+                                .into_any_element(),
+                        )
+                    } else {
+                        None
+                    }
+                });
             card.child(
                 div()
                     .id(gpui_kit::ElementId::Name(
@@ -644,10 +804,13 @@ pub(super) fn commit_card(
                     .text_xs()
                     .text_color(colors.muted_foreground)
                     .whitespace_normal()
-                    .child(SelectableText::new(
-                        gpui_kit::ElementId::Name(format!("{selector}-body-{oid_key}").into()),
-                        trimmed_body,
-                    )),
+                    .child(body_decorated.unwrap_or_else(|| {
+                        SelectableText::new(
+                            gpui_kit::ElementId::Name(format!("{selector}-body-{oid_key}").into()),
+                            trimmed_body,
+                        )
+                        .into_any_element()
+                    })),
             )
         })
         .child(
@@ -716,5 +879,67 @@ mod tests {
             "worktree comparison pane without badges should be tight at 14px, got {wt_no_badges}"
         );
         assert!(wt_with_badges > wt_no_badges);
+    }
+
+    #[test]
+    fn segment_decorated_text_splits_utf8_and_skips_invalid_ranges() {
+        let text = "修复 #42 和 !9，详见 PROJ-7";
+        let hash_start = text.find("#42").expect("hash");
+        let bang_start = text.find("!9").expect("bang");
+        let proj_start = text.find("PROJ-7").expect("proj");
+        let decs = vec![
+            githunk_plugin_api::TextDecoration {
+                range: proj_start..proj_start + 6,
+                label: "PROJ-7".to_owned(),
+                url: Some("https://jira.example.com/browse/PROJ-7".to_owned()),
+                command_id: None,
+            },
+            githunk_plugin_api::TextDecoration {
+                range: hash_start..hash_start + 3,
+                label: "#42".to_owned(),
+                url: Some("https://github.com/org/repo/issues/42".to_owned()),
+                command_id: None,
+            },
+            // Overlapping range should be ignored cleanly.
+            githunk_plugin_api::TextDecoration {
+                range: hash_start + 1..hash_start + 3,
+                label: "42".to_owned(),
+                url: Some("https://example.com/dup".to_owned()),
+                command_id: None,
+            },
+            // Missing URL should be ignored.
+            githunk_plugin_api::TextDecoration {
+                range: bang_start..bang_start + 2,
+                label: "!9".to_owned(),
+                url: None,
+                command_id: None,
+            },
+            // Out-of-bounds range should be ignored without panicking.
+            githunk_plugin_api::TextDecoration {
+                range: 0..999,
+                label: "oob".to_owned(),
+                url: Some("https://example.com/oob".to_owned()),
+                command_id: None,
+            },
+        ];
+        let segs = segment_decorated_text(text, &decs);
+        assert_eq!(
+            segs,
+            vec![
+                DecoratedSegment::Plain("修复 ".to_owned()),
+                DecoratedSegment::Link {
+                    text: "#42".to_owned(),
+                    url: "https://github.com/org/repo/issues/42".to_owned(),
+                    tooltip: Some("#42".to_owned()),
+                },
+                DecoratedSegment::Plain(" 和 !9，详见 ".to_owned()),
+                DecoratedSegment::Link {
+                    text: "PROJ-7".to_owned(),
+                    url: "https://jira.example.com/browse/PROJ-7".to_owned(),
+                    tooltip: Some("PROJ-7".to_owned()),
+                },
+            ]
+        );
+        assert!(segment_decorated_text("plain text", &[]).is_empty());
     }
 }

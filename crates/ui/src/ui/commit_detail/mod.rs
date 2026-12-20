@@ -38,6 +38,9 @@ pub type CommitOpenWithMenuCallback = Rc<
 pub type CommitActionCallback = Rc<dyn Fn(&mut App)>;
 pub type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
+pub type CommitDecorateTextCallback =
+    Rc<dyn Fn(&str, &App) -> Vec<githunk_plugin_api::TextDecoration>>;
+pub type CommitOpenUrlCallback = Rc<dyn Fn(String, &mut App)>;
 
 pub struct CommitDetailProps {
     pub tab: Entity<RepoTab>,
@@ -65,6 +68,8 @@ pub struct CommitDetailCallbacks {
     pub on_toggle_commits_collapsed: CommitActionCallback,
     pub on_toggle_files_collapsed: CommitActionCallback,
     pub on_close: CommitActionCallback,
+    pub on_decorate_text: Option<CommitDecorateTextCallback>,
+    pub on_open_url: Option<CommitOpenUrlCallback>,
 }
 
 pub(super) fn commits_section_header(
@@ -254,6 +259,7 @@ fn render_single_commit_panes(
             &ref_metadata,
             colors.info,
             colors,
+            callbacks,
             cx,
         ))
         .into_any_element();
