@@ -27,7 +27,7 @@ pub use cli::{
 };
 pub use commands::{
     CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
-    UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
+    PluginShortcutSpec, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
 };
 pub use events::{
     ActiveDiffTarget, DiffAnchor, DiffAnnotationSeverity, DiffGutterAnnotation,
@@ -222,6 +222,7 @@ impl PluginContext {
 pub struct PluginRegistrar<'a> {
     plugin_id: &'static str,
     commands: &'a mut CommandBus,
+    shortcuts: &'a mut Vec<PluginShortcutSpec>,
     cli_commands: &'a mut CliCommandRegistry,
     views: &'a mut Vec<ViewContribution>,
     origin_backends: &'a mut Vec<Rc<dyn OriginBackendProvider>>,
@@ -237,6 +238,18 @@ impl<'a> PluginRegistrar<'a> {
 
     pub fn register_command(&mut self, spec: CommandSpec) {
         self.commands.register(spec);
+    }
+
+    pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
+        if let Some(existing) = self
+            .shortcuts
+            .iter_mut()
+            .find(|s| s.command_id == spec.command_id)
+        {
+            *existing = spec;
+        } else {
+            self.shortcuts.push(spec);
+        }
     }
 
     pub fn register_cli_command(&mut self, spec: CliCommandSpec) {

@@ -125,3 +125,100 @@ fn parse_keystroke_handles_modifiers_dash_and_single_keys() {
     assert!(parse_keystroke("shift").is_none());
     assert!(parse_keystroke("").is_none());
 }
+
+#[test]
+fn keycap_tokens_enforce_canonical_modifier_order_per_platform() {
+    assert_eq!(
+        keycap_tokens_for_binding_on("cmd-shift-alt-ctrl-a", true),
+        vec!["⌃", "⌥", "⇧", "⌘", "A"]
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("cmd-alt-a", true),
+        vec!["⌥", "⌘", "A"]
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("shift-alt-o", true),
+        vec!["⌥", "⇧", "O"]
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("cmd-shift-alt-ctrl-a", false),
+        vec!["Ctrl", "Alt", "Shift", "Meta", "A"]
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("cmd--", true),
+        vec!["⌘", "-"]
+    );
+    assert_eq!(
+        keycap_tokens_for_binding_on("ctrl-enter", false),
+        vec!["Ctrl", "Enter"]
+    );
+}
+
+#[test]
+fn plugin_shortcuts_round_trip_override_unbind_and_detect_conflicts() {
+    use githunk_plugin_api::{
+        KeybindingContext, KeybindingSpec, LocalizedText, PluginShortcutSpec,
+    };
+
+    let terminal_spec = PluginShortcutSpec {
+        plugin_id: "terminal",
+        command_id: "terminal.toggle".to_owned(),
+        category: LocalizedText::bilingual("Terminal", "终端"),
+        label: LocalizedText::bilingual("Toggle Terminal", "切换终端"),
+        default_keybinding: Some(KeybindingSpec::new("ctrl-`", KeybindingContext::Global)),
+        context: KeybindingContext::Global,
+    };
+    let review_spec = PluginShortcutSpec {
+        plugin_id: "review",
+        command_id: "review.toggle_annotations".to_owned(),
+        category: LocalizedText::bilingual("Review", "代码审查"),
+        label: LocalizedText::bilingual("Toggle Annotations", "切换批注"),
+        default_keybinding: None,
+        context: KeybindingContext::ActiveRepo,
+    };
+    let plugins = vec![terminal_spec.clone(), review_spec.clone()];
+
+    let mut store = KeymapStore::default();
+    assert_eq!(
+        store.primary_plugin_shortcut_keystroke(&terminal_spec).as_deref(),
+        Some("ctrl-`")
+    );
+    assert_eq!(store.primary_plugin_shortcut_keystroke(&review_spec), None);
+
+    let open_key = store.primary_keystroke("repo.open").unwrap();
+    assert!(store.set_plugin_keystroke(&terminal_spec, &open_key));
+    assert!(store.set_plugin_keystroke(&review_spec, "Shift-Alt-R"));
+    assert_eq!(
+        store.primary_plugin_shortcut_keystroke(&review_spec).as_deref(),
+        Some("alt-shift-r")
+    );
+
+    let conflicts = store.detect_conflicts_with_plugins(&plugins);
+    assert!(
+        conflicts
+            .get("terminal.toggle")
+            .is_some_and(|list| list.contains(&"repo.open".to_owned()))
+    );
+    assert!(
+        conflicts
+            .get("repo.open")
+            .is_some_and(|list| list.contains(&"terminal.toggle".to_owned()))
+    );
+
+    let dir = std::env::temp_dir().join(format!(
+        "githunk-plugin-keymap-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("keymap.json");
+    store.save(&path).expect("save keymap");
+    let loaded = KeymapStore::load(&path);
+    assert_eq!(loaded, store);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(store.unbind_plugin(&terminal_spec));
+    assert!(store.effective_plugin_shortcut_keystrokes(&terminal_spec).is_empty());
+    assert!(store.is_customized("terminal.toggle"));
+    assert!(store.unbind_plugin(&review_spec));
+    assert!(!store.is_customized("review.toggle_annotations"));
+}

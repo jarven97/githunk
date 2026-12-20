@@ -5,7 +5,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::{AnyElement, App, Window};
 use serde::{Deserialize, Serialize};
 
-use crate::PluginReadContext;
+use crate::{LocalizedText, PluginReadContext};
 
 /// Context predicate where a command's default keybinding is active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,6 +59,46 @@ impl KeybindingSpec {
 /// boundary.
 pub trait CommandMarker: 'static {
     const ID: &'static str;
+}
+
+/// Customizable keyboard shortcut contributed by a plugin and displayed in the
+/// native Shortcuts settings page grouped by [`Self::category`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginShortcutSpec {
+    pub plugin_id: &'static str,
+    pub command_id: String,
+    pub category: LocalizedText,
+    pub label: LocalizedText,
+    pub default_keybinding: Option<KeybindingSpec>,
+    pub context: KeybindingContext,
+}
+
+impl PluginShortcutSpec {
+    pub fn for_marker<M: CommandMarker>(
+        plugin_id: &'static str,
+        category: LocalizedText,
+        label: LocalizedText,
+    ) -> Self {
+        Self {
+            plugin_id,
+            command_id: M::ID.to_owned(),
+            category,
+            label,
+            default_keybinding: None,
+            context: KeybindingContext::Global,
+        }
+    }
+
+    pub fn with_default_keybinding(mut self, keybinding: KeybindingSpec) -> Self {
+        self.context = keybinding.context;
+        self.default_keybinding = Some(keybinding);
+        self
+    }
+
+    pub fn with_context(mut self, context: KeybindingContext) -> Self {
+        self.context = context;
+        self
+    }
 }
 
 /// Unified command descriptor registered statically or emitted dynamically by

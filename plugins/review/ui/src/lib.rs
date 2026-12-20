@@ -3,8 +3,9 @@ rust_i18n::i18n!("locales", fallback = "en");
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandSpec, LocalizedText, PluginError, PluginManifest, PluginRegistrar,
-    SettingFieldKind, SettingFieldSpec, SettingsPlacement, SettingsSectionSpec, WorkbenchPlugin,
+    ActivationPolicy, CommandSpec, KeybindingContext, LocalizedText, PluginError, PluginManifest,
+    PluginRegistrar, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingsPlacement,
+    SettingsSectionSpec, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_PLUGIN_ID, ReviewAddCommentCommand,
@@ -144,6 +145,23 @@ impl WorkbenchPlugin for ReviewPlugin {
                 "annotations".into(),
                 "toggle".into(),
             ]),
+        );
+
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<ReviewToggleAnnotationsCommand>(
+                REVIEW_PLUGIN_ID,
+                localized("command.category"),
+                localized("command.toggle_annotations"),
+            )
+            .with_context(KeybindingContext::ActiveRepo),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<ReviewExportMultiRepoCommand>(
+                REVIEW_PLUGIN_ID,
+                localized("command.category"),
+                localized("command.export_multi_repo"),
+            )
+            .with_context(KeybindingContext::Global),
         );
 
         registrar.register_settings_section(SettingsSectionSpec {

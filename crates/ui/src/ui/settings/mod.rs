@@ -93,6 +93,7 @@ pub struct SettingsProps<'a> {
     pub cli: Option<CliSettingsProps>,
     pub keymap: &'a crate::keymap::KeymapStore,
     pub recording_keymap_action: Option<&'a str>,
+    pub plugin_shortcuts: &'a [githunk_plugin_api::PluginShortcutSpec],
     pub plugin_settings_sections: &'a [githunk_plugin_api::SettingsSectionSpec],
     pub plugin_settings_values: &'a std::collections::BTreeMap<String, serde_json::Value>,
     pub plugin_text_inputs: &'a HashMap<(String, String), Entity<InputState>>,

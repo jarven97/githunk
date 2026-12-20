@@ -93,6 +93,10 @@ impl AppShell {
             Rc::new(self.plugins.file_icons().clone()),
             cx,
         );
+        self.apply_plugin_keybindings_only(cx);
+    }
+
+    pub(crate) fn apply_plugin_keybindings_only(&self, cx: &mut App) {
         let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> = self
             .plugins
             .command_bus()
@@ -100,13 +104,20 @@ impl AppShell {
             .into_iter()
             .map(|(id, spec)| (id.to_owned(), spec.clone()))
             .collect();
-        if !plugin_keybindings.is_empty() {
+        let plugin_shortcuts = self.plugins.shortcuts();
+        if !plugin_keybindings.is_empty() || !plugin_shortcuts.is_empty() {
             githunk_ui::keymap::apply_plugin_keybindings(
                 &plugin_keybindings,
+                plugin_shortcuts,
                 &self.settings_form.keymap,
                 cx,
             );
         }
+    }
+
+    pub(crate) fn reapply_all_keybindings(&self, cx: &mut App) {
+        githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+        self.apply_plugin_keybindings_only(cx);
     }
 
     pub(crate) fn sync_review_settings_from_plugin_store(&mut self) {

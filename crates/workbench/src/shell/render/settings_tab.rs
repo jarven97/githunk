@@ -151,6 +151,7 @@ impl AppShell {
                 }),
                 keymap: &self.settings_form.keymap,
                 recording_keymap_action: self.settings_form.recording_keymap_action.as_deref(),
+                plugin_shortcuts: self.plugins.shortcuts(),
                 plugin_settings_sections: self.plugin_settings_sections(),
                 plugin_settings_values: &self.settings_form.settings.plugins,
                 plugin_text_inputs: &self.settings_form.plugin_text_inputs,

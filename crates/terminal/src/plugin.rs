@@ -9,8 +9,9 @@
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, PluginError,
-    PluginManifest, PluginReadContext, PluginRegistrar, WorkbenchPlugin,
+    ActivationPolicy, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
+    PluginError, PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec,
+    WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -81,19 +82,28 @@ impl WorkbenchPlugin for TerminalPlugin {
         if let Some(factory) = &self.backend_factory {
             registrar.provide_service::<TerminalBackendKey>(Rc::clone(factory));
         }
+        let toggle_kb = KeybindingSpec::new("ctrl-`", KeybindingContext::Global);
         registrar.register_command(
             CommandSpec::for_marker::<TerminalToggleCommand>(
                 "Terminal",
                 "Toggle Integrated Terminal",
                 IconName::SquareTerminal,
             )
-            .with_default_keybinding(KeybindingSpec::new("ctrl-`", KeybindingContext::Global))
+            .with_default_keybinding(toggle_kb.clone())
             .with_keywords(vec![
                 "terminal".into(),
                 "shell".into(),
                 "pty".into(),
                 "终端".into(),
             ]),
+        );
+        registrar.register_shortcut(
+            PluginShortcutSpec::for_marker::<TerminalToggleCommand>(
+                Self::ID,
+                LocalizedText::bilingual("Terminal", "终端"),
+                LocalizedText::bilingual("Toggle Integrated Terminal", "切换集成终端"),
+            )
+            .with_default_keybinding(toggle_kb),
         );
         Ok(())
     }

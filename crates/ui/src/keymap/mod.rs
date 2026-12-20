@@ -150,9 +150,11 @@ impl KeymapStore {
             if store.version == 0 {
                 store.version = KEYMAP_SCHEMA_VERSION;
             }
-            // Drop unknown action IDs gracefully while normalizing valid overrides.
+            // Drop unknown non-plugin action IDs gracefully while retaining
+            // dotted plugin shortcut IDs (e.g. "terminal.toggle") and normalizing
+            // valid overrides.
             store.bindings.retain(|id, entry| {
-                if action_spec(id).is_none() {
+                if action_spec(id).is_none() && !is_plugin_shortcut_id(id) {
                     return false;
                 }
                 if !entry.unbound {
@@ -263,13 +265,98 @@ impl KeymapStore {
         true
     }
 
-    /// Detects conflicting effective bindings across registered actions.
+    /// Resolves effective keystrokes for a plugin-contributed shortcut,
+    /// honoring any user override or unbind stored in `keymap.json`.
+    pub fn effective_plugin_shortcut_keystrokes(
+        &self,
+        spec: &githunk_plugin_api::PluginShortcutSpec,
+    ) -> Vec<String> {
+        if let Some(override_entry) = self.bindings.get(&spec.command_id) {
+            if override_entry.unbound {
+                return Vec::new();
+            }
+            if !override_entry.keystrokes.is_empty() {
+                return override_entry.keystrokes.clone();
+            }
+        }
+        spec.default_keybinding
+            .as_ref()
+            .and_then(|kb| normalize_binding_string(kb.effective_keystroke(is_macos_platform())))
+            .into_iter()
+            .collect()
+    }
+
+    pub fn primary_plugin_shortcut_keystroke(
+        &self,
+        spec: &githunk_plugin_api::PluginShortcutSpec,
+    ) -> Option<String> {
+        self.effective_plugin_shortcut_keystrokes(spec)
+            .into_iter()
+            .next()
+    }
+
+    pub fn set_plugin_keystroke(
+        &mut self,
+        spec: &githunk_plugin_api::PluginShortcutSpec,
+        keystroke: &str,
+    ) -> bool {
+        let Some(normalized) = normalize_binding_string(keystroke) else {
+            return false;
+        };
+        let default_ks = spec
+            .default_keybinding
+            .as_ref()
+            .and_then(|kb| normalize_binding_string(kb.effective_keystroke(is_macos_platform())));
+        if default_ks.as_deref() == Some(normalized.as_str()) {
+            self.bindings.remove(&spec.command_id);
+        } else {
+            self.bindings.insert(
+                spec.command_id.clone(),
+                KeymapBindingOverride {
+                    keystrokes: vec![normalized],
+                    unbound: false,
+                },
+            );
+        }
+        true
+    }
+
+    pub fn unbind_plugin(&mut self, spec: &githunk_plugin_api::PluginShortcutSpec) -> bool {
+        if spec.default_keybinding.is_none() {
+            return self.bindings.remove(&spec.command_id).is_some();
+        }
+        self.bindings.insert(
+            spec.command_id.clone(),
+            KeymapBindingOverride {
+                keystrokes: Vec::new(),
+                unbound: true,
+            },
+        );
+        true
+    }
+
+    /// Detects conflicting effective bindings across registered built-in actions.
     /// Returns a map of `action_id -> conflicting_action_ids`.
     pub fn detect_conflicts(&self) -> HashMap<String, Vec<String>> {
-        let mut entries: Vec<(&'static str, Option<&'static str>, String)> = Vec::new();
+        self.detect_conflicts_with_plugins(&[])
+    }
+
+    /// Detects conflicting effective bindings across both built-in actions and
+    /// plugin-contributed shortcuts.
+    pub fn detect_conflicts_with_plugins(
+        &self,
+        plugin_shortcuts: &[githunk_plugin_api::PluginShortcutSpec],
+    ) -> HashMap<String, Vec<String>> {
+        let mut entries: Vec<(String, Option<&'static str>, String)> = Vec::new();
         for spec in ACTION_REGISTRY {
             for ks in self.effective_keystrokes(spec.id) {
-                entries.push((spec.id, spec.context, ks));
+                entries.push((spec.id.to_owned(), spec.context, ks));
+            }
+        }
+        for spec in plugin_shortcuts {
+            let ctx = plugin_keybinding_context_str(spec.context);
+            for ks in self.effective_plugin_shortcut_keystrokes(spec) {
+                entries.push((spec.command_id.clone(), ctx, ks));
             }
         }
         let mut conflicts: HashMap<String, Vec<String>> = HashMap::new();
@@ -280,19 +367,23 @@ impl KeymapStore {
                     continue;
                 }
                 if contexts_overlap(*ctx_a, *ctx_b) {
-                    let list_a = conflicts.entry((*id_a).to_owned()).or_default();
+                    let list_a = conflicts.entry(id_a.clone()).or_default();
                     if !list_a.iter().any(|existing| existing == id_b) {
-                        list_a.push((*id_b).to_owned());
+                        list_a.push(id_b.clone());
                     }
-                    let list_b = conflicts.entry((*id_b).to_owned()).or_default();
+                    let list_b = conflicts.entry(id_b.clone()).or_default();
                     if !list_b.iter().any(|existing| existing == id_a) {
-                        list_b.push((*id_a).to_owned());
+                        list_b.push(id_a.clone());
                     }
                 }
             }
         }
         conflicts
     }
+}
+
+fn is_plugin_shortcut_id(id: &str) -> bool {
+    id.contains('.') && !id.starts_with('.') && !id.ends_with('.')
 }
 
 fn contexts_overlap(a: Option<&str>, b: Option<&str>) -> bool {
@@ -405,11 +496,18 @@ pub fn keystroke_to_binding_string(ks: &Keystroke) -> Option<String> {
     Some(parts.join("-"))
 }
 
-/// Formats a canonical binding string for platform-native UI display
-/// (e.g. `"cmd-shift-a"` -> `"⌘⇧A"` on macOS, `"ctrl-shift-a"` -> `"Ctrl+Shift+A"` elsewhere).
-pub fn format_keystroke_for_display(raw: &str) -> String {
+/// Splits a canonical binding string into individual keycap tokens in strict
+/// canonical modifier order:
+/// - macOS: `⌃` -> `⌥` -> `⇧` -> `⌘` -> Key
+/// - Windows/Linux: `Ctrl` -> `Alt` -> `Shift` -> `Meta` -> Key
+pub fn keycap_tokens_for_binding_on(raw: &str, mac: bool) -> Vec<String> {
     let Some(normalized) = normalize_binding_string(raw) else {
-        return raw.to_owned();
+        let trimmed = raw.trim();
+        return if trimmed.is_empty() {
+            Vec::new()
+        } else {
+            vec![trimmed.to_owned()]
+        };
     };
     let (prefix_part, is_dash_key) = if let Some(stripped) = normalized.strip_suffix("--") {
         (stripped, true)
@@ -435,38 +533,53 @@ pub fn format_keystroke_for_display(raw: &str) -> String {
         }
     }
 
-    if is_macos_platform() {
-        let mut out = String::new();
+    let mut tokens = Vec::with_capacity(5);
+    if mac {
         if ctrl {
-            out.push('⌃');
+            tokens.push("⌃".to_owned());
         }
         if alt {
-            out.push('⌥');
+            tokens.push("⌥".to_owned());
         }
         if shift {
-            out.push('⇧');
+            tokens.push("⇧".to_owned());
         }
         if cmd {
-            out.push('⌘');
+            tokens.push("⌘".to_owned());
         }
-        out.push_str(&format_key_name(key, true));
-        out
+        tokens.push(format_key_name(key, true));
     } else {
-        let mut parts: Vec<String> = Vec::new();
         if ctrl {
-            parts.push("Ctrl".to_owned());
+            tokens.push("Ctrl".to_owned());
         }
         if alt {
-            parts.push("Alt".to_owned());
+            tokens.push("Alt".to_owned());
         }
         if shift {
-            parts.push("Shift".to_owned());
+            tokens.push("Shift".to_owned());
         }
         if cmd {
-            parts.push("Meta".to_owned());
+            tokens.push("Meta".to_owned());
         }
-        parts.push(format_key_name(key, false));
-        parts.join("+")
+        tokens.push(format_key_name(key, false));
+    }
+    tokens
+}
+
+/// Splits a canonical binding string into platform-native keycap tokens using
+/// the active runtime platform.
+pub fn keycap_tokens_for_binding(raw: &str) -> Vec<String> {
+    keycap_tokens_for_binding_on(raw, is_macos_platform())
+}
+
+/// Formats a canonical binding string for platform-native UI display
+/// (e.g. `"cmd-shift-a"` -> `"⇧⌘A"` on macOS, `"ctrl-shift-a"` -> `"Ctrl+Shift+A"` elsewhere).
+pub fn format_keystroke_for_display(raw: &str) -> String {
+    let tokens = keycap_tokens_for_binding(raw);
+    if is_macos_platform() {
+        tokens.concat()
+    } else {
+        tokens.join("+")
     }
 }
 
@@ -629,16 +742,68 @@ pub fn effective_plugin_keystrokes(
     ]
 }
 
-/// Registers plugin-declared default keybindings (with user overrides from
-/// [`KeymapStore`]) into GPUI's keymap using [`DispatchCommand`].
+#[derive(Default)]
+struct ActivePluginKeymapGlobal {
+    applied: Vec<(String, Option<&'static str>)>,
+}
+
+impl Global for ActivePluginKeymapGlobal {}
+
+/// Registers plugin-declared keybindings and customizable [`PluginShortcutSpec`]s
+/// (with user overrides/unbinds from [`KeymapStore`]) into GPUI's keymap using
+/// [`DispatchCommand`]. Previously applied plugin bindings are shadowed with
+/// `NoAction` before applying the updated set so live rebinding/unbinding works.
 pub fn apply_plugin_keybindings(
-    specs: &[(String, githunk_plugin_api::KeybindingSpec)],
+    command_specs: &[(String, githunk_plugin_api::KeybindingSpec)],
+    shortcut_specs: &[githunk_plugin_api::PluginShortcutSpec],
     store: &KeymapStore,
     cx: &mut App,
 ) {
+    let previous = cx
+        .try_global::<ActivePluginKeymapGlobal>()
+        .map(|g| g.applied.clone())
+        .unwrap_or_default();
+
     let mut bindings: Vec<KeyBinding> = Vec::new();
-    for (command_id, spec) in specs {
-        let predicate = parse_context_predicate(plugin_keybinding_context_str(spec.context));
+    for (old_ks, old_ctx) in previous {
+        let predicate = parse_context_predicate(old_ctx);
+        if let Ok(binding) =
+            KeyBinding::load(&old_ks, Box::new(NoAction {}), predicate, false, None, cx)
+        {
+            bindings.push(binding);
+        }
+    }
+
+    let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut next_applied: Vec<(String, Option<&'static str>)> = Vec::new();
+
+    for spec in shortcut_specs {
+        seen_ids.insert(spec.command_id.clone());
+        let ctx_str = plugin_keybinding_context_str(spec.context);
+        let predicate = parse_context_predicate(ctx_str);
+        for keystroke in store.effective_plugin_shortcut_keystrokes(spec) {
+            if let Ok(binding) = KeyBinding::load(
+                &keystroke,
+                Box::new(crate::actions::DispatchCommand::new(
+                    spec.command_id.clone(),
+                )),
+                predicate.clone(),
+                false,
+                None,
+                cx,
+            ) {
+                bindings.push(binding);
+                next_applied.push((keystroke, ctx_str));
+            }
+        }
+    }
+
+    for (command_id, spec) in command_specs {
+        if seen_ids.contains(command_id) {
+            continue;
+        }
+        let ctx_str = plugin_keybinding_context_str(spec.context);
+        let predicate = parse_context_predicate(ctx_str);
         for keystroke in effective_plugin_keystrokes(command_id, spec, store) {
             if let Ok(binding) = KeyBinding::load(
                 &keystroke,
@@ -649,12 +814,17 @@ pub fn apply_plugin_keybindings(
                 cx,
             ) {
                 bindings.push(binding);
+                next_applied.push((keystroke, ctx_str));
             }
         }
     }
+
     if !bindings.is_empty() {
         cx.bind_keys(bindings);
     }
+    cx.set_global(ActivePluginKeymapGlobal {
+        applied: next_applied,
+    });
 }
 
 /// Parses a canonical or user-supplied keybinding string into an owned GPUI
@@ -704,13 +874,28 @@ pub fn parse_keystroke(raw: &str) -> Option<Keystroke> {
     })
 }
 
-/// Builds a GPUI `Kbd` element for a canonical keybinding string, using
-/// platform-native keycap rendering (`⌘⇧P` on macOS, `Ctrl+Shift+P` elsewhere).
+/// Builds a single GPUI `Kbd` element for a canonical keybinding string, using
+/// platform-native formatting in canonical modifier order.
 pub fn kbd_for_binding(raw: &str) -> gpui_kit::component::kbd::Kbd {
-    match parse_keystroke(raw) {
-        Some(stroke) => gpui_kit::component::kbd::Kbd::new(stroke),
-        None => gpui_kit::component::kbd::Kbd::label(format_keystroke_for_display(raw)),
-    }
+    gpui_kit::component::kbd::Kbd::label(format_keystroke_for_display(raw))
+}
+
+/// Renders a keybinding as individual outlined keycaps separated by a tight gap
+/// (e.g. `[⌥] [⌘] [A]` on macOS or `[Ctrl] [Shift] [A]` on Windows/Linux).
+pub fn kbd_keycaps_for_binding(raw: &str) -> gpui_kit::AnyElement {
+    use gpui_kit::component::h_flex;
+    use gpui_kit::prelude::*;
+
+    let tokens = keycap_tokens_for_binding(raw);
+    h_flex()
+        .items_center()
+        .gap_1()
+        .children(
+            tokens
+                .into_iter()
+                .map(|token| gpui_kit::component::kbd::Kbd::label(token).outline()),
+        )
+        .into_any_element()
 }
 
 /// Returns the formatted primary shortcut for `action_id` from the live

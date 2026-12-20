@@ -401,9 +401,7 @@ fn build_general_page(
                                             )
                                             .into_any_element()
                                     } else if let Some(ref hk) = global_hotkey_binding {
-                                        crate::keymap::kbd_for_binding(hk)
-                                            .outline()
-                                            .into_any_element()
+                                        crate::keymap::kbd_keycaps_for_binding(hk)
                                     } else {
                                         div()
                                             .truncate()

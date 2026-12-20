@@ -750,12 +750,23 @@ impl AppShell {
             self.set_global_hotkey(Some(binding), cx);
             return true;
         }
-        if self
-            .settings_form
-            .keymap
-            .set_keystroke(&action_id, &binding)
+        let updated = if let Some(spec) = self
+            .plugins
+            .shortcuts()
+            .iter()
+            .find(|s| s.command_id == action_id)
+            .cloned()
         {
-            githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.settings_form
+                .keymap
+                .set_plugin_keystroke(&spec, &binding)
+        } else {
+            self.settings_form
+                .keymap
+                .set_keystroke(&action_id, &binding)
+        };
+        if updated {
+            self.reapply_all_keybindings(cx);
             self.save_keymap();
         }
         cx.notify();
@@ -788,8 +799,19 @@ impl AppShell {
         if self.settings_form.recording_keymap_action.as_deref() == Some(action_id) {
             self.settings_form.recording_keymap_action = None;
         }
-        if self.settings_form.keymap.unbind(action_id) {
-            githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+        let updated = if let Some(spec) = self
+            .plugins
+            .shortcuts()
+            .iter()
+            .find(|s| s.command_id == action_id)
+            .cloned()
+        {
+            self.settings_form.keymap.unbind_plugin(&spec)
+        } else {
+            self.settings_form.keymap.unbind(action_id)
+        };
+        if updated {
+            self.reapply_all_keybindings(cx);
             self.save_keymap();
             cx.notify();
         }
@@ -800,7 +822,7 @@ impl AppShell {
             self.settings_form.recording_keymap_action = None;
         }
         if self.settings_form.keymap.reset_action(action_id) {
-            githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.reapply_all_keybindings(cx);
             self.save_keymap();
             cx.notify();
         }
@@ -809,7 +831,7 @@ impl AppShell {
     pub fn reset_all_keymaps(&mut self, cx: &mut Context<Self>) {
         self.settings_form.recording_keymap_action = None;
         if self.settings_form.keymap.reset_all() {
-            githunk_ui::keymap::apply_keybindings(&self.settings_form.keymap, cx);
+            self.reapply_all_keybindings(cx);
             self.save_keymap();
             cx.notify();
         }

@@ -16,6 +16,7 @@ struct RegisteredPlugin {
 pub struct PluginHost {
     entries: Vec<RegisteredPlugin>,
     command_bus: CommandBus,
+    shortcuts: Vec<PluginShortcutSpec>,
     cli_registry: CliCommandRegistry,
     views: Vec<ViewContribution>,
     file_icons: FileIconRegistry,
@@ -37,6 +38,7 @@ impl PluginHost {
         Self {
             entries: Vec::new(),
             command_bus: CommandBus::new(),
+            shortcuts: Vec::new(),
             cli_registry: CliCommandRegistry::new(),
             views: Vec::new(),
             file_icons: FileIconRegistry::new(),
@@ -100,6 +102,10 @@ impl PluginHost {
 
     pub fn command_bus(&self) -> &CommandBus {
         &self.command_bus
+    }
+
+    pub fn shortcuts(&self) -> &[PluginShortcutSpec] {
+        &self.shortcuts
     }
 
     pub fn cli_commands(&self) -> &[CliCommandSpec] {
@@ -231,6 +237,7 @@ impl PluginHost {
             let mut registrar = PluginRegistrar {
                 plugin_id: id,
                 commands: &mut self.command_bus,
+                shortcuts: &mut self.shortcuts,
                 cli_commands: &mut self.cli_registry,
                 views: &mut self.views,
                 origin_backends: &mut new_backends,
@@ -281,6 +288,7 @@ impl PluginHost {
         let mut registrar = PluginRegistrar {
             plugin_id: id,
             commands: &mut self.command_bus,
+            shortcuts: &mut self.shortcuts,
             cli_commands: &mut self.cli_registry,
             views: &mut self.views,
             origin_backends: &mut new_backends,
