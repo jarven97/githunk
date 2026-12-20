@@ -31,6 +31,9 @@ use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, FontWeight, Render, SharedString, Window, div, px};
+use rust_i18n::t;
+
+rust_i18n::i18n!("../../../crates/ui/locales", fallback = "en");
 
 pub use githunk_plugin_forge_api as api;
 pub use githunk_plugin_forge_vfs as vfs;
@@ -185,7 +188,7 @@ impl WorkbenchPlugin for ForgePlugin {
     }
 
     fn display_name(&self) -> String {
-        "Forge (GitHub / GitLab)".to_owned()
+        t!("forge.display_name").to_string()
     }
 
     fn on_mount(
@@ -204,7 +207,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 id: Self::VIEW_PULL_REQUESTS,
                 plugin_id: Self::ID,
                 slot: ViewSlot::SidebarSection,
-                title: "Pull Requests".to_owned(),
+                title: t!("forge.sidebar.pull_requests").to_string(),
                 icon: AssetIconName::GitMerge,
                 order: 100,
                 render: Rc::new(move |ctx, window, cx| {
@@ -229,7 +232,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 id: Self::VIEW_ISSUES,
                 plugin_id: Self::ID,
                 slot: ViewSlot::SidebarSection,
-                title: "Issues".to_owned(),
+                title: t!("forge.sidebar.issues").to_string(),
                 icon: AssetIconName::MessageSquare,
                 order: 110,
                 render: Rc::new(move |ctx, window, cx| {
@@ -258,10 +261,10 @@ impl WorkbenchPlugin for ForgePlugin {
             UiSlot::HubHeader => {
                 let mut item = UiItemContribution::new(
                     Self::CMD_AUTH,
-                    "GitHub / GitLab",
+                    t!("forge.hub.accounts").to_string(),
                     AssetIconName::Globe,
                 );
-                item.tooltip = Some("连接或管理 GitHub / GitLab 账号".to_owned());
+                item.tooltip = Some(t!("forge.hub.accounts_tooltip").to_string());
                 vec![item]
             }
             UiSlot::RepoToolbar => {
@@ -280,16 +283,21 @@ impl WorkbenchPlugin for ForgePlugin {
                         ) {
                             format!("{} @{}", provider.display_name(), resolved.account.login)
                         } else if provider.has_token(&repo.host) {
-                            format!("{} 已连接", provider.display_name())
+                            t!("forge.toolbar.connected", provider = provider.display_name())
+                                .to_string()
                         } else {
-                            format!("连接 {}", provider.display_name())
+                            t!(
+                                "forge.toolbar.connect_provider",
+                                provider = provider.display_name()
+                            )
+                            .to_string()
                         }
                     }
-                    None => "GitHub / GitLab".to_owned(),
+                    None => t!("forge.hub.accounts").to_string(),
                 };
                 let mut item =
                     UiItemContribution::new(Self::CMD_AUTH, label, AssetIconName::Globe);
-                item.tooltip = Some("连接或管理 GitHub / GitLab 多账号".to_owned());
+                item.tooltip = Some(t!("forge.toolbar.tooltip").to_string());
                 vec![item]
             }
             _ => Vec::new(),
@@ -311,10 +319,11 @@ impl WorkbenchPlugin for ForgePlugin {
         let detail_auth = (!provider_names.is_empty()).then(|| provider_names.join(" / "));
         let target_detail = active_target.as_ref().map(|(_, repo)| repo.full_name());
 
+        let category = t!("command_palette.category.forge").to_string();
         vec![
             CommandSpec::for_marker::<ForgeAuthCommand>(
-                "Forge",
-                "Connect Forge Account (GitHub / GitLab)",
+                category.clone(),
+                t!("forge.cmd.auth").to_string(),
                 AssetIconName::Globe,
             )
             .with_detail(detail_auth)
@@ -329,10 +338,11 @@ impl WorkbenchPlugin for ForgePlugin {
                 "授权".into(),
                 "登录".into(),
                 "账号".into(),
+                "代码托管".into(),
             ]),
             CommandSpec::for_marker::<ForgePullRequestsCommand>(
-                "Forge",
-                "Pull Requests / Merge Requests",
+                category.clone(),
+                t!("forge.cmd.pull_requests").to_string(),
                 AssetIconName::GitMerge,
             )
             .with_detail(target_detail.clone())
@@ -351,8 +361,8 @@ impl WorkbenchPlugin for ForgePlugin {
                 "合并请求".into(),
             ]),
             CommandSpec::for_marker::<ForgeIssuesCommand>(
-                "Forge",
-                "Issues",
+                category,
+                t!("forge.cmd.issues").to_string(),
                 AssetIconName::MessageSquare,
             )
             .with_detail(target_detail)
@@ -3857,5 +3867,38 @@ mod tests {
             Some(work_id.as_str()),
             "switching account must persist Tier-1 repo binding"
         );
+    }
+
+    #[test]
+    fn forge_commands_are_localized_in_zh_cn_and_en() {
+        let plugin = ForgePlugin::new().with_provider(Rc::new(DummyForgeProvider::new()));
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+        let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+            githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+        );
+        let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+        let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
+        let ctx = PluginReadContext {
+            active_repo: None,
+            host: &host,
+            router: &router,
+            services: &services,
+            settings: &settings,
+        };
+
+        rust_i18n::set_locale("zh-CN");
+        let zh_cmds = plugin.commands(&ctx);
+        assert_eq!(zh_cmds[0].category, "代码托管");
+        assert!(zh_cmds[0].label.contains("账号"));
+        assert!(zh_cmds[1].label.contains("拉取请求"));
+        assert!(zh_cmds[2].label.contains("议题"));
+        assert_eq!(plugin.display_name(), "代码托管（GitHub / GitLab）");
+
+        rust_i18n::set_locale("en");
+        let en_cmds = plugin.commands(&ctx);
+        assert_eq!(en_cmds[0].category, "Forge");
+        assert!(en_cmds[0].label.contains("GitHub"));
+        assert_eq!(en_cmds[1].label, "Pull Requests / Merge Requests");
+        assert_eq!(en_cmds[2].label, "Issues");
     }
 }

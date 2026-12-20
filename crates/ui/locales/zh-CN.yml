@@ -943,6 +943,7 @@ command_palette.category.terminal: 终端
 command_palette.category.logs: 日志
 command_palette.category.settings: 设置
 command_palette.category.pet: 宠物
+command_palette.category.forge: 代码托管
 command_palette.action.refresh: 刷新仓库
 command_palette.action.commit: 提交已暂存改动
 command_palette.action.stash: 储藏当前改动
@@ -1340,3 +1341,14 @@ hub.remote_status_connecting: "远程连接中..."
 hub.remote_status_disconnected: "远程未连接（点击打开时自动连接）"
 hub.remote_status_error: "远程连接异常：%{error}"
 hub.empty_filtered: "当前筛选条件下没有仓库。"
+forge.display_name: "代码托管（GitHub / GitLab）"
+forge.cmd.auth: "连接 / 管理 GitHub / GitLab 账号"
+forge.cmd.pull_requests: "拉取请求 / 合并请求 (PR / MR)"
+forge.cmd.issues: "议题 (Issues)"
+forge.hub.accounts: "GitHub / GitLab"
+forge.hub.accounts_tooltip: "连接或管理 GitHub / GitLab 账号"
+forge.toolbar.connected: "%{provider} 已连接"
+forge.toolbar.connect_provider: "连接 %{provider}"
+forge.toolbar.tooltip: "连接或管理 GitHub / GitLab 多账号"
+forge.sidebar.pull_requests: "拉取请求"
+forge.sidebar.issues: "议题"
