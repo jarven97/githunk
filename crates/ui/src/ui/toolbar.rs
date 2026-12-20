@@ -296,6 +296,8 @@ fn render_breadcrumb(
     } else {
         Combobox::new(&props.repo_switcher)
             .appearance(false)
+            .px_0()
+            .border_0()
             .menu_width(rems(20.).to_pixels(window.rem_size()))
             .menu_max_h(rems(22.5).to_pixels(window.rem_size()))
             .search_placeholder(t!("navigation.search_repository").to_string())
@@ -405,6 +407,8 @@ fn render_breadcrumb(
         .child(
             Combobox::new(&props.branch_switcher)
                 .appearance(false)
+                .px_0()
+                .border_0()
                 .menu_width(rems(20.).to_pixels(window.rem_size()))
                 .menu_max_h(rems(22.5).to_pixels(window.rem_size()))
                 .search_placeholder(t!("navigation.search_branch").to_string())

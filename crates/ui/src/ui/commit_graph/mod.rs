@@ -39,7 +39,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla,
-    Pixels, Point, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, TouchPhase,
+    Pixels, Point, ScrollHandle, SharedString, TextAlign, TextRun, TouchPhase,
     Window, canvas, deferred, div, fill, point, px, relative, rems, size,
 };
 
@@ -461,7 +461,7 @@ pub fn render(
                 )
             };
             let body_view = props.body_view;
-            let body_updated = sync_body(
+            let _ = sync_body(
                 &body_view,
                 &props.scroll_handle,
                 &props.horizontal_scroll,
@@ -494,13 +494,7 @@ pub fn render(
                 window,
                 cx,
             );
-            let body_element = if body_updated {
-                body_view.into_any_element()
-            } else {
-                body_view
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element()
-            };
+            let body_element = body_view.into_any_element();
 
             let resize_header_id = |col: CommitGraphColumn| match col {
                 CommitGraphColumn::Ref => "commit-ref-resize-header",

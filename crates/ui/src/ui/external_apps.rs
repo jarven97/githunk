@@ -56,27 +56,43 @@ pub fn append_open_with_menu_items(
     let selected_id = selected.id;
     let selected_label = display_label(&selected);
     let direct_label = crate::t!("open_in.tooltip", app = selected_label).to_string();
-    let direct_icon_app = selected.clone();
-    let direct_label_text = direct_label.clone();
     let on_direct = on_select_app.clone();
-
-    let menu = menu.item(
+    let direct_item = if selected.cached_icon_path.is_some() {
+        let direct_icon_app = selected.clone();
+        let direct_label_text = direct_label.clone();
         PopupMenuItem::element(move |window, _| {
+            // PopupMenu reserves `rems(0.75)` icon slot + `gap_x_1()` (`rems(0.25)`)
+            // on every row when any sibling item carries `.icon(...)`. Compensate
+            // by `-rems(1.0)` so the PNG app icon aligns with native menu icons.
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .ml(rems(-1.0))
+                .gap_x_1()
                 .child(render_app_icon(
                     &direct_icon_app,
-                    rems(1.0).to_pixels(window.rem_size()),
+                    rems(0.875).to_pixels(window.rem_size()),
                 ))
                 .child(div().text_sm().child(direct_label_text.clone()))
         })
         .accessibility_label(direct_label)
         .on_click(move |_, window, cx| {
             on_direct(selected_id, window, cx);
-        }),
-    );
+        })
+    } else {
+        let fallback = match selected.category {
+            ExternalAppCategory::Editor => AssetIconName::Code,
+            ExternalAppCategory::FileManager => AssetIconName::FolderOpen,
+            ExternalAppCategory::Terminal => AssetIconName::Terminal,
+        };
+        PopupMenuItem::new(direct_label)
+            .icon(fallback)
+            .on_click(move |_, window, cx| {
+                on_direct(selected_id, window, cx);
+            })
+    };
+
+    let menu = menu.item(direct_item);
 
     if snapshot.installed.is_empty() {
         return menu;

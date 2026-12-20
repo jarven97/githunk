@@ -542,10 +542,11 @@ fn render_repo_row(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .ml(rems(-1.0))
+                                .gap_x_1()
                                 .pr_2()
-                                .child(icon_fn(px(16.0)))
-                                .child(div().text_xs().child(item_label.clone()))
+                                .child(icon_fn(px(14.0)))
+                                .child(div().text_sm().child(item_label.clone()))
                         })
                         .accessibility_label(label)
                         .on_click(move |_, _, cx| app_cb(app_path.clone(), candidate_id, cx)),
@@ -1355,18 +1356,9 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                     let label = action.label.clone();
                                     let on_action = on_plugin_dropdown.clone();
                                     let item = if let Some(path) = action.icon_path.clone() {
-                                        PopupMenuItem::element(move |_, _| {
-                                            h_flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    Icon::empty()
-                                                        .path(SharedString::from(path.clone()))
-                                                        .size_3p5(),
-                                                )
-                                                .child(label.clone())
-                                        })
-                                        .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
+                                        PopupMenuItem::new(label)
+                                            .icon(Icon::empty().path(SharedString::from(path)))
+                                            .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
                                     } else {
                                         PopupMenuItem::new(label)
                                             .icon(action.icon)
