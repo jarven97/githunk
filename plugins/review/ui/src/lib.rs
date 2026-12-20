@@ -1,0 +1,234 @@
+use std::rc::Rc;
+
+use githunk_plugin_api::{
+    ActivationPolicy, CommandSpec, PluginError, PluginManifest, PluginRegistrar, SettingFieldKind,
+    SettingFieldSpec, SettingsSectionSpec, WorkbenchPlugin,
+};
+use githunk_plugin_review_api::{
+    AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_PLUGIN_ID, ReviewAddCommentCommand,
+    ReviewClearBookmarkCommand, ReviewExportMultiRepoCommand, ReviewStartBranchBaseCommand,
+    ReviewStartBranchIncrementalCommand, ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
+};
+use gpui_kit::App;
+use gpui_kit::assets::IconName;
+
+/// Settings key controlling whether diff gutter review annotations are visible.
+pub const SETTING_SHOW_GUTTER_ANNOTATIONS: &str = "show_gutter_annotations";
+/// Settings key controlling whether submitting a branch range review updates
+/// the incremental branch bookmark automatically.
+pub const SETTING_AUTO_UPDATE_BOOKMARK: &str = "auto_update_bookmark";
+
+/// Built-in Code Review workbench plugin.
+///
+/// The backing [`AsyncReviewStore`] is injected by the host composition root
+/// (`apps/desktop` or `apps/web`) rather than pulled from `AppHost`, keeping
+/// storage lifecycle decoupled from platform primitives.
+pub struct ReviewPlugin {
+    store: Rc<dyn AsyncReviewStore>,
+}
+
+impl ReviewPlugin {
+    pub fn new(store: Rc<dyn AsyncReviewStore>) -> Self {
+        Self { store }
+    }
+
+    pub fn in_memory() -> Self {
+        Self::new(Rc::new(MemoryAsyncReviewStore::default()))
+    }
+
+    pub fn store(&self) -> Rc<dyn AsyncReviewStore> {
+        Rc::clone(&self.store)
+    }
+}
+
+impl WorkbenchPlugin for ReviewPlugin {
+    fn id(&self) -> &'static str {
+        REVIEW_PLUGIN_ID
+    }
+
+    fn display_name(&self) -> String {
+        "Code Review".to_owned()
+    }
+
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: REVIEW_PLUGIN_ID,
+            display_name: "Code Review",
+            version: env!("CARGO_PKG_VERSION"),
+            dependencies: &[],
+            activation: ActivationPolicy::Startup,
+        }
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
+
+        registrar.register_command(
+            CommandSpec::for_marker::<ReviewAddCommentCommand>(
+                "Review",
+                "Add Review Comment",
+                IconName::Plus,
+            )
+            .with_keywords(vec![
+                "review".into(),
+                "comment".into(),
+                "annotate".into(),
+                "diff".into(),
+            ]),
+        );
+        registrar.register_command(
+            CommandSpec::for_marker::<ReviewStartBranchIncrementalCommand>(
+                "Review",
+                "Review Unreviewed Branch Changes",
+                IconName::GitBranch,
+            )
+            .with_keywords(vec![
+                "review".into(),
+                "branch".into(),
+                "incremental".into(),
+            ]),
+        );
+        registrar.register_command(
+            CommandSpec::for_marker::<ReviewStartBranchBaseCommand>(
+                "Review",
+                "Review Branch Against Base",
+                IconName::GitCompare,
+            )
+            .with_keywords(vec!["review".into(), "branch".into(), "base".into()]),
+        );
+        registrar.register_command(
+            CommandSpec::for_marker::<ReviewClearBookmarkCommand>(
+                "Review",
+                "Clear Branch Review Bookmark",
+                IconName::Trash,
+            )
+            .with_keywords(vec!["review".into(), "bookmark".into(), "clear".into()]),
+        );
+        registrar.register_command(
+            CommandSpec::for_marker::<ReviewExportMultiRepoCommand>(
+                "Review",
+                "Export Multi-Repo Review Markdown",
+                IconName::FileText,
+            )
+            .with_keywords(vec!["review".into(), "export".into(), "markdown".into()]),
+        );
+        registrar.register_command(
+            CommandSpec::for_marker::<ReviewToggleAnnotationsCommand>(
+                "Review",
+                "Toggle Review Gutter Annotations",
+                IconName::Eye,
+            )
+            .with_keywords(vec![
+                "review".into(),
+                "annotations".into(),
+                "toggle".into(),
+            ]),
+        );
+
+        registrar.register_settings_section(SettingsSectionSpec {
+            plugin_id: REVIEW_PLUGIN_ID,
+            title: "Code Review".to_owned(),
+            description: Some("Configure local review ledger annotations and branch bookmarks.".to_owned()),
+            fields: vec![
+                SettingFieldSpec {
+                    key: SETTING_SHOW_GUTTER_ANNOTATIONS.to_owned(),
+                    label: "Show review gutter annotations".to_owned(),
+                    description: Some(
+                        "Display comment badges next to annotated lines in the diff viewer."
+                            .to_owned(),
+                    ),
+                    kind: SettingFieldKind::Bool { default: true },
+                },
+                SettingFieldSpec {
+                    key: SETTING_AUTO_UPDATE_BOOKMARK.to_owned(),
+                    label: "Update branch review bookmark on submit".to_owned(),
+                    description: Some(
+                        "Automatically advance the branch review bookmark after saving a range review."
+                            .to_owned(),
+                    ),
+                    kind: SettingFieldKind::Bool { default: true },
+                },
+            ],
+        });
+
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use githunk_plugin_api::{CommandMarker, PluginHost, PluginStatus};
+    use githunk_plugin_review_api::{
+        ReviewAuthorRef, ReviewRecord, ReviewSource, ReviewTarget, ReviewVerdict,
+        SwappableAsyncReviewStore,
+    };
+
+    #[gpui_kit::test]
+    fn review_plugin_mounts_and_provides_injected_store_service(cx: &mut gpui_kit::TestAppContext) {
+        let backing = Rc::new(MemoryAsyncReviewStore::default());
+        let swappable = SwappableAsyncReviewStore::new(backing);
+        let plugin = Rc::new(ReviewPlugin::new(Rc::new(swappable.clone())));
+
+        let mut host = PluginHost::new();
+        host.register(plugin);
+        cx.update(|cx| {
+            host.mount_all(cx).expect("mount review plugin");
+        });
+
+        assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
+        assert!(host.services().has::<ReviewStoreServiceKey>());
+        assert!(
+            host.command_bus()
+                .get(ReviewAddCommentCommand::ID)
+                .is_some()
+        );
+        assert!(
+            host.command_bus()
+                .get(ReviewExportMultiRepoCommand::ID)
+                .is_some()
+        );
+        assert_eq!(host.settings_sections().len(), 1);
+        assert_eq!(host.settings_sections()[0].plugin_id, REVIEW_PLUGIN_ID);
+
+        let store = host
+            .services()
+            .get::<ReviewStoreServiceKey>()
+            .expect("review store service");
+        futures::executor::block_on(async {
+            let record = ReviewRecord {
+                id: "rev-plugin-test".to_owned(),
+                source: ReviewSource::Local,
+                repo_id: "repo-1".to_owned(),
+                submodule_path: None,
+                target: ReviewTarget::Commit {
+                    oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+                },
+                reviewer: ReviewAuthorRef {
+                    name: "Tester".to_owned(),
+                    email: "tester@example.com".to_owned(),
+                },
+                reviewees: Vec::new(),
+                verdict: ReviewVerdict::Approved,
+                summary: "Looks good".to_owned(),
+                comments: Vec::new(),
+                total_files: 1,
+                covered_commits: 1,
+                covered_insertions: 2,
+                covered_deletions: 1,
+                created_at: 100,
+                updated_at: 100,
+            };
+            store.save_record(record).await.unwrap();
+            assert_eq!(store.stats().await.unwrap().total_records, 1);
+
+            // Swapping the backing store is immediately visible through the service key.
+            swappable.replace(Rc::new(MemoryAsyncReviewStore::default()));
+            assert_eq!(store.stats().await.unwrap().total_records, 0);
+        });
+    }
+}

@@ -297,9 +297,7 @@ pub fn exceeds_syntax_highlight_limits(text: &str) -> bool {
 pub fn is_unchanged_two_sided_diff(files: &[DiffFile]) -> bool {
     !files.is_empty()
         && files.iter().all(|file| {
-            file.additions() == 0
-                && file.deletions() == 0
-                && file.source_lines().next().is_some()
+            file.additions() == 0 && file.deletions() == 0 && file.source_lines().next().is_some()
         })
 }
 
@@ -1208,12 +1206,9 @@ mod extra_language_tests {
         use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 
         let content = b"fn main() {\n    println!(\"hi\");\n}\n";
-        let blob = githunk_review_model::diff_blobs(
-            std::path::Path::new("new_name.rs"),
-            content,
-            content,
-        )
-        .expect("diff identical blobs");
+        let blob =
+            githunk_review_model::diff_blobs(std::path::Path::new("new_name.rs"), content, content)
+                .expect("diff identical blobs");
         let display_patch = prepare_display_patch(&blob.full_patch);
         let files = DiffFile::parse(display_patch.as_ref()).expect("parse pure rename patch");
         assert_eq!(files.len(), 1);

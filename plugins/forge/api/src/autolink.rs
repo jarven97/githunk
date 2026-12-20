@@ -117,10 +117,7 @@ pub fn parse_autolinks(text: &str, custom_rules: &[AutolinkRule]) -> Vec<Autolin
             continue;
         };
         for m in re.find_iter(text) {
-            if spans
-                .iter()
-                .any(|s| m.start() < s.end && m.end() > s.start)
-            {
+            if spans.iter().any(|s| m.start() < s.end && m.end() > s.start) {
                 continue;
             }
             let key = m.as_str().to_owned();

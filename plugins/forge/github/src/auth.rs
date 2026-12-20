@@ -6,10 +6,15 @@ use githunk_plugin_forge_api::{
 };
 
 use crate::GitHubForgeProvider;
-use crate::dto::{GhAuthenticatedUser, GhDeviceCodeResponse, GhDevicePollResponse, GhOrg, GhUserEmail};
+use crate::dto::{
+    GhAuthenticatedUser, GhDeviceCodeResponse, GhDevicePollResponse, GhOrg, GhUserEmail,
+};
 
 impl GitHubForgeProvider {
-    pub(crate) fn get_current_user_impl(&self, host: &str) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
+    pub(crate) fn get_current_user_impl(
+        &self,
+        host: &str,
+    ) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
         let base = Self::api_base_url(host);
         let headers = self.build_headers(host, false);
         let user_req = ForgeHttpRequest {
@@ -74,7 +79,6 @@ impl GitHubForgeProvider {
         })
     }
 
-
     pub(crate) fn start_device_flow_impl(&self, host: &str) -> ForgeFuture<DeviceCodeChallenge> {
         let (client_id, scope) = match self.oauth_client_id() {
             Ok(pair) => pair,
@@ -113,7 +117,11 @@ impl GitHubForgeProvider {
         })
     }
 
-    pub(crate) fn poll_device_flow_impl(&self, host: &str, device_code: &str) -> ForgeFuture<DevicePollOutcome> {
+    pub(crate) fn poll_device_flow_impl(
+        &self,
+        host: &str,
+        device_code: &str,
+    ) -> ForgeFuture<DevicePollOutcome> {
         let (client_id, _) = match self.oauth_client_id() {
             Ok(pair) => pair,
             Err(err) => return Box::pin(async move { Err(err) }),
@@ -165,5 +173,4 @@ impl GitHubForgeProvider {
             }
         })
     }
-
 }

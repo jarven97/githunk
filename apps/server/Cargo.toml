@@ -20,7 +20,7 @@ githunk-backend.workspace = true
 githunk-git-core.workspace = true
 githunk-git-types.workspace = true
 githunk-plugin-remote-proto = { workspace = true, features = ["compression", "deflate", "git-types"] }
-githunk-review-ledger.workspace = true
+githunk-plugin-review-ledger.workspace = true
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 log.workspace = true

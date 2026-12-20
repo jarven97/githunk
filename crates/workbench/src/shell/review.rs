@@ -5,7 +5,7 @@ use std::sync::Arc;
 use githunk_git_types::{
     ChangeKind, CommitPair, FileChange, RepoContext, default_review_base_branch, oid_hex,
 };
-use githunk_review_ledger::{
+use githunk_plugin_review_api::{
     BranchReviewBookmark, ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewDraft,
     ReviewMarkdownInput, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
     draft_key_for_commit, draft_key_for_range, format_multi_repo_review_markdown,
@@ -179,6 +179,17 @@ pub(super) fn join_safe_submodule_dir(
 }
 
 impl AppShell {
+    pub(crate) fn review_store(
+        &self,
+    ) -> std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore> {
+        self.plugins
+            .services()
+            .get::<githunk_plugin_review_api::ReviewStoreServiceKey>()
+            .unwrap_or_else(|| {
+                std::rc::Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default())
+            })
+    }
+
     fn resolve_review_root_path(&self, repo_id: &str, cx: &App) -> Option<PathBuf> {
         self.tab_state
             .workspaces
@@ -1051,7 +1062,7 @@ impl AppShell {
         else {
             return;
         };
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         let work_dir = context.work_dir.clone();
         let display_name = self.resolve_review_repo_display_name(
             &context.repo_id,
@@ -1161,7 +1172,7 @@ impl AppShell {
         else {
             return;
         };
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         let host = self.host.clone();
         let work_dir = context.work_dir.clone();
         let display_name = self.resolve_review_repo_display_name(
@@ -1202,7 +1213,7 @@ impl AppShell {
         else {
             return;
         };
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         let host = self.host.clone();
         let work_dir = context.work_dir.clone();
         let display_name = self.resolve_review_repo_display_name(
@@ -1439,7 +1450,7 @@ impl AppShell {
             .and_then(|id| self.tab_state.workspaces.get(id))
             .map(|ws| ws.name.clone())
             .unwrap_or_default();
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         let host = self.host.clone();
         let window_handle = window.window_handle();
         let app_weak = cx.weak_entity();
@@ -1965,7 +1976,7 @@ impl AppShell {
             return;
         };
         self.review.saving_review = true;
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         let context_key = context.key;
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
@@ -2178,7 +2189,7 @@ impl AppShell {
         let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
             return;
         };
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         cx.spawn(async move |this, cx| {
             let bookmark = review_store
                 .bookmark_for(context.common_dir.clone(), branch_ref.clone())
@@ -2284,7 +2295,7 @@ impl AppShell {
             );
             return;
         };
-        let review_store = self.services.review_store.clone();
+        let review_store = self.review_store();
         cx.spawn(async move |this, cx| {
             match review_store
                 .remove_bookmark(common_dir, branch_ref.clone())
@@ -2384,7 +2395,7 @@ async fn resolve_configured_reviewer(
 async fn build_review_record_async(
     request: ReviewBuildRequest,
     bundle: &githunk_backend::RepoServiceBundle,
-    store: &dyn githunk_backend::AsyncReviewStore,
+    store: &dyn githunk_plugin_review_api::AsyncReviewStore,
 ) -> ReviewRecord {
     build_review_record_with_cache(request, bundle, store, None).await
 }
@@ -2392,7 +2403,7 @@ async fn build_review_record_async(
 async fn build_review_record_with_cache(
     request: ReviewBuildRequest,
     bundle: &githunk_backend::RepoServiceBundle,
-    store: &dyn githunk_backend::AsyncReviewStore,
+    store: &dyn githunk_plugin_review_api::AsyncReviewStore,
     reviewer_cache: Option<&mut HashMap<Option<PathBuf>, ReviewAuthorRef>>,
 ) -> ReviewRecord {
     let timestamp = if request.use_draft_timestamp {
@@ -3102,7 +3113,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use githunk_review_ledger::{
+    use githunk_plugin_review_api::{
         ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewSource,
         ReviewTarget, ReviewVerdict,
     };

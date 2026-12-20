@@ -93,7 +93,10 @@ impl VirtualWorkspaceOverlay {
             self.working.remove(&path);
             return;
         }
-        if matches!(self.working.get(&path), Some(VirtualFileChange::Create { .. })) {
+        if matches!(
+            self.working.get(&path),
+            Some(VirtualFileChange::Create { .. })
+        ) {
             self.working.insert(
                 path,
                 VirtualFileChange::Create {
@@ -114,7 +117,10 @@ impl VirtualWorkspaceOverlay {
     /// Marks an existing file as deleted in the working overlay.
     pub fn delete_file(&mut self, path: impl Into<String>, base_content: impl Into<String>) {
         let path = path.into();
-        if matches!(self.working.get(&path), Some(VirtualFileChange::Create { .. })) {
+        if matches!(
+            self.working.get(&path),
+            Some(VirtualFileChange::Create { .. })
+        ) {
             self.working.remove(&path);
             return;
         }
@@ -200,9 +206,7 @@ impl VirtualWorkspaceOverlay {
                     path: path.clone(),
                     content: content.clone(),
                 },
-                VirtualFileChange::Delete { .. } => {
-                    AtomicFileAction::Delete { path: path.clone() }
-                }
+                VirtualFileChange::Delete { .. } => AtomicFileAction::Delete { path: path.clone() },
             })
             .collect()
     }

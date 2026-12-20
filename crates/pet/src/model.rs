@@ -985,12 +985,20 @@ impl PetAchievement {
 impl PetDaypart {
     pub fn label(self) -> SharedString {
         match self {
-            PetDaypart::EarlyMorning => rust_i18n::t!("pet.daypart.early_morning").to_string().into(),
+            PetDaypart::EarlyMorning => rust_i18n::t!("pet.daypart.early_morning")
+                .to_string()
+                .into(),
             PetDaypart::MorningWork => rust_i18n::t!("pet.daypart.morning_work").to_string().into(),
             PetDaypart::MiddayBreak => rust_i18n::t!("pet.daypart.midday_break").to_string().into(),
-            PetDaypart::AfternoonTea => rust_i18n::t!("pet.daypart.afternoon_tea").to_string().into(),
-            PetDaypart::EveningWindDown => rust_i18n::t!("pet.daypart.evening_wind_down").to_string().into(),
-            PetDaypart::NightCompanion => rust_i18n::t!("pet.daypart.night_companion").to_string().into(),
+            PetDaypart::AfternoonTea => rust_i18n::t!("pet.daypart.afternoon_tea")
+                .to_string()
+                .into(),
+            PetDaypart::EveningWindDown => rust_i18n::t!("pet.daypart.evening_wind_down")
+                .to_string()
+                .into(),
+            PetDaypart::NightCompanion => rust_i18n::t!("pet.daypart.night_companion")
+                .to_string()
+                .into(),
             PetDaypart::LateNight => rust_i18n::t!("pet.daypart.late_night").to_string().into(),
         }
     }
@@ -999,31 +1007,65 @@ impl PetDaypart {
 impl PetRoutineActivity {
     pub fn label(self) -> SharedString {
         match self {
-            Self::MorningStretch => rust_i18n::t!("pet.routine.morning_stretch").to_string().into(),
-            Self::MorningCoffee => rust_i18n::t!("pet.routine.morning_coffee").to_string().into(),
-            Self::FocusedPatrol => rust_i18n::t!("pet.routine.focused_patrol").to_string().into(),
+            Self::MorningStretch => rust_i18n::t!("pet.routine.morning_stretch")
+                .to_string()
+                .into(),
+            Self::MorningCoffee => rust_i18n::t!("pet.routine.morning_coffee")
+                .to_string()
+                .into(),
+            Self::FocusedPatrol => rust_i18n::t!("pet.routine.focused_patrol")
+                .to_string()
+                .into(),
             Self::LunchSnack => rust_i18n::t!("pet.routine.lunch_snack").to_string().into(),
             Self::MiddayNap => rust_i18n::t!("pet.routine.midday_nap").to_string().into(),
-            Self::AfternoonTea => rust_i18n::t!("pet.routine.afternoon_tea").to_string().into(),
-            Self::SunsetStroll => rust_i18n::t!("pet.routine.sunset_stroll").to_string().into(),
+            Self::AfternoonTea => rust_i18n::t!("pet.routine.afternoon_tea")
+                .to_string()
+                .into(),
+            Self::SunsetStroll => rust_i18n::t!("pet.routine.sunset_stroll")
+                .to_string()
+                .into(),
             Self::NightLamp => rust_i18n::t!("pet.routine.night_lamp").to_string().into(),
-            Self::LateNightDoze => rust_i18n::t!("pet.routine.late_night_doze").to_string().into(),
-            Self::WeekendLounge => rust_i18n::t!("pet.routine.weekend_lounge").to_string().into(),
+            Self::LateNightDoze => rust_i18n::t!("pet.routine.late_night_doze")
+                .to_string()
+                .into(),
+            Self::WeekendLounge => rust_i18n::t!("pet.routine.weekend_lounge")
+                .to_string()
+                .into(),
         }
     }
 
     pub fn status_label(self) -> SharedString {
         match self {
-            Self::MorningStretch => rust_i18n::t!("pet.routine.status.morning_stretch").to_string().into(),
-            Self::MorningCoffee => rust_i18n::t!("pet.routine.status.morning_coffee").to_string().into(),
-            Self::FocusedPatrol => rust_i18n::t!("pet.routine.status.focused_patrol").to_string().into(),
-            Self::LunchSnack => rust_i18n::t!("pet.routine.status.lunch_snack").to_string().into(),
-            Self::MiddayNap => rust_i18n::t!("pet.routine.status.midday_nap").to_string().into(),
-            Self::AfternoonTea => rust_i18n::t!("pet.routine.status.afternoon_tea").to_string().into(),
-            Self::SunsetStroll => rust_i18n::t!("pet.routine.status.sunset_stroll").to_string().into(),
-            Self::NightLamp => rust_i18n::t!("pet.routine.status.night_lamp").to_string().into(),
-            Self::LateNightDoze => rust_i18n::t!("pet.routine.status.late_night_doze").to_string().into(),
-            Self::WeekendLounge => rust_i18n::t!("pet.routine.status.weekend_lounge").to_string().into(),
+            Self::MorningStretch => rust_i18n::t!("pet.routine.status.morning_stretch")
+                .to_string()
+                .into(),
+            Self::MorningCoffee => rust_i18n::t!("pet.routine.status.morning_coffee")
+                .to_string()
+                .into(),
+            Self::FocusedPatrol => rust_i18n::t!("pet.routine.status.focused_patrol")
+                .to_string()
+                .into(),
+            Self::LunchSnack => rust_i18n::t!("pet.routine.status.lunch_snack")
+                .to_string()
+                .into(),
+            Self::MiddayNap => rust_i18n::t!("pet.routine.status.midday_nap")
+                .to_string()
+                .into(),
+            Self::AfternoonTea => rust_i18n::t!("pet.routine.status.afternoon_tea")
+                .to_string()
+                .into(),
+            Self::SunsetStroll => rust_i18n::t!("pet.routine.status.sunset_stroll")
+                .to_string()
+                .into(),
+            Self::NightLamp => rust_i18n::t!("pet.routine.status.night_lamp")
+                .to_string()
+                .into(),
+            Self::LateNightDoze => rust_i18n::t!("pet.routine.status.late_night_doze")
+                .to_string()
+                .into(),
+            Self::WeekendLounge => rust_i18n::t!("pet.routine.status.weekend_lounge")
+                .to_string()
+                .into(),
         }
     }
 

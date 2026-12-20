@@ -13,9 +13,8 @@ use std::rc::Rc;
 
 use githunk_backend::AsyncTerminalExecutor;
 use githunk_terminal::{
-    DEFAULT_COLUMNS, DEFAULT_ROWS, TerminalBackend, TerminalBackendFactory,
-    TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode, TerminalView,
-    TerminalViewEvent,
+    DEFAULT_COLUMNS, DEFAULT_ROWS, TerminalBackend, TerminalBackendFactory, TerminalRenderSnapshot,
+    TerminalScrollCommand, TerminalSelectionMode, TerminalView, TerminalViewEvent,
 };
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{Context, Keystroke, Pixels, Size};

@@ -130,11 +130,23 @@ impl AppShell {
 
     pub fn build_activity_bar_items(&self) -> Vec<ui::ActivityBarItem> {
         let builtin_tooltips = [
-            (settings::SidebarPanel::Local, t!("sidebar.branches").to_string()),
-            (settings::SidebarPanel::Stashes, t!("sidebar.stashes").to_string()),
+            (
+                settings::SidebarPanel::Local,
+                t!("sidebar.branches").to_string(),
+            ),
+            (
+                settings::SidebarPanel::Stashes,
+                t!("sidebar.stashes").to_string(),
+            ),
             (settings::SidebarPanel::Tags, t!("sidebar.tags").to_string()),
-            (settings::SidebarPanel::Worktrees, t!("sidebar.worktrees").to_string()),
-            (settings::SidebarPanel::Submodules, t!("sidebar.submodules").to_string()),
+            (
+                settings::SidebarPanel::Worktrees,
+                t!("sidebar.worktrees").to_string(),
+            ),
+            (
+                settings::SidebarPanel::Submodules,
+                t!("sidebar.submodules").to_string(),
+            ),
             (
                 settings::SidebarPanel::FileTree,
                 t!("sidebar.activity_file_tree").to_string(),

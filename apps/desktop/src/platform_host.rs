@@ -63,9 +63,8 @@ pub(crate) fn desktop_platform_callbacks(
                             started,
                         );
                         cx.update(|cx| {
-                            local_service_for_update.set_cli(
-                                githunk_git_core::GitCli::with_environment(environment),
-                            );
+                            local_service_for_update
+                                .set_cli(githunk_git_core::GitCli::with_environment(environment));
                             on_ready(cx);
                         });
                     }
@@ -139,7 +138,7 @@ pub(crate) fn new_desktop_app(
     } else {
         crate::app::AppBootstrapPaths {
             activity_cache_dir: githunk_activity::cache::default_activity_cache_dir(),
-            reviews_dir: githunk_backend::default_reviews_dir(),
+            reviews_dir: githunk_plugin_review_api::default_reviews_dir(),
             settings_path: Some(crate::settings::default_path()),
             keymap_path: Some(crate::keymap::default_path()),
             workspaces_path: Some(crate::workspaces::default_path()),
@@ -158,12 +157,13 @@ pub(crate) fn new_desktop_app(
         .workspaces_path
         .clone()
         .unwrap_or_else(|| settings_store_path.with_file_name("workspaces.json"));
-    let review_ledger_store = githunk_backend::LocalReviewStore::new(paths.reviews_dir.clone());
+    let review_ledger_store =
+        githunk_plugin_review_api::LocalReviewStore::new(paths.reviews_dir.clone());
 
     struct DesktopBackendParts {
         delivery_runner: Option<githunk_backend::AsyncDeliveryRunner>,
         local_git_service: Rc<githunk_git_core::LocalAsyncGitService>,
-        review_store: Rc<dyn githunk_backend::AsyncReviewStore>,
+        review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
         persistence_store: Rc<dyn githunk_backend::AsyncPersistenceStore>,
     }
 
@@ -183,7 +183,7 @@ pub(crate) fn new_desktop_app(
                 Arc::clone(&runner),
             )),
             review_store: Rc::new(
-                githunk_backend::local_stores::LocalAsyncReviewStore::with_runner(
+                githunk_plugin_review_api::LocalAsyncReviewStore::with_runner(
                     review_ledger_store,
                     Arc::clone(&runner),
                 ),
@@ -204,7 +204,7 @@ pub(crate) fn new_desktop_app(
         local_git_service: Rc::new(githunk_git_core::LocalAsyncGitService::new(
             githunk_git_core::GitCli::default(),
         )),
-        review_store: Rc::new(githunk_backend::local_stores::LocalAsyncReviewStore::new(
+        review_store: Rc::new(githunk_plugin_review_api::LocalAsyncReviewStore::new(
             review_ledger_store,
         )),
         persistence_store: Rc::new(
@@ -229,7 +229,6 @@ pub(crate) fn new_desktop_app(
     );
     let services = githunk_backend::AppServices {
         router,
-        review_store: parts.review_store,
         persistence: parts.persistence_store,
         activity,
         terminal: None,
@@ -251,6 +250,13 @@ pub(crate) fn new_desktop_app(
             .with_backend_factory(Rc::new(crate::terminal_pty::PtyTerminalFactory)),
     ))
     .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()));
+
+    #[cfg(feature = "plugin-review")]
+    let app = app.with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
+        parts.review_store,
+    )));
+    #[cfg(not(feature = "plugin-review"))]
+    let _ = parts.review_store;
 
     #[cfg(feature = "plugin-remote")]
     let app = app.with_plugin(Rc::new(githunk_plugin_remote_ui::SshRemotePlugin::new(
@@ -482,9 +488,7 @@ impl AppHost for DesktopAppHost {
             .arg(safe_url)
             .spawn();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let spawn_result = std::process::Command::new("xdg-open")
-            .arg(safe_url)
-            .spawn();
+        let spawn_result = std::process::Command::new("xdg-open").arg(safe_url).spawn();
         spawn_result
             .map(|_| ())
             .map_err(|err| PlatformError::Failed(err.to_string()))
@@ -567,13 +571,7 @@ impl AppHost for DesktopAppHost {
         {
             const KEYCHAIN_SERVICE: &str = "dev.GitHunk.GitHunk";
             let output = std::process::Command::new("/usr/bin/security")
-                .args([
-                    "delete-generic-password",
-                    "-s",
-                    KEYCHAIN_SERVICE,
-                    "-a",
-                    key,
-                ])
+                .args(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", key])
                 .output()
                 .map_err(|err| PlatformError::Failed(err.to_string()))?;
             if output.status.success() || output.status.code() == Some(44) {
@@ -603,7 +601,9 @@ impl AppHost for DesktopAppHost {
 pub(crate) fn validate_external_url(raw: &str) -> Result<&str, PlatformError> {
     let url = raw.trim();
     if url.is_empty() {
-        return Err(PlatformError::Failed("external URL must not be empty".into()));
+        return Err(PlatformError::Failed(
+            "external URL must not be empty".into(),
+        ));
     }
     if url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return Err(PlatformError::Failed(
@@ -670,7 +670,11 @@ mod security_tests {
 
     #[test]
     fn validate_external_url_allows_http_and_https_with_queries() {
-        let https_url = ["https", "://example.invalid/org/repo/pull/42?tab=files&w=1#top"].concat();
+        let https_url = [
+            "https",
+            "://example.invalid/org/repo/pull/42?tab=files&w=1#top",
+        ]
+        .concat();
         assert_eq!(validate_external_url(&https_url).unwrap(), https_url);
 
         let http_url = ["HTTP", "://localhost:8080/callback?code=abc"].concat();

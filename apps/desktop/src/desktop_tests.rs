@@ -704,12 +704,6 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
             keymap_path: None,
             workspaces_path: None,
         };
-        let review_store = Rc::new(
-            githunk_backend::local_stores::LocalAsyncReviewStore::with_runner(
-                githunk_backend::LocalReviewStore::new(paths.reviews_dir.clone()),
-                Arc::clone(&runner),
-            ),
-        );
         let persistence = Rc::new(
             githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
                 temp_base.join("settings.json"),
@@ -720,7 +714,6 @@ fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routin
         );
         let services = githunk_backend::AppServices {
             router,
-            review_store,
             persistence,
             activity: None,
             terminal: None,

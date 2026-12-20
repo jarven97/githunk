@@ -2,10 +2,9 @@ use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeRepoRef,
-    ForgeStateFilter, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery,
-    PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
-    percent_encode_query,
+    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeRepoRef, ForgeStateFilter,
+    IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary,
+    ReviewDecision, SubmitReviewRequest, percent_encode_query,
 };
 
 use crate::GitHubForgeProvider;
@@ -53,7 +52,10 @@ impl GitHubForgeProvider {
         let base = Self::api_base_url(&repo.host);
         let pr_req = ForgeHttpRequest {
             method: HttpMethod::Get,
-            url: format!("{base}/repos/{}/{}/pulls/{number}", repo.namespace, repo.name),
+            url: format!(
+                "{base}/repos/{}/{}/pulls/{number}",
+                repo.namespace, repo.name
+            ),
             headers: self.build_headers(&repo.host, false),
             body: None,
         };
@@ -210,11 +212,18 @@ impl GitHubForgeProvider {
         })
     }
 
-    pub(crate) fn get_issue_impl(&self, repo: &ForgeRepoRef, number: u64) -> ForgeFuture<IssueDetail> {
+    pub(crate) fn get_issue_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+    ) -> ForgeFuture<IssueDetail> {
         let base = Self::api_base_url(&repo.host);
         let issue_req = ForgeHttpRequest {
             method: HttpMethod::Get,
-            url: format!("{base}/repos/{}/{}/issues/{number}", repo.namespace, repo.name),
+            url: format!(
+                "{base}/repos/{}/{}/issues/{number}",
+                repo.namespace, repo.name
+            ),
             headers: self.build_headers(&repo.host, false),
             body: None,
         };
@@ -274,7 +283,6 @@ impl GitHubForgeProvider {
     }
 
     // ---- Account Repositories & CI ----
-
 
     pub(crate) fn get_branch_ci_status_impl(
         &self,
@@ -339,5 +347,4 @@ impl GitHubForgeProvider {
     }
 
     // ---- Clone-less Virtual Workspace / Git Data API ----
-
 }

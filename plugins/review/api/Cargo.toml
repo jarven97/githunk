@@ -1,0 +1,13 @@
+[package]
+name = "githunk-plugin-review-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-plugin-api.workspace = true
+githunk-plugin-review-ledger.workspace = true
+
+[lints]
+workspace = true

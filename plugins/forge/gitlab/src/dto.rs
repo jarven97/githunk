@@ -328,4 +328,3 @@ pub(crate) struct GlCommitCreated {
     #[serde(default)]
     pub(crate) web_url: Option<String>,
 }
-

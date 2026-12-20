@@ -120,9 +120,7 @@ impl ImmutableShaCache {
     }
 
     pub fn put_file_diff(&self, base_sha: String, head_sha: String, path: String, diff: FileDiff) {
-        self.file_diffs
-            .lock()
-            .put((base_sha, head_sha, path), diff);
+        self.file_diffs.lock().put((base_sha, head_sha, path), diff);
     }
 
     pub fn clear(&self) {

@@ -2807,7 +2807,8 @@ impl AppShell {
                                 format!("{log_action} oid={log_oid}: {error}"),
                                 started,
                             );
-                            tab.error = Some(format_git_remote_error(&error.to_string(), &tab.origin));
+                            tab.error =
+                                Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             failed = true;
                             cx.notify();
                             false
@@ -3993,7 +3994,8 @@ impl AppShell {
                                 format!("{log_detail}: {error}"),
                                 started,
                             );
-                            tab.error = Some(format_git_remote_error(&error.to_string(), &tab.origin));
+                            tab.error =
+                                Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             failed = true;
                             cx.notify();
                             false
@@ -5261,7 +5263,8 @@ impl AppShell {
                                 format!("{log_detail}: {error}"),
                                 started,
                             );
-                            tab.error = Some(format_git_remote_error(&error.to_string(), &tab.origin));
+                            tab.error =
+                                Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             cx.notify();
                             false
                         }

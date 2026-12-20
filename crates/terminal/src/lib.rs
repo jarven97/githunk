@@ -435,8 +435,7 @@ impl TerminalView {
         let cell_h = f32::from(cell_size.height).max(1.0);
         let rel_x =
             (f32::from(position.x) - f32::from(bounds.left()) - TERMINAL_PADDING_X).max(0.0);
-        let rel_y =
-            (f32::from(position.y) - f32::from(bounds.top()) - TERMINAL_PADDING_Y).max(0.0);
+        let rel_y = (f32::from(position.y) - f32::from(bounds.top()) - TERMINAL_PADDING_Y).max(0.0);
         let col = (rel_x / cell_w).floor().clamp(0.0, (cols - 1) as f32) as usize;
         let line = (rel_y / cell_h).floor().clamp(0.0, (rows - 1) as f32) as usize;
         let right_half = rel_x - col as f32 * cell_w >= cell_w * 0.5;

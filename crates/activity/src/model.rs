@@ -5,7 +5,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike, Weekday};
 use githunk_git_types::{CommitLineStats, RepoActivityHeaderScan};
 use githunk_pet::{PetActivityDay, PetActivitySummary};
-use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewVerdict};
+use githunk_plugin_review_api::{ReviewRecord, ReviewSeverity, ReviewVerdict};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActivityDimension {

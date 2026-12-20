@@ -3,8 +3,8 @@ use std::sync::Arc;
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeBranch, ForgeCommit,
-    ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag,
-    ForgeTreeEntry, ForgeTreeEntryKind, percent_encode_query,
+    ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry,
+    ForgeTreeEntryKind, percent_encode_query,
 };
 
 use crate::GitLabForgeProvider;
@@ -41,7 +41,6 @@ impl GitLabForgeProvider {
                 .collect())
         })
     }
-
 
     pub(crate) fn get_repository_impl(
         &self,
@@ -200,7 +199,12 @@ impl GitLabForgeProvider {
         })
     }
 
-    pub(crate) fn get_blob_impl(&self, repo: &ForgeRepoRef, path: &str, git_ref: &str) -> ForgeFuture<String> {
+    pub(crate) fn get_blob_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        path: &str,
+        git_ref: &str,
+    ) -> ForgeFuture<String> {
         let http_req = ForgeHttpRequest {
             method: HttpMethod::Get,
             url: format!(

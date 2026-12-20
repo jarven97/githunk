@@ -6,10 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["plugin-remote", "plugin-github", "plugin-gitlab"]
+default = ["plugin-remote", "plugin-github", "plugin-gitlab", "plugin-review"]
 plugin-remote = ["dep:githunk-plugin-remote-client", "dep:githunk-plugin-remote-ui"]
 plugin-github = ["dep:githunk-plugin-forge-ui", "dep:githunk-plugin-forge-github"]
 plugin-gitlab = ["dep:githunk-plugin-forge-ui", "dep:githunk-plugin-forge-gitlab"]
+plugin-review = ["dep:githunk-plugin-review-api", "dep:githunk-plugin-review-ui"]
 
 [dependencies]
 githunk-activity.workspace = true
@@ -26,6 +27,8 @@ githunk-pet.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-remote-client = { workspace = true, optional = true }
 githunk-plugin-remote-ui = { workspace = true, optional = true }
+githunk-plugin-review-api = { workspace = true, optional = true }
+githunk-plugin-review-ui = { workspace = true, optional = true }
 githunk-review-model.workspace = true
 githunk-terminal.workspace = true
 alacritty_terminal.workspace = true

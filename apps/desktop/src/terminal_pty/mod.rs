@@ -38,9 +38,9 @@ use githunk_terminal::{
     TerminalRenderSnapshot, TerminalScrollCommand, TerminalSelectionMode, TerminalView,
     TerminalViewEvent, encode_paste_bytes, format_exited_banner, format_spawn_failed_banner,
 };
-use gpui_kit::component::ThemeColor;
 #[cfg(not(test))]
 use gpui_kit::Task;
+use gpui_kit::component::ThemeColor;
 use gpui_kit::{ClipboardItem, Context, Hsla, Keystroke, Pixels, Rgba, Size};
 
 use keymap::*;
@@ -168,7 +168,11 @@ impl PtyTerminalBackend {
         }
     }
 
-    fn apply_event(&mut self, event: TerminalEvent, cx: &mut Context<TerminalView>) -> Option<TerminalViewEvent> {
+    fn apply_event(
+        &mut self,
+        event: TerminalEvent,
+        cx: &mut Context<TerminalView>,
+    ) -> Option<TerminalViewEvent> {
         match event {
             TerminalEvent::Wakeup => None,
             TerminalEvent::Title(title) => {
@@ -345,8 +349,7 @@ impl TerminalBackend for PtyTerminalBackend {
                 underline: flags.intersects(Flags::ALL_UNDERLINES),
                 strikeout: flags.contains(Flags::STRIKEOUT),
                 wide: flags.contains(Flags::WIDE_CHAR),
-                spacer: flags
-                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
+                spacer: flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
             };
         }
 

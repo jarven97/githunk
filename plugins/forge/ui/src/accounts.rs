@@ -1,12 +1,11 @@
-use std::sync::Arc;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use githunk_plugin_api::PluginSettingsStore;
 use githunk_plugin_forge_api::{
-    AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState,
-    ForgePluginConfig, ForgeProvider, ForgeRegistry, ForgeRepoRef, InlineReviewComment,
-    OAuthTokenSet, ReviewDecision, SubmitReviewRequest, secret_key_for_account,
-    secret_key_for_host,
+    AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState, ForgePluginConfig,
+    ForgeProvider, ForgeRegistry, ForgeRepoRef, InlineReviewComment, OAuthTokenSet, ReviewDecision,
+    SubmitReviewRequest, secret_key_for_account, secret_key_for_host,
 };
 
 use crate::ForgePlugin;
@@ -100,7 +99,7 @@ pub fn build_submit_review_request_from_comments(
     summary_body: String,
     decision: ReviewDecision,
     commit_id: Option<String>,
-    comments: &[githunk_review_ledger::ReviewComment],
+    comments: &[githunk_plugin_review_api::ReviewComment],
 ) -> SubmitReviewRequest {
     let inline_comments = comments
         .iter()
@@ -234,7 +233,6 @@ pub fn clear_account_token_from_host(
     Ok(())
 }
 
-
 pub(crate) async fn finalize_account_authentication(
     host_api: Arc<dyn githunk_platform::AppHost>,
     provider: Rc<dyn ForgeProvider>,
@@ -283,8 +281,14 @@ pub(crate) async fn finalize_account_authentication(
         host: normalized_host,
         login,
         display_name: identity.as_ref().and_then(|i| i.display_name.clone()),
-        emails: identity.as_ref().map(|i| i.emails.clone()).unwrap_or_default(),
-        orgs: identity.as_ref().map(|i| i.orgs.clone()).unwrap_or_default(),
+        emails: identity
+            .as_ref()
+            .map(|i| i.emails.clone())
+            .unwrap_or_default(),
+        orgs: identity
+            .as_ref()
+            .map(|i| i.orgs.clone())
+            .unwrap_or_default(),
         ssh_hosts: merged_ssh_hosts,
         is_default: existing_default,
     };
@@ -292,4 +296,3 @@ pub(crate) async fn finalize_account_authentication(
     save_forge_config(&settings, &config);
     Ok(record)
 }
-

@@ -910,10 +910,16 @@ mod bearer_auth_tests {
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer secret-123"));
         assert_eq!(bearer_token(&headers), Some("secret-123"));
 
-        headers.insert(AUTHORIZATION, HeaderValue::from_static("bearer   tok_abc  "));
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_static("bearer   tok_abc  "),
+        );
         assert_eq!(bearer_token(&headers), Some("tok_abc"));
 
-        headers.insert(AUTHORIZATION, HeaderValue::from_static("Basic dXNlcjpwYXNz"));
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_static("Basic dXNlcjpwYXNz"),
+        );
         assert_eq!(bearer_token(&headers), None);
 
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer   "));

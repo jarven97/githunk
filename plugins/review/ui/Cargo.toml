@@ -1,0 +1,21 @@
+[package]
+name = "githunk-plugin-review-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-plugin-api.workspace = true
+githunk-plugin-review-api.workspace = true
+gpui-kit.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+githunk-backend.workspace = true
+githunk-git-types.workspace = true
+githunk-platform.workspace = true
+
+[lints]
+workspace = true

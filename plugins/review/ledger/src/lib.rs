@@ -1,6 +1,18 @@
+pub mod async_store;
+#[cfg(not(target_family = "wasm"))]
+pub mod local_async_store;
+#[cfg(not(target_family = "wasm"))]
+pub mod local_store;
 pub mod markdown;
 pub mod model;
 
+pub use async_store::{
+    AsyncReviewStore, MemoryAsyncReviewStore, SwappableAsyncReviewStore, map_review_ledger_error,
+};
+#[cfg(not(target_family = "wasm"))]
+pub use local_async_store::LocalAsyncReviewStore;
+#[cfg(not(target_family = "wasm"))]
+pub use local_store::{LocalReviewStore, default_reviews_dir};
 pub use markdown::{
     ReviewMarkdownInput, format_multi_repo_review_markdown, format_review_markdown,
     format_single_comment_markdown, suggested_multi_repo_review_markdown_filename,
@@ -188,7 +200,6 @@ mod tests {
         assert!(md.contains("```rust"));
         assert!(!md.contains("```diff"));
 
-        // Without excerpts, gracefully falls back to file path + line range only
         let md_no_excerpt = format_review_markdown(&record, "githunk", &HashMap::new());
         assert!(md_no_excerpt.contains("**[阻断][Bug] L42–L48**"));
         assert!(!md_no_excerpt.contains("```rust"));
@@ -211,12 +222,10 @@ mod tests {
         assert!(!md.contains("\n   -    charge();"));
         assert!(!md.contains("\n   +    charge_idempotent(key);"));
 
-        // Preserves plain indented code without diff markers
         excerpts.insert("c1".to_owned(), "    let a = 1;\n    let b = 2;".to_owned());
         let indented_md = format_review_markdown(&record, "githunk", &excerpts);
         assert!(indented_md.contains("       let a = 1;\n       let b = 2;\n"));
 
-        // Preserves markdown bullet lists in .md files
         record.comments[0].path = "README.md".to_owned();
         excerpts.insert("c1".to_owned(), "- item one\n- item two".to_owned());
         let markdown_md = format_review_markdown(&record, "githunk", &excerpts);
@@ -410,7 +419,6 @@ mod tests {
             created_at: 1_700_000_000,
         }];
 
-        // Roundtrip serialization preserves `code_excerpt`.
         let serialized = serde_json::to_string(&rec).expect("serialize");
         let restored: ReviewRecord = serde_json::from_str(&serialized).expect("deserialize");
         assert_eq!(
@@ -418,7 +426,6 @@ mod tests {
             Some("fn charge(amount: u64) {\n    process(amount);\n}")
         );
 
-        // Even with an empty live excerpts map (e.g. deleted repo/remote), Markdown export includes it.
         let empty = HashMap::new();
         let full_md = format_review_markdown(&restored, "deleted-repo", &empty);
         assert!(full_md.contains("fn charge(amount: u64)"));

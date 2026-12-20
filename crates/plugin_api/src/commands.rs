@@ -44,9 +44,7 @@ impl KeybindingSpec {
     }
 
     pub fn effective_keystroke(&self, is_macos: bool) -> &str {
-        if !is_macos
-            && let Some(ref alt) = self.non_macos_keystroke
-        {
+        if !is_macos && let Some(ref alt) = self.non_macos_keystroke {
             return alt.as_str();
         }
         self.keystroke.as_str()
@@ -194,6 +192,10 @@ pub enum ViewSlot {
     SidebarSection,
     /// Floating overlay layered above the main window (e.g. Desktop Pet FreeRoam).
     WindowOverlay,
+    /// Dedicated section inside the commit/diff inspector header or panel (e.g. Review Bar).
+    InspectorSection,
+    /// Contextual banner displayed above the repository workspace (e.g. Branch Review Banner).
+    RepoContextBanner,
 }
 
 /// Callback rendering a plugin-contributed GPUI view inside a [`ViewSlot`].

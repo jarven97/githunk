@@ -247,8 +247,7 @@ impl ForgeSidebarPanelView {
             ForgeSidebarMode::PullRequests => "PR / MR 标题",
             ForgeSidebarMode::Issues => "Issue 标题",
         };
-        let title_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(title_placeholder));
+        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder(title_placeholder));
         let source_input = cx.new(|cx| InputState::new(window, cx).placeholder("源分支"));
         let target_input = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder("目标分支");
@@ -1099,12 +1098,10 @@ impl Render for ForgeSidebarPanelView {
                     remote.repo.host,
                     remote.repo.full_name()
                 );
-                let mut btn = Button::new(SharedString::from(format!(
-                    "{prefix}-remote-{idx}"
-                )))
-                .xsmall()
-                .label(label)
-                .tooltip(tooltip);
+                let mut btn = Button::new(SharedString::from(format!("{prefix}-remote-{idx}")))
+                    .xsmall()
+                    .label(label)
+                    .tooltip(tooltip);
                 if let Some(icon_path) = provider_icon_path(remote.provider.id()) {
                     btn = btn.icon(Icon::empty().path(SharedString::from(icon_path)).size_3());
                 }
@@ -1167,11 +1164,10 @@ impl Render for ForgeSidebarPanelView {
                     ]
                     .into_iter()
                     .map(|(f, label)| {
-                        let btn = Button::new(SharedString::from(format!(
-                            "{prefix}-filter-{label}"
-                        )))
-                        .xsmall()
-                        .label(label);
+                        let btn =
+                            Button::new(SharedString::from(format!("{prefix}-filter-{label}")))
+                                .xsmall()
+                                .label(label);
                         let btn = if self.filter == f {
                             btn.primary()
                         } else {
@@ -1188,16 +1184,13 @@ impl Render for ForgeSidebarPanelView {
                     }),
                 ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .child(if self.has_more && item_count > 0 {
-                        format!("{item_count}+")
-                    } else {
-                        format!("{item_count}")
-                    }),
-            );
+            .child(div().text_xs().text_color(colors.muted_foreground).child(
+                if self.has_more && item_count > 0 {
+                    format!("{item_count}+")
+                } else {
+                    format!("{item_count}")
+                },
+            ));
 
         let active_account_id = self
             .resolved_account
@@ -1209,12 +1202,15 @@ impl Render for ForgeSidebarPanelView {
                 for (idx, acc) in self.host_accounts.iter().enumerate() {
                     let is_active = active_account_id.as_deref() == Some(acc.id.as_str());
                     let acc_id = acc.id.clone();
-                    let btn = Button::new(SharedString::from(format!(
-                        "{prefix}-switch-account-{idx}"
-                    )))
-                    .xsmall()
-                    .label(format!("@{}", acc.login));
-                    let btn = if is_active { btn.primary() } else { btn.ghost() };
+                    let btn =
+                        Button::new(SharedString::from(format!("{prefix}-switch-account-{idx}")))
+                            .xsmall()
+                            .label(format!("@{}", acc.login));
+                    let btn = if is_active {
+                        btn.primary()
+                    } else {
+                        btn.ghost()
+                    };
                     switcher = switcher.child(btn.on_click(cx.listener(move |view, _, _, cx| {
                         view.switch_account(&acc_id, cx);
                     })));
@@ -1272,15 +1268,13 @@ impl Render for ForgeSidebarPanelView {
                 .into_iter()
                 .map(|(idx, acc)| {
                     let acc_id = acc.id.clone();
-                    Button::new(SharedString::from(format!(
-                        "{prefix}-quick-switch-{idx}"
-                    )))
-                    .primary()
-                    .xsmall()
-                    .label(format!("切换到 @{}", acc.login))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.switch_account(&acc_id, cx);
-                    }))
+                    Button::new(SharedString::from(format!("{prefix}-quick-switch-{idx}")))
+                        .primary()
+                        .xsmall()
+                        .label(format!("切换到 @{}", acc.login))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.switch_account(&acc_id, cx);
+                        }))
                 })
                 .collect();
             Some(
@@ -1335,12 +1329,9 @@ impl Render for ForgeSidebarPanelView {
                             .text_color(colors.foreground)
                             .child(format!("{provider_name} API 请求受限")),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child("未登录请求受限于公共 IP 速率配额，登录账号后可提升额度并访问私有仓库。"),
-                    )
+                    .child(div().text_xs().text_color(colors.muted_foreground).child(
+                        "未登录请求受限于公共 IP 速率配额，登录账号后可提升额度并访问私有仓库。",
+                    ))
                     .when_some(self.error.clone(), |box_el, detail| {
                         box_el.child(div().text_xs().text_color(colors.danger).child(detail))
                     })

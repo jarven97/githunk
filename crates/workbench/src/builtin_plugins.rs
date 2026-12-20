@@ -47,11 +47,15 @@ impl LogPanelPlugin {
         SettingsSectionSpec {
             plugin_id: Self::ID,
             title: "Log Panel".to_owned(),
-            description: Some("Application log, repository Git output, and Reflog panel preferences.".to_owned()),
+            description: Some(
+                "Application log, repository Git output, and Reflog panel preferences.".to_owned(),
+            ),
             fields: vec![SettingFieldSpec {
                 key: LogPanelAutoScrollSetting::KEY.to_owned(),
                 label: "Auto-scroll to latest entry".to_owned(),
-                description: Some("Keep the log stream scrolled to the newest Git command output.".to_owned()),
+                description: Some(
+                    "Keep the log stream scrolled to the newest Git command output.".to_owned(),
+                ),
                 kind: SettingFieldKind::Bool { default: true },
             }],
         }

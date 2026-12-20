@@ -38,7 +38,9 @@ impl GitHubForgeProvider {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn new() -> Self {
-        Self::with_transport(Arc::new(githunk_plugin_forge_api::http::CurlHttpTransport::new()))
+        Self::with_transport(Arc::new(
+            githunk_plugin_forge_api::http::CurlHttpTransport::new(),
+        ))
     }
 
     pub fn with_transport(transport: Arc<dyn ForgeHttpTransport>) -> Self {
@@ -200,7 +202,10 @@ impl ForgeProvider for GitHubForgeProvider {
             .contains_key(&host.trim().to_ascii_lowercase())
     }
 
-    fn get_current_user(&self, host: &str) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
+    fn get_current_user(
+        &self,
+        host: &str,
+    ) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
         self.get_current_user_impl(host)
     }
 

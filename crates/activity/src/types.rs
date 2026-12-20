@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_backend::{ActivityBackend, ReviewLedgerStore};
+use githunk_backend::ActivityBackend;
 use githunk_git_types::ActivityBranchScope;
-use githunk_review_ledger::ReviewRecord;
+use githunk_plugin_review_api::ReviewLedgerStore;
+use githunk_plugin_review_api::ReviewRecord;
 use gpui_kit::{App, Entity, SharedString, Window};
 
 use crate::model::{
@@ -72,7 +73,8 @@ pub type RepoSourcesFn = Rc<dyn Fn(&App) -> ActivityRepoSnapshotInput>;
 pub type ActivityBackendFn = Rc<dyn Fn(&App) -> Arc<dyn ActivityBackend>>;
 pub type AsyncActivityBackendFn = Rc<dyn Fn(&App) -> Option<Rc<dyn AsyncActivityBackend>>>;
 pub type LedgerStoreFn = Rc<dyn Fn(&App) -> Option<Arc<dyn ReviewLedgerStore>>>;
-pub type AsyncReviewStoreFn = Rc<dyn Fn(&App) -> Option<Rc<dyn githunk_backend::AsyncReviewStore>>>;
+pub type AsyncReviewStoreFn =
+    Rc<dyn Fn(&App) -> Option<Rc<dyn githunk_plugin_review_api::AsyncReviewStore>>>;
 pub type OpenRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type RevealCommitFn = Rc<dyn Fn(PathBuf, [u8; 20], &mut Window, &mut App)>;
 pub type OpenReviewTargetFn = Rc<dyn Fn(ReviewRecord, Option<PathBuf>, &mut Window, &mut App)>;

@@ -1020,14 +1020,16 @@ impl AppShell {
         let activity_items = self.build_activity_bar_items();
         let activity_drag_indicator = self.activity_bar_drag_indicator.clone();
         let active_plugin_sidebar = if !sidebar_collapsed {
-            self.active_plugin_sidebar_view.as_deref().and_then(|view_id| {
-                let contribution = self
-                    .plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection)
-                    .into_iter()
-                    .find(|v| v.id == view_id)?;
-                let read_ctx = self.plugin_read_context(cx);
-                Some((contribution.render)(&read_ctx, window, cx))
-            })
+            self.active_plugin_sidebar_view
+                .as_deref()
+                .and_then(|view_id| {
+                    let contribution = self
+                        .plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection)
+                        .into_iter()
+                        .find(|v| v.id == view_id)?;
+                    let read_ctx = self.plugin_read_context(cx);
+                    Some((contribution.render)(&read_ctx, window, cx))
+                })
         } else {
             None
         };

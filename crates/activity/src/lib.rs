@@ -45,7 +45,7 @@ mod tests {
     use githunk_git_types::{
         ActivityCommitRecord, CommitLineStats, RawActivityAuthor, RepoActivityHeaderScan,
     };
-    use githunk_review_ledger::{
+    use githunk_plugin_review_api::{
         ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewSource,
         ReviewTarget, ReviewVerdict,
     };

@@ -1,8 +1,6 @@
 pub mod async_api;
 pub mod demo;
 #[cfg(not(target_family = "wasm"))]
-pub mod local_review_store;
-#[cfg(not(target_family = "wasm"))]
 pub mod local_stores;
 
 use std::collections::{HashMap, HashSet};
@@ -16,9 +14,6 @@ use githunk_git_types::{
     FileChange, FileDiffData, IncrementalHeaderScanOutcome, RefInfo, RepoActivityHeaderScan,
     RepoContext, StashEntry, SubmoduleInfo, WorkbenchWorktreeEntry,
 };
-pub use githunk_review_ledger::{ReviewLedgerStore, ReviewRecordSource};
-#[cfg(not(target_family = "wasm"))]
-pub use local_review_store::{LocalReviewStore, default_reviews_dir};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 

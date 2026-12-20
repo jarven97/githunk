@@ -252,8 +252,9 @@ fn open_connect_dialog(
     let error_state: Entity<Option<String>> = cx.new(|_| None);
 
     #[cfg(not(target_family = "wasm"))]
-    let ssh_config_hosts_state: Entity<Option<Vec<githunk_plugin_remote_client::SshConfigHost>>> =
-        cx.new(|_| None);
+    let ssh_config_hosts_state: Entity<
+        Option<Vec<githunk_plugin_remote_client::SshConfigHost>>,
+    > = cx.new(|_| None);
     #[cfg(not(target_family = "wasm"))]
     {
         let hosts_entity = ssh_config_hosts_state.clone();

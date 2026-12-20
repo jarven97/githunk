@@ -333,7 +333,10 @@ fn embedded_command_palette_escape_clears_query_then_closes_inside_shell() {
             "inline overlay mode must mount command palette inside AppShell rather than global dialog"
         );
         assert!(with_app(cx, |cx| app.read(cx).command_palette_open));
-        assert!(with_app(cx, |cx| app.read(cx).command_palette_view.is_some()));
+        assert!(with_app(cx, |cx| app
+            .read(cx)
+            .command_palette_view
+            .is_some()));
 
         cx.simulate_input("push");
         cx.run_until_parked();
@@ -360,7 +363,10 @@ fn embedded_command_palette_escape_clears_query_then_closes_inside_shell() {
             !with_app(cx, |cx| app.read(cx).command_palette_open),
             "second escape must close the inline overlay command palette"
         );
-        assert!(with_app(cx, |cx| app.read(cx).command_palette_view.is_none()));
+        assert!(with_app(cx, |cx| app
+            .read(cx)
+            .command_palette_view
+            .is_none()));
         assert!(
             cx.update(|window, cx| app.read(cx).focus_handle.is_focused(window)),
             "closing the inline overlay command palette must restore AppShell focus"
@@ -411,10 +417,9 @@ fn injected_host_callbacks_isolate_theme_and_locale_from_native_globals() {
                 app.platform_callbacks.on_locale_change = Some(Rc::new(move |_locale, _cx| {
                     locale_calls_cb.fetch_add(1, Ordering::SeqCst);
                 }));
-                app.platform_callbacks.on_refresh_native_menus =
-                    Rc::new(move |_recent, _cx| {
-                        native_menu_refreshes_cb.fetch_add(1, Ordering::SeqCst);
-                    });
+                app.platform_callbacks.on_refresh_native_menus = Rc::new(move |_recent, _cx| {
+                    native_menu_refreshes_cb.fetch_add(1, Ordering::SeqCst);
+                });
             });
         });
 
@@ -977,15 +982,15 @@ fn command_palette_plugin_commands_filter_and_mru_key() {
     snapshot
         .plugin_commands
         .push(githunk_ui::ui::PluginCommandItem {
-        id: "demo.action".into(),
-        category: "Demo".into(),
-        label: "Run Demo Plugin".into(),
-        detail: Some("extra".into()),
-        icon: gpui_kit::assets::IconName::Globe,
-        icon_path: None,
-        keywords: vec!["demo".into(), "custom".into()],
-        disabled: false,
-    });
+            id: "demo.action".into(),
+            category: "Demo".into(),
+            label: "Run Demo Plugin".into(),
+            detail: Some("extra".into()),
+            icon: gpui_kit::assets::IconName::Globe,
+            icon_path: None,
+            keywords: vec!["demo".into(), "custom".into()],
+            disabled: false,
+        });
     let catalog = CommandPaletteCatalog::build(&snapshot);
     let results = catalog.filter("> demo");
     let expected = CommandPaletteAction::PluginCommand("demo.action".into());
@@ -1097,7 +1102,10 @@ fn command_palette_executes_builtin_log_plugin_reflog_command() {
                 app_ref.bottom_panel.bottom_panel_tab,
             )
         });
-        assert!(open, "Open Git Reflog plugin command must open bottom panel");
+        assert!(
+            open,
+            "Open Git Reflog plugin command must open bottom panel"
+        );
         assert_eq!(tab, BottomPanelTab::Reflog);
     });
 }
@@ -1167,11 +1175,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
             Ok(())
         }
 
-        fn ui_items(
-            &self,
-            slot: UiSlot,
-            _ctx: &PluginReadContext<'_>,
-        ) -> Vec<UiItemContribution> {
+        fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
             if slot == UiSlot::RepoToolbar {
                 vec![UiItemContribution::new(
                     "test.toolbar.auth",
@@ -1236,7 +1240,9 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
         let prs_btn_id = gpui_kit::ElementId::Name("plugin-sidebar:test.sidebar.prs".into());
         let issues_btn_id = gpui_kit::ElementId::Name("plugin-sidebar:test.sidebar.issues".into());
         let local_btn_id = gpui_kit::ElementId::Name(
-            crate::settings::SidebarPanel::Local.activity_bar_id().into(),
+            crate::settings::SidebarPanel::Local
+                .activity_bar_id()
+                .into(),
         );
         assert!(element_exists(cx, prs_btn_id.clone()));
         assert!(element_exists(cx, issues_btn_id.clone()));

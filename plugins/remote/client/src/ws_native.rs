@@ -143,12 +143,16 @@ impl WebSocketTransport {
         config: &WebSocketConnectConfig,
         on_close: Option<Arc<dyn Fn(String) + Send + Sync>>,
     ) -> Result<Self, BackendError> {
-        let mut request = config.endpoint.as_str().into_client_request().map_err(|e| {
-            BackendError::InvalidInput(format!(
-                "invalid WebSocket URL {}: {e}",
-                config.endpoint
-            ))
-        })?;
+        let mut request = config
+            .endpoint
+            .as_str()
+            .into_client_request()
+            .map_err(|e| {
+                BackendError::InvalidInput(format!(
+                    "invalid WebSocket URL {}: {e}",
+                    config.endpoint
+                ))
+            })?;
         if let Some(ref token) = config.auth_token {
             let value = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|e| {
                 BackendError::InvalidInput(format!("invalid authorization token header: {e}"))
@@ -321,11 +325,9 @@ mod tests {
         assert_eq!(cfg.endpoint, join_url("wss", "dev-server.local/ws"));
         assert_eq!(cfg.auth_token.as_deref(), Some("secret"));
 
-        let empty = WebSocketConnectConfig::new(
-            &join_url("https", "dev-server.local"),
-            Some("   ".into()),
-        )
-        .unwrap();
+        let empty =
+            WebSocketConnectConfig::new(&join_url("https", "dev-server.local"), Some("   ".into()))
+                .unwrap();
         assert_eq!(empty.auth_token, None);
 
         assert!(

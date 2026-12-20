@@ -3,8 +3,8 @@ use std::sync::Arc;
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeBranch, ForgeCommit,
-    ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag,
-    ForgeTreeEntry, ForgeTreeEntryKind, percent_encode_query,
+    ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry,
+    ForgeTreeEntryKind, percent_encode_query,
 };
 
 use crate::GitHubForgeProvider;
@@ -42,7 +42,6 @@ impl GitHubForgeProvider {
                 .collect())
         })
     }
-
 
     pub(crate) fn get_repository_impl(
         &self,
@@ -221,7 +220,12 @@ impl GitHubForgeProvider {
         })
     }
 
-    pub(crate) fn get_blob_impl(&self, repo: &ForgeRepoRef, path: &str, git_ref: &str) -> ForgeFuture<String> {
+    pub(crate) fn get_blob_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        path: &str,
+        git_ref: &str,
+    ) -> ForgeFuture<String> {
         let mut headers = self.build_headers(&repo.host, false);
         for (k, v) in &mut headers {
             if k == "Accept" {

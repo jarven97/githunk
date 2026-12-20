@@ -10,7 +10,7 @@ use githunk_plugin_remote_proto::{
     RpcError, RpcErrorCode, RpcRequest, RpcResponse, decode_payload, encode_payload,
     validate_repo_relative_path,
 };
-use githunk_review_ledger::{
+use githunk_plugin_review_ledger::{
     BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewRecordSource, ReviewTarget,
 };
 
@@ -1330,8 +1330,11 @@ impl ServerState {
                 let mut bookmarks = self.review_store.load_bookmarks().map_err(io_err)?;
                 if let Some(root) = self.config.allowed_root.as_deref() {
                     bookmarks.retain(|b| {
-                        githunk_plugin_remote_proto::canonicalize_within_root(root, &b.repo_common_dir)
-                            .is_ok()
+                        githunk_plugin_remote_proto::canonicalize_within_root(
+                            root,
+                            &b.repo_common_dir,
+                        )
+                        .is_ok()
                     });
                 }
                 encode_json(&bookmarks)

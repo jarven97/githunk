@@ -166,10 +166,7 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 
 #[cfg(not(target_family = "wasm"))]
-fn read_capped<R: std::io::Read>(
-    reader: R,
-    max_bytes: usize,
-) -> std::io::Result<(Vec<u8>, bool)> {
+fn read_capped<R: std::io::Read>(reader: R, max_bytes: usize) -> std::io::Result<(Vec<u8>, bool)> {
     use std::io::Read as _;
 
     let mut buf = Vec::new();
@@ -196,7 +193,10 @@ fn send_via_curl_blocking(
     config.push_str(&format!("max-time = {timeout_secs}\n"));
     config.push_str(&format!("max-filesize = {MAX_RESPONSE_BYTES}\n"));
     config.push_str(&format!("request = {}\n", request.method.as_str()));
-    config.push_str(&format!("url = {}\n", escape_curl_config_value(&request.url)));
+    config.push_str(&format!(
+        "url = {}\n",
+        escape_curl_config_value(&request.url)
+    ));
     for (k, v) in &request.headers {
         let header_line = format!("{k}: {v}");
         config.push_str(&format!(
@@ -353,9 +353,10 @@ impl<T: Send + 'static> std::future::Future for BlockingThreadFuture<T> {
 impl ForgeHttpTransport for CurlHttpTransport {
     fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse> {
         let timeout_secs = self.timeout_secs;
-        Box::pin(BlockingThreadFuture::spawn("githunk-forge-http", move || {
-            send_via_curl_blocking(timeout_secs, request)
-        }))
+        Box::pin(BlockingThreadFuture::spawn(
+            "githunk-forge-http",
+            move || send_via_curl_blocking(timeout_secs, request),
+        ))
     }
 }
 
@@ -430,8 +431,7 @@ mod tests {
         }
 
         let caller_tid = std::thread::current().id();
-        let mut fut =
-            BlockingThreadFuture::spawn("test-forge-bg", || std::thread::current().id());
+        let mut fut = BlockingThreadFuture::spawn("test-forge-bg", || std::thread::current().id());
         let waker = Waker::from(Arc::new(NotifyWaker(std::thread::current())));
         let mut cx = Context::from_waker(&waker);
         let worker_tid = loop {

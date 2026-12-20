@@ -103,8 +103,7 @@ pub(super) fn build_blob_file_diff(
     before: Option<&[u8]>,
     after: Option<&[u8]>,
 ) -> Option<FileDiff> {
-    let blob_diff =
-        githunk_review_model::diff_blobs_with_presence(&path, before, after).ok()?;
+    let blob_diff = githunk_review_model::diff_blobs_with_presence(&path, before, after).ok()?;
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
     blob_diff.patch.hash(&mut hasher);
@@ -157,7 +156,12 @@ pub(super) fn build_file_diff(
     }
 }
 
-pub(super) fn parse_unified_patch_rows(path: &Path, patch: &str, added: u32, removed: u32) -> Vec<DiffRow> {
+pub(super) fn parse_unified_patch_rows(
+    path: &Path,
+    patch: &str,
+    added: u32,
+    removed: u32,
+) -> Vec<DiffRow> {
     let mut rows = vec![DiffRow::FileHeader {
         path: path.to_path_buf(),
         added,
@@ -226,4 +230,3 @@ pub(super) fn parse_hunk_header_starts(header: &str) -> Option<(u32, u32)> {
     let new_start = new_part.split(',').next()?.parse::<u32>().ok()?;
     Some((old_start, new_start))
 }
-

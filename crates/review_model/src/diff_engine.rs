@@ -764,6 +764,9 @@ mod tests {
         assert_eq!(diff.added, 0);
         assert_eq!(diff.removed, 0);
         assert!(!diff.patch.contains("@@ "));
-        assert!(diff.full_patch.contains("@@ -1,3 +1,3 @@\n alpha\n beta\n gamma\n"));
+        assert!(
+            diff.full_patch
+                .contains("@@ -1,3 +1,3 @@\n alpha\n beta\n gamma\n")
+        );
     }
 }

@@ -168,14 +168,11 @@ impl OriginBackendProvider for ForgeOriginBackendProvider {
             let repo_meta = provider.get_repository(&repo).await.ok();
             let preferred_default = repo_meta
                 .as_ref()
-                .and_then(|meta| meta.default_branch.as_deref())
+                .map(|meta| meta.default_branch.as_str())
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
 
-            let mut branches = provider
-                .list_branches(&repo)
-                .await
-                .map_err(map_forge_err)?;
+            let mut branches = provider.list_branches(&repo).await.map_err(map_forge_err)?;
             if let Some(default_name) = preferred_default
                 && !branches.iter().any(|b| b.name == default_name)
             {
@@ -348,7 +345,11 @@ impl ForgeVirtualBackendService {
             .collect()
     }
 
-    pub(super) fn build_snapshot(&self, branches: &[ForgeBranch], tags: &[ForgeTag]) -> RepoSnapshot {
+    pub(super) fn build_snapshot(
+        &self,
+        branches: &[ForgeBranch],
+        tags: &[ForgeTag],
+    ) -> RepoSnapshot {
         let (branch, head_sha) = {
             let overlay = self.overlay.borrow();
             (overlay.base_branch.clone(), overlay.base_commit_sha.clone())
@@ -467,11 +468,8 @@ impl ForgeVirtualBackendService {
             .iter()
             .map(|commit| {
                 let oid = parse_sha_or_zero(&commit.sha);
-                let parents: SmallVec<[[u8; 20]; 1]> = commit
-                    .parents
-                    .iter()
-                    .filter_map(|p| parse_oid(p))
-                    .collect();
+                let parents: SmallVec<[[u8; 20]; 1]> =
+                    commit.parents.iter().filter_map(|p| parse_oid(p)).collect();
                 parents_map.insert(oid, parents.to_vec());
                 forge_commit_to_info(commit, oid, parents, refs_by_oid.remove(&oid))
             })
@@ -515,11 +513,8 @@ impl ForgeVirtualBackendService {
         if let Ok(commits) = self.provider.list_commits(&self.repo, &hex, 1, 1).await
             && let Some(first) = commits.first()
         {
-            let parsed_parents: Vec<[u8; 20]> = first
-                .parents
-                .iter()
-                .filter_map(|p| parse_oid(p))
-                .collect();
+            let parsed_parents: Vec<[u8; 20]> =
+                first.parents.iter().filter_map(|p| parse_oid(p)).collect();
             self.commit_parents
                 .borrow_mut()
                 .insert(oid, parsed_parents.clone());
@@ -528,4 +523,3 @@ impl ForgeVirtualBackendService {
         None
     }
 }
-

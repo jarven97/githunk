@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use githunk_backend::BackendError;
-use githunk_plugin_remote_proto::{RequestEnvelope, ResponseEnvelope, read_frame_from, write_frame_to};
+use githunk_plugin_remote_proto::{
+    RequestEnvelope, ResponseEnvelope, read_frame_from, write_frame_to,
+};
 
 use crate::client::RpcTransport;
 
@@ -391,21 +393,15 @@ impl SshProxyTransport {
                     }
                 });
         }
-        let io = match MultiplexedIo::new(
-            stdout,
-            stdin,
-            compress,
-            "SSH",
-            Some(stderr_tail),
-            on_close,
-        ) {
-            Ok(io) => io,
-            Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err);
-            }
-        };
+        let io =
+            match MultiplexedIo::new(stdout, stdin, compress, "SSH", Some(stderr_tail), on_close) {
+                Ok(io) => io,
+                Err(err) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(err);
+                }
+            };
         Ok(Self {
             io,
             child: Mutex::new(Some(child)),

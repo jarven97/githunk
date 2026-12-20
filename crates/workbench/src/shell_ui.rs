@@ -4,7 +4,6 @@ pub use githunk_ui::ui::{
     pane_stack, rebase_dialog, repo_dialogs, settings, sidebar, workspace_dialog, workspace_dock,
 };
 
-pub use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
     CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
@@ -59,6 +58,7 @@ pub use githunk_file_tree::{
     render_change_section_body, render_change_section_header, render_changed_files_toolbar,
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
+pub use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub use hub::{
     HubBatchPullState, HubCallbacks, HubExternalApp, HubOriginConnectionState, HubOriginFilter,
     HubProps, HubRepoBadgeState, HubRepoOriginMeta, HubRepoSyncMeta, render as render_hub,
@@ -75,7 +75,7 @@ pub use log_panel::{
 };
 pub use pane_stack::{AccordionPane, AccordionPaneStackState, render_accordion_pane_stack};
 pub use rebase_dialog::open_interactive_rebase_dialog;
-pub use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
+pub use repo_dialogs::{open_clone_repository_dialog_with_url, open_init_repository_dialog};
 pub use settings::{
     ActivityCacheSettingsProps, AuthorAliasGroupRowProps, AuthorAliasesCallbacks,
     BranchGroupingCallbacks, BranchGroupingRuleRowProps, CliInstallStatusView,

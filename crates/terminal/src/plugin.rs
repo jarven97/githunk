@@ -65,7 +65,9 @@ impl TerminalPlugin {
             fields: vec![SettingFieldSpec {
                 key: TerminalFontSizeSetting::KEY.to_owned(),
                 label: "Terminal Font Size".to_owned(),
-                description: Some("Font size in points for integrated terminal sessions.".to_owned()),
+                description: Some(
+                    "Font size in points for integrated terminal sessions.".to_owned(),
+                ),
                 kind: SettingFieldKind::Number {
                     default: 13.0,
                     min: Some(9.0),
@@ -111,7 +113,12 @@ impl WorkbenchPlugin for TerminalPlugin {
                 IconName::SquareTerminal,
             )
             .with_default_keybinding(KeybindingSpec::new("ctrl-`", KeybindingContext::Global))
-            .with_keywords(vec!["terminal".into(), "shell".into(), "pty".into(), "终端".into()]),
+            .with_keywords(vec![
+                "terminal".into(),
+                "shell".into(),
+                "pty".into(),
+                "终端".into(),
+            ]),
         );
         Ok(())
     }
@@ -123,7 +130,12 @@ impl WorkbenchPlugin for TerminalPlugin {
                 "New Terminal Session",
                 IconName::Plus,
             )
-            .with_keywords(vec!["terminal".into(), "new".into(), "session".into(), "新建终端".into()]),
+            .with_keywords(vec![
+                "terminal".into(),
+                "new".into(),
+                "session".into(),
+                "新建终端".into(),
+            ]),
         ]
     }
 }

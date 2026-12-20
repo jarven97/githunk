@@ -96,11 +96,7 @@ struct DraggedActivityBarItem {
 struct DraggedActivityBarLabel(String);
 
 impl Render for DraggedActivityBarLabel {
-    fn render(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         div()
             .px_2p5()
@@ -115,12 +111,9 @@ impl Render for DraggedActivityBarLabel {
     }
 }
 
-pub type DockActivityBarSelectCallback =
-    Rc<dyn Fn(ActivityBarTarget, &mut Window, &mut App)>;
-pub type DockActivityBarHoverCallback =
-    Rc<dyn Fn(Option<(String, ActivityBarDropEdge)>, &mut App)>;
-pub type DockActivityBarReorderCallback =
-    Rc<dyn Fn(String, String, ActivityBarDropEdge, &mut App)>;
+pub type DockActivityBarSelectCallback = Rc<dyn Fn(ActivityBarTarget, &mut Window, &mut App)>;
+pub type DockActivityBarHoverCallback = Rc<dyn Fn(Option<(String, ActivityBarDropEdge)>, &mut App)>;
+pub type DockActivityBarReorderCallback = Rc<dyn Fn(String, String, ActivityBarDropEdge, &mut App)>;
 pub type DockSidebarHoverCallback = Rc<dyn Fn(bool, &mut App)>;
 
 pub struct WorkspaceDockRenderProps {
@@ -498,7 +491,8 @@ impl WorkspaceDock {
                     drag_handle,
                 ))
         } else {
-            let panel_content: AnyElement = if let Some(plugin_sidebar) = props.active_plugin_sidebar
+            let panel_content: AnyElement = if let Some(plugin_sidebar) =
+                props.active_plugin_sidebar
             {
                 plugin_sidebar
             } else {

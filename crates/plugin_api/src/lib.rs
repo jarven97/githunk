@@ -19,7 +19,11 @@ pub use commands::{
     CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
     UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
 };
-pub use events::{DiffAnnotationSeverity, DiffGutterAnnotation, EventBus, TextDecoration, WorkbenchEvent};
+pub use events::{
+    ActiveDiffTarget, DiffAnchor, DiffAnnotationSeverity, DiffGutterAnnotation,
+    DiffInlinePopoverSpec, DiffLineSide, EventBus, ReviewVerdictKind, TextDecoration,
+    WorkbenchEvent,
+};
 pub use file_icon::{
     FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
     JsonFileIconThemeOverrides, JsonFileIconThemeProvider, JsonIconDefinition, ResolvedFileIcon,
@@ -254,7 +258,11 @@ pub trait WorkbenchPlugin: 'static {
     }
 
     /// Static mount hook executed once in dependency topological order.
-    fn on_mount(&self, _registrar: &mut PluginRegistrar<'_>, _cx: &mut App) -> Result<(), PluginError> {
+    fn on_mount(
+        &self,
+        _registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
         Ok(())
     }
 
@@ -329,6 +337,39 @@ pub trait WorkbenchPlugin: 'static {
         _ctx: &PluginReadContext<'_>,
     ) -> Vec<DiffGutterAnnotation> {
         Vec::new()
+    }
+
+    /// Optional inline popover currently anchored inside `file_path`.
+    fn active_diff_popover(
+        &self,
+        _file_path: &str,
+        _ctx: &PluginReadContext<'_>,
+    ) -> Option<DiffInlinePopoverSpec> {
+        None
+    }
+
+    /// Renders an inline diff popover identified by `popover_key`.
+    fn render_diff_popover(
+        &self,
+        _popover_key: &str,
+        _ctx: &PluginReadContext<'_>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<gpui_kit::AnyElement> {
+        None
+    }
+
+    /// Handles an action triggered on a selected line range in the diff viewer.
+    fn on_diff_selection_action(
+        &self,
+        _action_id: &str,
+        _anchor: &DiffAnchor,
+        _code_excerpt: Option<&str>,
+        _ctx: PluginContext,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> bool {
+        false
     }
 }
 
@@ -462,9 +503,7 @@ impl PluginHost {
             if !visiting.insert(id) {
                 return Err(PluginError::CyclicDependency(id));
             }
-            let manifest = map
-                .get(id)
-                .ok_or(PluginError::MissingDependency(id))?;
+            let manifest = map.get(id).ok_or(PluginError::MissingDependency(id))?;
             for &dep in manifest.dependencies {
                 if !map.contains_key(dep) {
                     return Err(PluginError::MissingDependency(dep));
@@ -645,7 +684,10 @@ impl PluginHost {
             .map(|(idx, c)| (c.id.clone(), idx))
             .collect();
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             for cmd in entry.plugin.commands(ctx) {
@@ -669,7 +711,10 @@ impl PluginHost {
     ) -> Vec<UiItemContribution> {
         let mut out = Vec::new();
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             out.extend(entry.plugin.ui_items(slot, ctx));
@@ -745,7 +790,10 @@ impl PluginHost {
         origin: &githunk_git_types::RepoOrigin,
     ) -> Option<(String, Option<String>)> {
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             if let Some(icon) = entry.plugin.origin_tab_icon(origin) {
@@ -762,7 +810,10 @@ impl PluginHost {
         origin: &githunk_git_types::RepoOrigin,
     ) -> Option<(String, githunk_git_types::workspace::WorkspaceColor)> {
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             if let Some(ws) = entry
@@ -779,7 +830,10 @@ impl PluginHost {
     /// [`githunk_git_types::RepoOrigin`].
     pub fn origin_display_path(&self, origin: &githunk_git_types::RepoOrigin) -> Option<String> {
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             if let Some(path) = entry.plugin.origin_display_path(origin) {
@@ -793,7 +847,10 @@ impl PluginHost {
     pub fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
         let mut out = Vec::new();
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             out.extend(entry.plugin.decorate_text(text, ctx));
@@ -810,7 +867,10 @@ impl PluginHost {
     ) -> Vec<DiffGutterAnnotation> {
         let mut out = Vec::new();
         for entry in &self.entries {
-            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+            if matches!(
+                entry.status,
+                PluginStatus::Failed(_) | PluginStatus::Unmounted
+            ) {
                 continue;
             }
             out.extend(entry.plugin.diff_annotations(file_path, ctx));
@@ -1169,8 +1229,9 @@ mod tests {
     }
 
     fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
-        let router: Rc<dyn BackendRouter> =
-            Rc::new(githunk_backend::CompositeBackendRouter::new(RepoOrigin::Local));
+        let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
+            RepoOrigin::Local,
+        ));
         PluginContext {
             active_repo: None,
             host: std::sync::Arc::new(githunk_platform::NoopAppHost),

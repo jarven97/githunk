@@ -2082,13 +2082,23 @@ mod tests {
 
     #[test]
     fn detect_external_conflict_exit_triggers_only_on_external_completion_or_abort() {
-        assert!(detect_external_conflict_exit(true, true, true, false, false));
-        assert!(detect_external_conflict_exit(true, false, true, false, false));
+        assert!(detect_external_conflict_exit(
+            true, true, true, false, false
+        ));
+        assert!(detect_external_conflict_exit(
+            true, false, true, false, false
+        ));
         // Still in merge/rebase (e.g. user resolved last file, waiting for Complete Merge).
-        assert!(!detect_external_conflict_exit(true, true, true, false, true));
+        assert!(!detect_external_conflict_exit(
+            true, true, true, false, true
+        ));
         // Local user-initiated refresh (not external).
-        assert!(!detect_external_conflict_exit(false, true, true, false, false));
+        assert!(!detect_external_conflict_exit(
+            false, true, true, false, false
+        ));
         // No prior conflict or merge/rebase operation.
-        assert!(!detect_external_conflict_exit(true, false, false, false, false));
+        assert!(!detect_external_conflict_exit(
+            true, false, false, false, false
+        ));
     }
 }

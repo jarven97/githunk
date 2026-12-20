@@ -254,10 +254,7 @@ pub fn resolve_account_for_repo<'a>(
     }
 
     // Tier 2: SSH Host alias match.
-    if let Some(alias) = remote_ssh_alias
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(alias) = remote_ssh_alias.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(acc) = candidates
             .iter()
             .copied()
@@ -401,20 +398,18 @@ pub fn read_git_user_email(worktree_path: &Path, home_dir: Option<&Path>) -> Opt
             Some(git_entry.join("config"))
         } else if git_entry.is_file() {
             // Linked worktree / submodule: `.git` file contains `gitdir: <path>`.
-            std::fs::read_to_string(&git_entry)
-                .ok()
-                .and_then(|txt| {
-                    txt.lines()
-                        .find_map(|l| l.trim().strip_prefix("gitdir:"))
-                        .map(|p| {
-                            let p = Path::new(p.trim());
-                            if p.is_absolute() {
-                                p.join("config")
-                            } else {
-                                worktree_path.join(p).join("config")
-                            }
-                        })
-                })
+            std::fs::read_to_string(&git_entry).ok().and_then(|txt| {
+                txt.lines()
+                    .find_map(|l| l.trim().strip_prefix("gitdir:"))
+                    .map(|p| {
+                        let p = Path::new(p.trim());
+                        if p.is_absolute() {
+                            p.join("config")
+                        } else {
+                            worktree_path.join(p).join("config")
+                        }
+                    })
+            })
         } else {
             None
         };
@@ -532,26 +527,14 @@ mod tests {
         assert_eq!(r5.reason, AccountMatchReason::HostDefault);
 
         // Tier 4: Local git user.email beats host default.
-        let r4 = resolve_account_for_repo(
-            &cfg,
-            &repo_other,
-            &[],
-            None,
-            Some("jarven@company.com"),
-        )
-        .unwrap();
+        let r4 = resolve_account_for_repo(&cfg, &repo_other, &[], None, Some("jarven@company.com"))
+            .unwrap();
         assert_eq!(r4.account.login, "jarven-corp");
         assert_eq!(r4.reason, AccountMatchReason::LocalGitEmail);
 
         // Tier 3: Owner/Org match beats local email.
-        let r3 = resolve_account_for_repo(
-            &cfg,
-            &repo_acme,
-            &[],
-            None,
-            Some("jarven@personal.dev"),
-        )
-        .unwrap();
+        let r3 = resolve_account_for_repo(&cfg, &repo_acme, &[], None, Some("jarven@personal.dev"))
+            .unwrap();
         assert_eq!(r3.account.login, "jarven-corp");
         assert_eq!(r3.reason, AccountMatchReason::OwnerOrOrg);
 
@@ -600,9 +583,15 @@ Host *
     AddKeysToAgent yes
 "#;
         let aliases = parse_ssh_config_aliases(ssh_cfg);
-        assert_eq!(aliases.get("github-personal").map(String::as_str), Some("github.com"));
+        assert_eq!(
+            aliases.get("github-personal").map(String::as_str),
+            Some("github.com")
+        );
         assert_eq!(aliases.get("gh-me").map(String::as_str), Some("github.com"));
-        assert_eq!(aliases.get("github-work").map(String::as_str), Some("github.com"));
+        assert_eq!(
+            aliases.get("github-work").map(String::as_str),
+            Some("github.com")
+        );
         assert!(!aliases.contains_key("*"));
 
         let (rewritten, alias) =

@@ -89,18 +89,17 @@ impl Element for TerminalElement {
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
-        let (snapshot, marked_text, focused, scrollbar_active) =
-            self.view.update(cx, |view, _| {
-                view.last_bounds = Some(bounds);
-                view.last_cell_size = Some(cell_size);
-                let snapshot = view.render_snapshot(cols, rows, cell_size, colors);
-                (
-                    snapshot,
-                    view.marked_text.clone(),
-                    view.focus_handle.is_focused(window),
-                    view.scrollbar_drag.is_some() || view.scrollbar_hovered,
-                )
-            });
+        let (snapshot, marked_text, focused, scrollbar_active) = self.view.update(cx, |view, _| {
+            view.last_bounds = Some(bounds);
+            view.last_cell_size = Some(cell_size);
+            let snapshot = view.render_snapshot(cols, rows, cell_size, colors);
+            (
+                snapshot,
+                view.marked_text.clone(),
+                view.focus_handle.is_focused(window),
+                view.scrollbar_drag.is_some() || view.scrollbar_hovered,
+            )
+        });
 
         let Some(TerminalRenderSnapshot {
             screen_lines,

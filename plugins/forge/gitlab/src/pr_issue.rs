@@ -2,10 +2,9 @@ use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeRepoRef,
-    ForgeStateFilter, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery,
-    PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
-    percent_encode_query,
+    CiState, CiStatusSummary, CreateIssueRequest, CreatePrRequest, ForgeRepoRef, ForgeStateFilter,
+    IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary,
+    ReviewDecision, SubmitReviewRequest, percent_encode_query,
 };
 
 use crate::GitLabForgeProvider;
@@ -38,7 +37,10 @@ impl GitLabForgeProvider {
         Box::pin(async move {
             let response = transport.send(request).await?;
             let items: Vec<GlMergeRequest> = Self::parse_json(&host, &response)?;
-            Ok(items.into_iter().map(GlMergeRequest::into_summary).collect())
+            Ok(items
+                .into_iter()
+                .map(GlMergeRequest::into_summary)
+                .collect())
         })
     }
 
@@ -202,7 +204,11 @@ impl GitLabForgeProvider {
         })
     }
 
-    pub(crate) fn get_issue_impl(&self, repo: &ForgeRepoRef, number: u64) -> ForgeFuture<IssueDetail> {
+    pub(crate) fn get_issue_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+    ) -> ForgeFuture<IssueDetail> {
         let base = Self::api_project_base(repo);
         let issue_req = ForgeHttpRequest {
             method: HttpMethod::Get,
@@ -263,7 +269,6 @@ impl GitLabForgeProvider {
 
     // ---- Account Repositories & CI ----
 
-
     pub(crate) fn get_branch_ci_status_impl(
         &self,
         repo: &ForgeRepoRef,
@@ -313,5 +318,4 @@ impl GitLabForgeProvider {
     }
 
     // ---- Clone-less Virtual Workspace / Git Data API ----
-
 }

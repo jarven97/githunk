@@ -54,7 +54,10 @@ impl ServiceRegistry {
     }
 
     pub fn remove<K: ServiceKey>(&self) -> bool {
-        self.services.borrow_mut().remove(&TypeId::of::<K>()).is_some()
+        self.services
+            .borrow_mut()
+            .remove(&TypeId::of::<K>())
+            .is_some()
     }
 }
 

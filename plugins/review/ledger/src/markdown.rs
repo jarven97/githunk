@@ -127,7 +127,12 @@ pub fn format_review_markdown(
                 .get(&comment.id)
                 .map(String::as_str)
                 .filter(|s| !s.trim().is_empty())
-                .or_else(|| comment.code_excerpt.as_deref().filter(|s| !s.trim().is_empty()));
+                .or_else(|| {
+                    comment
+                        .code_excerpt
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                });
             if let Some(excerpt) = resolved_excerpt {
                 let lang = fence_language(path);
                 let marker = backtick_fence(excerpt);
@@ -200,9 +205,12 @@ pub fn format_single_comment_markdown(
         }
     }
 
-    let resolved_excerpt = code_excerpt
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| comment.code_excerpt.as_deref().filter(|s| !s.trim().is_empty()));
+    let resolved_excerpt = code_excerpt.filter(|s| !s.trim().is_empty()).or_else(|| {
+        comment
+            .code_excerpt
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+    });
     if let Some(excerpt) = resolved_excerpt {
         let lang = fence_language(&comment.path);
         let is_diff = looks_like_diff_excerpt(excerpt, lang);

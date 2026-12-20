@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone)]
 pub struct ActivityHostState {
     pub services: githunk_backend::AppServices,
+    pub(super) review_store: Option<std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>>,
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub open_repo_tabs: Vec<(String, githunk_git_types::RepoOrigin, PathBuf)>,
     pub workspaces: workspaces::WorkspaceStore,
@@ -35,7 +36,9 @@ impl ActivityHostState {
         std::sync::Arc::new(githunk_backend::NoopActivityBackend)
     }
 
-    pub fn ledger_store(&self) -> Option<std::sync::Arc<dyn githunk_backend::ReviewLedgerStore>> {
+    pub fn ledger_store(
+        &self,
+    ) -> Option<std::sync::Arc<dyn githunk_plugin_review_api::ReviewLedgerStore>> {
         None
     }
 
@@ -101,21 +104,21 @@ impl ActivityHostState {
 
     pub fn format_review_record_markdown(
         &self,
-        record: &githunk_review_ledger::ReviewRecord,
+        record: &githunk_plugin_review_api::ReviewRecord,
     ) -> (String, String, String) {
         let display_name = self
             .resolve_review_repo_display_name(&record.repo_id, record.submodule_path.as_deref());
         let excerpts = HashMap::new();
         let markdown =
-            githunk_review_ledger::format_review_markdown(record, &display_name, &excerpts);
+            githunk_plugin_review_api::format_review_markdown(record, &display_name, &excerpts);
         let filename =
-            githunk_review_ledger::suggested_review_markdown_filename(record, &display_name);
+            githunk_plugin_review_api::suggested_review_markdown_filename(record, &display_name);
         (display_name, filename, markdown)
     }
 
     pub fn format_review_record_markdown_async(
         &self,
-        record: githunk_review_ledger::ReviewRecord,
+        record: githunk_plugin_review_api::ReviewRecord,
     ) -> githunk_backend::BoxFuture<'static, (String, String, String)> {
         let display_name = self
             .resolve_review_repo_display_name(&record.repo_id, record.submodule_path.as_deref());
@@ -136,10 +139,15 @@ impl ActivityHostState {
                 }
                 None => HashMap::new(),
             };
-            let markdown =
-                githunk_review_ledger::format_review_markdown(&record, &display_name, &excerpts);
-            let filename =
-                githunk_review_ledger::suggested_review_markdown_filename(&record, &display_name);
+            let markdown = githunk_plugin_review_api::format_review_markdown(
+                &record,
+                &display_name,
+                &excerpts,
+            );
+            let filename = githunk_plugin_review_api::suggested_review_markdown_filename(
+                &record,
+                &display_name,
+            );
             (display_name, filename, markdown)
         })
     }
@@ -977,11 +985,8 @@ impl AppShell {
 
             app.update(cx, |app, cx| {
                 if repos.is_empty() {
-                    let message = t!(
-                        "hub.workspace_empty",
-                        path = folder.display().to_string()
-                    )
-                    .to_string();
+                    let message =
+                        t!("hub.workspace_empty", path = folder.display().to_string()).to_string();
                     app.tab_state.open_error = Some(message.clone());
                     if let Some(welcome_index) = app.app_tab_index(AppTabId::Hub) {
                         app.activate_app_tab(welcome_index, cx);
@@ -1012,18 +1017,13 @@ impl AppShell {
                 let (_ws_id, _created) = app
                     .tab_state
                     .workspaces
-                    .open_or_create_for_folder_with_origin(
-                        origin.clone(),
-                        &folder,
-                        &repos,
-                        |p| {
-                            if origin.is_local() {
-                                host.normalize_path(p)
-                            } else {
-                                githunk_platform::normalize_lexical_path(p)
-                            }
-                        },
-                    );
+                    .open_or_create_for_folder_with_origin(origin.clone(), &folder, &repos, |p| {
+                        if origin.is_local() {
+                            host.normalize_path(p)
+                        } else {
+                            githunk_platform::normalize_lexical_path(p)
+                        }
+                    });
                 app.save_workspaces(cx);
                 for (index, repo) in repos.into_iter().enumerate() {
                     if index == 0 {
@@ -1355,10 +1355,12 @@ impl AppShell {
             })
             .collect();
         let services = self.services.clone();
+        let review_store = Some(self.review_store());
         let host = Arc::clone(&self.host);
         let workspaces = self.tab_state.workspaces.clone();
         self.activity_host_state.update(cx, |state, _| {
             state.services = services;
+            state.review_store = review_store;
             state.host = host;
             state.open_repo_tabs = open_repo_tabs;
             state.workspaces = workspaces;
@@ -1396,7 +1398,7 @@ impl AppShell {
             }),
             async_review_store: Some(std::rc::Rc::new({
                 let host_state = host_state.clone();
-                move |cx| Some(host_state.read(cx).services.review_store.clone())
+                move |cx| host_state.read(cx).review_store.clone()
             })),
             resolve_review_repo_name: std::rc::Rc::new({
                 let host_state = host_state.clone();
@@ -1666,7 +1668,7 @@ impl AppShell {
 
     pub fn open_review_record_target(
         &mut self,
-        record: &githunk_review_ledger::ReviewRecord,
+        record: &githunk_plugin_review_api::ReviewRecord,
         first_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
@@ -2985,15 +2987,12 @@ impl AppShell {
             Some(e) => self.normalize_path_for_origin(&e.origin, &e.path),
             None => self.host.normalize_path(path),
         };
-        let removed_repo_id = entry
-            .as_ref()
-            .map(|e| e.id.clone())
-            .or_else(|| {
-                self.tab_state
-                    .workspaces
-                    .repo_id_for_path(&canonical)
-                    .map(str::to_owned)
-            });
+        let removed_repo_id = entry.as_ref().map(|e| e.id.clone()).or_else(|| {
+            self.tab_state
+                .workspaces
+                .repo_id_for_path(&canonical)
+                .map(str::to_owned)
+        });
         let tab_indices: Vec<usize> = self
             .tab_state
             .tabs
@@ -3278,36 +3277,37 @@ impl AppShell {
                 let scan_path = req.repo_path.clone();
                 let fetch_path = req.fetch_worktree_path.clone();
                 let is_hub_batch = req.trigger == sync_registry::SyncTrigger::HubBatch;
-                let (fetch_result, fetch_started) = match bundle.read.open_repo_context(fetch_path).await {
-                    Ok(ctx) => {
-                        let has_remotes = bundle
-                            .read
-                            .repo_has_remotes(ctx.clone())
-                            .await
-                            .unwrap_or(false);
-                        let has_submodules = if has_remotes {
-                            false
-                        } else {
-                            bundle
+                let (fetch_result, fetch_started) =
+                    match bundle.read.open_repo_context(fetch_path).await {
+                        Ok(ctx) => {
+                            let has_remotes = bundle
                                 .read
-                                .repo_has_fetchable_submodules(ctx.clone())
+                                .repo_has_remotes(ctx.clone())
                                 .await
-                                .unwrap_or(false)
-                        };
-                        if has_remotes || has_submodules {
-                            let fetch_started = Instant::now();
-                            let result = bundle
-                                .write
-                                .fetch_all_background(ctx)
-                                .await
-                                .map_err(|e| e.to_string());
-                            (Some(result), fetch_started)
-                        } else {
-                            (None, queued_started)
+                                .unwrap_or(false);
+                            let has_submodules = if has_remotes {
+                                false
+                            } else {
+                                bundle
+                                    .read
+                                    .repo_has_fetchable_submodules(ctx.clone())
+                                    .await
+                                    .unwrap_or(false)
+                            };
+                            if has_remotes || has_submodules {
+                                let fetch_started = Instant::now();
+                                let result = bundle
+                                    .write
+                                    .fetch_all_background(ctx)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                (Some(result), fetch_started)
+                            } else {
+                                (None, queued_started)
+                            }
                         }
-                    }
-                    Err(_) => (None, queued_started),
-                };
+                        Err(_) => (None, queued_started),
+                    };
                 let status = if is_hub_batch {
                     bundle.read.inspect_repo_badge_status(scan_path).await.ok()
                 } else {
@@ -3413,8 +3413,7 @@ impl AppShell {
                                 t.busy = None;
                                 if let Some(err) = &fetch_err {
                                     t.error = Some(super::git_ops::format_git_remote_error(
-                                        err,
-                                        &t.origin,
+                                        err, &t.origin,
                                     ));
                                     keep_messages = true;
                                 }
@@ -3883,11 +3882,8 @@ impl AppShell {
 
     pub fn open_workspace_repositories(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
         let default_origin = self.default_origin();
-        let Some(repos): Option<Vec<(githunk_git_types::RepoOrigin, PathBuf)>> = self
-            .tab_state
-            .workspaces
-            .get(workspace_id)
-            .map(|ws| {
+        let Some(repos): Option<Vec<(githunk_git_types::RepoOrigin, PathBuf)>> =
+            self.tab_state.workspaces.get(workspace_id).map(|ws| {
                 ws.repositories
                     .iter()
                     .filter_map(|id| {

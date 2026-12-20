@@ -179,7 +179,9 @@ impl ForgeVirtualWorkspace {
     ) -> Result<AtomicCommitResult, ForgeError> {
         let message = message.into();
         if message.trim().is_empty() {
-            return Err(ForgeError::Protocol("commit message cannot be empty".into()));
+            return Err(ForgeError::Protocol(
+                "commit message cannot be empty".into(),
+            ));
         }
         let actions = self.overlay.staged_atomic_actions();
         if actions.is_empty() {
@@ -192,7 +194,10 @@ impl ForgeVirtualWorkspace {
             message,
             actions,
         };
-        let result = self.provider.commit_files_atomic(&self.repo, request).await?;
+        let result = self
+            .provider
+            .commit_files_atomic(&self.repo, request)
+            .await?;
 
         // Update cache with newly committed contents under the new commit SHA.
         let new_sha = result.commit_sha.clone();
@@ -265,7 +270,7 @@ mod tests {
             },
         ]));
         let provider = Rc::new(GitHubForgeProvider::with_transport(
-            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
+            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>
         ));
         let repo = provider
             .match_remote("git@github.com:jarven97/githunk.git")
@@ -322,7 +327,7 @@ mod tests {
             },
         ]));
         let provider = Rc::new(GitHubForgeProvider::with_transport(
-            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
+            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>
         ));
         let repo = provider
             .match_remote("git@github.com:jarven97/githunk.git")
@@ -333,8 +338,7 @@ mod tests {
             vfs.edit_file("README.md", "line 1\nline 2 updated\n")
                 .await
                 .unwrap();
-            vfs.overlay_mut()
-                .create_file("docs/guide.md", "# Guide\n");
+            vfs.overlay_mut().create_file("docs/guide.md", "# Guide\n");
 
             let diff = vfs.overlay().diff_working_file("README.md").unwrap();
             assert_eq!(diff.added, 1);
@@ -347,7 +351,10 @@ mod tests {
             assert_eq!(&restored, vfs.overlay());
 
             assert_eq!(vfs.overlay_mut().stage_all(), 2);
-            let committed = vfs.commit_staged("docs: update readme and guide").await.unwrap();
+            let committed = vfs
+                .commit_staged("docs: update readme and guide")
+                .await
+                .unwrap();
             assert_eq!(committed.commit_sha, "sha_002");
             assert_eq!(vfs.overlay().base_commit_sha, "sha_002");
             assert!(!vfs.overlay().is_dirty());
@@ -373,7 +380,7 @@ mod tests {
             },
         ]));
         let provider = Rc::new(GitLabForgeProvider::with_transport(
-            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
+            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>
         ));
         let repo = provider
             .match_remote("git@gitlab.com:org/team/githunk.git")

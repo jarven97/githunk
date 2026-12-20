@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_backend::{
-    AppServices, AsyncDeliveryRunner, AsyncPersistenceStore, AsyncReviewStore, BackendError,
-    BackendRouter, BoxFuture, OriginConnectionState, RepoServiceBundle,
+    AppServices, AsyncDeliveryRunner, AsyncPersistenceStore, BackendError, BackendRouter,
+    BoxFuture, OriginConnectionState, RepoServiceBundle,
 };
 use githunk_git_core::{GitCli, LocalAsyncGitService};
 use githunk_git_types::RepoOrigin;
@@ -95,7 +95,8 @@ pub(crate) fn new_desktop_app(
     let settings_store_path = paths.activity_cache_dir.with_file_name("settings.json");
     let keymap_store_path = paths.activity_cache_dir.with_file_name("keymap.json");
     let workspaces_store_path = settings_store_path.with_file_name("workspaces.json");
-    let review_ledger_store = githunk_backend::LocalReviewStore::new(paths.reviews_dir.clone());
+    let review_ledger_store =
+        githunk_plugin_review_ledger::LocalReviewStore::new(paths.reviews_dir.clone());
 
     let bg = cx.background_executor().clone();
     let runner: AsyncDeliveryRunner = Arc::new(move |deliver| {
@@ -108,8 +109,8 @@ pub(crate) fn new_desktop_app(
         GitCli::default(),
         Arc::clone(&runner),
     ));
-    let review_store: Rc<dyn AsyncReviewStore> = Rc::new(
-        githunk_backend::local_stores::LocalAsyncReviewStore::with_runner(
+    let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> = Rc::new(
+        githunk_plugin_review_ledger::LocalAsyncReviewStore::with_runner(
             review_ledger_store,
             Arc::clone(&runner),
         ),
@@ -129,13 +130,12 @@ pub(crate) fn new_desktop_app(
     let platform_callbacks = githunk_ui::ShellPlatformCallbacks::default();
     let services = AppServices {
         router,
-        review_store,
         persistence: persistence_store,
         activity,
         terminal: None,
     };
     let host: Arc<dyn AppHost> = Arc::new(DesktopAppHost);
-    crate::AppShell::new_with_services(
+    let mut app = crate::AppShell::new_with_services(
         startup,
         paths,
         services,
@@ -144,6 +144,11 @@ pub(crate) fn new_desktop_app(
         window,
         cx,
     )
+    .with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
+        review_store,
+    )));
+    app.mount_plugins(cx);
+    app
 }
 
 pub(crate) fn new_test_desktop_app(

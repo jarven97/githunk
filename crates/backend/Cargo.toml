@@ -9,14 +9,8 @@ license.workspace = true
 futures.workspace = true
 githunk-executor.workspace = true
 githunk-git-types.workspace = true
-githunk-review-ledger.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-chrono.workspace = true
-log.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

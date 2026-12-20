@@ -485,10 +485,8 @@ Host dev-box
 
     #[test]
     fn parse_ssh_config_expands_include_glob_with_depth_limit() {
-        let dir = std::env::temp_dir().join(format!(
-            "githunk-ssh-config-inc-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("githunk-ssh-config-inc-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let conf_d = dir.join("config.d");
         fs::create_dir_all(&conf_d).unwrap();
@@ -514,10 +512,8 @@ Host dev-box
 
     #[test]
     fn append_ssh_config_host_writes_block_prevents_duplicates_and_sets_permissions() {
-        let dir = std::env::temp_dir().join(format!(
-            "githunk-ssh-config-append-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("githunk-ssh-config-append-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let cfg_path = dir.join("ssh").join("config");
 

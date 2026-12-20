@@ -364,10 +364,10 @@ fn parse_desktop_bundle_args(args: &[String]) -> Result<DesktopBundleOptions, St
             "--package" => package = true,
             "--package-out" => {
                 i += 1;
-                package_out = Some(PathBuf::from(
-                    args.get(i)
-                        .ok_or_else(|| "missing value for --package-out".to_owned())?,
-                ));
+                package_out =
+                    Some(PathBuf::from(args.get(i).ok_or_else(|| {
+                        "missing value for --package-out".to_owned()
+                    })?));
             }
             "--name" => {
                 i += 1;
@@ -386,7 +386,11 @@ fn parse_desktop_bundle_args(args: &[String]) -> Result<DesktopBundleOptions, St
             }
             "--require-installer" => require_installer = true,
             "-h" | "--help" => show_help = true,
-            other => return Err(format!("unknown option for `cargo desktop-bundle`: {other}")),
+            other => {
+                return Err(format!(
+                    "unknown option for `cargo desktop-bundle`: {other}"
+                ));
+            }
         }
         i += 1;
     }
@@ -1057,7 +1061,11 @@ version = "0.4.80"
 
     #[test]
     fn desktop_plugin_selection_generates_expected_cargo_feature_args() {
-        assert!(DesktopPluginSelection::all().cargo_feature_args().is_empty());
+        assert!(
+            DesktopPluginSelection::all()
+                .cargo_feature_args()
+                .is_empty()
+        );
         assert_eq!(
             DesktopPluginSelection::none().cargo_feature_args(),
             args(&["--no-default-features"])

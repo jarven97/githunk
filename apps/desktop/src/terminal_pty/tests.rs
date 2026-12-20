@@ -114,7 +114,8 @@ fn terminal_plugin_with_pty_factory_registers_backend_service(cx: &mut gpui_kit:
         githunk_terminal::TerminalPlugin::new().with_backend_factory(Rc::new(PtyTerminalFactory)),
     ));
     cx.update(|cx| {
-        host.mount_all(cx).expect("mount terminal plugin with pty backend");
+        host.mount_all(cx)
+            .expect("mount terminal plugin with pty backend");
     });
     assert!(
         host.services()

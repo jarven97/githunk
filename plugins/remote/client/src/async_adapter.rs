@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use githunk_backend::{
     AsyncRepoAdvancedService, AsyncRepoReadService, AsyncRepoWatchService, AsyncRepoWriteService,
-    AsyncReviewStore, BackendError, BoxFuture, DemoRepoBackend, GitBackendCapabilities,
-    GitUserIdentity, NoopRepoWatchService, RepoBackend, RepoServiceBundle, WatchSubscription,
+    BackendError, BoxFuture, DemoRepoBackend, GitBackendCapabilities, GitUserIdentity,
+    NoopRepoWatchService, RepoBackend, RepoServiceBundle, WatchSubscription,
 };
 use githunk_executor::CancellationToken;
 use githunk_git_types::{
@@ -29,8 +29,9 @@ use githunk_plugin_remote_proto::convert::{
     repo_context_from_wire, repo_context_to_wire, repo_summary_from_wire, reset_mode_to_wire,
 };
 use githunk_plugin_remote_proto::{RpcRequest, RpcResponse, decode_payload, encode_payload};
-use githunk_review_ledger::{
-    BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewStoreStats, ReviewTarget,
+use githunk_plugin_review_ledger::{
+    AsyncReviewStore, BranchReviewBookmark, ReviewQuery, ReviewRecord, ReviewStoreStats,
+    ReviewTarget,
 };
 use githunk_review_model::diff_blobs_with_presence;
 use githunk_review_model::diff_engine::skipped_file_diff;

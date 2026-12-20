@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use githunk_backend::{ActivityBackend, LocalReviewStore, RepoBackend};
+use githunk_backend::{ActivityBackend, RepoBackend};
 use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
 use githunk_git_types::{CommitLineStats, CommitPair, FileDiffData, RepoContext, RepoSummary};
 use githunk_plugin_remote_proto::{
@@ -17,6 +17,7 @@ use githunk_plugin_remote_proto::{
     RpcErrorCode, RpcRequest, RpcResponse, ServerCapabilities, WireBatchFileDiffTarget,
     WireRepoContext, canonicalize_within_root, validate_repo_relative_path, validate_root_path,
 };
+use githunk_plugin_review_ledger::LocalReviewStore;
 
 use githunk_plugin_remote_proto::convert::{
     activity_repo_entry_to_wire, branch_scope_from_wire, cached_scan_from_fingerprint,
@@ -782,10 +783,7 @@ impl ServerState {
                 let _write_guard = repo_lock.lock().unwrap_or_else(|e| e.into_inner());
                 let timeout = Duration::from_secs(timeout_secs.unwrap_or(45).clamp(5, 300));
                 githunk_git_core::operations::fetch_all_background_with_timeout(
-                    &self.cli,
-                    &ctx,
-                    timeout,
-                    None,
+                    &self.cli, &ctx, timeout, None,
                 )
                 .map_err(|err| RpcError::new(RpcErrorCode::GitError, err.to_string()))?;
                 guard.succeeded = true;
@@ -1565,12 +1563,24 @@ mod concurrency_and_conflict_tests {
         let lock_a2 = state.repo_write_lock(&repo_a);
         let lock_b = state.repo_write_lock(&repo_b);
 
-        assert!(Arc::ptr_eq(&lock_a1, &lock_a2), "same repo must share one write mutex");
-        assert!(!Arc::ptr_eq(&lock_a1, &lock_b), "different repos must not block each other");
+        assert!(
+            Arc::ptr_eq(&lock_a1, &lock_a2),
+            "same repo must share one write mutex"
+        );
+        assert!(
+            !Arc::ptr_eq(&lock_a1, &lock_b),
+            "different repos must not block each other"
+        );
 
         let _guard_a = lock_a1.lock().unwrap();
-        assert!(lock_a2.try_lock().is_err(), "second writer on same repo must serialize");
-        assert!(lock_b.try_lock().is_ok(), "writer on another repo must proceed concurrently");
+        assert!(
+            lock_a2.try_lock().is_err(),
+            "second writer on same repo must serialize"
+        );
+        assert!(
+            lock_b.try_lock().is_ok(),
+            "writer on another repo must proceed concurrently"
+        );
     }
 
     #[test]

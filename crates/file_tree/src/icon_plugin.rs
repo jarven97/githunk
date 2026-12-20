@@ -148,7 +148,10 @@ pub fn render_tree_item_icon(
                     .size_4()
                     .text_color(color.unwrap_or(fallback_color))
                     .into_any_element(),
-                ResolvedFileIcon::SvgAsset { path: svg_path, tint } => svg()
+                ResolvedFileIcon::SvgAsset {
+                    path: svg_path,
+                    tint,
+                } => svg()
                     .path(svg_path)
                     .size_4()
                     .text_color(tint.unwrap_or(fallback_color))
@@ -264,8 +267,12 @@ mod tests {
 
         let dark = reg.resolve(&q, true);
         let light = reg.resolve(&q, false);
-        assert!(matches!(dark, Some(ResolvedFileIcon::SvgAsset { ref path, .. }) if path.as_ref() == "themes/rust-dark.svg"));
-        assert!(matches!(light, Some(ResolvedFileIcon::SvgAsset { ref path, .. }) if path.as_ref() == "themes/rust-light.svg"));
+        assert!(
+            matches!(dark, Some(ResolvedFileIcon::SvgAsset { ref path, .. }) if path.as_ref() == "themes/rust-dark.svg")
+        );
+        assert!(
+            matches!(light, Some(ResolvedFileIcon::SvgAsset { ref path, .. }) if path.as_ref() == "themes/rust-light.svg")
+        );
         assert_eq!(reg.cache_len(), 2);
 
         // Switching active provider invalidates cache and falls back to builtin

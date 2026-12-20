@@ -466,10 +466,13 @@ fn render_repo_row(
     let hover_group = SharedString::from(format!("hub-repo-hover:{id_prefix}:{full_path}"));
     let tooltip = SharedString::from(display_path.clone());
 
-    let preferred_action = can_open_external.then(|| preferred_app).flatten().map(|app| {
-        let tooltip = crate::t!("open_in.tooltip", app = app.label.as_str()).to_string();
-        (app.id, tooltip, (app.render_icon)(px(14.0)))
-    });
+    let preferred_action = can_open_external
+        .then(|| preferred_app)
+        .flatten()
+        .map(|app| {
+            let tooltip = crate::t!("open_in.tooltip", app = app.label.as_str()).to_string();
+            (app.id, tooltip, (app.render_icon)(px(14.0)))
+        });
     let has_external_apps =
         can_open_external && (preferred_action.is_some() || !installed_apps.is_empty());
     let finder_tooltip = crate::t!("files.show_in_finder").to_string();
@@ -694,7 +697,11 @@ fn render_repo_row(
                             .build(window, cx)
                     })
                     .child(div().size(px(6.0)).rounded_full().bg(dot_color))
-                    .child(Icon::new(IconName::Globe).size(px(10.0)).text_color(colors.primary))
+                    .child(
+                        Icon::new(IconName::Globe)
+                            .size(px(10.0))
+                            .text_color(colors.primary),
+                    )
                     .child(label)
             });
             v_flex()
@@ -1220,7 +1227,9 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                                 .with_variant(EmptyMediaVariant::Icon)
                                 .child(Icon::new(IconName::FolderGit2)),
                         )
-                        .title(EmptyTitle::new().child(crate::t!("hub.empty_filtered").to_string())),
+                        .title(
+                            EmptyTitle::new().child(crate::t!("hub.empty_filtered").to_string()),
+                        ),
                 )
                 .into_any_element()
         } else {
@@ -1425,13 +1434,16 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         Some(path) => Icon::empty().path(SharedString::from(path)),
                         None => Icon::new(action.icon),
                     };
-                    Button::new(SharedString::from(format!("hub-plugin-action:{}", action.id)))
-                        .small()
-                        .icon(icon)
-                        .label(action.label)
-                        .outline()
-                        .disabled(busy)
-                        .on_click(move |_, w, cx| on_plugin_action(id.clone(), w, cx))
+                    Button::new(SharedString::from(format!(
+                        "hub-plugin-action:{}",
+                        action.id
+                    )))
+                    .small()
+                    .icon(icon)
+                    .label(action.label)
+                    .outline()
+                    .disabled(busy)
+                    .on_click(move |_, w, cx| on_plugin_action(id.clone(), w, cx))
                 }))
                 .child(
                     Button::new("hub-new-workspace")

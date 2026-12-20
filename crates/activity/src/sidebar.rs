@@ -792,14 +792,16 @@ fn render_repo_multi_list(
                                                                 .flex_shrink_0()
                                                                 .checked(checked)
                                                                 .accessibility_label(name.clone())
-                                                                .on_click(move |next, window, cx| {
-                                                                    on_toggle_cb(
-                                                                        toggle_dir_cb.clone(),
-                                                                        *next,
-                                                                        window,
-                                                                        cx,
-                                                                    );
-                                                                }),
+                                                                .on_click(
+                                                                    move |next, window, cx| {
+                                                                        on_toggle_cb(
+                                                                            toggle_dir_cb.clone(),
+                                                                            *next,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    },
+                                                                ),
                                                         )
                                                         .child(
                                                             div()

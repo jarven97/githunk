@@ -368,4 +368,3 @@ pub(crate) struct GhCommitCreated {
     #[serde(default)]
     pub(crate) html_url: Option<String>,
 }
-

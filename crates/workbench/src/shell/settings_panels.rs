@@ -1691,9 +1691,8 @@ impl AppShell {
             .services()
             .get::<githunk_terminal::TerminalBackendKey>();
         let executor = self.services.terminal.clone();
-        let view = cx.new(|cx| {
-            ui::TerminalView::new_with_factory(factory.as_deref(), dir, executor, cx)
-        });
+        let view =
+            cx.new(|cx| ui::TerminalView::new_with_factory(factory.as_deref(), dir, executor, cx));
         let _subscription = cx.observe(&view, |_, view, cx| {
             if view.read(cx).is_visible() {
                 cx.notify();

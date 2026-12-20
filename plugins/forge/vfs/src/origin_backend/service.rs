@@ -5,8 +5,8 @@ use githunk_backend::{AsyncRepoReadService, AsyncRepoWriteService, BackendError,
 use githunk_git_types::{
     ChangeKind, CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility,
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RepoBadgeStatus, RepoContext, RepoFilePreview,
-    RepoFilePreviewContent, RepoSnapshot, ResolvedRepoTarget, SnapshotRefreshTimings,
-    WatchScope, oid_hex, sidebar_fingerprint,
+    RepoFilePreviewContent, RepoSnapshot, ResolvedRepoTarget, SnapshotRefreshTimings, WatchScope,
+    oid_hex, sidebar_fingerprint,
 };
 use githunk_plugin_forge_api::{AtomicCommitRequest, ForgeTreeEntryKind};
 
@@ -122,7 +122,10 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         Box::pin(async move { Ok(target) })
     }
 
-    fn open_repo_context(&self, _path: PathBuf) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
+    fn open_repo_context(
+        &self,
+        _path: PathBuf,
+    ) -> BoxFuture<'_, Result<RepoContext, BackendError>> {
         let ctx = self.repo_context();
         Box::pin(async move { Ok(ctx) })
     }
@@ -362,7 +365,11 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                     overlay.diff_working_file(&path_str)
                 };
                 if let Some(diff) = diff {
-                    let status_str = match if staged { change.staged } else { change.unstaged } {
+                    let status_str = match if staged {
+                        change.staged
+                    } else {
+                        change.unstaged
+                    } {
                         Some(ChangeKind::Added) => Some("added"),
                         Some(ChangeKind::Deleted) => Some("deleted"),
                         _ => Some("modified"),
@@ -476,8 +483,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                             .get_blob(&self.repo, &path_str, &sha)
                             .await
                             .map_err(map_forge_err)?;
-                        self.cache
-                            .put_blob(sha, path_str.clone(), fetched.clone());
+                        self.cache.put_blob(sha, path_str.clone(), fetched.clone());
                         fetched
                     }
                 }
@@ -511,10 +517,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         Box::pin(async move { Ok((!sha.is_empty()).then_some(sha)) })
     }
 
-    fn repo_has_remotes(
-        &self,
-        _context: RepoContext,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
+    fn repo_has_remotes(&self, _context: RepoContext) -> BoxFuture<'_, Result<bool, BackendError>> {
         Box::pin(async { Ok(true) })
     }
 
@@ -567,7 +570,10 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
         Box::pin(async { Ok(()) })
     }
 
-    fn unstage_all_changes(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn unstage_all_changes(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
         let mut overlay = self.overlay.borrow_mut();
         let staged = std::mem::take(&mut overlay.staged);
         overlay.working.extend(staged);
@@ -586,7 +592,10 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
         Box::pin(async { Ok(()) })
     }
 
-    fn discard_all_changes(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn discard_all_changes(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.overlay.borrow_mut().discard_all();
         Box::pin(async { Ok(()) })
     }
@@ -670,4 +679,3 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
         })
     }
 }
-

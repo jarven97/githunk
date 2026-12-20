@@ -152,8 +152,7 @@ fn generate_urlsafe_entropy(num_bytes: usize) -> String {
 }
 
 fn base64_url_nopad(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
     let mut chunks = bytes.chunks_exact(3);
     for chunk in &mut chunks {
@@ -398,7 +397,10 @@ mod tests {
             "ks02i3jdikdo2k0dkfodf3m39rjfjsdk0wk349rj3jrhf".into(),
             "state-123".into(),
         );
-        assert_eq!(pkce.challenge, "2i0WFA-0AerkjQm4X4oDEhqA17QIAKNjXpagHBXmO_U");
+        assert_eq!(
+            pkce.challenge,
+            "2i0WFA-0AerkjQm4X4oDEhqA17QIAKNjXpagHBXmO_U"
+        );
         assert_eq!(pkce.state, "state-123");
     }
 

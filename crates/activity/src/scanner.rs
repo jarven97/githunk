@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate, TimeZone};
-use githunk_backend::{ActivityBackend, ReviewLedgerStore};
+use githunk_backend::ActivityBackend;
 use githunk_git_types::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RepoActivityHeaderScan,
     RepoContext,
 };
-use githunk_review_ledger::{ReviewQuery, ReviewRecord};
+use githunk_plugin_review_api::ReviewLedgerStore;
+use githunk_plugin_review_api::{ReviewQuery, ReviewRecord};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::cache::{
@@ -525,7 +526,7 @@ pub async fn scan_repo_headers_or_cached_async(
 }
 
 pub async fn load_reviews_in_range_async(
-    store: &dyn githunk_backend::AsyncReviewStore,
+    store: &dyn githunk_plugin_review_api::AsyncReviewStore,
     start_date: NaiveDate,
     end_date: NaiveDate,
 ) -> Vec<ReviewRecord> {

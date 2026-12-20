@@ -341,8 +341,8 @@ async fn scan_pet_activity_with_cache_impl(
         };
         let effective_fp = cached_fp.or_else(|| disk_scan.as_ref().map(|s| s.refs_fingerprint));
 
-        let scan_to_digest: Option<(githunk_git_types::RepoActivityHeaderScan, bool)> = match
-            backend
+        let scan_to_digest: Option<(githunk_git_types::RepoActivityHeaderScan, bool)> =
+            match backend
                 .scan_headers_incremental(
                     context.clone(),
                     prefs.branch_scope.clone(),
@@ -350,15 +350,15 @@ async fn scan_pet_activity_with_cache_impl(
                     effective_fp,
                 )
                 .await
-        {
-            Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged) => {
-                disk_scan.map(|scan| (scan, false))
-            }
-            Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
-                Some((fresh_scan, true))
-            }
-            Err(_) => None,
-        };
+            {
+                Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged) => {
+                    disk_scan.map(|scan| (scan, false))
+                }
+                Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+                    Some((fresh_scan, true))
+                }
+                Err(_) => None,
+            };
 
         if let Some((scan, save_to_disk)) = scan_to_digest {
             let digest = if let Some(bg) = background_executor {
@@ -1241,7 +1241,8 @@ mod tests {
             fn resolve_repositories(
                 &self,
                 _roots: Vec<PathBuf>,
-            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_git_types::ActivityRepoEntry>> {
+            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_git_types::ActivityRepoEntry>>
+            {
                 let context = self.context.clone();
                 Box::pin(async move {
                     vec![githunk_git_types::ActivityRepoEntry {
@@ -1270,14 +1271,19 @@ mod tests {
                 cached_fingerprint: Option<u64>,
             ) -> githunk_backend::BoxFuture<
                 '_,
-                Result<githunk_git_types::IncrementalHeaderScanOutcome, githunk_backend::BackendError>,
+                Result<
+                    githunk_git_types::IncrementalHeaderScanOutcome,
+                    githunk_backend::BackendError,
+                >,
             > {
                 let scan = self.scan.clone();
                 Box::pin(async move {
                     if cached_fingerprint == Some(scan.refs_fingerprint) {
                         Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged)
                     } else {
-                        Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(scan))
+                        Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(
+                            scan,
+                        ))
                     }
                 })
             }
@@ -1288,7 +1294,10 @@ mod tests {
                 _oids: Vec<[u8; 20]>,
             ) -> githunk_backend::BoxFuture<
                 '_,
-                Result<HashMap<[u8; 20], githunk_git_types::CommitLineStats>, githunk_backend::BackendError>,
+                Result<
+                    HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
+                    githunk_backend::BackendError,
+                >,
             > {
                 Box::pin(async { Ok(HashMap::new()) })
             }
@@ -1300,7 +1309,10 @@ mod tests {
                 _since_ts: Option<i64>,
             ) -> githunk_backend::BoxFuture<
                 '_,
-                Result<HashMap<[u8; 20], githunk_git_types::CommitLineStats>, githunk_backend::BackendError>,
+                Result<
+                    HashMap<[u8; 20], githunk_git_types::CommitLineStats>,
+                    githunk_backend::BackendError,
+                >,
             > {
                 Box::pin(async { Ok(HashMap::new()) })
             }
@@ -1349,8 +1361,8 @@ mod tests {
         let prefs = githunk_activity::ActivityPreferences::default();
         let empty_cache = super::PetActivityHeaderCache::default();
 
-        let (inline_summary, inline_cache, inline_rescanned) = futures::executor::block_on(
-            super::scan_pet_activity_with_cache_async(
+        let (inline_summary, inline_cache, inline_rescanned) =
+            futures::executor::block_on(super::scan_pet_activity_with_cache_async(
                 &backend,
                 None,
                 std::slice::from_ref(&work_dir),
@@ -1358,8 +1370,7 @@ mod tests {
                 None,
                 &prefs,
                 &empty_cache,
-            ),
-        );
+            ));
 
         let cx = TestAppContext::single();
         let bg = cx.background_executor.clone();

@@ -1,4 +1,4 @@
-use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
+use githunk_plugin_review_api::{ReviewCategory, ReviewSeverity};
 use gpui_kit::component::ThemeColor;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 
@@ -1190,7 +1190,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             // First save: verdict = Approved.
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
-                    app.set_review_verdict(githunk_review_ledger::ReviewVerdict::Approved, cx);
+                    app.set_review_verdict(githunk_plugin_review_api::ReviewVerdict::Approved, cx);
                     app.save_review(window, cx);
                 });
             });
@@ -1198,13 +1198,14 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             let (first_id, first_created_at, record, bundle) = with_app(cx, |cx| {
                 let app = app.read(cx);
-                let store = githunk_backend::LocalReviewStore::new(app.reviews_dir.clone());
+                let store =
+                    githunk_plugin_review_ledger::LocalReviewStore::new(app.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(records.len(), 1, "first save should persist 1 record");
                 let record = records[0].clone();
                 assert_eq!(
                     record.verdict,
-                    githunk_review_ledger::ReviewVerdict::Approved
+                    githunk_plugin_review_api::ReviewVerdict::Approved
                 );
                 assert_eq!(record.comments.len(), 1);
 
@@ -1225,7 +1226,10 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                     }
                 }
                 assert_eq!(json_files.len(), 1);
-                assert!(!json_files[0].contains("code_excerpt"));
+                assert!(
+                    json_files[0].contains("code_excerpt"),
+                    "persisted comments should retain selected code excerpts for offline export"
+                );
                 assert!(!json_files[0].contains("viewed_files"));
                 assert!(
                     !json_files[0].contains('\n'),
@@ -1250,7 +1254,8 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                     &record.comments,
                 )
                 .await;
-                let md = githunk_review_ledger::format_review_markdown(&record, "repo", &excerpts);
+                let md =
+                    githunk_plugin_review_api::format_review_markdown(&record, "repo", &excerpts);
                 *md_slot_bg.borrow_mut() = Some(md);
             })
             .detach();
@@ -1271,7 +1276,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
                     app.set_review_verdict(
-                        githunk_review_ledger::ReviewVerdict::ChangesRequested,
+                        githunk_plugin_review_api::ReviewVerdict::ChangesRequested,
                         cx,
                     );
                     app.save_review(window, cx);
@@ -1281,7 +1286,8 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             with_app(cx, |cx| {
                 let app = app.read(cx);
-                let store = githunk_backend::LocalReviewStore::new(app.reviews_dir.clone());
+                let store =
+                    githunk_plugin_review_ledger::LocalReviewStore::new(app.reviews_dir.clone());
                 let records = store.load_all_records().expect("load all records");
                 assert_eq!(
                     records.len(),
@@ -1296,7 +1302,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
                 );
                 assert_eq!(
                     updated.verdict,
-                    githunk_review_ledger::ReviewVerdict::ChangesRequested
+                    githunk_plugin_review_api::ReviewVerdict::ChangesRequested
                 );
             });
         },

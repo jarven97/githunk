@@ -53,10 +53,7 @@ impl<'a> FileIconQuery<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResolvedFileIcon {
     /// Reuse a bundled GPUI Kit vector icon with optional tint color.
-    Builtin {
-        icon: IconName,
-        color: Option<Hsla>,
-    },
+    Builtin { icon: IconName, color: Option<Hsla> },
     /// External or theme-packaged SVG asset path with optional tint color.
     SvgAsset {
         path: SharedString,
@@ -416,8 +413,16 @@ mod tests {
         let mut registry = FileIconRegistry::new();
         registry.register(Rc::new(NameOnlyProvider));
 
-        assert!(registry.resolve(&FileIconQuery::for_file("a/b/mod.rs"), true).is_some());
-        assert!(registry.resolve(&FileIconQuery::for_file("x/y/z/mod.rs"), true).is_some());
+        assert!(
+            registry
+                .resolve(&FileIconQuery::for_file("a/b/mod.rs"), true)
+                .is_some()
+        );
+        assert!(
+            registry
+                .resolve(&FileIconQuery::for_file("x/y/z/mod.rs"), true)
+                .is_some()
+        );
         assert_eq!(registry.cache_len(), 1);
     }
 

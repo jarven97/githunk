@@ -150,8 +150,13 @@ impl DemoRepoBackend {
             match mode {
                 ResetMode::Soft => {
                     for file in restored_files {
-                        let staged_kind = file.staged.or(file.unstaged).unwrap_or(ChangeKind::Modified);
-                        if let Some(existing) = guard.changes.iter_mut().find(|c| c.path == file.path) {
+                        let staged_kind = file
+                            .staged
+                            .or(file.unstaged)
+                            .unwrap_or(ChangeKind::Modified);
+                        if let Some(existing) =
+                            guard.changes.iter_mut().find(|c| c.path == file.path)
+                        {
                             existing.staged = Some(staged_kind);
                         } else {
                             guard.changes.push(FileChange {
@@ -173,12 +178,17 @@ impl DemoRepoBackend {
                         }
                     }
                     for file in restored_files {
-                        let raw_kind = file.staged.or(file.unstaged).unwrap_or(ChangeKind::Modified);
+                        let raw_kind = file
+                            .staged
+                            .or(file.unstaged)
+                            .unwrap_or(ChangeKind::Modified);
                         let unstaged_kind = match raw_kind {
                             ChangeKind::Added => ChangeKind::Untracked,
                             other => other,
                         };
-                        if let Some(existing) = guard.changes.iter_mut().find(|c| c.path == file.path) {
+                        if let Some(existing) =
+                            guard.changes.iter_mut().find(|c| c.path == file.path)
+                        {
                             existing.unstaged = Some(unstaged_kind);
                         } else {
                             guard.changes.push(FileChange {
@@ -1043,17 +1053,14 @@ mod tests {
         let committed_head = demo.head_hex().unwrap().unwrap();
         assert_ne!(committed_head, prev_head);
         assert_eq!(demo.list_commits(20).unwrap().len(), 9);
-        assert!(
-            !demo
-                .list_changes()
-                .unwrap()
-                .iter()
-                .any(|c| c.is_staged())
-        );
+        assert!(!demo.list_changes().unwrap().iter().any(|c| c.is_staged()));
 
         // Undo commit via soft reset restores HEAD, commit count, and staged files.
         demo.reset_commit(&prev_head, ResetMode::Soft).unwrap();
-        assert_eq!(demo.head_hex().unwrap().as_deref(), Some(prev_head.as_str()));
+        assert_eq!(
+            demo.head_hex().unwrap().as_deref(),
+            Some(prev_head.as_str())
+        );
         assert_eq!(demo.list_commits(20).unwrap().len(), 8);
         let changes_after_undo = demo.list_changes().unwrap();
         let main_file = changes_after_undo
@@ -1075,29 +1082,14 @@ mod tests {
             Some(committed_head.as_str())
         );
         assert_eq!(demo.list_commits(20).unwrap().len(), 9);
-        assert!(
-            !demo
-                .list_changes()
-                .unwrap()
-                .iter()
-                .any(|c| c.is_staged())
-        );
+        assert!(!demo.list_changes().unwrap().iter().any(|c| c.is_staged()));
 
         // Mixed reset unstages restored files; Hard reset clears all working tree changes.
         demo.reset_commit(&prev_head, ResetMode::Mixed).unwrap();
-        assert!(
-            !demo
-                .list_changes()
-                .unwrap()
-                .iter()
-                .any(|c| c.is_staged())
-        );
-        assert!(
-            demo.list_changes()
-                .unwrap()
-                .iter()
-                .any(|c| c.path == Path::new("src/main.rs") && c.unstaged == Some(ChangeKind::Modified))
-        );
+        assert!(!demo.list_changes().unwrap().iter().any(|c| c.is_staged()));
+        assert!(demo.list_changes().unwrap().iter().any(
+            |c| c.path == Path::new("src/main.rs") && c.unstaged == Some(ChangeKind::Modified)
+        ));
 
         demo.reset_commit(&prev_head, ResetMode::Hard).unwrap();
         assert!(demo.list_changes().unwrap().is_empty());

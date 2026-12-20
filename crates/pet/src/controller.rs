@@ -1204,7 +1204,11 @@ impl PetController {
         cx.notify();
     }
 
-    pub fn trigger_routine_preview(&mut self, activity: PetRoutineActivity, cx: &mut Context<Self>) {
+    pub fn trigger_routine_preview(
+        &mut self,
+        activity: PetRoutineActivity,
+        cx: &mut Context<Self>,
+    ) {
         if !self.settings.species.is_visible() {
             return;
         }

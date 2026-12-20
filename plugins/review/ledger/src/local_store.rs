@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use chrono::{Datelike, Local, TimeZone, Utc};
-use githunk_review_ledger::{
+use crate::{
     BranchReviewBookmark, ReviewLedgerError, ReviewLedgerStore, ReviewQuery, ReviewRecord,
     ReviewRecordSource, ReviewStoreStats, ReviewTarget,
 };
+use chrono::{Datelike, Local, TimeZone, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
@@ -568,10 +568,10 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use chrono::{Local, TimeZone};
-    use githunk_review_ledger::{
+    use crate::{
         ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewSource, ReviewVerdict,
     };
+    use chrono::{Local, TimeZone};
 
     use super::*;
 

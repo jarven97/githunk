@@ -1339,17 +1339,19 @@ pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..worker_count)
             .map(|_| {
-                scope.spawn(|| loop {
-                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(sub_ctx) = submodules.get(idx) else {
-                        break;
-                    };
-                    if let Err(err) = fetch_single_submodule_foreground(cli, sub_ctx) {
-                        let mut slot = first_err
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner());
-                        if slot.is_none() {
-                            *slot = Some(err);
+                scope.spawn(|| {
+                    loop {
+                        let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(sub_ctx) = submodules.get(idx) else {
+                            break;
+                        };
+                        if let Err(err) = fetch_single_submodule_foreground(cli, sub_ctx) {
+                            let mut slot = first_err
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            if slot.is_none() {
+                                *slot = Some(err);
+                            }
                         }
                     }
                 })
@@ -1496,39 +1498,41 @@ pub fn fetch_all_background_with_timeout(
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..worker_count)
             .map(|_| {
-                scope.spawn(|| loop {
-                    if cancel.is_some_and(|c| c.is_cancelled()) {
-                        let mut slot = first_err
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner());
-                        if slot.is_none() {
-                            *slot = Some(CliError::Cancelled {
-                                program: "git fetch".to_owned(),
-                            });
-                        }
-                        break;
-                    }
-                    if timed_out.load(std::sync::atomic::Ordering::Acquire) {
-                        break;
-                    }
-                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    let Some(sub_ctx) = submodules.get(idx) else {
-                        break;
-                    };
-                    match fetch_single_submodule_background(cli, sub_ctx, deadline, cancel) {
-                        Ok(SubmoduleBgFetchOutcome::Done) => {}
-                        Ok(SubmoduleBgFetchOutcome::TimedOut) => {
-                            timed_out.store(true, std::sync::atomic::Ordering::Release);
-                            break;
-                        }
-                        Err(err) => {
+                scope.spawn(|| {
+                    loop {
+                        if cancel.is_some_and(|c| c.is_cancelled()) {
                             let mut slot = first_err
                                 .lock()
                                 .unwrap_or_else(|poison| poison.into_inner());
                             if slot.is_none() {
-                                *slot = Some(err);
+                                *slot = Some(CliError::Cancelled {
+                                    program: "git fetch".to_owned(),
+                                });
                             }
                             break;
+                        }
+                        if timed_out.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        let Some(sub_ctx) = submodules.get(idx) else {
+                            break;
+                        };
+                        match fetch_single_submodule_background(cli, sub_ctx, deadline, cancel) {
+                            Ok(SubmoduleBgFetchOutcome::Done) => {}
+                            Ok(SubmoduleBgFetchOutcome::TimedOut) => {
+                                timed_out.store(true, std::sync::atomic::Ordering::Release);
+                                break;
+                            }
+                            Err(err) => {
+                                let mut slot = first_err
+                                    .lock()
+                                    .unwrap_or_else(|poison| poison.into_inner());
+                                if slot.is_none() {
+                                    *slot = Some(err);
+                                }
+                                break;
+                            }
                         }
                     }
                 })

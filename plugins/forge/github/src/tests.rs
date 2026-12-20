@@ -1,56 +1,56 @@
-    use super::*;
-    use githunk_plugin_forge_api::AtomicFileAction;
-    use githunk_plugin_forge_api::http::ForgeHttpRequest;
-    use std::collections::VecDeque;
+use super::*;
+use githunk_plugin_forge_api::AtomicFileAction;
+use githunk_plugin_forge_api::http::ForgeHttpRequest;
+use std::collections::VecDeque;
 
-    struct MockTransport {
-        responses: RwLock<VecDeque<ForgeHttpResponse>>,
-        recorded: RwLock<Vec<ForgeHttpRequest>>,
-    }
+struct MockTransport {
+    responses: RwLock<VecDeque<ForgeHttpResponse>>,
+    recorded: RwLock<Vec<ForgeHttpRequest>>,
+}
 
-    impl MockTransport {
-        fn new(responses: Vec<ForgeHttpResponse>) -> Self {
-            Self {
-                responses: RwLock::new(responses.into()),
-                recorded: RwLock::new(Vec::new()),
-            }
+impl MockTransport {
+    fn new(responses: Vec<ForgeHttpResponse>) -> Self {
+        Self {
+            responses: RwLock::new(responses.into()),
+            recorded: RwLock::new(Vec::new()),
         }
     }
+}
 
-    impl ForgeHttpTransport for MockTransport {
-        fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse> {
-            self.recorded.write().push(request);
-            let resp = self
-                .responses
-                .write()
-                .pop_front()
-                .expect("unexpected extra HTTP call");
-            Box::pin(async move { Ok(resp) })
-        }
+impl ForgeHttpTransport for MockTransport {
+    fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse> {
+        self.recorded.write().push(request);
+        let resp = self
+            .responses
+            .write()
+            .pop_front()
+            .expect("unexpected extra HTTP call");
+        Box::pin(async move { Ok(resp) })
     }
+}
 
-    #[test]
-    fn matches_github_and_enterprise_hosts() {
-        let transport = Arc::new(MockTransport::new(vec![]));
-        let provider = GitHubForgeProvider::with_transport(transport);
-        provider.add_enterprise_host("ghe.example.test");
+#[test]
+fn matches_github_and_enterprise_hosts() {
+    let transport = Arc::new(MockTransport::new(vec![]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    provider.add_enterprise_host("ghe.example.test");
 
-        let gh = provider
-            .match_remote("git@github.com:jarven97/githunk.git")
-            .expect("should match github.com");
-        assert_eq!(gh.full_name(), "jarven97/githunk");
+    let gh = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .expect("should match github.com");
+    assert_eq!(gh.full_name(), "jarven97/githunk");
 
-        let ghe = provider
-            .match_remote("git@ghe.example.test:team/repo.git")
-            .expect("should match enterprise host");
-        assert_eq!(ghe.host, "ghe.example.test");
+    let ghe = provider
+        .match_remote("git@ghe.example.test:team/repo.git")
+        .expect("should match enterprise host");
+    assert_eq!(ghe.host, "ghe.example.test");
 
-        assert!(provider.match_remote("git@gitlab.com:a/b.git").is_none());
-    }
+    assert!(provider.match_remote("git@gitlab.com:a/b.git").is_none());
+}
 
-    #[test]
-    fn lists_prs_and_filters_pr_items_from_issues() {
-        let pr_json = r#"[{
+#[test]
+fn lists_prs_and_filters_pr_items_from_issues() {
+    let pr_json = r#"[{
             "number": 42,
             "title": "Add forge plugin architecture",
             "state": "open",
@@ -64,7 +64,7 @@
             "created_at": "2026-12-20T00:00:00Z",
             "updated_at": "2026-12-20T01:00:00Z"
         }]"#;
-        let issues_json = r#"[
+    let issues_json = r#"[
             {
                 "number": 42,
                 "title": "PR returned in issues endpoint",
@@ -87,209 +87,212 @@
             }
         ]"#;
 
-        let transport = Arc::new(MockTransport::new(vec![
-            ForgeHttpResponse {
-                status: 200,
-                body: pr_json.into(),
-            },
-            ForgeHttpResponse {
-                status: 200,
-                body: issues_json.into(),
-            },
-        ]));
-        let provider = GitHubForgeProvider::with_transport(
-            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
-        );
-        provider.set_token("github.com", Some("ghp_test_token".into()));
-        assert!(provider.has_token("github.com"));
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            body: pr_json.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: issues_json.into(),
+        },
+    ]));
+    let provider =
+        GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    provider.set_token("github.com", Some("ghp_test_token".into()));
+    assert!(provider.has_token("github.com"));
 
-        let repo = provider
-            .match_remote("git@github.com:jarven97/githunk.git")
-            .unwrap();
+    let repo = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .unwrap();
 
-        let prs =
-            futures::executor::block_on(provider.list_pull_requests(&repo, ListPrQuery::default()))
-                .expect("list_pull_requests should succeed");
-        assert_eq!(prs.len(), 1);
-        assert_eq!(prs[0].number, 42);
-        assert!(prs[0].is_draft);
-        assert_eq!(prs[0].source_branch, "feat/forge");
+    let prs =
+        futures::executor::block_on(provider.list_pull_requests(&repo, ListPrQuery::default()))
+            .expect("list_pull_requests should succeed");
+    assert_eq!(prs.len(), 1);
+    assert_eq!(prs[0].number, 42);
+    assert!(prs[0].is_draft);
+    assert_eq!(prs[0].source_branch, "feat/forge");
 
-        let issues =
-            futures::executor::block_on(provider.list_issues(&repo, ListIssueQuery::default()))
-                .expect("list_issues should succeed");
-        assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].number, 7);
-        assert_eq!(issues[0].author.login, "alice");
+    let issues =
+        futures::executor::block_on(provider.list_issues(&repo, ListIssueQuery::default()))
+            .expect("list_issues should succeed");
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].number, 7);
+    assert_eq!(issues[0].author.login, "alice");
 
-        let recorded = transport.recorded.read();
-        assert!(recorded[0]
+    let recorded = transport.recorded.read();
+    assert!(
+        recorded[0]
             .headers
             .iter()
-            .any(|(k, v)| k == "Authorization" && v == "Bearer ghp_test_token"));
-    }
+            .any(|(k, v)| k == "Authorization" && v == "Bearer ghp_test_token")
+    );
+}
 
-    #[test]
-    fn device_flow_start_and_poll_outcomes() {
-        let transport = Arc::new(MockTransport::new(vec![
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"{
+#[test]
+fn device_flow_start_and_poll_outcomes() {
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{
                     "device_code": "dev_123",
                     "user_code": "WDJB-MJHT",
                     "verification_uri": "github.com/login/device",
                     "expires_in": 900,
                     "interval": 5
                 }"#
-                .into(),
-            },
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"{ "error": "authorization_pending" }"#.into(),
-            },
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"{
+            .into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{ "error": "authorization_pending" }"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{
                     "access_token": "gho_live_token",
                     "token_type": "bearer",
                     "scope": "repo,read:user"
                 }"#
-                .into(),
-            },
-        ]));
-        let provider = GitHubForgeProvider::with_transport(transport);
-        provider.set_oauth_config(Some(ForgeOAuthConfig {
-            client_id: "Ov23liTestClient".into(),
-            scopes: vec!["repo".into(), "read:user".into()],
-        }));
-        assert_eq!(provider.auth_method("github.com"), ForgeAuthMethod::DeviceFlow);
+            .into(),
+        },
+    ]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    provider.set_oauth_config(Some(ForgeOAuthConfig {
+        client_id: "Ov23liTestClient".into(),
+        scopes: vec!["repo".into(), "read:user".into()],
+    }));
+    assert_eq!(
+        provider.auth_method("github.com"),
+        ForgeAuthMethod::DeviceFlow
+    );
 
-        let challenge = futures::executor::block_on(provider.start_device_flow("github.com"))
-            .expect("device flow start");
-        assert_eq!(challenge.user_code, "WDJB-MJHT");
+    let challenge = futures::executor::block_on(provider.start_device_flow("github.com"))
+        .expect("device flow start");
+    assert_eq!(challenge.user_code, "WDJB-MJHT");
 
-        let pending = futures::executor::block_on(
-            provider.poll_device_flow("github.com", &challenge.device_code),
-        )
-        .expect("poll pending");
-        assert_eq!(pending, DevicePollOutcome::Pending);
+    let pending = futures::executor::block_on(
+        provider.poll_device_flow("github.com", &challenge.device_code),
+    )
+    .expect("poll pending");
+    assert_eq!(pending, DevicePollOutcome::Pending);
 
-        let authorized = futures::executor::block_on(
-            provider.poll_device_flow("github.com", &challenge.device_code),
-        )
-        .expect("poll authorized");
-        match authorized {
-            DevicePollOutcome::Authorized(tokens) => {
-                assert_eq!(tokens.access_token, "gho_live_token");
-                assert_eq!(tokens.scope.as_deref(), Some("repo,read:user"));
-            }
-            other => panic!("expected Authorized, got {other:?}"),
+    let authorized = futures::executor::block_on(
+        provider.poll_device_flow("github.com", &challenge.device_code),
+    )
+    .expect("poll authorized");
+    match authorized {
+        DevicePollOutcome::Authorized(tokens) => {
+            assert_eq!(tokens.access_token, "gho_live_token");
+            assert_eq!(tokens.scope.as_deref(), Some("repo,read:user"));
         }
+        other => panic!("expected Authorized, got {other:?}"),
     }
+}
 
-    #[test]
-    fn atomic_commit_and_non_fast_forward_conflict() {
-        let transport = Arc::new(MockTransport::new(vec![
-            // 1. create blob
-            ForgeHttpResponse {
-                status: 201,
-                body: r#"{"sha":"blob_aaa"}"#.into(),
-            },
-            // 2. create tree
-            ForgeHttpResponse {
-                status: 201,
-                body: r#"{"sha":"tree_bbb"}"#.into(),
-            },
-            // 3. create commit
-            ForgeHttpResponse {
-                status: 201,
-                body: r#"{"sha":"commit_ccc","html_url":"commit-url"}"#.into(),
-            },
-            // 4. patch ref succeeds
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"{"ref":"refs/heads/main"}"#.into(),
-            },
-            // Second attempt: conflict on ref update
-            ForgeHttpResponse {
-                status: 201,
-                body: r#"{"sha":"tree_ddd"}"#.into(),
-            },
-            ForgeHttpResponse {
-                status: 201,
-                body: r#"{"sha":"commit_eee"}"#.into(),
-            },
-            ForgeHttpResponse {
-                status: 422,
-                body: r#"{"message":"Update is not a fast forward"}"#.into(),
-            },
-        ]));
-        let provider = GitHubForgeProvider::with_transport(
-            Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>,
-        );
-        let repo = provider
-            .match_remote("git@github.com:jarven97/githunk.git")
-            .unwrap();
+#[test]
+fn atomic_commit_and_non_fast_forward_conflict() {
+    let transport = Arc::new(MockTransport::new(vec![
+        // 1. create blob
+        ForgeHttpResponse {
+            status: 201,
+            body: r#"{"sha":"blob_aaa"}"#.into(),
+        },
+        // 2. create tree
+        ForgeHttpResponse {
+            status: 201,
+            body: r#"{"sha":"tree_bbb"}"#.into(),
+        },
+        // 3. create commit
+        ForgeHttpResponse {
+            status: 201,
+            body: r#"{"sha":"commit_ccc","html_url":"commit-url"}"#.into(),
+        },
+        // 4. patch ref succeeds
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{"ref":"refs/heads/main"}"#.into(),
+        },
+        // Second attempt: conflict on ref update
+        ForgeHttpResponse {
+            status: 201,
+            body: r#"{"sha":"tree_ddd"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 201,
+            body: r#"{"sha":"commit_eee"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 422,
+            body: r#"{"message":"Update is not a fast forward"}"#.into(),
+        },
+    ]));
+    let provider =
+        GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .unwrap();
 
-        let res = futures::executor::block_on(provider.commit_files_atomic(
-            &repo,
-            AtomicCommitRequest {
-                branch: "main".into(),
-                expected_parent_sha: "parent_000".into(),
-                message: "feat: atomic edit".into(),
-                actions: vec![
-                    AtomicFileAction::Update {
-                        path: "README.md".into(),
-                        content: "hello".into(),
-                    },
-                    AtomicFileAction::Delete {
-                        path: "old.txt".into(),
-                    },
-                ],
-            },
-        ))
-        .expect("atomic commit should succeed");
-        assert_eq!(res.commit_sha, "commit_ccc");
-        assert_eq!(res.tree_sha.as_deref(), Some("tree_bbb"));
+    let res = futures::executor::block_on(provider.commit_files_atomic(
+        &repo,
+        AtomicCommitRequest {
+            branch: "main".into(),
+            expected_parent_sha: "parent_000".into(),
+            message: "feat: atomic edit".into(),
+            actions: vec![
+                AtomicFileAction::Update {
+                    path: "README.md".into(),
+                    content: "hello".into(),
+                },
+                AtomicFileAction::Delete {
+                    path: "old.txt".into(),
+                },
+            ],
+        },
+    ))
+    .expect("atomic commit should succeed");
+    assert_eq!(res.commit_sha, "commit_ccc");
+    assert_eq!(res.tree_sha.as_deref(), Some("tree_bbb"));
 
-        let err = futures::executor::block_on(provider.commit_files_atomic(
-            &repo,
-            AtomicCommitRequest {
-                branch: "main".into(),
-                expected_parent_sha: "stale_parent".into(),
-                message: "delete only".into(),
-                actions: vec![AtomicFileAction::Delete {
-                    path: "gone.txt".into(),
-                }],
-            },
-        ))
-        .expect_err("422 should map to Conflict");
-        assert!(matches!(err, ForgeError::Conflict(_)));
-    }
+    let err = futures::executor::block_on(provider.commit_files_atomic(
+        &repo,
+        AtomicCommitRequest {
+            branch: "main".into(),
+            expected_parent_sha: "stale_parent".into(),
+            message: "delete only".into(),
+            actions: vec![AtomicFileAction::Delete {
+                path: "gone.txt".into(),
+            }],
+        },
+    ))
+    .expect_err("422 should map to Conflict");
+    assert!(matches!(err, ForgeError::Conflict(_)));
+}
 
-    #[test]
-    fn fetches_authenticated_user_emails_and_orgs() {
-        let transport = Arc::new(MockTransport::new(vec![
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"{"login":"jarven97","name":"Jarven","email":"me@personal.dev"}"#.into(),
-            },
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"[{"email":"work@acme.io"},{"email":"me@personal.dev"}]"#.into(),
-            },
-            ForgeHttpResponse {
-                status: 200,
-                body: r#"[{"login":"AcmeCorp"},{"login":"githunk-org"}]"#.into(),
-            },
-        ]));
-        let provider = GitHubForgeProvider::with_transport(transport);
-        provider.set_token("github.com", Some("gho_tok".into()));
+#[test]
+fn fetches_authenticated_user_emails_and_orgs() {
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{"login":"jarven97","name":"Jarven","email":"me@personal.dev"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"[{"email":"work@acme.io"},{"email":"me@personal.dev"}]"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"[{"login":"AcmeCorp"},{"login":"githunk-org"}]"#.into(),
+        },
+    ]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    provider.set_token("github.com", Some("gho_tok".into()));
 
-        let identity = futures::executor::block_on(provider.get_current_user("github.com"))
-            .expect("get_current_user");
-        assert_eq!(identity.login, "jarven97");
-        assert_eq!(identity.display_name.as_deref(), Some("Jarven"));
-        assert_eq!(identity.emails, vec!["me@personal.dev", "work@acme.io"]);
-        assert_eq!(identity.orgs, vec!["acmecorp", "githunk-org"]);
-    }
+    let identity = futures::executor::block_on(provider.get_current_user("github.com"))
+        .expect("get_current_user");
+    assert_eq!(identity.login, "jarven97");
+    assert_eq!(identity.display_name.as_deref(), Some("Jarven"));
+    assert_eq!(identity.emails, vec!["me@personal.dev", "work@acme.io"]);
+    assert_eq!(identity.orgs, vec!["acmecorp", "githunk-org"]);
+}

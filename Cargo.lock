@@ -2633,6 +2633,8 @@ dependencies = [
  "githunk-plugin-forge-ui",
  "githunk-plugin-remote-client",
  "githunk-plugin-remote-ui",
+ "githunk-plugin-review-api",
+ "githunk-plugin-review-ui",
  "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",
@@ -2664,7 +2666,7 @@ dependencies = [
  "githunk-git-types",
  "githunk-pet",
  "githunk-plugin-api",
- "githunk-review-ledger",
+ "githunk-plugin-review-api",
  "gpui-kit",
  "jiff 1.1.1",
  "log",
@@ -2677,14 +2679,10 @@ dependencies = [
 name = "githunk-backend"
 version = "0.0.1-beta.1"
 dependencies = [
- "chrono",
  "futures",
  "githunk-executor",
  "githunk-git-types",
- "githunk-review-ledger",
- "log",
  "serde",
- "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2829,7 +2827,7 @@ dependencies = [
  "githunk-plugin-api",
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-vfs",
- "githunk-review-ledger",
+ "githunk-plugin-review-api",
  "gpui-kit",
  "rust-i18n",
  "serde_json",
@@ -2875,7 +2873,7 @@ dependencies = [
  "githunk-git-types",
  "githunk-logger",
  "githunk-plugin-remote-proto",
- "githunk-review-ledger",
+ "githunk-plugin-review-ledger",
  "githunk-review-model",
  "js-sys",
  "serde",
@@ -2917,14 +2915,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "githunk-review-ledger"
+name = "githunk-plugin-review-api"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-plugin-api",
+ "githunk-plugin-review-ledger",
+]
+
+[[package]]
+name = "githunk-plugin-review-ledger"
 version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
+ "futures",
+ "githunk-backend",
+ "githunk-executor",
+ "log",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "web-time",
+]
+
+[[package]]
+name = "githunk-plugin-review-ui"
+version = "0.0.1-beta.1"
+dependencies = [
+ "futures",
+ "githunk-backend",
+ "githunk-git-types",
+ "githunk-platform",
+ "githunk-plugin-api",
+ "githunk-plugin-review-api",
+ "gpui-kit",
+ "serde_json",
 ]
 
 [[package]]
@@ -2949,7 +2973,7 @@ dependencies = [
  "githunk-git-core",
  "githunk-git-types",
  "githunk-plugin-remote-proto",
- "githunk-review-ledger",
+ "githunk-plugin-review-ledger",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2987,7 +3011,7 @@ dependencies = [
  "githunk-pet",
  "githunk-platform",
  "githunk-plugin-api",
- "githunk-review-ledger",
+ "githunk-plugin-review-ledger",
  "githunk-review-model",
  "gpui-kit",
  "image",
@@ -3029,6 +3053,8 @@ dependencies = [
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-remote-client",
+ "githunk-plugin-review-api",
+ "githunk-plugin-review-ui",
  "githunk-terminal",
  "githunk-ui",
  "githunk-workbench",
@@ -3058,7 +3084,9 @@ dependencies = [
  "githunk-pet",
  "githunk-platform",
  "githunk-plugin-api",
- "githunk-review-ledger",
+ "githunk-plugin-review-api",
+ "githunk-plugin-review-ledger",
+ "githunk-plugin-review-ui",
  "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",

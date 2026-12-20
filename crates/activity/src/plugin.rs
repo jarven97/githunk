@@ -99,7 +99,11 @@ impl WorkbenchPlugin for ActivityPlugin {
                 "Refresh Activity Statistics",
                 IconName::RefreshCw,
             )
-            .with_keywords(vec!["activity".into(), "refresh".into(), "刷新统计".into()]),
+            .with_keywords(vec![
+                "activity".into(),
+                "refresh".into(),
+                "刷新统计".into(),
+            ]),
         ]
     }
 }

@@ -1514,7 +1514,9 @@ mod tests {
             let entry = store.repo_entry(repo_id).expect("remote repo entry");
             assert_eq!(entry.origin, ssh_origin);
             assert_eq!(
-                store.workspace_for_repo_id(repo_id).map(|ws| ws.id.as_str()),
+                store
+                    .workspace_for_repo_id(repo_id)
+                    .map(|ws| ws.id.as_str()),
                 Some(remote_ws_id.as_str())
             );
         }
@@ -1575,7 +1577,9 @@ mod tests {
         assert_eq!(store.workspaces().len(), 1);
         assert_eq!(store.workspaces()[0].name, "GitHub");
         assert_eq!(
-            store.workspace_for_repo_id(&id_a).map(|ws| ws.name.as_str()),
+            store
+                .workspace_for_repo_id(&id_a)
+                .map(|ws| ws.name.as_str()),
             Some("GitHub")
         );
 
@@ -1587,7 +1591,9 @@ mod tests {
         // Already assigned repo is not overwritten.
         assert!(!store.assign_repo_id_to_named_workspace(&id_a, "GitLab", WorkspaceColor::Orange));
         assert_eq!(
-            store.workspace_for_repo_id(&id_a).map(|ws| ws.name.as_str()),
+            store
+                .workspace_for_repo_id(&id_a)
+                .map(|ws| ws.name.as_str()),
             Some("GitHub")
         );
     }

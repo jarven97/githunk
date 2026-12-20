@@ -11,8 +11,8 @@ use std::sync::Arc;
 use githunk_backend::GitBackendCapabilities;
 use githunk_backend::{
     AppServices, BackendError, BackendRouter, BoxFuture, DemoRepoBackend,
-    MemoryAsyncPersistenceStore, MemoryAsyncReviewStore, OriginConnectionState, RepoBackend,
-    RepoServiceBundle, StaticBackendRouter,
+    MemoryAsyncPersistenceStore, OriginConnectionState, RepoBackend, RepoServiceBundle,
+    StaticBackendRouter,
 };
 use githunk_git_types::RepoOrigin;
 use githunk_git_types::workspace::WorkspaceStore;
@@ -20,14 +20,14 @@ use std::path::Path;
 
 use githunk_platform::{AppHost, HostCapabilities, PlatformError};
 use githunk_plugin_remote_client::DemoAsyncGitService;
-pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowChromeOptions};
+pub use githunk_ui::i18n::current as current_locale;
 use githunk_ui::keymap::KeymapStore;
 pub use githunk_ui::settings::ThemePreference;
 use githunk_ui::settings::{AppSettings, LanguagePreference};
+pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowChromeOptions};
 use githunk_workbench::AppShell;
-pub use githunk_ui::i18n::current as current_locale;
-pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
 use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
+pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
 use gpui_kit::{
     App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Render, StyleRefinement, Styled, TaskExt, Window,
@@ -398,7 +398,10 @@ fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
 }
 
 /// Creates a standalone `AppShell` entity preloaded with the in-memory demo repository.
-fn attach_web_plugins(app: AppShell) -> AppShell {
+fn attach_web_plugins(
+    app: AppShell,
+    review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
+) -> AppShell {
     app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()))
         .with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()))
         .with_plugin(std::rc::Rc::new(
@@ -406,6 +409,9 @@ fn attach_web_plugins(app: AppShell) -> AppShell {
                 .with_backend_factory(std::rc::Rc::new(terminal_command::CommandTerminalFactory)),
         ))
         .with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()))
+        .with_plugin(std::rc::Rc::new(
+            githunk_plugin_review_ui::ReviewPlugin::new(review_store),
+        ))
 }
 
 pub fn create_demo_app_shell(window: &mut Window, cx: &mut App) -> Entity<AppShell> {
@@ -424,15 +430,20 @@ pub fn create_demo_app_shell_with_callbacks(
     let paths = web_bootstrap_paths();
     let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
     cx.new(|cx| {
-        let mut app = attach_web_plugins(AppShell::new_with_services(
-            startup,
-            paths,
-            services,
-            host,
-            platform_callbacks,
-            window,
-            cx,
-        ));
+        let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
+            Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
+        let mut app = attach_web_plugins(
+            AppShell::new_with_services(
+                startup,
+                paths,
+                services,
+                host,
+                platform_callbacks,
+                window,
+                cx,
+            ),
+            review_store,
+        );
         app.mount_plugins(cx);
         app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
         app
@@ -607,7 +618,6 @@ pub fn build_demo_services() -> (AppServices, PathBuf) {
     ));
     let services = AppServices {
         router,
-        review_store: Rc::new(MemoryAsyncReviewStore::default()),
         persistence: Rc::new(MemoryAsyncPersistenceStore::default()),
         activity: None,
         terminal: Some(Rc::new(DemoTerminalExecutor::new(demo_backend))),
@@ -922,15 +932,20 @@ pub fn launch_demo_workbench() {
                 let paths = web_bootstrap_paths();
                 let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
                 let shell = cx.new(|cx| {
-                    let mut app = attach_web_plugins(AppShell::new_with_services(
-                        startup,
-                        paths,
-                        services,
-                        host,
-                        standalone_web_platform_callbacks(),
-                        window,
-                        cx,
-                    ));
+                    let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
+                        Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
+                    let mut app = attach_web_plugins(
+                        AppShell::new_with_services(
+                            startup,
+                            paths,
+                            services,
+                            host,
+                            standalone_web_platform_callbacks(),
+                            window,
+                            cx,
+                        ),
+                        review_store,
+                    );
                     app.mount_plugins(cx);
                     app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
                     app
@@ -959,9 +974,12 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                     OriginConnectionState::Disconnected
                 };
                 let router = Rc::new(WebBackendRouter::new(origin.clone(), initial_state));
+                let swappable_review_store =
+                    Rc::new(githunk_plugin_review_api::SwappableAsyncReviewStore::new(Rc::new(
+                        githunk_plugin_review_api::MemoryAsyncReviewStore::default(),
+                    )));
                 let services = AppServices {
                     router: router.clone(),
-                    review_store: Rc::new(MemoryAsyncReviewStore::default()),
                     persistence: Rc::new(MemoryAsyncPersistenceStore::default()),
                     activity: None,
                     terminal: None,
@@ -970,15 +988,19 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                 let paths = web_bootstrap_paths();
                 let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
                 let shell = cx.new(|cx| {
-                    let mut app = attach_web_plugins(AppShell::new_with_services(
-                        startup,
-                        paths,
-                        services,
-                        host,
-                        standalone_web_platform_callbacks(),
-                        window,
-                        cx,
-                    ));
+                    let mut app = attach_web_plugins(
+                        AppShell::new_with_services(
+                            startup,
+                            paths,
+                            services,
+                            host,
+                            standalone_web_platform_callbacks(),
+                            window,
+                            cx,
+                        ),
+                        Rc::clone(&swappable_review_store)
+                            as Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
+                    );
                     app.mount_plugins(cx);
                     app.show_initial_hub(cx);
                     app
@@ -991,6 +1013,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                     let shell_weak = shell.downgrade();
                     let window_handle = window.window_handle();
                     let router_for_connect = Rc::clone(&router);
+                    let review_store_for_connect = Rc::clone(&swappable_review_store);
                     let origin_for_connect = origin.clone();
 
                     cx.spawn(async move |cx| {
@@ -1026,12 +1049,12 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                     Rc::clone(&session.client),
                                                 ),
                                             ));
-                                            app.services.review_store = Rc::new(
+                                            review_store_for_connect.replace(Rc::new(
                                                 githunk_plugin_remote_client::WebSocketAsyncReviewStore::new(
                                                     Rc::clone(&session.client),
                                                     session.read_only,
                                                 ),
-                                            );
+                                            ));
                                             app.services.persistence = Rc::new(
                                                 githunk_plugin_remote_client::WebSocketAsyncPersistenceStore::new(
                                                     Rc::clone(&session.client),
@@ -1180,7 +1203,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                     .detach();
                 }
 
-                let _ = &endpoint;
+                let _ = (&endpoint, &swappable_review_store);
                 let host_view = WebShellHost::wrap(shell, window, cx);
                 cx.new(|cx| gpui_kit::component::Root::new(host_view, window, cx))
             })

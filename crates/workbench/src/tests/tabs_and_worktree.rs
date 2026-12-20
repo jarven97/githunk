@@ -4617,7 +4617,6 @@ fn new_test_web_app(
     ));
     let services = githunk_backend::AppServices {
         router,
-        review_store: std::rc::Rc::new(githunk_backend::MemoryAsyncReviewStore::default()),
         persistence,
         activity: None,
         terminal: None,
@@ -4898,7 +4897,11 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
             .current_dir(dir)
             .status()
             .expect("run git init");
-        assert!(status.success(), "git init should succeed in {}", dir.display());
+        assert!(
+            status.success(),
+            "git init should succeed in {}",
+            dir.display()
+        );
     }
 
     let (app, cx) = mount_empty(cx);
@@ -4958,9 +4961,11 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
         );
         let ws_tabs: Vec<_> = app_ref
             .repository_tabs()
-            .filter(|tab| tab.read(cx).root_repo_path.starts_with(
-                fs::canonicalize(&multi_dir).unwrap_or_else(|_| multi_dir.clone()),
-            ))
+            .filter(|tab| {
+                tab.read(cx)
+                    .root_repo_path
+                    .starts_with(fs::canonicalize(&multi_dir).unwrap_or_else(|_| multi_dir.clone()))
+            })
             .map(|tab| tab.read(cx).id)
             .collect();
         assert_eq!(ws_tabs.len(), 2);
@@ -5004,18 +5009,16 @@ fn switch_view_on_cache_miss_uses_fast_load_and_cleans_deferred_state(
             .deferred_working_tree
             .insert(tab_id, stale_snapshot.clone());
 
-        app.switch_view(
-            tab_id,
-            sub_a_path.clone(),
-            vec![parent_path.clone()],
-            cx,
-        );
+        app.switch_view(tab_id, sub_a_path.clone(), vec![parent_path.clone()], cx);
     });
 
     with_app(cx, |cx| {
         let app_ref = app.read(cx);
         assert!(
-            !app_ref.tab_state.deferred_working_tree.contains_key(&tab_id),
+            !app_ref
+                .tab_state
+                .deferred_working_tree
+                .contains_key(&tab_id),
             "switch_view must clear stale deferred_working_tree entry"
         );
         assert!(
@@ -5036,12 +5039,7 @@ fn switch_view_on_cache_miss_uses_fast_load_and_cleans_deferred_state(
 
     // Rapidly switch from sub_a to sub_b before sub_a completes.
     app.update(cx, |app, cx| {
-        app.switch_view(
-            tab_id,
-            sub_b_path.clone(),
-            vec![parent_path.clone()],
-            cx,
-        );
+        app.switch_view(tab_id, sub_b_path.clone(), vec![parent_path.clone()], cx);
     });
     cx.run_until_parked();
     cx.run_until_parked();

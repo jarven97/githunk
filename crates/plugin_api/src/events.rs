@@ -4,6 +4,55 @@ use std::path::PathBuf;
 use githunk_git_types::RepoOrigin;
 use serde::{Deserialize, Serialize};
 
+/// Side of a diff hunk referenced by a line anchor or gutter annotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffLineSide {
+    Original,
+    Modified,
+}
+
+/// Line-range anchor within a diff file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DiffAnchor {
+    pub file_path: String,
+    pub side: DiffLineSide,
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+/// Specification for an inline popover anchored to a diff line range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffInlinePopoverSpec {
+    pub plugin_id: String,
+    pub popover_key: String,
+    pub anchor: DiffAnchor,
+}
+
+/// High-level summary of the diff target currently inspected in the active tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ActiveDiffTarget {
+    WorkingTree,
+    Commit {
+        oid: String,
+    },
+    CommitRange {
+        base_oid: String,
+        target_oid: String,
+        branch_name: Option<String>,
+    },
+}
+
+/// Verdict kind emitted with [`WorkbenchEvent::ReviewSubmitted`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewVerdictKind {
+    Approved,
+    ChangesRequested,
+    Commented,
+}
+
 /// Read-only lifecycle and Git workflow events broadcast from the microkernel
 /// to active plugins.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +65,18 @@ pub enum WorkbenchEvent {
         origin: RepoOrigin,
         worktree_path: PathBuf,
         branch: Option<String>,
+    },
+    DiffTargetChanged {
+        origin: RepoOrigin,
+        worktree_path: PathBuf,
+        target: ActiveDiffTarget,
+    },
+    ReviewSubmitted {
+        origin: RepoOrigin,
+        worktree_path: PathBuf,
+        record_id: String,
+        verdict: ReviewVerdictKind,
+        comment_count: usize,
     },
     Committed {
         origin: RepoOrigin,
@@ -64,17 +125,23 @@ pub enum DiffAnnotationSeverity {
     Error,
 }
 
-/// Line-level diff gutter annotation contributed by a plugin (e.g. AI Review,
-/// CI failure hints, Blame metadata, or test coverage).
+/// Line-level diff gutter annotation contributed by a plugin (e.g. Review
+/// comments, AI Review, CI failure hints, Blame metadata, or test coverage).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffGutterAnnotation {
     pub plugin_id: String,
     pub file_path: String,
     pub line: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<DiffLineSide>,
     pub severity: DiffAnnotationSeverity,
     pub badge: String,
     pub tooltip: String,
     pub command_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popover_key: Option<String>,
 }
 
 /// Lightweight ring buffer / bus recording recent workbench events for

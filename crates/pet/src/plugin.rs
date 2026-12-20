@@ -67,13 +67,17 @@ impl PetPlugin {
                 SettingFieldSpec {
                     key: PetQuietModeSetting::KEY.to_owned(),
                     label: "Quiet Mode".to_owned(),
-                    description: Some("Suppress speech bubbles and terminal finish alerts.".to_owned()),
+                    description: Some(
+                        "Suppress speech bubbles and terminal finish alerts.".to_owned(),
+                    ),
                     kind: SettingFieldKind::Bool { default: false },
                 },
                 SettingFieldSpec {
                     key: PetHabitatSetting::KEY.to_owned(),
                     label: "Habitat Mode".to_owned(),
-                    description: Some("Dock in the status bar or roam freely across the window.".to_owned()),
+                    description: Some(
+                        "Dock in the status bar or roam freely across the window.".to_owned(),
+                    ),
                     kind: SettingFieldKind::Select {
                         default: "docked".to_owned(),
                         options: vec![
@@ -126,9 +130,11 @@ impl WorkbenchPlugin for PetPlugin {
             WorkbenchEvent::Committed { .. } => Some("committed"),
             WorkbenchEvent::Pushed { .. } => Some("pushed"),
             WorkbenchEvent::Pulled { .. } => Some("pulled"),
-            WorkbenchEvent::ConflictStateChanged { has_conflicts, .. } => {
-                Some(if *has_conflicts { "conflict" } else { "conflict_resolved" })
-            }
+            WorkbenchEvent::ConflictStateChanged { has_conflicts, .. } => Some(if *has_conflicts {
+                "conflict"
+            } else {
+                "conflict_resolved"
+            }),
             _ => None,
         };
         if let Some(name) = tag {
@@ -149,13 +155,23 @@ impl WorkbenchPlugin for PetPlugin {
                 "Toggle Desktop Pet Quiet Mode",
                 IconName::BellOff,
             )
-            .with_keywords(vec!["pet".into(), "quiet".into(), "mute".into(), "静音".into()]),
+            .with_keywords(vec![
+                "pet".into(),
+                "quiet".into(),
+                "mute".into(),
+                "静音".into(),
+            ]),
             CommandSpec::for_marker::<PetToggleHabitatCommand>(
                 "Pet",
                 "Switch Desktop Pet Habitat (Docked / Free Roam)",
                 IconName::LayoutDashboard,
             )
-            .with_keywords(vec!["pet".into(), "habitat".into(), "roam".into(), "漫游".into()]),
+            .with_keywords(vec![
+                "pet".into(),
+                "habitat".into(),
+                "roam".into(),
+                "漫游".into(),
+            ]),
         ]
     }
 }

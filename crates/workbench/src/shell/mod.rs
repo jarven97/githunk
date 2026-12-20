@@ -241,7 +241,11 @@ pub struct CommitGraphUiState {
     pub pending_reveal: Option<(u64, [u8; 20])>,
     /// A saved review record clicked from Activity whose repository history
     /// had not loaded yet: restored once history becomes available.
-    pub pending_review_restore: Option<(u64, githunk_review_ledger::ReviewRecord, Option<PathBuf>)>,
+    pub pending_review_restore: Option<(
+        u64,
+        githunk_plugin_review_api::ReviewRecord,
+        Option<PathBuf>,
+    )>,
     pub bisect_last_message: Option<String>,
 }
 
@@ -1344,8 +1348,6 @@ pub struct CurrentThemePreference(pub ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
-
-
 pub use githunk_ui::{
     BASE_REM_SIZE, CurrentCodeDiffFontSize, CurrentUiZoom, DEFAULT_APP_FONT_SIZE,
     base_code_diff_font_size_f32, current_code_diff_font_size_f32, current_ui_zoom,
@@ -1621,11 +1623,9 @@ impl AppShell {
         window.focus(&focus_handle, cx);
         let appearance_app_weak = cx.weak_entity();
         let _appearance_subscription = window.observe_window_appearance(move |window, cx| {
-            let follows_system = appearance_app_weak
-                .upgrade()
-                .is_some_and(|entity| {
-                    entity.read(cx).settings_form.settings.theme == ThemePreference::System
-                });
+            let follows_system = appearance_app_weak.upgrade().is_some_and(|entity| {
+                entity.read(cx).settings_form.settings.theme == ThemePreference::System
+            });
             if follows_system {
                 if let Some(callback) = on_theme_change.as_ref() {
                     callback(ThemePreference::System, cx);
@@ -1779,6 +1779,7 @@ impl AppShell {
         );
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
+            review_store: None,
             host: Arc::clone(&host),
             open_repo_tabs: Vec::new(),
             workspaces: workspaces.clone(),
@@ -1893,7 +1894,6 @@ impl AppShell {
         }
     }
 
-
     /// Registers a [`crate::plugin::WorkbenchPlugin`]. If the plugin also
     /// provides an [`githunk_backend::OriginBackendProvider`], it is
     /// automatically registered into the shell's [`githunk_backend::BackendRouter`].
@@ -1910,7 +1910,11 @@ impl AppShell {
     /// during `on_mount`, syncs the global file icon registry, and installs
     /// plugin default keybindings into GPUI.
     pub fn mount_plugins(&mut self, cx: &mut App) {
-        if self.plugins.status(githunk_file_tree::BuiltinIconPackPlugin::ID).is_none() {
+        if self
+            .plugins
+            .status(githunk_file_tree::BuiltinIconPackPlugin::ID)
+            .is_none()
+        {
             self.plugins
                 .register(Rc::new(githunk_file_tree::BuiltinIconPackPlugin));
         }
@@ -2173,12 +2177,7 @@ impl AppShell {
         settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
     }
 
-    pub fn apply_embedded_or_global_ui_zoom(
-        &self,
-        scale: f32,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn apply_embedded_or_global_ui_zoom(&self, scale: f32, window: &mut Window, cx: &mut App) {
         let scale = settings::sanitize_ui_zoom(scale);
         if let Some(cb) = &self.platform_callbacks.on_ui_zoom_change {
             cx.set_global(CurrentUiZoom(scale));

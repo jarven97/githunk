@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use githunk_review_ledger::ReviewRecord;
+use githunk_plugin_review_api::ReviewRecord;
 
 use crate::model::MonthlyReport;
 
@@ -129,14 +129,14 @@ pub fn format_monthly_report_markdown(
             for comment in &review.comments {
                 if matches!(
                     comment.severity,
-                    githunk_review_ledger::ReviewSeverity::Blocker
-                        | githunk_review_ledger::ReviewSeverity::Major
+                    githunk_plugin_review_api::ReviewSeverity::Blocker
+                        | githunk_plugin_review_api::ReviewSeverity::Major
                 ) {
                     let sev = match comment.severity {
-                        githunk_review_ledger::ReviewSeverity::Blocker => {
+                        githunk_plugin_review_api::ReviewSeverity::Blocker => {
                             rust_i18n::t!("activity.review.severity_blocker").to_string()
                         }
-                        githunk_review_ledger::ReviewSeverity::Major => {
+                        githunk_plugin_review_api::ReviewSeverity::Major => {
                             rust_i18n::t!("activity.review.severity_major").to_string()
                         }
                         _ => String::new(),

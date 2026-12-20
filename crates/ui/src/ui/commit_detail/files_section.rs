@@ -178,10 +178,7 @@ pub(super) fn file_tree_section_body(
             files
                 .iter()
                 .filter_map(|file| {
-                    let old = file
-                        .old_path
-                        .as_ref()
-                        .filter(|old| *old != &file.path)?;
+                    let old = file.old_path.as_ref().filter(|old| *old != &file.path)?;
                     Some((file.path.clone(), old.clone()))
                 })
                 .collect::<HashMap<PathBuf, PathBuf>>(),

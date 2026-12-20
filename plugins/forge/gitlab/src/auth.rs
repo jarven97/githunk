@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod};
-use githunk_plugin_forge_api::{
-    ForgeError, OAuthTokenSet, PkceChallenge, percent_encode_query,
-};
+use githunk_plugin_forge_api::{ForgeError, OAuthTokenSet, PkceChallenge, percent_encode_query};
 
 use crate::GitLabForgeProvider;
 use crate::dto::{GlAuthenticatedUser, GlGroup, GlOAuthTokenResponse};
 
 impl GitLabForgeProvider {
-    pub(crate) fn get_current_user_impl(&self, host: &str) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
+    pub(crate) fn get_current_user_impl(
+        &self,
+        host: &str,
+    ) -> ForgeFuture<githunk_plugin_forge_api::ForgeUserIdentity> {
         let base = Self::api_v4_base(host);
         let headers = self.build_headers(host, false);
         let user_req = ForgeHttpRequest {
@@ -66,7 +67,6 @@ impl GitLabForgeProvider {
             })
         })
     }
-
 
     pub(crate) fn build_pkce_authorize_url_impl(
         &self,
@@ -126,7 +126,11 @@ impl GitLabForgeProvider {
         })
     }
 
-    pub(crate) fn refresh_oauth_token_impl(&self, host: &str, refresh_token: &str) -> ForgeFuture<OAuthTokenSet> {
+    pub(crate) fn refresh_oauth_token_impl(
+        &self,
+        host: &str,
+        refresh_token: &str,
+    ) -> ForgeFuture<OAuthTokenSet> {
         let (client_id, _) = match self.oauth_client_id() {
             Ok(pair) => pair,
             Err(err) => return Box::pin(async move { Err(err) }),

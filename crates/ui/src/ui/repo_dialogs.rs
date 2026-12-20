@@ -220,9 +220,8 @@ pub fn open_clone_repository_dialog_with_url(
                         Some(depth) => Some(ShallowHistoryLimit::Depth(depth)),
                         None => {
                             submit_error.update(cx, |slot, cx| {
-                                *slot = Some(
-                                    crate::t!("repo_dialog.clone_depth_invalid").to_string(),
-                                );
+                                *slot =
+                                    Some(crate::t!("repo_dialog.clone_depth_invalid").to_string());
                                 cx.notify();
                             });
                             window.refresh();

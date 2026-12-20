@@ -119,39 +119,35 @@ pub(crate) fn open_push_review_dialog(
             })
             .collect();
 
-            let mut body = div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .p_2p5()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.muted.opacity(0.35))
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(colors.foreground)
-                                .child(format!("#{} {}", pr.number, pr.title)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(repo.full_name())
-                                .child(format!("{} → {}", pr.source_branch, pr.target_branch)),
-                        ),
-                );
+            let mut body = div().flex().flex_col().gap(px(10.0)).child(
+                div()
+                    .p_2p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.muted.opacity(0.35))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.foreground)
+                            .child(format!("#{} {}", pr.number, pr.title)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(repo.full_name())
+                            .child(format!("{} → {}", pr.source_branch, pr.target_branch)),
+                    ),
+            );
 
             if !authenticated {
                 let on_open_auth_banner = Rc::clone(&on_open_auth);
@@ -271,9 +267,9 @@ pub(crate) fn open_push_review_dialog(
                 .child(body)
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| {
-                            b.label("取消").disabled(st.submitting)
-                        }))
+                        .child(
+                            DialogClose::new().trigger(|b| b.label("取消").disabled(st.submitting)),
+                        )
                         .child(
                             Button::new("forge-review-submit")
                                 .primary()
@@ -312,7 +308,8 @@ pub(crate) fn open_push_review_dialog(
                                     let on_done = Rc::clone(&on_submitted_cb);
                                     window
                                         .spawn(cx, async move |cx| {
-                                            let res = prov.submit_review(&repo, pr_number, req).await;
+                                            let res =
+                                                prov.submit_review(&repo, pr_number, req).await;
                                             let _ = cx.update(|window, cx| match res {
                                                 Ok(()) => {
                                                     window.close_dialog(cx);

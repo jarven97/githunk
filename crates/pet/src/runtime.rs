@@ -461,12 +461,7 @@ impl PetRuntimeState {
         self.routine_until = Some(now + activity.preview_duration());
         self.routine_manual = true;
         self.physics.trigger_pet_squish();
-        self.set_speech_bubble(
-            activity.bubble_message(),
-            SPEECH_BUBBLE_DURATION,
-            None,
-            now,
-        );
+        self.set_speech_bubble(activity.bubble_message(), SPEECH_BUBBLE_DURATION, None, now);
         self.motion = self.resolve_motion(mood, now);
         true
     }
@@ -637,9 +632,7 @@ impl PetRuntimeState {
                 PetDaypart::MiddayBreak
                 | PetDaypart::AfternoonTea
                 | PetDaypart::EveningWindDown => "pet.greeting.weekend_afternoon",
-                PetDaypart::NightCompanion | PetDaypart::LateNight => {
-                    "pet.greeting.weekend_night"
-                }
+                PetDaypart::NightCompanion | PetDaypart::LateNight => "pet.greeting.weekend_night",
             }
         } else {
             match daypart {
@@ -2481,7 +2474,8 @@ impl PetRuntimeState {
             self.clear_speech_bubble();
         }
         self.daily_routine_enabled = settings.daily_routine_enabled;
-        if !settings.daily_routine_enabled && !self.routine_manual && self.active_routine.is_some() {
+        if !settings.daily_routine_enabled && !self.routine_manual && self.active_routine.is_some()
+        {
             self.clear_routine();
         }
         if let Some(until) = self.scene_until
@@ -3109,7 +3103,7 @@ impl PetRuntimeState {
             | PetMotion::NightSleep
             | PetMotion::TummyFull
             | PetMotion::Routine(
-                PetRoutineActivity::MiddayNap | PetRoutineActivity::LateNightDoze
+                PetRoutineActivity::MiddayNap | PetRoutineActivity::LateNightDoze,
             ) => 1.5,
             PetMotion::Celebrate
             | PetMotion::LevelUp
@@ -3122,7 +3116,7 @@ impl PetRuntimeState {
             PetMotion::Walk
             | PetMotion::Alert
             | PetMotion::Routine(
-                PetRoutineActivity::FocusedPatrol | PetRoutineActivity::SunsetStroll
+                PetRoutineActivity::FocusedPatrol | PetRoutineActivity::SunsetStroll,
             ) => 7.5,
             PetMotion::Routine(PetRoutineActivity::WeekendLounge) => 6.2,
             PetMotion::Routine(_) => 3.4,

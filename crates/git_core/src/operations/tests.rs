@@ -3876,11 +3876,7 @@ exec git-upload-pack "$@"
         max = max_file.display(),
     );
     std::fs::write(&delayed_upload_pack, script).unwrap();
-    std::fs::set_permissions(
-        &delayed_upload_pack,
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    std::fs::set_permissions(&delayed_upload_pack, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let (parent, expected_v2) =
         setup_parent_with_submodules(&cli, &root.0, 3, |_| delayed_upload_pack.clone());

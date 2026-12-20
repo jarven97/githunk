@@ -13,7 +13,7 @@ use githunk_git_types::{
     ActivityBranchScope, ActivityRepoEntry, ActivityRepoStatus, RepoActivityHeaderScan,
     RepoContext, SearchOptions, oid_hex,
 };
-use githunk_review_ledger::ReviewRecord;
+use githunk_plugin_review_api::ReviewRecord;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::calendar::Date as PickerDate;
@@ -3523,13 +3523,15 @@ mod tests {
             resolve_review_repo_name: Rc::new(|rec, _| rec.repo_id.clone()),
             resolve_repo_id_for_path: Rc::new(|path, _| Some(path.display().to_string())),
             format_review_markdown: Rc::new(|rec, _| {
-                let md = githunk_review_ledger::format_review_markdown(
+                let md = githunk_plugin_review_api::format_review_markdown(
                     rec,
                     &rec.repo_id,
                     &HashMap::new(),
                 );
-                let filename =
-                    githunk_review_ledger::suggested_review_markdown_filename(rec, &rec.repo_id);
+                let filename = githunk_plugin_review_api::suggested_review_markdown_filename(
+                    rec,
+                    &rec.repo_id,
+                );
                 (rec.repo_id.clone(), filename, md)
             }),
             format_review_markdown_async: None,

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_git_types::{ImageDiff, SubmoduleDiff};
-use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
+use githunk_plugin_review_ledger::{ReviewCategory, ReviewSeverity};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{SelectableText, TestSupportExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};

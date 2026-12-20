@@ -163,7 +163,10 @@ fn composite_router_connects_forge_virtual_origin_and_loads_repo_views() {
             .expect("file preview");
         assert!(matches!(
             preview.content,
-            RepoFilePreviewContent::Text { is_markdown: true, .. }
+            RepoFilePreviewContent::Text {
+                is_markdown: true,
+                ..
+            }
         ));
 
         let oid = parse_oid(sha_head).unwrap();

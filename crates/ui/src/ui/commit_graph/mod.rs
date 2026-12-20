@@ -39,8 +39,8 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla,
-    Pixels, Point, ScrollHandle, SharedString, TextAlign, TextRun, TouchPhase,
-    Window, canvas, deferred, div, fill, point, px, relative, rems, size,
+    Pixels, Point, ScrollHandle, SharedString, TextAlign, TextRun, TouchPhase, Window, canvas,
+    deferred, div, fill, point, px, relative, rems, size,
 };
 
 use crate::{CommitGraphColumn, DragInsertSide, state::RepoTab, state::repo_tab::CommitAuthor};

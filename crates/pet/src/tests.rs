@@ -2933,8 +2933,8 @@ fn growth_card_skips_notify_on_ambient_and_walk_ticks_when_visible(
 
 #[test]
 fn detect_daypart_covers_all_24_hours_and_weekend_helper() {
-    use chrono::Weekday;
     use crate::{PetDaypart, detect_daypart, is_weekend_weekday};
+    use chrono::Weekday;
 
     for hour in 0..24 {
         let expected = match hour {
@@ -3051,7 +3051,10 @@ fn routine_preview_trigger_toggle_busy_clear_and_tick_interval() {
     assert!(rt.trigger_routine_preview(PetRoutineActivity::AfternoonTea, PetMood::Chill, now));
     assert_eq!(rt.active_routine, Some(PetRoutineActivity::AfternoonTea));
     assert!(rt.routine_manual);
-    assert_eq!(rt.motion, PetMotion::Routine(PetRoutineActivity::AfternoonTea));
+    assert_eq!(
+        rt.motion,
+        PetMotion::Routine(PetRoutineActivity::AfternoonTea)
+    );
     assert!(rt.active_speech_bubble(now).is_some());
 
     // Once the initial squish spring settles, routine ticks at AMBIENT_FX_TICK_INTERVAL
@@ -3104,7 +3107,10 @@ fn routine_auto_pick_weekend_easter_egg_and_disable_clears_auto_only() {
             break;
         }
     }
-    assert!(saw_weekend_egg, "weekend should trigger WeekendLounge easter egg");
+    assert!(
+        saw_weekend_egg,
+        "weekend should trigger WeekendLounge easter egg"
+    );
 
     // Weekday AfternoonTea always picks AfternoonTea
     assert_eq!(
@@ -3134,16 +3140,43 @@ fn routine_auto_pick_weekend_easter_egg_and_disable_clears_auto_only() {
     rt.active_routine = Some(PetRoutineActivity::MorningCoffee);
     rt.routine_until = Some(now + Duration::from_secs(20));
     rt.routine_manual = false;
-    rt.step(0.03, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+    rt.step(
+        0.03,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
     assert_eq!(rt.active_routine, None);
 
     rt.trigger_routine_preview(PetRoutineActivity::NightLamp, PetMood::Chill, now);
-    rt.step(0.03, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+    rt.step(
+        0.03,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
     assert_eq!(rt.active_routine, Some(PetRoutineActivity::NightLamp));
 
     // Re-enabling does not disturb active preview
     settings.daily_routine_enabled = true;
-    rt.step(0.03, (1280.0, 800.0), 1.0, &settings, PetMood::Chill, None, false, now);
+    rt.step(
+        0.03,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
     assert_eq!(rt.active_routine, Some(PetRoutineActivity::NightLamp));
 }
 

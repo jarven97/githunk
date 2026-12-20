@@ -15,11 +15,25 @@ pub struct SettingOption {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SettingFieldKind {
-    Bool { default: bool },
-    String { default: String, placeholder: Option<String> },
-    Select { default: String, options: Vec<SettingOption> },
-    Number { default: f64, min: Option<f64>, max: Option<f64> },
-    Secret { placeholder: Option<String> },
+    Bool {
+        default: bool,
+    },
+    String {
+        default: String,
+        placeholder: Option<String>,
+    },
+    Select {
+        default: String,
+        options: Vec<SettingOption>,
+    },
+    Number {
+        default: f64,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    Secret {
+        placeholder: Option<String>,
+    },
 }
 
 /// Single setting field declared by a plugin.

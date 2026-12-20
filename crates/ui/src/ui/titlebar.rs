@@ -757,8 +757,8 @@ pub fn render(
                 .occlude(true)
                 .child({
                     let on_activate_btn = Rc::clone(&on_activate);
-                    let tooltip_path = display_path
-                        .or_else(|| path.map(|p| p.display().to_string()));
+                    let tooltip_path =
+                        display_path.or_else(|| path.map(|p| p.display().to_string()));
                     Button::new((element_kind, key))
                         .label(name.clone())
                         .custom(tab_button_variant)

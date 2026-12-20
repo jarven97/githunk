@@ -130,11 +130,7 @@ pub trait ForgeProvider: 'static {
         query: ListPrQuery,
     ) -> ForgeFuture<Vec<PullRequestSummary>>;
 
-    fn get_pull_request(
-        &self,
-        repo: &ForgeRepoRef,
-        number: u64,
-    ) -> ForgeFuture<PullRequestDetail>;
+    fn get_pull_request(&self, repo: &ForgeRepoRef, number: u64) -> ForgeFuture<PullRequestDetail>;
 
     fn create_pull_request(
         &self,
@@ -310,11 +306,7 @@ impl ForgeRegistry {
     }
 
     pub fn register(&mut self, provider: Rc<dyn ForgeProvider>) {
-        if let Some(existing) = self
-            .providers
-            .iter_mut()
-            .find(|p| p.id() == provider.id())
-        {
+        if let Some(existing) = self.providers.iter_mut().find(|p| p.id() == provider.id()) {
             *existing = provider;
         } else {
             self.providers.push(provider);
@@ -334,7 +326,10 @@ impl ForgeRegistry {
     }
 
     /// Matches a single remote URL against registered providers in registration order.
-    pub fn resolve_remote(&self, remote_url: &str) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
+    pub fn resolve_remote(
+        &self,
+        remote_url: &str,
+    ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef)> {
         for provider in &self.providers {
             if let Some(repo_ref) = provider.match_remote(remote_url) {
                 return Some((Rc::clone(provider), repo_ref));

@@ -18,10 +18,6 @@ use githunk_git_types::{
     ResolvedRepoTarget, Rewrite, SnapshotRefreshTimings, SubmoduleConflictResolution, WatchEvent,
     WatchScope,
 };
-use githunk_review_ledger::{
-    BranchReviewBookmark, ReviewLedgerError, ReviewQuery, ReviewRecord, ReviewStoreStats,
-    ReviewTarget,
-};
 
 use crate::BackendError;
 
@@ -477,6 +473,7 @@ pub trait AsyncRepoReadService {
         Box::pin(async { Ok(None) })
     }
 
+    #[allow(clippy::type_complexity)]
     fn git_stamps(
         &self,
         context: RepoContext,
@@ -1643,249 +1640,6 @@ pub struct NoopRepoWatchService;
 
 impl AsyncRepoWatchService for NoopRepoWatchService {}
 
-/// Asynchronous persistence contract for review ledger records and branch bookmarks.
-pub trait AsyncReviewStore {
-    fn query_records(
-        &self,
-        query: ReviewQuery,
-    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>>;
-
-    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>>;
-
-    fn delete_record(
-        &self,
-        id: String,
-        created_at: i64,
-    ) -> BoxFuture<'_, Result<bool, BackendError>>;
-
-    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>>;
-
-    fn find_latest_record_for_target(
-        &self,
-        repo_id: String,
-        submodule_path: Option<String>,
-        target: ReviewTarget,
-    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>>;
-
-    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>>;
-
-    fn bookmark_for(
-        &self,
-        common_dir: PathBuf,
-        branch_ref: String,
-    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>>;
-
-    fn upsert_bookmark(
-        &self,
-        bookmark: BranchReviewBookmark,
-    ) -> BoxFuture<'_, Result<(), BackendError>>;
-
-    fn remove_bookmark(
-        &self,
-        common_dir: PathBuf,
-        branch_ref: String,
-    ) -> BoxFuture<'_, Result<bool, BackendError>>;
-
-    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>>;
-}
-
-pub fn map_review_ledger_error(err: ReviewLedgerError) -> BackendError {
-    match err {
-        ReviewLedgerError::Io(io_err) => BackendError::Io(io_err.to_string()),
-        ReviewLedgerError::Json(json_err) => BackendError::Io(json_err.to_string()),
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct MemoryAsyncReviewStore {
-    inner: Arc<Mutex<MemoryReviewInner>>,
-}
-
-#[derive(Default)]
-struct MemoryReviewInner {
-    records: Vec<ReviewRecord>,
-    bookmarks: Vec<BranchReviewBookmark>,
-}
-
-impl AsyncReviewStore for MemoryAsyncReviewStore {
-    fn query_records(
-        &self,
-        query: ReviewQuery,
-    ) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            let mut out: Vec<ReviewRecord> = guard
-                .records
-                .iter()
-                .filter(|rec| {
-                    if let Some(since) = query.since_ts
-                        && rec.created_at < since
-                    {
-                        return false;
-                    }
-                    if let Some(until) = query.until_ts
-                        && rec.created_at > until
-                    {
-                        return false;
-                    }
-                    if let Some(ref ids) = query.repo_ids
-                        && !ids.contains(&rec.repo_id)
-                    {
-                        return false;
-                    }
-                    true
-                })
-                .cloned()
-                .collect();
-            out.sort_by_key(|r| std::cmp::Reverse(r.created_at));
-            Ok(out)
-        })
-    }
-
-    fn save_record(&self, record: ReviewRecord) -> BoxFuture<'_, Result<(), BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            if let Some(slot) = guard.records.iter_mut().find(|r| r.id == record.id) {
-                *slot = record;
-            } else {
-                guard.records.push(record);
-            }
-            Ok(())
-        })
-    }
-
-    fn delete_record(
-        &self,
-        id: String,
-        _created_at: i64,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            let before = guard.records.len();
-            guard.records.retain(|r| r.id != id);
-            Ok(guard.records.len() != before)
-        })
-    }
-
-    fn load_all_records(&self) -> BoxFuture<'_, Result<Vec<ReviewRecord>, BackendError>> {
-        self.query_records(ReviewQuery::default())
-    }
-
-    fn find_latest_record_for_target(
-        &self,
-        repo_id: String,
-        submodule_path: Option<String>,
-        target: ReviewTarget,
-    ) -> BoxFuture<'_, Result<Option<ReviewRecord>, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            let found = guard
-                .records
-                .iter()
-                .filter(|rec| {
-                    rec.repo_id == repo_id
-                        && rec.submodule_path == submodule_path
-                        && rec.target == target
-                })
-                .max_by_key(|rec| rec.updated_at)
-                .cloned();
-            Ok(found)
-        })
-    }
-
-    fn load_bookmarks(&self) -> BoxFuture<'_, Result<Vec<BranchReviewBookmark>, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            Ok(guard.bookmarks.clone())
-        })
-    }
-
-    fn bookmark_for(
-        &self,
-        common_dir: PathBuf,
-        branch_ref: String,
-    ) -> BoxFuture<'_, Result<Option<BranchReviewBookmark>, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            Ok(guard
-                .bookmarks
-                .iter()
-                .find(|bm| bm.repo_common_dir == common_dir && bm.branch_ref == branch_ref)
-                .cloned())
-        })
-    }
-
-    fn upsert_bookmark(
-        &self,
-        bookmark: BranchReviewBookmark,
-    ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            if let Some(slot) = guard.bookmarks.iter_mut().find(|bm| {
-                bm.repo_common_dir == bookmark.repo_common_dir
-                    && bm.branch_ref == bookmark.branch_ref
-            }) {
-                *slot = bookmark;
-            } else {
-                guard.bookmarks.push(bookmark);
-            }
-            Ok(())
-        })
-    }
-
-    fn remove_bookmark(
-        &self,
-        common_dir: PathBuf,
-        branch_ref: String,
-    ) -> BoxFuture<'_, Result<bool, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let mut guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            let before = guard.bookmarks.len();
-            guard
-                .bookmarks
-                .retain(|bm| !(bm.repo_common_dir == common_dir && bm.branch_ref == branch_ref));
-            Ok(guard.bookmarks.len() != before)
-        })
-    }
-
-    fn stats(&self) -> BoxFuture<'_, Result<ReviewStoreStats, BackendError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            let guard = inner
-                .lock()
-                .map_err(|e| BackendError::Io(format!("memory review store poisoned: {e}")))?;
-            Ok(ReviewStoreStats {
-                total_records: guard.records.len(),
-                total_bookmarks: guard.bookmarks.len(),
-            })
-        })
-    }
-}
-
 /// Asynchronous JSON document persistence for settings, keymaps, and workspaces.
 pub trait AsyncPersistenceStore {
     fn load_settings_json(&self) -> BoxFuture<'_, Result<Option<String>, BackendError>>;
@@ -2352,7 +2106,6 @@ pub trait AsyncTerminalExecutor {
 #[derive(Clone)]
 pub struct AppServices {
     pub router: Rc<dyn BackendRouter>,
-    pub review_store: Rc<dyn AsyncReviewStore>,
     pub persistence: Rc<dyn AsyncPersistenceStore>,
     pub activity: Option<Rc<dyn AsyncActivityBackend>>,
     pub terminal: Option<Rc<dyn AsyncTerminalExecutor>>,
@@ -2361,12 +2114,9 @@ pub struct AppServices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_review_ledger::{
-        ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewSource, ReviewVerdict,
-    };
 
     #[test]
-    fn memory_async_review_and_persistence_stores_round_trip() {
+    fn memory_async_persistence_store_round_trips() {
         futures::executor::block_on(async {
             let persistence = MemoryAsyncPersistenceStore::default();
             assert_eq!(persistence.load_settings_json().await.unwrap(), None);
@@ -2388,76 +2138,6 @@ mod tests {
                 .unwrap();
             assert!(persistence.load_keymap_json().await.unwrap().is_some());
             assert!(persistence.load_workspaces_json().await.unwrap().is_some());
-
-            let reviews = MemoryAsyncReviewStore::default();
-            let rec = ReviewRecord {
-                id: "rev-1".to_owned(),
-                source: ReviewSource::Local,
-                repo_id: "r_1".to_owned(),
-                submodule_path: None,
-                target: ReviewTarget::Commit {
-                    oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-                },
-                reviewer: ReviewAuthorRef {
-                    name: "Alice".to_owned(),
-                    email: "alice@example.com".to_owned(),
-                },
-                reviewees: Vec::new(),
-                verdict: ReviewVerdict::Approved,
-                summary: "LGTM".to_owned(),
-                comments: vec![ReviewComment {
-                    id: "c1".to_owned(),
-                    path: "src/lib.rs".to_owned(),
-                    side: Some("modified".to_owned()),
-                    start_line: Some(1),
-                    end_line: Some(1),
-                    code_excerpt: None,
-                    severity: ReviewSeverity::Note,
-                    category: ReviewCategory::General,
-                    body: "Nice".to_owned(),
-                    target_author: None,
-                    resolved: false,
-                    created_at: 100,
-                }],
-                total_files: 1,
-                covered_commits: 1,
-                covered_insertions: 1,
-                covered_deletions: 0,
-                created_at: 100,
-                updated_at: 100,
-            };
-            reviews.save_record(rec.clone()).await.unwrap();
-            assert_eq!(reviews.load_all_records().await.unwrap().len(), 1);
-            assert!(
-                reviews
-                    .find_latest_record_for_target("r_1".to_owned(), None, rec.target.clone(),)
-                    .await
-                    .unwrap()
-                    .is_some()
-            );
-            let bm = BranchReviewBookmark {
-                repo_common_dir: PathBuf::from("/repo/.git"),
-                branch_ref: "refs/heads/feat".to_owned(),
-                last_reviewed_oid: "abc".to_owned(),
-                base_branch: Some("main".to_owned()),
-                last_review_id: "rev-1".to_owned(),
-                updated_at: 101,
-            };
-            reviews.upsert_bookmark(bm).await.unwrap();
-            assert_eq!(reviews.stats().await.unwrap().total_bookmarks, 1);
-            assert!(
-                reviews
-                    .remove_bookmark(PathBuf::from("/repo/.git"), "refs/heads/feat".to_owned())
-                    .await
-                    .unwrap()
-            );
-            assert!(
-                reviews
-                    .delete_record("rev-1".to_owned(), 100)
-                    .await
-                    .unwrap()
-            );
-            assert_eq!(reviews.stats().await.unwrap().total_records, 0);
         });
     }
 

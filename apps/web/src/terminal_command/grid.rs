@@ -5,9 +5,7 @@
 //! underline/strikeout/inverse, wide CJK chars, soft wrapping, scrollback, and
 //! mouse text selection).
 
-use githunk_terminal::{
-    RenderedCell, RenderedCursor, TerminalCursorShape, TerminalRenderSnapshot,
-};
+use githunk_terminal::{RenderedCell, RenderedCursor, TerminalCursorShape, TerminalRenderSnapshot};
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{Hsla, Rgba};
 
@@ -257,11 +255,7 @@ impl CommandTerminalGrid {
         self.selection.is_some()
     }
 
-    pub(crate) fn viewport_to_visual_point(
-        &self,
-        viewport_row: usize,
-        col: usize,
-    ) -> VisualPoint {
+    pub(crate) fn viewport_to_visual_point(&self, viewport_row: usize, col: usize) -> VisualPoint {
         let total = self.last_total_visual_lines.max(1);
         let visible_start = total
             .saturating_sub(self.last_rows)
@@ -305,12 +299,18 @@ impl CommandTerminalGrid {
             |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.' || ch == '/';
         let target_is_word = row.get(col).is_some_and(|cell| is_word(cell.c));
         let mut start = col;
-        while start > 0 && row.get(start - 1).is_some_and(|c| is_word(c.c) == target_is_word) {
+        while start > 0
+            && row
+                .get(start - 1)
+                .is_some_and(|c| is_word(c.c) == target_is_word)
+        {
             start -= 1;
         }
         let mut end = col;
         while end + 1 < row.len()
-            && row.get(end + 1).is_some_and(|c| is_word(c.c) == target_is_word)
+            && row
+                .get(end + 1)
+                .is_some_and(|c| is_word(c.c) == target_is_word)
         {
             end += 1;
         }
@@ -451,12 +451,8 @@ impl CommandTerminalGrid {
                 let selected = self
                     .selection
                     .is_some_and(|sel| sel.contains(visual_idx, col_idx));
-                let mut fg = resolve_grid_color(
-                    cell.style.fg,
-                    colors,
-                    cell.style.bold,
-                    cell.style.dim,
-                );
+                let mut fg =
+                    resolve_grid_color(cell.style.fg, colors, cell.style.bold, cell.style.dim);
                 let mut bg = cell
                     .style
                     .bg
@@ -511,7 +507,10 @@ impl CommandTerminalGrid {
         &self,
         cols: usize,
         prompt_state: &PromptRenderState<'_>,
-    ) -> (Vec<Vec<VisualCell>>, Option<(usize, usize, TerminalCursorShape)>) {
+    ) -> (
+        Vec<Vec<VisualCell>>,
+        Option<(usize, usize, TerminalCursorShape)>,
+    ) {
         let cols = cols.max(1);
         let mut visual_rows: Vec<Vec<VisualCell>> = Vec::with_capacity(self.lines.len() + 2);
 

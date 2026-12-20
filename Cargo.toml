@@ -34,7 +34,9 @@ githunk-plugin-remote-api = { path = "plugins/remote/api" }
 githunk-plugin-remote-client = { path = "plugins/remote/client" }
 githunk-plugin-remote-proto = { path = "plugins/remote/proto" }
 githunk-plugin-remote-ui = { path = "plugins/remote/ui" }
-githunk-review-ledger = { path = "crates/review_ledger" }
+githunk-plugin-review-api = { path = "plugins/review/api" }
+githunk-plugin-review-ledger = { path = "plugins/review/ledger" }
+githunk-plugin-review-ui = { path = "plugins/review/ui" }
 githunk-review-model = { path = "crates/review_model" }
 githunk-terminal = { path = "crates/terminal" }
 githunk-ui = { path = "crates/ui" }

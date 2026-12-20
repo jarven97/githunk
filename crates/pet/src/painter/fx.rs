@@ -595,7 +595,11 @@ pub fn paint_front_fx_and_weather(
                 ctx.stroke_cubic(
                     target,
                     (cx + 0.052, cy - 0.024),
-                    &[((cx + 0.095, cy - 0.024), (cx + 0.095, cy + 0.028), (cx + 0.052, cy + 0.028))],
+                    &[(
+                        (cx + 0.095, cy - 0.024),
+                        (cx + 0.095, cy + 0.028),
+                        (cx + 0.052, cy + 0.028),
+                    )],
                     0.014,
                     ctx.col(0x533423, 0.84),
                 );
@@ -605,7 +609,11 @@ pub fn paint_front_fx_and_weather(
                     ctx.stroke_cubic(
                         target,
                         (cx - 0.014, cy - 0.075 - sp * 0.06),
-                        &[((cx - 0.028, cy - 0.105 - sp * 0.06), (cx + 0.004, cy - 0.125 - sp * 0.06), (cx - 0.010, cy - 0.155 - sp * 0.06))],
+                        &[(
+                            (cx - 0.028, cy - 0.105 - sp * 0.06),
+                            (cx + 0.004, cy - 0.125 - sp * 0.06),
+                            (cx - 0.010, cy - 0.155 - sp * 0.06),
+                        )],
                         0.012,
                         steam_col,
                     );
@@ -636,10 +644,21 @@ pub fn paint_front_fx_and_weather(
                 let by = 0.64;
                 ctx.poly(
                     target,
-                    &[(bx, by - 0.060), (bx - 0.062, by + 0.046), (bx + 0.062, by + 0.046)],
+                    &[
+                        (bx, by - 0.060),
+                        (bx - 0.062, by + 0.046),
+                        (bx + 0.062, by + 0.046),
+                    ],
                     ctx.col(0xFFFBEB, 0.98),
                 );
-                ctx.oval(target, bx, by + 0.028, 0.032, 0.020, ctx.col(0x1E293B, 0.92));
+                ctx.oval(
+                    target,
+                    bx,
+                    by + 0.028,
+                    0.032,
+                    0.020,
+                    ctx.col(0x1E293B, 0.92),
+                );
                 let tw = 0.028 + 0.008 * (params.elapsed_secs * 6.0).sin();
                 paint_sparkle(ctx, target, 0.22, 0.24, tw, ctx.col(0xFACC15, 0.92));
             }
@@ -680,7 +699,12 @@ pub fn paint_front_fx_and_weather(
                 ctx.oval(target, lx, ly + 0.23, 0.052, 0.016, ctx.col(0x475569, 0.92));
                 ctx.poly(
                     target,
-                    &[(lx - 0.055, ly + 0.06), (lx + 0.055, ly + 0.06), (lx + 0.032, ly - 0.025), (lx - 0.032, ly - 0.025)],
+                    &[
+                        (lx - 0.055, ly + 0.06),
+                        (lx + 0.055, ly + 0.06),
+                        (lx + 0.032, ly - 0.025),
+                        (lx - 0.032, ly - 0.025),
+                    ],
                     ctx.col(0xFDE047, 0.94),
                 );
                 ctx.circle(target, lx, ly + 0.075, 0.032, ctx.col(0xFEF9C3, 0.55));

@@ -3047,16 +3047,13 @@ impl CommandPaletteView {
         let catalog = CommandPaletteCatalog::build(&snapshot);
         let filtered = Arc::new(catalog.filter(initial_query));
         let selected_row = filtered.first_enabled_row();
-        let _input_subscription = cx.subscribe_in(
-            &input,
-            window,
-            |this, input, event, _window, cx| {
+        let _input_subscription =
+            cx.subscribe_in(&input, window, |this, input, event, _window, cx| {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
                     this.sync_query(&query, cx);
                 }
-            },
-        );
+            });
         let _tab_observer = active_tab.map(|tab| {
             cx.observe(&tab, |this, tab, cx| {
                 let files = tab.read(cx).repo_files_arc();
@@ -3369,9 +3366,11 @@ impl Render for CommandPaletteView {
             .when(
                 self.presentation == crate::host::CommandPalettePresentation::InlineOverlay,
                 |el| {
-                    el.on_action(cx.listener(|this, _: &crate::actions::CloseDiff, window, cx| {
-                        this.handle_escape(window, cx);
-                    }))
+                    el.on_action(
+                        cx.listener(|this, _: &crate::actions::CloseDiff, window, cx| {
+                            this.handle_escape(window, cx);
+                        }),
+                    )
                 },
             )
             .capture_key_down(

@@ -122,8 +122,8 @@ pub use pane_stack::{
 pub use rebase_dialog::{RebaseSubmitCallback, open_interactive_rebase_dialog};
 pub use repo_dialogs::{
     CloneRepositoryCallback, InitRepositoryCallback, open_clone_repository_dialog,
-    open_clone_repository_dialog_with_url, open_init_repository_dialog, resolve_clone_destination, validate_clone_form,
-    validate_init_form,
+    open_clone_repository_dialog_with_url, open_init_repository_dialog, resolve_clone_destination,
+    validate_clone_form, validate_init_form,
 };
 pub use workspace_dialog::{WorkspaceDeleteCallback, WorkspaceSaveCallback, open_workspace_dialog};
 pub use workspace_dock::{

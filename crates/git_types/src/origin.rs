@@ -152,8 +152,7 @@ mod tests {
         assert_eq!(origin.short_badge_label().as_deref(), Some("GitHub"));
 
         let json = serde_json::to_string(&origin).expect("serialize virtual origin");
-        let restored: RepoOrigin =
-            serde_json::from_str(&json).expect("deserialize virtual origin");
+        let restored: RepoOrigin = serde_json::from_str(&json).expect("deserialize virtual origin");
         assert_eq!(restored, origin);
     }
 }

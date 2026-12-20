@@ -97,7 +97,10 @@ mod tests {
             })
         );
 
-        let ssh_url = format!("{}://git@{}:2222/team/app.git", "ssh", "gitlab.example.test");
+        let ssh_url = format!(
+            "{}://git@{}:2222/team/app.git",
+            "ssh", "gitlab.example.test"
+        );
         assert_eq!(
             parse_git_remote_url(&ssh_url),
             Some(ParsedGitRemote {
