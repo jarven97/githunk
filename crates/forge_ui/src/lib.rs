@@ -3,14 +3,14 @@ use std::sync::Arc;
 
 use githunk_forge_api::{
     AutolinkSpan, CiState, CreateIssueRequest, CreatePrRequest, DeviceCodeChallenge,
-    DevicePollOutcome, ForgeAuthMethod, ForgeItemState, ForgeProvider, ForgeRegistry,
-    ForgeRepoRef, ForgeStateFilter, InlineReviewComment, IssueSummary, ListIssueQuery,
-    ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
-    branch_name_for_issue, parse_autolinks, secret_key_for_host,
+    DevicePollOutcome, ForgeAuthMethod, ForgeContextProvider, ForgeItemState, ForgeProvider,
+    ForgeRegistry, ForgeRepoRef, ForgeStateFilter, InlineReviewComment, IssueSummary,
+    ListIssueQuery, ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision,
+    SubmitReviewRequest, branch_name_for_issue, parse_autolinks, secret_key_for_host,
 };
 use githunk_plugin_api::{
-    ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginReadContext, TextDecoration,
-    WorkbenchPlugin,
+    ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext,
+    PluginRegistrar, ServiceKey, TextDecoration, WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -100,6 +100,44 @@ impl ForgePlugin {
         }
         parse_autolinks(text, &[])
     }
+
+    /// Returns a strongly-typed [`ForgeContextProvider`] handle suitable for
+    /// direct compile-time Composition Root constructor injection into
+    /// downstream plugins (e.g. an AI Review plugin).
+    pub fn context_service(&self) -> Rc<dyn ForgeContextProvider> {
+        Rc::new(ForgeContextService {
+            registry: Rc::clone(&self.registry),
+        })
+    }
+}
+
+/// Strongly-typed [`ServiceKey`] binding [`ForgeContextProvider`] in
+/// [`githunk_plugin_api::ServiceRegistry`] for optional, loosely coupled
+/// cross-plugin discovery with graceful degradation.
+pub struct ForgeContextKey;
+impl ServiceKey for ForgeContextKey {
+    type Service = dyn ForgeContextProvider;
+}
+
+/// Concrete implementation of [`ForgeContextProvider`] backed by [`ForgeRegistry`].
+pub struct ForgeContextService {
+    registry: Rc<ForgeRegistry>,
+}
+
+impl ForgeContextProvider for ForgeContextService {
+    fn resolve_repo_for_remotes(&self, remotes: &[(String, String)]) -> Option<ForgeRepoRef> {
+        self.registry
+            .resolve_remotes(remotes.iter().map(|(n, u)| (n.as_str(), u.as_str())))
+            .map(|(_, repo)| repo)
+    }
+
+    fn provider_names(&self) -> Vec<String> {
+        self.registry
+            .providers()
+            .iter()
+            .map(|p| p.display_name().to_owned())
+            .collect()
+    }
 }
 
 impl WorkbenchPlugin for ForgePlugin {
@@ -109,6 +147,15 @@ impl WorkbenchPlugin for ForgePlugin {
 
     fn display_name(&self) -> String {
         "Forge (GitHub / GitLab)".to_owned()
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        registrar.provide_service::<ForgeContextKey>(self.context_service());
+        Ok(())
     }
 
     fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
@@ -1990,6 +2037,46 @@ mod tests {
                 .url
                 .as_deref()
                 .is_some_and(|u| u.ends_with("/-/merge_requests/45"))
+        );
+    }
+
+    #[test]
+    fn forge_context_provider_supports_compile_time_injection_and_service_key_degradation() {
+        let remotes = vec![("origin".to_owned(), "git@dummy.example:repo.git".to_owned())];
+
+        // 1. Optional ServiceRegistry lookup degrades gracefully to None when absent
+        let services = githunk_plugin_api::ServiceRegistry::new();
+        assert!(services.get::<ForgeContextKey>().is_none());
+
+        // 2. Direct compile-time constructor injection via pure ForgeContextProvider trait
+        struct MockAiReviewConsumer {
+            forge: Option<Rc<dyn ForgeContextProvider>>,
+        }
+        impl MockAiReviewConsumer {
+            fn target_slug(&self, remotes: &[(String, String)]) -> Option<String> {
+                self.forge
+                    .as_ref()
+                    .and_then(|svc| svc.resolve_repo_for_remotes(remotes))
+                    .map(|r| r.full_name())
+            }
+        }
+
+        let plugin = ForgePlugin::new().with_provider(Rc::new(DummyForgeProvider::new()));
+        let injected = MockAiReviewConsumer {
+            forge: Some(plugin.context_service()),
+        };
+        assert_eq!(injected.target_slug(&remotes).as_deref(), Some("org/repo"));
+
+        // 3. Strongly-typed ServiceKey lookup once registered
+        services.provide::<ForgeContextKey>(plugin.context_service());
+        let discovered = services.get::<ForgeContextKey>().unwrap();
+        assert_eq!(discovered.provider_names(), vec!["DummyForge".to_owned()]);
+        assert_eq!(
+            discovered
+                .resolve_repo_for_remotes(&remotes)
+                .map(|r| r.full_name())
+                .as_deref(),
+            Some("org/repo")
         );
     }
 }

@@ -81,11 +81,11 @@
 
     <rect x="188" y="238" width="246" height="46" rx="6" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3" filter="url(#card-shadow)"/>
     <text x="311" y="258" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">crates/workbench (AppShell)</text>
-    <text x="311" y="275" text-anchor="middle" font-size="11" fill="#475569">多仓库标签 · PluginRegistry · 通用 UI 槽位</text>
+    <text x="311" y="275" text-anchor="middle" font-size="11" fill="#475569">微内核 · PluginHost · EventBus · 视图槽位</text>
 
     <rect x="188" y="292" width="246" height="46" rx="6" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3" filter="url(#card-shadow)"/>
     <text x="311" y="312" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">crates/ui</text>
-    <text x="311" y="329" text-anchor="middle" font-size="11" fill="#475569">Hub · Diff/图谱组件 · 主题 · 设置 · 快捷键 · i18n</text>
+    <text x="311" y="329" text-anchor="middle" font-size="11" fill="#475569">Hub · Diff/图谱 · DispatchCommand · 插件快捷键</text>
 
     <!-- Subgroup 2: 功能视图模块 -->
     <rect x="464" y="208" width="286" height="140" rx="7" fill="#ecfeff" stroke="#0891b2" stroke-width="1.2" stroke-dasharray="5 3"/>
@@ -133,12 +133,12 @@
     <!-- Main band -->
     <rect x="156" y="388" width="852" height="122" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
 
-    <!-- Card 1: WorkbenchPlugin -->
+    <!-- Card 1: crates/plugin_api -->
     <rect x="174" y="404" width="194" height="90" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.4" filter="url(#card-shadow)"/>
-    <text x="271" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">WorkbenchPlugin</text>
-    <text x="271" y="448" text-anchor="middle" font-size="11" fill="#475569">统一工作台插件契约</text>
-    <text x="271" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">命令面板 · UiSlot · 文本装饰</text>
-    <text x="271" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">自动注册 OriginBackendProvider</text>
+    <text x="271" y="427" text-anchor="middle" font-size="12.5" font-weight="700" fill="#92400e">crates/plugin_api</text>
+    <text x="271" y="448" text-anchor="middle" font-size="11" fill="#475569">零业务依赖插件契约层</text>
+    <text x="271" y="467" text-anchor="middle" font-size="10.5" fill="#64748b">CommandMarker · ServiceKey · FileIcon</text>
+    <text x="271" y="482" text-anchor="middle" font-size="10.5" fill="#64748b">EventBus · ViewSlot · DiffGutter</text>
 
     <!-- Card 2: crates/backend -->
     <rect x="382" y="404" width="210" height="90" rx="7" fill="#ffffff" stroke="#d97706" stroke-width="1.4" filter="url(#card-shadow)"/>

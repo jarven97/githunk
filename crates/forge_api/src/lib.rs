@@ -325,3 +325,16 @@ impl ForgeRegistry {
         fallback
     }
 }
+
+/// Pure, zero-UI cross-plugin contract trait enabling other plugins (for
+/// example an AI Review or Issue Tracker plugin) to query active Forge
+/// repository metadata either via compile-time constructor injection
+/// (`Rc<dyn ForgeContextProvider>`) or optional [`ServiceKey`] lookup without
+/// depending on `githunk-forge-ui` or `githunk-workbench`.
+pub trait ForgeContextProvider: 'static {
+    /// Resolves the active repository's remotes to a matched [`ForgeRepoRef`].
+    fn resolve_repo_for_remotes(&self, remotes: &[(String, String)]) -> Option<ForgeRepoRef>;
+
+    /// Lists human-readable names of registered Forge providers (e.g. GitHub, GitLab).
+    fn provider_names(&self) -> Vec<String>;
+}

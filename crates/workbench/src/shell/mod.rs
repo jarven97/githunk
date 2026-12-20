@@ -2047,6 +2047,18 @@ impl AppShell {
         self.plugins.settings_sections()
     }
 
+    /// Collects read-only [`crate::plugin::DiffGutterAnnotation`] items from
+    /// active plugins for the given file path in the active repository.
+    pub fn collect_diff_gutter_annotations(
+        &self,
+        path: &Path,
+        cx: &App,
+    ) -> Vec<crate::plugin::DiffGutterAnnotation> {
+        let rel = path.to_string_lossy();
+        self.plugins
+            .collect_diff_annotations(rel.as_ref(), &self.plugin_read_context(cx))
+    }
+
     pub fn ui_zoom(&self) -> f32 {
         settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
     }
