@@ -9,7 +9,6 @@ use gpui_kit::component::diff::DiffMode;
 use crate::state::repo_tab::CenterView;
 use crate::{BottomPanelTab, SettingsSection};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn push_nav_tab_view_groups(
     snapshot: &CommandPaletteSnapshot,
     cats: &CatalogCategories,
@@ -38,6 +37,22 @@ pub(super) fn push_nav_tab_view_groups(
         cat_settings,
         cat_pet,
     );
+    let has_repo = snapshot.repo.is_some();
+    push_navigation_group(snapshot, cats, has_repo, groups);
+    push_tabs_group(snapshot, cats, groups);
+    push_view_group(snapshot, cats, has_repo, groups);
+}
+
+fn push_navigation_group(
+    snapshot: &CommandPaletteSnapshot,
+    cats: &CatalogCategories,
+    has_repo: bool,
+    groups: &mut Vec<PaletteGroup>,
+) {
+    let cat_repo = &cats.repo;
+    let cat_view = &cats.view;
+    let cat_settings = &cats.settings;
+    let _ = has_repo;
     // 1. Open & Navigation (Repo, Workspace, External Apps, Pages, Search)
     let mut nav_items = vec![
         entry(
@@ -391,7 +406,14 @@ pub(super) fn push_nav_tab_view_groups(
             .into(),
         items: nav_items,
     });
+}
 
+fn push_tabs_group(
+    snapshot: &CommandPaletteSnapshot,
+    cats: &CatalogCategories,
+    groups: &mut Vec<PaletteGroup>,
+) {
+    let cat_tab = &cats.tab;
     // 2. Tabs (Close Current / Close Others / Close Right / Close All)
     let tab_count = snapshot.tab_count;
     let active_idx = snapshot.active_tab_index;
@@ -454,7 +476,16 @@ pub(super) fn push_nav_tab_view_groups(
         label: crate::t!("command_palette.group.tabs").to_string().into(),
         items: tab_items,
     });
+}
 
+fn push_view_group(
+    snapshot: &CommandPaletteSnapshot,
+    cats: &CatalogCategories,
+    has_repo: bool,
+    groups: &mut Vec<PaletteGroup>,
+) {
+    let cat_view = &cats.view;
+    let cat_terminal = &cats.terminal;
     // 3. View, Panels & Terminal (State-aware Open/Close + Diff Controls)
     let mut view_items = Vec::new();
     let sidebar_collapsed = snapshot

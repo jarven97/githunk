@@ -28,6 +28,14 @@ impl ServerState {
             .as_ref()
             .map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));
 
+        self.dispatch_basic(session, request)
+    }
+
+    fn dispatch_basic(
+        &self,
+        session: &SessionAuth,
+        request: RpcRequest,
+    ) -> Result<RpcResponse, RpcError> {
         match request {
             RpcRequest::Handshake {
                 protocol_version,
@@ -253,6 +261,12 @@ impl ServerState {
                 backend.commit(&message).map_err(map_backend_error)?;
                 Ok(RpcResponse::Unit)
             }
+            other => self.dispatch_activity_and_storage(other),
+        }
+    }
+
+    fn dispatch_activity_and_storage(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+        match request {
             RpcRequest::ActivityResolveRepos { roots } => {
                 let mut resolved_roots = Vec::with_capacity(roots.len());
                 for root in &roots {
@@ -466,6 +480,12 @@ impl ServerState {
                 })?;
                 Ok(RpcResponse::Unit)
             }
+            other => self.dispatch_git_ops(other),
+        }
+    }
+
+    fn dispatch_git_ops(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+        match request {
             RpcRequest::Fetch { repo_path } => {
                 self.ensure_writable()?;
                 let backend = self.open_repo_backend(&repo_path)?;
