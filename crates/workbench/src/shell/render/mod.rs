@@ -825,6 +825,15 @@ impl AppShell {
                         .into_iter()
                         .map(crate::plugin::ui_item_to_action_item)
                         .collect(),
+                    open_repo_dropdown_items: self
+                        .plugins
+                        .collect_ui_items(
+                            crate::plugin::UiSlot::HubOpenRepoDropdown,
+                            &self.plugin_read_context(cx),
+                        )
+                        .into_iter()
+                        .map(crate::plugin::ui_item_to_action_item)
+                        .collect(),
                     origin_filter,
                     has_remote_repos,
                     local_repo_count,

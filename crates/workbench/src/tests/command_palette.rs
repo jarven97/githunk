@@ -982,6 +982,7 @@ fn command_palette_plugin_commands_filter_and_mru_key() {
         label: "Run Demo Plugin".into(),
         detail: Some("extra".into()),
         icon: gpui_kit::assets::IconName::Globe,
+        icon_path: None,
         keywords: vec!["demo".into(), "custom".into()],
         disabled: false,
     });

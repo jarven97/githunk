@@ -63,6 +63,8 @@ pub struct TitleBarTabItem {
     pub path: Option<PathBuf>,
     pub current_workspace_id: Option<String>,
     pub remote_badge: Option<String>,
+    pub remote_icon_path: Option<SharedString>,
+    pub remote_icon_tooltip: Option<String>,
 }
 
 #[derive(Clone)]
@@ -524,6 +526,8 @@ pub fn render(
             let menu_ws_list = Rc::clone(&props.workspaces);
             let current_repo_ws_id = tab.current_workspace_id;
             let remote_badge = tab.remote_badge;
+            let remote_icon_path = tab.remote_icon_path;
+            let remote_icon_tooltip = tab.remote_icon_tooltip;
             let only_hub_tab = total_tabs == 1 && id == AppTabId::Hub;
 
             let lookup_index = Rc::clone(&callbacks.app_tab_index);
@@ -758,6 +762,31 @@ pub fn render(
                             on_activate(index, window, cx);
                         }),
                 )
+                .when_some(remote_icon_path, |tab, icon_path| {
+                    let icon_id = SharedString::from(format!("tab-origin-icon-{}", key));
+                    let tooltip_text = remote_icon_tooltip.clone();
+                    let icon_color = if selected {
+                        colors.accent_foreground
+                    } else {
+                        colors.muted_foreground
+                    };
+                    tab.child(
+                        div()
+                            .id(icon_id)
+                            .mr_1()
+                            .flex()
+                            .items_center()
+                            .flex_shrink_0()
+                            .text_color(icon_color)
+                            .when_some(tooltip_text, |el, tip| {
+                                el.tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tip.clone())
+                                        .build(window, cx)
+                                })
+                            })
+                            .child(Icon::empty().path(icon_path).size_3p5()),
+                    )
+                })
                 .when_some(remote_badge, |tab, badge| {
                     tab.child(
                         div()

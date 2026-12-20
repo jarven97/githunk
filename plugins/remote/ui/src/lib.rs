@@ -137,7 +137,7 @@ impl WorkbenchPlugin for SshRemotePlugin {
     }
 
     fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
-        if slot == UiSlot::HubHeader {
+        if slot == UiSlot::HubOpenRepoDropdown {
             vec![UiItemContribution::new(
                 Self::CMD_CONNECT,
                 t!("remote_ssh.display_name").to_string(),
@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(plugin.commands(&ctx)[0].category, "仓库");
         rust_i18n::set_locale("en");
 
-        let hub_items = plugin.ui_items(UiSlot::HubHeader, &ctx);
+        let hub_items = plugin.ui_items(UiSlot::HubOpenRepoDropdown, &ctx);
         assert_eq!(hub_items.len(), 1);
         assert_eq!(hub_items[0].id, SshRemotePlugin::CMD_CONNECT);
 

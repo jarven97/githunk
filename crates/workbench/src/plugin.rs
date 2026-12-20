@@ -30,6 +30,7 @@ pub fn command_spec_to_palette_item(spec: CommandSpec) -> PluginCommandItem {
         label: spec.label,
         detail: spec.detail,
         icon: spec.icon,
+        icon_path: spec.icon_path,
         keywords: spec.keywords,
         disabled: spec.disabled,
     }
@@ -42,5 +43,6 @@ pub fn ui_item_to_action_item(item: UiItemContribution) -> PluginActionItem {
         id: item.id,
         label: item.label,
         icon: item.icon,
+        icon_path: item.icon_path,
     }
 }

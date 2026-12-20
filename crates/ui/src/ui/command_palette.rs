@@ -246,6 +246,7 @@ pub struct PluginCommandItem {
     pub label: String,
     pub detail: Option<String>,
     pub icon: AssetIconName,
+    pub icon_path: Option<String>,
     pub keywords: Vec<String>,
     pub disabled: bool,
 }
@@ -322,6 +323,7 @@ struct PaletteEntry {
     detail: Option<SharedString>,
     shortcut: Option<SharedString>,
     icon: AssetIconName,
+    icon_path: Option<SharedString>,
     search: Option<Arc<PaletteEntrySearchIndex>>,
     checked: bool,
     disabled: bool,
@@ -517,6 +519,7 @@ impl LazyBranchCatalog {
             detail: None,
             shortcut: None,
             icon: AssetIconName::GitBranch,
+            icon_path: None,
             search: None,
             checked: is_current,
             disabled: self.repo_busy || is_current,
@@ -537,6 +540,7 @@ impl LazyBranchCatalog {
             detail: None,
             shortcut: None,
             icon: AssetIconName::Eye,
+            icon_path: None,
             search: None,
             checked: false,
             disabled: self.repo_busy,
@@ -728,6 +732,7 @@ impl LazyFileCatalog {
             detail: parent.map(Into::into),
             shortcut: None,
             icon: AssetIconName::FileCode,
+            icon_path: None,
             search: None,
             checked: false,
             disabled: false,
@@ -958,7 +963,7 @@ impl CommandPaletteCatalog {
 
         for cmd in &snapshot.plugin_commands {
             let kws: Vec<&str> = cmd.keywords.iter().map(String::as_str).collect();
-            nav_items.push(entry(
+            let mut item = entry(
                 PaletteEntryKind::Command,
                 SharedString::from(cmd.category.clone()),
                 cmd.label.clone(),
@@ -969,7 +974,9 @@ impl CommandPaletteCatalog {
                 false,
                 cmd.disabled,
                 CommandPaletteAction::PluginCommand(cmd.id.clone()),
-            ));
+            );
+            item.icon_path = cmd.icon_path.clone().map(SharedString::from);
+            nav_items.push(item);
         }
 
         let has_repo = snapshot.repo.is_some();
@@ -1009,6 +1016,7 @@ impl CommandPaletteCatalog {
                 detail: None,
                 shortcut: None,
                 icon: AssetIconName::FolderOpen,
+                icon_path: None,
                 search: Some(search),
                 checked: false,
                 disabled: !has_repo,
@@ -2000,6 +2008,7 @@ impl CommandPaletteCatalog {
                             } else {
                                 AssetIconName::FolderGit2
                             },
+                            icon_path: None,
                             search: Some(search),
                             checked: wt.is_current,
                             disabled: wt.is_current,
@@ -2063,6 +2072,7 @@ impl CommandPaletteCatalog {
                         detail,
                         shortcut: None,
                         icon: AssetIconName::CornerUpLeft,
+                        icon_path: None,
                         search: Some(search),
                         checked: false,
                         disabled: false,
@@ -2100,6 +2110,7 @@ impl CommandPaletteCatalog {
                         detail,
                         shortcut: None,
                         icon: AssetIconName::FolderGit2,
+                        icon_path: None,
                         search: Some(search),
                         checked: false,
                         disabled: false,
@@ -2154,6 +2165,7 @@ impl CommandPaletteCatalog {
                 detail: Some(detail.into()),
                 shortcut: None,
                 icon: AssetIconName::FolderGit2,
+                icon_path: None,
                 search: Some(search),
                 checked: is_active,
                 disabled: false,
@@ -2783,6 +2795,7 @@ fn entry(
         detail: detail.map(Into::into),
         shortcut,
         icon,
+        icon_path: None,
         search: Some(search),
         checked,
         disabled,
@@ -3259,10 +3272,14 @@ impl Render for CommandPaletteView {
                                                     .ok();
                                             })
                                             .child(
-                                                Icon::new(entry.icon)
-                                                    .size_4()
-                                                    .flex_shrink_0()
-                                                    .text_color(muted),
+                                                if let Some(icon_path) = &entry.icon_path {
+                                                    Icon::empty().path(icon_path.clone())
+                                                } else {
+                                                    Icon::new(entry.icon)
+                                                }
+                                                .size_4()
+                                                .flex_shrink_0()
+                                                .text_color(muted),
                                             )
                                             .child(
                                                 div()

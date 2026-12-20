@@ -549,7 +549,8 @@ fn main() {
         }
     });
 
-    let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    let application = gpui_kit::application()
+        .with_assets(githunk_ui::assets::GitHunkAssets(gpui_kit::assets::AllAssets));
     application.on_open_urls(move |urls| {
         let paths = dock::parse_open_urls(&urls);
         if !paths.is_empty() {

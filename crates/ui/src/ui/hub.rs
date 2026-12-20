@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::alert::Alert;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -111,6 +111,7 @@ pub struct PluginActionItem {
     pub id: String,
     pub label: String,
     pub icon: IconName,
+    pub icon_path: Option<String>,
 }
 
 pub struct HubProps<'a> {
@@ -132,6 +133,7 @@ pub struct HubProps<'a> {
     pub preferred_open_in_app: Option<HubExternalApp>,
     pub installed_open_in_apps: Rc<[HubExternalApp]>,
     pub plugin_actions: Vec<PluginActionItem>,
+    pub open_repo_dropdown_items: Vec<PluginActionItem>,
     pub origin_filter: HubOriginFilter,
     pub has_remote_repos: bool,
     pub local_repo_count: usize,
@@ -1319,21 +1321,64 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                 .items_center()
                 .gap_2()
                 .flex_shrink_0()
-                .child(
-                    Button::new("hub-open")
+                .child({
+                    let open_btn = Button::new("hub-open")
                         .small()
                         .icon(Icon::new(IconName::FolderOpen))
                         .label(crate::t!("hub.open").to_string())
                         .primary()
                         .disabled(busy)
-                        .on_click(move |e, w, cx| on_open_picker(e, w, cx)),
-                )
+                        .on_click(move |e, w, cx| on_open_picker(e, w, cx));
+                    if props.open_repo_dropdown_items.is_empty() {
+                        open_btn.into_any_element()
+                    } else {
+                        let dropdown_items = props.open_repo_dropdown_items;
+                        let on_plugin_dropdown = on_plugin_action.clone();
+                        DropdownButton::new("hub-open-dropdown")
+                            .small()
+                            .primary()
+                            .disabled(busy)
+                            .button(open_btn)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for action in &dropdown_items {
+                                    let id = action.id.clone();
+                                    let label = action.label.clone();
+                                    let on_action = on_plugin_dropdown.clone();
+                                    let item = if let Some(path) = action.icon_path.clone() {
+                                        PopupMenuItem::element(move |_, _| {
+                                            h_flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    Icon::empty()
+                                                        .path(SharedString::from(path.clone()))
+                                                        .size_3p5(),
+                                                )
+                                                .child(label.clone())
+                                        })
+                                        .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
+                                    } else {
+                                        PopupMenuItem::new(label)
+                                            .icon(action.icon)
+                                            .on_click(move |_, w, cx| on_action(id.clone(), w, cx))
+                                    };
+                                    menu = menu.item(item);
+                                }
+                                menu
+                            })
+                            .into_any_element()
+                    }
+                })
                 .children(props.plugin_actions.into_iter().map(|action| {
                     let id = action.id.clone();
                     let on_plugin_action = on_plugin_action.clone();
+                    let icon = match action.icon_path {
+                        Some(path) => Icon::empty().path(SharedString::from(path)),
+                        None => Icon::new(action.icon),
+                    };
                     Button::new(SharedString::from(format!("hub-plugin-action:{}", action.id)))
                         .small()
-                        .icon(Icon::new(action.icon))
+                        .icon(icon)
                         .label(action.label)
                         .outline()
                         .disabled(busy)

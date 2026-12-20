@@ -3,6 +3,7 @@
 rust_i18n::i18n!("locales", fallback = "en");
 
 pub mod actions;
+pub mod assets;
 pub mod host;
 pub mod i18n;
 pub mod keymap;

@@ -72,6 +72,8 @@ pub struct CommandSpec {
     pub label: String,
     pub detail: Option<String>,
     pub icon: IconName,
+    /// Optional custom SVG asset path (e.g. `"icons/gitlab.svg"`) overriding [`Self::icon`].
+    pub icon_path: Option<String>,
     pub keywords: Vec<String>,
     pub disabled: bool,
     pub default_keybinding: Option<KeybindingSpec>,
@@ -91,6 +93,7 @@ impl CommandSpec {
             label: label.into(),
             detail: None,
             icon,
+            icon_path: None,
             keywords: Vec::new(),
             disabled: false,
             default_keybinding: None,
@@ -99,6 +102,11 @@ impl CommandSpec {
 
     pub fn with_detail(mut self, detail: Option<String>) -> Self {
         self.detail = detail;
+        self
+    }
+
+    pub fn with_icon_path(mut self, icon_path: impl Into<String>) -> Self {
+        self.icon_path = Some(icon_path.into());
         self
     }
 
@@ -132,6 +140,9 @@ pub enum MenuTarget {
 pub enum UiSlot {
     /// Action buttons rendered in the Hub header toolbar.
     HubHeader,
+    /// Dropdown menu entries attached to the Hub "Open repository" split button
+    /// (e.g. GitHub, GitLab, Remote SSH).
+    HubOpenRepoDropdown,
     /// Action buttons rendered on the right side of the repository toolbar.
     RepoToolbar,
     /// Status items rendered on the left side of the status bar.
@@ -148,6 +159,8 @@ pub struct UiItemContribution {
     pub id: String,
     pub label: String,
     pub icon: IconName,
+    /// Optional custom SVG asset path (e.g. `"icons/gitlab.svg"`) overriding [`Self::icon`].
+    pub icon_path: Option<String>,
     pub tooltip: Option<String>,
     pub badge: Option<String>,
 }
@@ -158,9 +171,15 @@ impl UiItemContribution {
             id: id.into(),
             label: label.into(),
             icon,
+            icon_path: None,
             tooltip: None,
             badge: None,
         }
+    }
+
+    pub fn with_icon_path(mut self, icon_path: impl Into<String>) -> Self {
+        self.icon_path = Some(icon_path.into());
+        self
     }
 }
 

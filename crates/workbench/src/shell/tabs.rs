@@ -672,6 +672,17 @@ impl AppShell {
                         }
                     },
                 );
+                if let Some((group_name, group_color)) =
+                    self.plugins.origin_default_workspace(&origin)
+                {
+                    if self.tab_state.workspaces.assign_repo_id_to_named_workspace(
+                        &session_id,
+                        &group_name,
+                        group_color,
+                    ) {
+                        self.save_workspaces(cx);
+                    }
+                }
                 let id = self.tab_state.next_tab_id;
                 self.tab_state.next_tab_id += 1;
                 let load_target = resolved.active_worktree.clone();
@@ -802,6 +813,17 @@ impl AppShell {
                         }
                     },
                 );
+                if let Some((group_name, group_color)) =
+                    self.plugins.origin_default_workspace(&origin)
+                {
+                    if self.tab_state.workspaces.assign_repo_id_to_named_workspace(
+                        &session_id,
+                        &group_name,
+                        group_color,
+                    ) {
+                        self.save_workspaces(cx);
+                    }
+                }
                 let id = self.tab_state.next_tab_id;
                 self.tab_state.next_tab_id += 1;
                 let load_target = resolved.active_worktree;
@@ -1192,6 +1214,13 @@ impl AppShell {
                     }
                 },
             );
+            if let Some((group_name, group_color)) = self.plugins.origin_default_workspace(origin) {
+                self.tab_state.workspaces.assign_repo_id_to_named_workspace(
+                    &canonical_id,
+                    &group_name,
+                    group_color,
+                );
+            }
             if canonical_id != preferred_id {
                 tab_entity.update(cx, |tab, _| tab.set_session_id(canonical_id));
             }

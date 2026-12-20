@@ -269,6 +269,25 @@ pub trait WorkbenchPlugin: 'static {
         None
     }
 
+    /// Optional SVG icon asset path and tooltip rendered in repository tabs for
+    /// a plugin-provided [`githunk_git_types::RepoOrigin`] (replacing the
+    /// generic origin text badge).
+    fn origin_tab_icon(
+        &self,
+        _origin: &githunk_git_types::RepoOrigin,
+    ) -> Option<(String, Option<String>)> {
+        None
+    }
+
+    /// Optional default workspace group `(name, color)` for repositories opened
+    /// with a plugin-provided [`githunk_git_types::RepoOrigin`].
+    fn origin_default_workspace(
+        &self,
+        _origin: &githunk_git_types::RepoOrigin,
+    ) -> Option<(String, githunk_git_types::workspace::WorkspaceColor)> {
+        None
+    }
+
     /// Dynamic commands evaluated against the current read-only snapshot.
     fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         Vec::new()
@@ -711,6 +730,40 @@ impl PluginHost {
         self.dispatch_command(M::ID, ctx, window, cx)
     }
 
+    /// Queries active plugins for a repository tab SVG icon `(asset_path, tooltip)`
+    /// for the given [`githunk_git_types::RepoOrigin`].
+    pub fn origin_tab_icon(
+        &self,
+        origin: &githunk_git_types::RepoOrigin,
+    ) -> Option<(String, Option<String>)> {
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            if let Some(icon) = entry.plugin.origin_tab_icon(origin) {
+                return Some(icon);
+            }
+        }
+        None
+    }
+
+    /// Queries active plugins for a default workspace group `(name, color)` for
+    /// a newly opened [`githunk_git_types::RepoOrigin`].
+    pub fn origin_default_workspace(
+        &self,
+        origin: &githunk_git_types::RepoOrigin,
+    ) -> Option<(String, githunk_git_types::workspace::WorkspaceColor)> {
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            if let Some(ws) = entry.plugin.origin_default_workspace(origin) {
+                return Some(ws);
+            }
+        }
+        None
+    }
+
     /// Collects and sorts inline text decorations across all active plugins.
     pub fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
         let mut out = Vec::new();
@@ -788,6 +841,7 @@ mod tests {
                 label: format!("Run {}", self.id),
                 detail: None,
                 icon: IconName::Globe,
+                icon_path: None,
                 keywords: vec![self.id.into()],
                 disabled: false,
                 default_keybinding: Some(

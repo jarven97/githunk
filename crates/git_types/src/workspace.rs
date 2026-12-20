@@ -952,6 +952,45 @@ impl WorkspaceStore {
         self.assign_repo_with(repo_path, workspace_id, Path::to_path_buf)
     }
 
+    /// Assigns `repo_id` to a workspace matching `name` (case-insensitively),
+    /// creating the workspace with `color` if it does not exist yet.
+    /// Does nothing and returns `false` if `repo_id` is already assigned to any
+    /// workspace.
+    pub fn assign_repo_id_to_named_workspace(
+        &mut self,
+        repo_id: &str,
+        name: &str,
+        color: WorkspaceColor,
+    ) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || self.workspace_for_repo_id(repo_id).is_some() {
+            return false;
+        }
+        if let Some(ws) = self
+            .workspaces
+            .iter_mut()
+            .find(|ws| ws.name.eq_ignore_ascii_case(trimmed))
+        {
+            if !ws.repositories.iter().any(|existing| existing == repo_id) {
+                ws.repositories.push(repo_id.to_owned());
+                return true;
+            }
+            return false;
+        }
+        let id = self.unique_workspace_id();
+        self.workspaces.push(Workspace {
+            id,
+            name: trimmed.to_owned(),
+            origin: RepoOrigin::Local,
+            color,
+            root_path: None,
+            repositories: vec![repo_id.to_owned()],
+            collapsed_in_home: false,
+            collapsed_in_tabbar: false,
+        });
+        true
+    }
+
     pub fn toggle_home_collapsed(&mut self, id: &str) -> bool {
         let Some(ws) = self.workspaces.iter_mut().find(|ws| ws.id == id) else {
             return false;
@@ -1504,5 +1543,52 @@ mod tests {
         );
         assert_eq!(decoded_remote.root_path.as_deref(), Some(root.as_path()));
         assert_eq!(decoded_remote.origin, ssh_origin);
+    }
+
+    #[test]
+    fn assign_repo_id_to_named_workspace_creates_and_reuses_group_without_overwriting() {
+        let mut store = WorkspaceStore::default();
+        let gh_origin_a = RepoOrigin::Virtual {
+            provider_id: "forge-vfs".to_owned(),
+            locator: "github/github.com/org/a".to_owned(),
+            display_name: None,
+        };
+        let gh_origin_b = RepoOrigin::Virtual {
+            provider_id: "forge-vfs".to_owned(),
+            locator: "github/github.com/org/b".to_owned(),
+            display_name: None,
+        };
+        let id_a = store.record_repository_with_origin(
+            gh_origin_a,
+            Path::new("/forge/github/org/a"),
+            None,
+            Path::to_path_buf,
+        );
+        let id_b = store.record_repository_with_origin(
+            gh_origin_b,
+            Path::new("/forge/github/org/b"),
+            None,
+            Path::to_path_buf,
+        );
+
+        assert!(store.assign_repo_id_to_named_workspace(&id_a, "GitHub", WorkspaceColor::Purple));
+        assert_eq!(store.workspaces().len(), 1);
+        assert_eq!(store.workspaces()[0].name, "GitHub");
+        assert_eq!(
+            store.workspace_for_repo_id(&id_a).map(|ws| ws.name.as_str()),
+            Some("GitHub")
+        );
+
+        // Second repo reuses existing GitHub group (case-insensitive).
+        assert!(store.assign_repo_id_to_named_workspace(&id_b, "github", WorkspaceColor::Purple));
+        assert_eq!(store.workspaces().len(), 1);
+        assert_eq!(store.workspaces()[0].repositories.len(), 2);
+
+        // Already assigned repo is not overwritten.
+        assert!(!store.assign_repo_id_to_named_workspace(&id_a, "GitLab", WorkspaceColor::Orange));
+        assert_eq!(
+            store.workspace_for_repo_id(&id_a).map(|ws| ws.name.as_str()),
+            Some("GitHub")
+        );
     }
 }

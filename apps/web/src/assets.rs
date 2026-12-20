@@ -184,6 +184,9 @@ fn current_origin() -> String {
 
 impl AssetSource for WebAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = githunk_ui::assets::load_extra_icon(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if let Some(bytes) = EmbeddedWebIcons.load(path)? {
             return Ok(Some(bytes));
         }
@@ -198,7 +201,8 @@ impl AssetSource for WebAssets {
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut items = EmbeddedWebIcons.list(path)?;
+        let mut items = githunk_ui::assets::list_extra_icons(path);
+        items.extend(EmbeddedWebIcons.list(path)?);
         #[cfg(target_family = "wasm")]
         {
             items.extend(self.fallback.list(path)?);

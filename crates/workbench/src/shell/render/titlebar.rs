@@ -62,6 +62,7 @@ impl AppShell {
                 let repo = repo.read(cx);
                 let (root_path, alias) = self.resolve_repo_tab_identity(repo);
                 repo.session_id.hash(&mut h);
+                repo.origin.connection_key().hash(&mut h);
                 root_path.hash(&mut h);
                 alias.hash(&mut h);
             }
@@ -159,11 +160,15 @@ impl AppShell {
                         repository_tab_label_for_path(root_path, &duplicate_repository_names)
                     });
                     let session_id = repo.session_id.clone();
-                    let remote_badge = if repo.origin == default_origin && !repo.origin.is_demo() {
-                        None
-                    } else {
-                        repo.origin.short_badge_label()
-                    };
+                    let origin_icon = self.plugins.origin_tab_icon(&repo.origin);
+                    let (remote_badge, remote_icon_path, remote_icon_tooltip) =
+                        if let Some((icon_path, tooltip)) = origin_icon {
+                            (None, Some(gpui_kit::SharedString::from(icon_path)), tooltip)
+                        } else if repo.origin == default_origin && !repo.origin.is_demo() {
+                            (None, None, None)
+                        } else {
+                            (repo.origin.short_badge_label(), None, None)
+                        };
                     let current_workspace_id = self
                         .tab_state
                         .workspaces
@@ -177,6 +182,8 @@ impl AppShell {
                             path: Some(root_path.to_path_buf()),
                             current_workspace_id,
                             remote_badge,
+                            remote_icon_path,
+                            remote_icon_tooltip,
                         },
                         Some(session_id),
                     )
@@ -195,6 +202,8 @@ impl AppShell {
                             path: None,
                             current_workspace_id: None,
                             remote_badge: None,
+                            remote_icon_path: None,
+                            remote_icon_tooltip: None,
                         },
                         None,
                     )
