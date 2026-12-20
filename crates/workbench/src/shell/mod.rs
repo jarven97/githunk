@@ -1235,6 +1235,7 @@ pub struct PendingForceRemoveWorktree {
 pub struct AppShell {
     pub tab_state: TabState,
     pub pet_controller: Entity<githunk_pet::PetController>,
+    pub pet_embedded_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
     pub pet_status_bar_view: Entity<githunk_pet::PetStatusBarView>,
     pub pet_roam_overlay_view: Entity<githunk_pet::PetRoamOverlayView>,
     pub pet_preview_stage_view: Option<Entity<githunk_pet::PetPreviewStageView>>,
@@ -1717,6 +1718,7 @@ impl AppShell {
         let pet_controller = cx.new(|_| {
             githunk_pet::PetController::new(settings_form.settings.pet.clone(), pet_growth.clone())
         });
+        let pet_embedded_bounds = pet_controller.read(cx).embedded_bounds_handle();
         let pet_status_bar_view =
             cx.new(|cx| githunk_pet::PetStatusBarView::new(pet_controller.clone(), cx));
         let pet_roam_overlay_view =
@@ -1763,6 +1765,7 @@ impl AppShell {
         let mut app = Self {
             tab_state: TabState::new_with(workspaces, workspaces_path),
             pet_controller,
+            pet_embedded_bounds,
             pet_status_bar_view,
             pet_roam_overlay_view,
             pet_preview_stage_view: None,

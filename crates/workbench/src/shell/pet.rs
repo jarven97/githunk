@@ -229,6 +229,34 @@ pub async fn scan_pet_activity_with_cache_async(
     PetActivityHeaderCache,
     usize,
 ) {
+    scan_pet_activity_with_cache_impl(
+        backend,
+        cache_dir,
+        open_paths,
+        recent_paths,
+        scope_repo,
+        prefs,
+        cache,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn scan_pet_activity_with_cache_impl(
+    backend: &dyn githunk_backend::AsyncActivityBackend,
+    cache_dir: Option<&Path>,
+    open_paths: &[PathBuf],
+    recent_paths: &[PathBuf],
+    scope_repo: Option<&PathBuf>,
+    prefs: &githunk_activity::ActivityPreferences,
+    cache: &PetActivityHeaderCache,
+    background_executor: Option<&gpui_kit::BackgroundExecutor>,
+) -> (
+    githunk_pet::PetActivitySummary,
+    PetActivityHeaderCache,
+    usize,
+) {
     let batch = githunk_activity::scanner::resolve_repos_and_self_emails_async(
         backend,
         open_paths,
@@ -251,10 +279,10 @@ pub async fn scan_pet_activity_with_cache_async(
         None
     };
 
-    let resolver = githunk_activity::AuthorIdentityResolver::new(
+    let resolver = Arc::new(githunk_activity::AuthorIdentityResolver::new(
         &prefs.author_alias_groups,
         &batch.self_emails,
-    );
+    ));
 
     let mut next_repos: HashMap<PathBuf, PetRepoActivityDigest> = HashMap::new();
     let mut active_common_dirs: Vec<PathBuf> = Vec::new();
@@ -274,39 +302,125 @@ pub async fn scan_pet_activity_with_cache_async(
             continue;
         }
 
-        let outcome = githunk_activity::scanner::scan_repo_headers_or_cached_async(
-            backend,
-            cache_dir,
-            &context,
-            &prefs.branch_scope,
-            prefs.use_mailmap,
-            cached_digest.map(|digest| digest.refs_fingerprint),
-        )
-        .await;
-        match outcome.result {
-            Ok(Some(fresh_scan)) => {
-                let digest = digest_repo_activity_scan(
-                    &fresh_scan,
-                    &resolver,
-                    prefs.date_basis,
-                    local_offset_secs,
-                );
-                next_repos.insert(context.common_dir.clone(), digest);
-                active_common_dirs.push(context.common_dir);
-                rescanned_count += 1;
-            }
-            Ok(None) => {
-                if let Some(digest) = cached_digest {
-                    next_repos.insert(context.common_dir.clone(), digest.clone());
-                    active_common_dirs.push(context.common_dir);
+        let cached_fp = cached_digest.map(|digest| digest.refs_fingerprint);
+        #[cfg(not(target_family = "wasm"))]
+        let disk_scan = if cached_fp.is_none() {
+            if let Some(dir) = cache_dir {
+                if let Some(bg) = background_executor {
+                    let dir = dir.to_path_buf();
+                    let common_dir = context.common_dir.clone();
+                    let scope = prefs.branch_scope.clone();
+                    let use_mailmap = prefs.use_mailmap;
+                    bg.spawn(async move {
+                        githunk_activity::cache::load_headers_cache(
+                            &dir,
+                            &common_dir,
+                            &scope,
+                            use_mailmap,
+                        )
+                    })
+                    .await
+                } else {
+                    githunk_activity::cache::load_headers_cache(
+                        dir,
+                        &context.common_dir,
+                        &prefs.branch_scope,
+                        prefs.use_mailmap,
+                    )
                 }
+            } else {
+                None
             }
-            Err(_) => {
-                if let Some(digest) = cached_digest {
-                    next_repos.insert(context.common_dir.clone(), digest.clone());
-                    active_common_dirs.push(context.common_dir);
+        } else {
+            None
+        };
+        #[cfg(target_family = "wasm")]
+        let disk_scan: Option<githunk_git_types::RepoActivityHeaderScan> = {
+            let _ = cache_dir;
+            None
+        };
+        let effective_fp = cached_fp.or_else(|| disk_scan.as_ref().map(|s| s.refs_fingerprint));
+
+        let scan_to_digest: Option<(githunk_git_types::RepoActivityHeaderScan, bool)> = match
+            backend
+                .scan_headers_incremental(
+                    context.clone(),
+                    prefs.branch_scope.clone(),
+                    prefs.use_mailmap,
+                    effective_fp,
+                )
+                .await
+        {
+            Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged) => {
+                disk_scan.map(|scan| (scan, false))
+            }
+            Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+                Some((fresh_scan, true))
+            }
+            Err(_) => None,
+        };
+
+        if let Some((scan, save_to_disk)) = scan_to_digest {
+            let digest = if let Some(bg) = background_executor {
+                let resolver = Arc::clone(&resolver);
+                let date_basis = prefs.date_basis;
+                #[cfg(not(target_family = "wasm"))]
+                let save_ctx = save_to_disk
+                    .then(|| {
+                        cache_dir.map(|dir| {
+                            (
+                                dir.to_path_buf(),
+                                prefs.branch_scope.clone(),
+                                prefs.use_mailmap,
+                                context.common_dir.clone(),
+                            )
+                        })
+                    })
+                    .flatten();
+                bg.spawn(async move {
+                    #[cfg(not(target_family = "wasm"))]
+                    if let Some((dir, scope, use_mailmap, common_dir)) = save_ctx
+                        && let Err(error) = githunk_activity::cache::save_headers_cache(
+                            &dir,
+                            &scope,
+                            use_mailmap,
+                            &scan,
+                        )
+                    {
+                        log::warn!(
+                            "Failed to save activity headers cache for {}: {error}",
+                            common_dir.display()
+                        );
+                    }
+                    digest_repo_activity_scan(&scan, &resolver, date_basis, local_offset_secs)
+                })
+                .await
+            } else {
+                #[cfg(not(target_family = "wasm"))]
+                if save_to_disk
+                    && let Some(dir) = cache_dir
+                    && let Err(error) = githunk_activity::cache::save_headers_cache(
+                        dir,
+                        &prefs.branch_scope,
+                        prefs.use_mailmap,
+                        &scan,
+                    )
+                {
+                    log::warn!(
+                        "Failed to save activity headers cache for {}: {error}",
+                        context.common_dir.display()
+                    );
                 }
-            }
+                #[cfg(target_family = "wasm")]
+                let _ = save_to_disk;
+                digest_repo_activity_scan(&scan, &resolver, prefs.date_basis, local_offset_secs)
+            };
+            next_repos.insert(context.common_dir.clone(), digest);
+            active_common_dirs.push(context.common_dir);
+            rescanned_count += 1;
+        } else if let Some(digest) = cached_digest {
+            next_repos.insert(context.common_dir.clone(), digest.clone());
+            active_common_dirs.push(context.common_dir);
         }
     }
 
@@ -415,7 +529,8 @@ impl AppShell {
             if let Some(delay) = debounce {
                 cx.background_executor().timer(delay).await;
             }
-            let (summary, next_cache, _rescanned) = scan_pet_activity_with_cache_async(
+            let bg = cx.background_executor().clone();
+            let (summary, next_cache, _rescanned) = scan_pet_activity_with_cache_impl(
                 activity_backend.as_ref(),
                 Some(cache_dir.as_path()),
                 &open_paths,
@@ -423,6 +538,7 @@ impl AppShell {
                 scope_repo.as_ref(),
                 &prefs,
                 &cache,
+                Some(&bg),
             )
             .await;
             app_weak
@@ -454,7 +570,14 @@ impl AppShell {
                 view.read(cx).focus_handle(cx).is_focused(window)
             });
 
-        let win_size = self.pet_controller.read(cx).effective_window_size(window);
+        // Read shared embedded bounds directly without calling `pet_controller.read(cx)`
+        // during `AppShell::render`: GPUI records every `Entity::read` in the frame's
+        // `accessed_entities`, which would invalidate `.cached()` and redraw the entire
+        // main window on every 60fps pet animation tick.
+        let win_size = githunk_pet::PetController::effective_window_size_from_bounds(
+            self.pet_embedded_bounds.get(),
+            window,
+        );
         let rem_scale = f32::from(window.rem_size()) / 16.0;
 
         let modal_open = self.command_palette_open
@@ -951,5 +1074,281 @@ mod tests {
         let mut busy = base;
         busy.is_busy = true;
         assert_ne!(base, busy);
+    }
+
+    #[test]
+    fn pet_controller_ticks_do_not_invalidate_cached_app_shell() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use gpui_kit::{
+            AnyView, AppContext, Context, Entity, IntoElement, ParentElement, Render,
+            StyleRefinement, Styled, TestAppContext, Window, div,
+        };
+
+        struct CountingShell {
+            shell: Entity<super::AppShell>,
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl Render for CountingShell {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().size_full().child(self.shell.clone())
+            }
+        }
+
+        struct CachedHost {
+            inner: Entity<CountingShell>,
+        }
+
+        impl Render for CachedHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    AnyView::from(self.inner.clone())
+                        .cached(StyleRefinement::default().size_full()),
+                )
+            }
+        }
+
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let renders = Rc::new(Cell::new(0usize));
+        let renders_for_view = Rc::clone(&renders);
+        let shell_holder: Rc<Cell<Option<Entity<super::AppShell>>>> = Rc::new(Cell::new(None));
+        let shell_holder_for_win = Rc::clone(&shell_holder);
+
+        let window = cx.add_window(move |window, cx| {
+            let mut startup = crate::tests::platform_host::load_startup_config();
+            startup.settings.pet.species = githunk_pet::PetSpecies::Cat;
+            startup.settings.pet.habitat = githunk_pet::PetHabitatMode::FreeRoam;
+            let shell =
+                cx.new(|cx| crate::tests::platform_host::new_desktop_app(startup, window, cx));
+            shell_holder_for_win.set(Some(shell.clone()));
+            let inner = cx.new(|_| CountingShell {
+                shell,
+                renders: renders_for_view,
+            });
+            CachedHost { inner }
+        });
+
+        // Draw initial frames and let deferred startup/pet sync tasks settle.
+        cx.run_until_parked();
+        let _ = cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+        let _ = cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+
+        let shell = shell_holder
+            .take()
+            .expect("AppShell should be initialized inside test window");
+        let pet_controller = cx.read(|cx| shell.read(cx).pet_controller.clone());
+
+        // Verify shared embedded-bounds handle stays in sync without reading
+        // `pet_controller` during `AppShell::render`.
+        cx.update(|cx| {
+            pet_controller.update(cx, |ctrl, _| {
+                ctrl.set_embedded_bounds((12.0, 24.0), (960.0, 640.0));
+            });
+            assert_eq!(
+                shell.read(cx).pet_embedded_bounds.get(),
+                Some((12.0, 24.0, 960.0, 640.0))
+            );
+            shell.read(cx).pet_embedded_bounds.set(None);
+        });
+
+        let baseline_renders = renders.get();
+        assert!(baseline_renders >= 1, "initial draw must render AppShell");
+
+        // Simulate 60fps pet animation ticks notifying `PetController`, then
+        // redraw the host window. `.cached()` must replay without re-rendering
+        // `AppShell` because `sync_pet_runtime` must never access `pet_controller`.
+        for _ in 0..3 {
+            cx.update(|cx| {
+                pet_controller.update(cx, |_, cx| cx.notify());
+            });
+            let _ = cx.update_window(window.into(), |root, window, cx| {
+                cx.notify(root.entity_id());
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+
+        assert_eq!(
+            renders.get(),
+            baseline_renders,
+            "PetController ticks must not invalidate `.cached()` around AppShell"
+        );
+    }
+
+    #[test]
+    fn background_pet_activity_scan_matches_inline_digest() {
+        use gpui_kit::TestAppContext;
+
+        struct StubActivityBackend {
+            context: githunk_git_types::RepoContext,
+            scan: githunk_git_types::RepoActivityHeaderScan,
+        }
+
+        impl githunk_backend::AsyncActivityBackend for StubActivityBackend {
+            fn resolve_repositories(
+                &self,
+                _roots: Vec<PathBuf>,
+            ) -> githunk_backend::BoxFuture<'_, Vec<githunk_git_types::ActivityRepoEntry>> {
+                let context = self.context.clone();
+                Box::pin(async move {
+                    vec![githunk_git_types::ActivityRepoEntry {
+                        input_path: context.work_dir.clone(),
+                        status: githunk_git_types::ActivityRepoStatus::Ready {
+                            context,
+                            display_name: "stub".to_owned(),
+                            local_branches: Vec::new(),
+                        },
+                    }]
+                })
+            }
+
+            fn read_configured_user_emails(
+                &self,
+                _repo_roots: Vec<PathBuf>,
+            ) -> githunk_backend::BoxFuture<'_, HashSet<String>> {
+                Box::pin(async { HashSet::from(["me@example.com".to_owned()]) })
+            }
+
+            fn scan_headers_incremental(
+                &self,
+                _context: githunk_git_types::RepoContext,
+                _scope: githunk_git_types::ActivityBranchScope,
+                _use_mailmap: bool,
+                cached_fingerprint: Option<u64>,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<githunk_git_types::IncrementalHeaderScanOutcome, githunk_backend::BackendError>,
+            > {
+                let scan = self.scan.clone();
+                Box::pin(async move {
+                    if cached_fingerprint == Some(scan.refs_fingerprint) {
+                        Ok(githunk_git_types::IncrementalHeaderScanOutcome::Unchanged)
+                    } else {
+                        Ok(githunk_git_types::IncrementalHeaderScanOutcome::Updated(scan))
+                    }
+                })
+            }
+
+            fn scan_line_stats_for_oids(
+                &self,
+                _context: githunk_git_types::RepoContext,
+                _oids: Vec<[u8; 20]>,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<HashMap<[u8; 20], githunk_git_types::CommitLineStats>, githunk_backend::BackendError>,
+            > {
+                Box::pin(async { Ok(HashMap::new()) })
+            }
+
+            fn scan_line_stats_since(
+                &self,
+                _context: githunk_git_types::RepoContext,
+                _scope: githunk_git_types::ActivityBranchScope,
+                _since_ts: Option<i64>,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<HashMap<[u8; 20], githunk_git_types::CommitLineStats>, githunk_backend::BackendError>,
+            > {
+                Box::pin(async { Ok(HashMap::new()) })
+            }
+
+            fn load_commits_summary(
+                &self,
+                _context: githunk_git_types::RepoContext,
+                _oids: Vec<[u8; 20]>,
+                _use_mailmap: bool,
+            ) -> githunk_backend::BoxFuture<
+                '_,
+                Result<Vec<githunk_git_types::ActivityCommitDetail>, githunk_backend::BackendError>,
+            > {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+        }
+
+        let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
+        let day = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let ts = day
+            .and_hms_opt(7, 30, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp()
+            .saturating_sub(local_offset_secs);
+        let common_dir = PathBuf::from("/tmp/stub-bg-pet/.git");
+        let work_dir = PathBuf::from("/tmp/stub-bg-pet");
+        let backend = StubActivityBackend {
+            context: githunk_git_types::RepoContext {
+                work_dir: work_dir.clone(),
+                git_dir: common_dir.clone(),
+                common_dir: common_dir.clone(),
+                parent_stack: Vec::new(),
+            },
+            scan: githunk_git_types::RepoActivityHeaderScan {
+                common_dir: common_dir.clone(),
+                refs_fingerprint: 777,
+                tip_oids: Vec::new(),
+                authors: vec![githunk_git_types::RawActivityAuthor {
+                    name: "Me".into(),
+                    email: "me@example.com".into(),
+                }],
+                commits: vec![make_commit(1, 0, ts, false)],
+            },
+        };
+        let prefs = githunk_activity::ActivityPreferences::default();
+        let empty_cache = super::PetActivityHeaderCache::default();
+
+        let (inline_summary, inline_cache, inline_rescanned) = futures::executor::block_on(
+            super::scan_pet_activity_with_cache_async(
+                &backend,
+                None,
+                std::slice::from_ref(&work_dir),
+                &[],
+                None,
+                &prefs,
+                &empty_cache,
+            ),
+        );
+
+        let cx = TestAppContext::single();
+        let bg = cx.background_executor.clone();
+        let out = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let out_slot = std::rc::Rc::clone(&out);
+        let task = cx.spawn(async move |_| {
+            let res = super::scan_pet_activity_with_cache_impl(
+                &backend,
+                None,
+                std::slice::from_ref(&work_dir),
+                &[],
+                None,
+                &prefs,
+                &empty_cache,
+                Some(&bg),
+            )
+            .await;
+            *out_slot.borrow_mut() = Some(res);
+        });
+        cx.run_until_parked();
+        drop(task);
+        let (bg_summary, bg_cache, bg_rescanned) = out
+            .borrow_mut()
+            .take()
+            .expect("background pet activity scan should complete");
+
+        assert_eq!(bg_summary, inline_summary);
+        assert_eq!(bg_cache.repos, inline_cache.repos);
+        assert_eq!(bg_rescanned, 1);
+        assert_eq!(inline_rescanned, 1);
     }
 }

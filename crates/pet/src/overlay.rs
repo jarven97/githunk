@@ -557,26 +557,14 @@ impl PetRoamOverlayView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
         let initial_visible = {
             let c = controller.read(cx);
-            c.is_window_visible()
-                && c.settings.species.is_visible()
-                && c.runtime.habitat == PetHabitatMode::FreeRoam
+            Self::compute_visible(c, false, false)
         };
         let subscription = cx.observe(&controller, |this, ctrl, cx| {
-            let visible = {
-                let c = ctrl.read(cx);
-                if c.is_window_visible()
-                    && c.settings.species.is_visible()
-                    && c.runtime.habitat == PetHabitatMode::FreeRoam
-                {
-                    if this.floating_window_active {
-                        !this.external_handles_toy && Self::has_main_window_fx(&c.runtime)
-                    } else {
-                        true
-                    }
-                } else {
-                    false
-                }
-            };
+            let visible = Self::compute_visible(
+                ctrl.read(cx),
+                this.floating_window_active,
+                this.external_handles_toy,
+            );
             if visible || this.was_visible {
                 this.was_visible = visible;
                 cx.notify();
@@ -607,19 +595,31 @@ impl PetRoamOverlayView {
         self.sync_visibility(cx);
     }
 
-    fn sync_visibility(&mut self, cx: &mut Context<Self>) {
-        let visible = {
-            let c = self.controller.read(cx);
-            if c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam {
-                if self.floating_window_active {
-                    !self.external_handles_toy && Self::has_main_window_fx(&c.runtime)
-                } else {
-                    true
-                }
+    fn compute_visible(
+        ctrl: &PetController,
+        floating_window_active: bool,
+        external_handles_toy: bool,
+    ) -> bool {
+        if ctrl.is_window_visible()
+            && ctrl.settings.species.is_visible()
+            && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
+        {
+            if floating_window_active {
+                !external_handles_toy && Self::has_main_window_fx(&ctrl.runtime)
             } else {
-                false
+                true
             }
-        };
+        } else {
+            false
+        }
+    }
+
+    fn sync_visibility(&mut self, cx: &mut Context<Self>) {
+        let visible = Self::compute_visible(
+            self.controller.read(cx),
+            self.floating_window_active,
+            self.external_handles_toy,
+        );
         if visible || self.was_visible {
             self.was_visible = visible;
             cx.notify();
@@ -628,6 +628,13 @@ impl PetRoamOverlayView {
 
     pub fn is_floating_window_active(&self) -> bool {
         self.floating_window_active
+    }
+
+    /// Returns `true` when this overlay is actively rendering pet visuals or
+    /// toy effects inside the main window (as opposed to being disabled,
+    /// docked, or offloaded to the independent floating window).
+    pub fn is_active_in_main_window(&self) -> bool {
+        self.was_visible
     }
 
     fn has_main_window_fx(runtime: &PetRuntimeState) -> bool {
@@ -681,6 +688,7 @@ pub struct PetFloatingWindowView {
     on_context_menu: PetFloatingContextMenuFn,
     to_main_pos: PetFloatingToMainPosFn,
     last_geom: Rc<Cell<PetFloatingGeometry>>,
+    floating_window_visible: bool,
     was_rendered_visible: bool,
     _subscription: Subscription,
 }
@@ -696,11 +704,13 @@ impl PetFloatingWindowView {
             let c = controller.read(cx);
             (
                 compute_pet_floating_geometry(&c.runtime, c.window_size_px, c.rem_scale),
-                Self::should_render_pet(c),
+                c.is_window_visible()
+                    && c.settings.species != PetSpecies::None
+                    && c.runtime.habitat == PetHabitatMode::FreeRoam,
             )
         };
         let subscription = cx.observe(&controller, |this, controller, cx| {
-            let should_render = Self::should_render_pet(controller.read(cx));
+            let should_render = this.should_render_pet(controller.read(cx));
             if should_render || this.was_rendered_visible {
                 this.was_rendered_visible = should_render;
                 cx.notify();
@@ -711,13 +721,38 @@ impl PetFloatingWindowView {
             on_context_menu,
             to_main_pos,
             last_geom: Rc::new(Cell::new(initial_geom)),
+            floating_window_visible: true,
             was_rendered_visible: initial_visible,
             _subscription: subscription,
         }
     }
 
-    fn should_render_pet(ctrl: &PetController) -> bool {
-        ctrl.is_window_visible()
+    pub fn set_floating_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.floating_window_visible == visible {
+            return;
+        }
+        self.floating_window_visible = visible;
+        if visible {
+            let should_render = self.should_render_pet(self.controller.read(cx));
+            self.was_rendered_visible = should_render;
+            if should_render {
+                cx.notify();
+            }
+        } else {
+            // Do not call `cx.notify()` when hiding (`orderOut:`): scheduling
+            // a draw on an offscreen `CAMetalLayer` can stall the main thread
+            // inside `-[CAMetalLayer nextDrawable]`.
+            self.was_rendered_visible = false;
+        }
+    }
+
+    pub fn is_floating_window_visible(&self) -> bool {
+        self.floating_window_visible
+    }
+
+    fn should_render_pet(&self, ctrl: &PetController) -> bool {
+        self.floating_window_visible
+            && ctrl.is_window_visible()
             && ctrl.settings.species != PetSpecies::None
             && ctrl.runtime.habitat == PetHabitatMode::FreeRoam
     }
@@ -746,6 +781,9 @@ fn resolve_floating_main_pos(
 
 impl Render for PetFloatingWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.floating_window_visible {
+            return div().size_full().into_any_element();
+        }
         let ctrl = self.controller.read(cx);
         if ctrl.settings.species == PetSpecies::None
             || ctrl.runtime.habitat != PetHabitatMode::FreeRoam
@@ -1287,5 +1325,162 @@ fn render_pet_roam_overlay_for_controller(
         Some(deferred(layer).with_priority(2).into_any_element())
     } else {
         Some(deferred(pet_hit_box).with_priority(2).into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::{AppContext, TestAppContext};
+
+    use super::{PetFloatingWindowView, PetRoamOverlayView};
+    use crate::controller::PetController;
+    use crate::model::{PetGrowthSnapshot, PetHabitatMode, PetSettings, PetSpecies};
+
+    #[test]
+    fn roam_overlay_reports_main_window_activity_accurately() {
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+
+        let (controller, overlay) = cx.update(|cx| {
+            let settings = PetSettings {
+                species: PetSpecies::Cat,
+                habitat: PetHabitatMode::FreeRoam,
+                ..Default::default()
+            };
+            let controller = cx.new(|_| PetController::new(settings, PetGrowthSnapshot::default()));
+            controller.update(cx, |ctrl, cx| ctrl.set_window_visible(true, cx));
+            let overlay = cx.new(|cx| PetRoamOverlayView::new(controller.clone(), cx));
+            (controller, overlay)
+        });
+        cx.run_until_parked();
+
+        // FreeRoam without floating window renders inside the main window.
+        cx.read(|cx| assert!(overlay.read(cx).is_active_in_main_window()));
+
+        // Offloading to the independent floating window makes the main-window overlay idle.
+        cx.update(|cx| {
+            overlay.update(cx, |ov, cx| ov.set_floating_window_active(true, cx));
+        });
+        cx.run_until_parked();
+        cx.read(|cx| assert!(!overlay.read(cx).is_active_in_main_window()));
+
+        // Throwing a toy wakes the main-window overlay unless handled externally.
+        cx.update(|cx| {
+            controller.update(cx, |ctrl, cx| ctrl.throw_toy(cx));
+        });
+        cx.run_until_parked();
+        cx.read(|cx| assert!(overlay.read(cx).is_active_in_main_window()));
+
+        cx.update(|cx| {
+            overlay.update(cx, |ov, cx| ov.set_external_handles_toy(true, cx));
+        });
+        cx.run_until_parked();
+        cx.read(|cx| assert!(!overlay.read(cx).is_active_in_main_window()));
+
+        // Disabling the pet keeps the overlay inactive even without a floating window.
+        cx.update(|cx| {
+            overlay.update(cx, |ov, cx| {
+                ov.set_external_handles_toy(false, cx);
+                ov.set_floating_window_active(false, cx);
+            });
+            controller.update(cx, |ctrl, cx| {
+                ctrl.settings.species = PetSpecies::None;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.read(|cx| assert!(!overlay.read(cx).is_active_in_main_window()));
+    }
+
+    #[test]
+    fn floating_window_view_ignores_controller_ticks_while_hidden() {
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let notifications = Rc::new(Cell::new(0usize));
+        let notifications_obs = Rc::clone(&notifications);
+
+        let (controller, view, _sub) = cx.update(|cx| {
+            let settings = PetSettings {
+                species: PetSpecies::Cat,
+                habitat: PetHabitatMode::FreeRoam,
+                ..Default::default()
+            };
+            let controller = cx.new(|_| PetController::new(settings, PetGrowthSnapshot::default()));
+            controller.update(cx, |ctrl, cx| ctrl.set_window_visible(true, cx));
+            let view = cx.new(|cx| {
+                let mut v = PetFloatingWindowView::new(
+                    controller.clone(),
+                    Rc::new(|_, _| {}),
+                    Rc::new(|_, _, _| None),
+                    cx,
+                );
+                v.set_floating_window_visible(false, cx);
+                v
+            });
+            let sub = cx.observe(&view, move |_, _| {
+                notifications_obs.set(notifications_obs.get() + 1);
+            });
+            (controller, view, sub)
+        });
+        cx.run_until_parked();
+
+        // Hidden (matching `WindowOptions { show: false }`); 60fps ticks
+        // must not notify or dirty the offscreen floating window.
+        cx.read(|cx| assert!(!view.read(cx).is_floating_window_visible()));
+        for _ in 0..3 {
+            cx.update(|cx| {
+                controller.update(cx, |_, cx| cx.notify());
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            notifications.get(),
+            0,
+            "hidden PetFloatingWindowView must not notify on controller ticks"
+        );
+
+        // Once confirmed visible, showing triggers a repaint and ticks notify.
+        cx.update(|cx| {
+            view.update(cx, |v, cx| v.set_floating_window_visible(true, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(notifications.get(), 1);
+
+        cx.update(|cx| {
+            controller.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        assert_eq!(notifications.get(), 2);
+
+        // Hiding (`orderOut:`) must NOT notify/schedule an offscreen draw,
+        // and subsequent ticks must stay silent.
+        cx.update(|cx| {
+            view.update(cx, |v, cx| v.set_floating_window_visible(false, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            notifications.get(),
+            2,
+            "hiding PetFloatingWindowView must not schedule an offscreen repaint"
+        );
+
+        for _ in 0..3 {
+            cx.update(|cx| {
+                controller.update(cx, |_, cx| cx.notify());
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            notifications.get(),
+            2,
+            "ticks after hiding PetFloatingWindowView must not notify"
+        );
     }
 }

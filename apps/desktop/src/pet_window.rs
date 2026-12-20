@@ -106,6 +106,7 @@ pub(crate) struct PetFloatingWindowManager {
     pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
     context_menu_host: Entity<PetContextMenuHost>,
     pet_window: Option<WindowHandle<gpui_kit::base::Root>>,
+    pet_floating_view: Option<Entity<githunk_pet::PetFloatingWindowView>>,
     opening: bool,
     /// Set once the platform refuses a floating window (for example headless
     /// test windows), so the pet stays in the in-window overlay instead of
@@ -349,6 +350,7 @@ impl PetFloatingWindowManager {
                 pet_overlay,
                 context_menu_host,
                 pet_window: None,
+                pet_floating_view: None,
                 opening: false,
                 unsupported: false,
                 last_frame: None,
@@ -543,6 +545,7 @@ impl PetFloatingWindowManager {
                 .any(|w| w.window_id() == pet_win.window_id());
             if !pet_still_open {
                 self.pet_window = None;
+                self.pet_floating_view = None;
                 self.last_frame = None;
                 self.last_visible = false;
                 self.last_ignores_mouse = None;
@@ -635,22 +638,33 @@ impl PetFloatingWindowManager {
             });
 
         self.opening = true;
+        let opened_view: Rc<std::cell::Cell<Option<Entity<githunk_pet::PetFloatingWindowView>>>> =
+            Rc::new(std::cell::Cell::new(None));
+        let opened_view_for_win = Rc::clone(&opened_view);
         let open_task = cx.open_window(options, move |window, cx| {
             window.set_rem_size(px(16.0 * rem_scale));
             let view = cx.new(|cx| {
-                githunk_pet::PetFloatingWindowView::new(
+                let mut v = githunk_pet::PetFloatingWindowView::new(
                     pet_controller,
                     on_context_menu,
                     to_main_pos,
                     cx,
-                )
+                );
+                // Native floating window opens with `show: false`; keep the
+                // view silent until `orderWindow:` confirms it is on screen.
+                v.set_floating_window_visible(false, cx);
+                v
             });
+            opened_view_for_win.set(Some(view.clone()));
             cx.new(|cx| Self::build_pet_root(view, window, cx))
         });
         cx.spawn(async move |this, cx| {
             let opened = open_task.await;
+            let floating_view = opened_view.take();
             let pending = this
-                .update(cx, |this, cx| this.finish_open(opened.ok(), cx))
+                .update(cx, |this, cx| {
+                    this.finish_open(opened.ok(), floating_view, cx)
+                })
                 .ok()
                 .flatten();
             if let Some(pending) = pending {
@@ -663,6 +677,7 @@ impl PetFloatingWindowManager {
     fn finish_open(
         &mut self,
         opened: Option<WindowHandle<gpui_kit::base::Root>>,
+        floating_view: Option<Entity<githunk_pet::PetFloatingWindowView>>,
         cx: &mut Context<Self>,
     ) -> Option<PendingPetSync> {
         self.opening = false;
@@ -693,6 +708,8 @@ impl PetFloatingWindowManager {
         }
 
         self.pet_window = Some(pet_win);
+        self.pet_floating_view = floating_view;
+        self.set_floating_view_visible(false, cx);
         self.attach_pet_window_activation_observer(pet_win, cx);
         self.last_visible = false;
         self.last_ignores_mouse = None;
@@ -799,7 +816,14 @@ impl PetFloatingWindowManager {
             } else {
                 None
             };
-            let refresh_after_apply = ignores_mouse_op.is_some() || visible_op.is_some();
+            // Silence `PetFloatingWindowView` before hiding (`orderOut:`) so
+            // 60fps pet ticks cannot dirty the offscreen CAMetalLayer.
+            self.set_floating_view_visible(false, cx);
+            // Never schedule a Metal repaint after hiding (`orderOut:`) the
+            // floating pet window: drawing to an offscreen CAMetalLayer can
+            // block the main thread inside `-[CAMetalLayer nextDrawable]`
+            // until its 1-second semaphore timeout expires.
+            let refresh_after_apply = false;
             // While a context/dropdown menu, command palette, or modal dialog
             // is open over a visible main window, hand off rendering to the
             // in-window overlay (priority 2) so the pet stays visible behind
@@ -851,13 +875,15 @@ impl PetFloatingWindowManager {
         let mut needs_refresh = refresh_after_apply;
         if let Some(shown) = outcome.visibility_result {
             self.last_visible = shown;
+            self.set_floating_view_visible(shown, cx);
             if shown {
                 needs_refresh = true;
             }
         }
-        if needs_refresh {
-            // Force a repaint so PetFloatingWindowView updates/drops its
-            // tooltip immediately after visibility or passthrough changes.
+        if needs_refresh && self.last_visible {
+            // Force a repaint only while the floating window is actually
+            // visible so PetFloatingWindowView updates/drops its tooltip
+            // without triggering an offscreen CAMetalLayer draw.
             let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
                 pet_window.refresh();
             });
@@ -872,6 +898,14 @@ impl PetFloatingWindowManager {
             // The pet may have walked under (or away from) a pointer that has not moved.
             self.pet_controller.update(cx, |ctrl, cx| {
                 ctrl.refresh_floating_pointer_over(cx);
+            });
+        }
+    }
+
+    fn set_floating_view_visible(&self, visible: bool, cx: &mut Context<Self>) {
+        if let Some(view) = self.pet_floating_view.as_ref() {
+            view.update(cx, |view, cx| {
+                view.set_floating_window_visible(visible, cx);
             });
         }
     }
@@ -951,6 +985,8 @@ impl PetFloatingWindowManager {
     }
 
     fn prepare_close_pet_window(&mut self, cx: &mut Context<Self>) -> Option<PendingPetSync> {
+        self.set_floating_view_visible(false, cx);
+        self.pet_floating_view = None;
         self.last_frame = None;
         self.last_visible = false;
         self.last_ignores_mouse = None;
@@ -1491,6 +1527,68 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             assert!(!manager.read(cx).restore_focus_scheduled);
+            let _ = overlay.read(cx);
+        });
+    }
+
+    #[test]
+    fn hiding_floating_pet_window_skips_offscreen_refresh() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let fake_pet_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let floating_view = cx.new(|cx| {
+                githunk_pet::PetFloatingWindowView::new(
+                    controller.clone(),
+                    Rc::new(|_, _| {}),
+                    Rc::new(|_, _, _| None),
+                    cx,
+                )
+            });
+            floating_view.update(cx, |v, cx| v.set_floating_window_visible(true, cx));
+            manager.update(cx, |this, _| {
+                this.pet_window = Some(fake_pet_window);
+                this.pet_floating_view = Some(floating_view.clone());
+                this.last_visible = true;
+                this.last_ignores_mouse = Some(false);
+            });
+            controller.update(cx, |ctrl, _| ctrl.modal_open = true);
+            let pending = manager
+                .update(cx, |this, cx| this.prepare_sync_live_pet_window(cx))
+                .expect("hiding a visible floating pet window should produce a sync op");
+            assert!(
+                !pending.refresh_after_apply,
+                "hiding the floating pet window must not schedule an offscreen Metal refresh"
+            );
+            assert!(!manager.read(cx).last_visible);
+            assert!(
+                !floating_view.read(cx).is_floating_window_visible(),
+                "hiding the floating pet window must silence PetFloatingWindowView immediately"
+            );
             let _ = overlay.read(cx);
         });
     }

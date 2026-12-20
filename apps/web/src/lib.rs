@@ -615,15 +615,19 @@ fn web_application() -> gpui_kit::Application {
     }
 }
 
-/// Full-window Web host that wraps `AppShell` in a cached container and mounts
-/// the free-roaming pet overlay as a sibling (backed by an independent Canvas 2D
-/// DOM overlay on WebAssembly so pet animation never triggers full-window redraws).
+/// Full-window Web host that mounts `AppShell` alongside the free-roaming pet
+/// overlay (backed by an independent Canvas 2D DOM overlay on WebAssembly so
+/// pet animation never triggers full-window redraws). `AppShell` is only
+/// wrapped in `.cached(size_full())` while the in-window GPUI pet overlay is
+/// actively animating so inner `.cached()` views keep working normally.
 pub struct WebShellHost {
     content: Entity<AppShell>,
     pet_controller: Entity<githunk_pet::PetController>,
     pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
     context_menu_host: Entity<pet_canvas::WebPetContextMenuHost>,
     embedded: bool,
+    cache_content: bool,
+    _pet_overlay_sub: gpui_kit::Subscription,
     #[cfg(target_family = "wasm")]
     _pet_canvas_host: Option<Rc<pet_canvas::WebPetCanvasHost>>,
     #[cfg(target_family = "wasm")]
@@ -631,6 +635,21 @@ pub struct WebShellHost {
 }
 
 impl WebShellHost {
+    fn observe_pet_overlay(
+        pet_overlay: &Entity<githunk_pet::PetRoamOverlayView>,
+        cx: &mut Context<Self>,
+    ) -> (bool, gpui_kit::Subscription) {
+        let cache_content = pet_overlay.read(cx).is_active_in_main_window();
+        let sub = cx.observe(pet_overlay, |this, overlay, cx| {
+            let active = overlay.read(cx).is_active_in_main_window();
+            if this.cache_content != active {
+                this.cache_content = active;
+                cx.notify();
+            }
+        });
+        (cache_content, sub)
+    }
+
     fn wrap(shell: Entity<AppShell>, window: &Window, cx: &mut App) -> Entity<Self> {
         let (pet_controller, pet_overlay) = {
             let app = shell.read(cx);
@@ -652,6 +671,7 @@ impl WebShellHost {
             let canvas_host = pet_canvas::WebPetCanvasHost::mount(cmd_tx).map(Rc::new);
             let window_handle = window.window_handle();
             cx.new(|cx| {
+                let (cache_content, pet_overlay_sub) = Self::observe_pet_overlay(&pet_overlay, cx);
                 let mut subscriptions = Vec::new();
                 if let Some(host) = canvas_host.as_ref() {
                     if let Some(visible) = web_sys::window()
@@ -710,6 +730,8 @@ impl WebShellHost {
                     pet_overlay,
                     context_menu_host,
                     embedded: false,
+                    cache_content,
+                    _pet_overlay_sub: pet_overlay_sub,
                     _pet_canvas_host: canvas_host,
                     _subscriptions: subscriptions,
                 }
@@ -719,12 +741,17 @@ impl WebShellHost {
         #[cfg(not(target_family = "wasm"))]
         {
             let _ = window;
-            cx.new(|_| Self {
-                content: shell,
-                pet_controller,
-                pet_overlay,
-                context_menu_host,
-                embedded: false,
+            cx.new(|cx| {
+                let (cache_content, pet_overlay_sub) = Self::observe_pet_overlay(&pet_overlay, cx);
+                Self {
+                    content: shell,
+                    pet_controller,
+                    pet_overlay,
+                    context_menu_host,
+                    embedded: false,
+                    cache_content,
+                    _pet_overlay_sub: pet_overlay_sub,
+                }
             })
         }
     }
@@ -739,16 +766,21 @@ impl WebShellHost {
         };
         let context_menu_host =
             cx.new(|_| pet_canvas::WebPetContextMenuHost::new(pet_controller.clone()));
-        cx.new(|_| Self {
-            content: shell,
-            pet_controller,
-            pet_overlay,
-            context_menu_host,
-            embedded: true,
-            #[cfg(target_family = "wasm")]
-            _pet_canvas_host: None,
-            #[cfg(target_family = "wasm")]
-            _subscriptions: Vec::new(),
+        cx.new(|cx| {
+            let (cache_content, pet_overlay_sub) = Self::observe_pet_overlay(&pet_overlay, cx);
+            Self {
+                content: shell,
+                pet_controller,
+                pet_overlay,
+                context_menu_host,
+                embedded: true,
+                cache_content,
+                _pet_overlay_sub: pet_overlay_sub,
+                #[cfg(target_family = "wasm")]
+                _pet_canvas_host: None,
+                #[cfg(target_family = "wasm")]
+                _subscriptions: Vec::new(),
+            }
         })
     }
 
@@ -838,22 +870,26 @@ impl Render for WebShellHost {
                 .inset_0(),
             );
         }
-        root.child(
+        let content = if self.cache_content {
             self.content
                 .clone()
-                .cached(StyleRefinement::default().size_full()),
-        )
-        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-            this.handle_pet_mouse_move(event.position, window, cx);
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                this.handle_pet_mouse_up(event.position, window, cx);
-            }),
-        )
-        .child(self.pet_overlay.clone())
-        .child(self.context_menu_host.clone())
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element()
+        } else {
+            self.content.clone().into_any_element()
+        };
+        root.child(content)
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.handle_pet_mouse_move(event.position, window, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    this.handle_pet_mouse_up(event.position, window, cx);
+                }),
+            )
+            .child(self.pet_overlay.clone())
+            .child(self.context_menu_host.clone())
     }
 }
 

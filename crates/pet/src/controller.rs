@@ -105,8 +105,17 @@ impl PetController {
         }
     }
 
-    pub fn effective_window_size(&self, window: &gpui_kit::Window) -> (f32, f32) {
-        if let Some((_, _, w, h)) = self.embedded_bounds.get()
+    pub fn embedded_bounds_handle(
+        &self,
+    ) -> std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>> {
+        std::rc::Rc::clone(&self.embedded_bounds)
+    }
+
+    pub fn effective_window_size_from_bounds(
+        embedded_bounds: Option<(f32, f32, f32, f32)>,
+        window: &gpui_kit::Window,
+    ) -> (f32, f32) {
+        if let Some((_, _, w, h)) = embedded_bounds
             && w > 0.0
             && h > 0.0
         {
@@ -114,6 +123,10 @@ impl PetController {
         }
         let viewport = window.viewport_size();
         (f32::from(viewport.width), f32::from(viewport.height))
+    }
+
+    pub fn effective_window_size(&self, window: &gpui_kit::Window) -> (f32, f32) {
+        Self::effective_window_size_from_bounds(self.embedded_bounds.get(), window)
     }
 
     pub fn card_revision(&self) -> u64 {

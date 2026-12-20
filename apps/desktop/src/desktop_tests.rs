@@ -189,6 +189,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
             pet_controller,
             pet_overlay,
             |_, _| {},
+            cx,
         )
     });
     let app = app_slot.expect("GitHunk mounted inside DropTarget");
@@ -303,12 +304,13 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
             overlay.clone(),
             menu_host.clone(),
         ));
-        let drop_target = cx.new(|_| {
+        let drop_target = cx.new(|cx| {
             crate::drag_drop::DropTarget::new_with_pet_overlay(
                 shell,
                 controller,
                 overlay,
                 |_, _| {},
+                cx,
             )
             .with_pet_context_menu_host(menu_host)
         });
@@ -320,8 +322,8 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
     overlay.update(cx, |overlay, cx| {
         overlay.set_floating_window_active(true, cx);
     });
+    cx.run_until_parked();
     cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
     let renders_before = renders.get();
@@ -332,13 +334,13 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
             ctrl.runtime.anim_tick = ctrl.runtime.anim_tick.wrapping_add(1);
             cx.notify();
         });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
     }
 
     assert_eq!(
         renders.get(),
         renders_before,
-        "floating pet controller ticks must not re-render the cached main window shell"
+        "floating pet controller ticks must not invalidate or redraw the main window"
     );
 
     // Installing PetFloatingWindowManager and toggling a Root dialog must not
