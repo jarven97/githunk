@@ -988,4 +988,37 @@ mod tests {
         assert_eq!(kb.effective_keystroke(true), "cmd-shift-g");
         assert_eq!(kb.effective_keystroke(false), "ctrl-shift-g");
     }
+
+    #[test]
+    fn event_bus_records_bounded_history_and_typed_command_markers() {
+        struct DemoCmd;
+        impl CommandMarker for DemoCmd {
+            const ID: &'static str = "demo.action";
+        }
+
+        let spec = CommandSpec::for_marker::<DemoCmd>(
+            "Demo",
+            "Run Demo",
+            gpui_kit::assets::IconName::Globe,
+        )
+        .with_default_keybinding(KeybindingSpec::new("cmd-k", KeybindingContext::Global));
+
+        let mut bus = CommandBus::new();
+        bus.register(spec);
+        assert_eq!(bus.get(DemoCmd::ID).unwrap().label, "Run Demo");
+        assert_eq!(bus.keybindings().len(), 1);
+        assert_eq!(bus.keybindings()[0].0, DemoCmd::ID);
+
+        let mut event_bus = EventBus::new(16);
+        event_bus.record(WorkbenchEvent::Committed {
+            origin: RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/repo"),
+            summary: "feat: microkernel".into(),
+        });
+        event_bus.record(WorkbenchEvent::Pushed {
+            origin: RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/repo"),
+        });
+        assert_eq!(event_bus.recent().len(), 2);
+    }
 }

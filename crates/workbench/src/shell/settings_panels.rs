@@ -722,7 +722,12 @@ impl AppShell {
     }
 
     pub fn save_settings(&self) {
-        let Ok(json) = serde_json::to_string_pretty(&self.settings_form.settings) else {
+        let mut settings_to_save = self.settings_form.settings.clone();
+        let plugin_snapshot = self.plugins.settings_store().snapshot();
+        if !plugin_snapshot.is_empty() {
+            settings_to_save.plugins = plugin_snapshot;
+        }
+        let Ok(json) = serde_json::to_string_pretty(&settings_to_save) else {
             return;
         };
         if let Some(path) = &self.settings_form.settings_path {

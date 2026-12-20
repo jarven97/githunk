@@ -737,6 +737,36 @@ impl AppShell {
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.trigger_git_event(event, cx);
         });
+        if let Some(info) = self.active_repo_info(cx) {
+            let plugin_event = match event {
+                PetGitEvent::PushSuccess => Some(crate::plugin::WorkbenchEvent::Pushed {
+                    origin: info.origin,
+                    worktree_path: info.worktree_path,
+                }),
+                PetGitEvent::PullUpdated => Some(crate::plugin::WorkbenchEvent::Pulled {
+                    origin: info.origin,
+                    worktree_path: info.worktree_path,
+                }),
+                PetGitEvent::MergeConflict => {
+                    Some(crate::plugin::WorkbenchEvent::ConflictStateChanged {
+                        origin: info.origin,
+                        worktree_path: info.worktree_path,
+                        has_conflicts: true,
+                    })
+                }
+                PetGitEvent::ConflictResolved => {
+                    Some(crate::plugin::WorkbenchEvent::ConflictStateChanged {
+                        origin: info.origin,
+                        worktree_path: info.worktree_path,
+                        has_conflicts: false,
+                    })
+                }
+                _ => None,
+            };
+            if let Some(ev) = plugin_event {
+                self.emit_plugin_event(ev, cx);
+            }
+        }
     }
 
     pub fn notify_terminal_pet_alert(
@@ -793,6 +823,16 @@ impl AppShell {
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.trigger_commit_with_summary(&first_line, cx);
         });
+        if let Some(info) = self.active_repo_info(cx) {
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::Committed {
+                    origin: info.origin,
+                    worktree_path: info.worktree_path,
+                    summary: first_line,
+                },
+                cx,
+            );
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]

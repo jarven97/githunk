@@ -537,6 +537,13 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let path = self.normalize_path_for_origin(&origin, &path);
+        self.emit_plugin_event(
+            crate::plugin::WorkbenchEvent::RepoOpened {
+                origin: origin.clone(),
+                worktree_path: path.clone(),
+            },
+            cx,
+        );
         let origin_key = origin.connection_key();
         self.tab_state.open_error = None;
         if origin.is_local() {
@@ -1717,6 +1724,16 @@ impl AppShell {
         self.review.active_popover = None;
         self.review.pending_jump_popover = None;
         self.tab_state.active_tab = Some(index);
+        if let Some(active_repo) = self.active_repo_info(cx) {
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::TabActivated {
+                    origin: active_repo.origin,
+                    worktree_path: active_repo.worktree_path,
+                    branch: active_repo.head_branch,
+                },
+                cx,
+            );
+        }
         if self.is_activity_visible() {
             self.activity_view_last_active_at = Some(Instant::now());
             if let Some(view) = self.activity_view.clone() {

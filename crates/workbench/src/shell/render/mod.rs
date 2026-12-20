@@ -570,6 +570,17 @@ impl Render for AppShell {
             .when_some(command_toolbar, |this, bar| this.child(bar))
             .child(main_body)
             .child(status_bar)
+            .children({
+                let overlays = self.plugin_views_for_slot(crate::plugin::ViewSlot::WindowOverlay);
+                let mut elements = Vec::with_capacity(overlays.len());
+                if !overlays.is_empty() {
+                    let read_ctx = self.plugin_read_context(cx);
+                    for overlay in overlays {
+                        elements.push((overlay.render)(&read_ctx, window, cx));
+                    }
+                }
+                elements
+            })
             .when_some(embedded_palette, |this, palette_view| {
                 this.child(
                     div()

@@ -2010,6 +2010,43 @@ impl AppShell {
         self.plugins.dispatch_command(command_id, ctx, window, cx);
     }
 
+    /// Broadcasts a read-only [`crate::plugin::WorkbenchEvent`] to all active
+    /// plugins and records it in the microkernel's [`crate::plugin::EventBus`].
+    pub fn emit_plugin_event(
+        &mut self,
+        event: crate::plugin::WorkbenchEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let ctx = self.build_plugin_context(cx);
+        self.plugins.emit_event(event, &ctx, cx);
+    }
+
+    /// Returns all plugin-contributed views registered for a [`crate::plugin::ViewSlot`].
+    pub fn plugin_views_for_slot(
+        &self,
+        slot: crate::plugin::ViewSlot,
+    ) -> Vec<crate::plugin::ViewContribution> {
+        self.plugins.views_for_slot(slot)
+    }
+
+    /// Returns plugin-contributed contextual menu items for a [`crate::plugin::MenuTarget`].
+    pub fn plugin_context_menu_items(
+        &self,
+        target: crate::plugin::MenuTarget,
+        cx: &App,
+    ) -> Vec<crate::plugin::UiItemContribution> {
+        self.plugins.collect_ui_items(
+            crate::plugin::UiSlot::ContextMenu(target),
+            &self.plugin_read_context(cx),
+        )
+    }
+
+    /// Returns all declarative [`crate::plugin::SettingsSectionSpec`] schemas
+    /// registered by mounted plugins.
+    pub fn plugin_settings_sections(&self) -> &[crate::plugin::SettingsSectionSpec] {
+        self.plugins.settings_sections()
+    }
+
     pub fn ui_zoom(&self) -> f32 {
         settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
     }
