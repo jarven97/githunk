@@ -20,7 +20,7 @@ use gpui_kit::{App, Entity, SharedString, Window, div, px};
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_backend::{SshConnectorFn, SshOnCloseFn, SshOriginBackendProvider};
 
-rust_i18n::i18n!("../ui/locales", fallback = "en");
+rust_i18n::i18n!("../../crates/ui/locales", fallback = "en");
 
 use rust_i18n::t;
 
