@@ -2444,6 +2444,12 @@ impl AppShell {
             return;
         }
         self.reset_tab_cancel_token(tab_id);
+        let origin_key = tab.read(cx).origin.connection_key();
+        if let Some(stale) = self.tab_state.deferred_working_tree.remove(&tab_id) {
+            self.tab_state
+                .pending_repositories
+                .remove(&(origin_key, stale.context.work_dir));
+        }
         self.file_tree_diff.file_tree_revision = None;
         self.file_tree_diff.commit_file_tree_revision = None;
         let action = if parent_stack.is_empty() {
@@ -2455,7 +2461,14 @@ impl AppShell {
         if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
             self.activate_app_tab(index, cx);
         }
-        self.refresh_tab_inner(tab, cx, false, false, false);
+        // On a cache miss, reuse the fast `snapshot-head` -> parallel
+        // `history-first-page` + `working-tree-scan` flow instead of serializing
+        // `history-first-page` behind a full `refresh-snapshot`.
+        if tab.read(cx).snapshot.is_none() {
+            self.start_repository_load(tab_id, path, false, cx);
+        } else {
+            self.refresh_tab_inner(tab, cx, false, false, false);
+        }
         cx.notify();
     }
 

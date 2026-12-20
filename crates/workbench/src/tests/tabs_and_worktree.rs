@@ -4972,3 +4972,95 @@ fn open_folder_for_origin_handles_single_repo_multi_repo_and_empty_dir(
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[gpui_kit::test]
+fn switch_view_on_cache_miss_uses_fast_load_and_cleans_deferred_state(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let parent = test_repo();
+    let sub_a = test_repo();
+    let sub_b = test_repo();
+    let parent_path = fs::canonicalize(&parent.path).expect("canonical parent");
+    let sub_a_path = fs::canonicalize(&sub_a.path).expect("canonical sub_a");
+    let sub_b_path = fs::canonicalize(&sub_b.path).expect("canonical sub_b");
+
+    let (app, cx) = mount_repo(cx, &parent);
+    cx.run_until_parked();
+
+    let (tab_id, local_key, stale_snapshot) = with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active parent tab");
+        let tab_ref = tab.read(cx);
+        let snap = tab_ref.snapshot.clone().expect("parent snapshot");
+        (tab_ref.id, tab_ref.origin.connection_key(), snap)
+    });
+
+    // Seed a stale `deferred_working_tree` entry for the parent worktree to verify
+    // `switch_view` clears it and removes it from `pending_repositories`.
+    app.update(cx, |app, cx| {
+        app.tab_state
+            .pending_repositories
+            .insert((local_key.clone(), stale_snapshot.context.work_dir.clone()));
+        app.tab_state
+            .deferred_working_tree
+            .insert(tab_id, stale_snapshot.clone());
+
+        app.switch_view(
+            tab_id,
+            sub_a_path.clone(),
+            vec![parent_path.clone()],
+            cx,
+        );
+    });
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            !app_ref.tab_state.deferred_working_tree.contains_key(&tab_id),
+            "switch_view must clear stale deferred_working_tree entry"
+        );
+        assert!(
+            !app_ref
+                .tab_state
+                .pending_repositories
+                .contains(&(local_key.clone(), stale_snapshot.context.work_dir.clone())),
+            "switch_view must remove stale pending_repositories entry"
+        );
+        assert!(
+            app_ref
+                .tab_state
+                .pending_repositories
+                .contains(&(local_key.clone(), sub_a_path.clone())),
+            "cache-miss switch_view must route through start_repository_load"
+        );
+    });
+
+    // Rapidly switch from sub_a to sub_b before sub_a completes.
+    app.update(cx, |app, cx| {
+        app.switch_view(
+            tab_id,
+            sub_b_path.clone(),
+            vec![parent_path.clone()],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        let tab = app_ref
+            .repository_tab(tab_id, cx)
+            .expect("repository tab")
+            .read(cx);
+        assert_eq!(tab.active_worktree, sub_b_path);
+        assert_eq!(tab.parent_stack, vec![parent_path.clone()]);
+        assert_eq!(tab.root_repo_path, parent_path);
+        assert!(!tab.loading);
+        assert!(tab.snapshot.is_some());
+        assert!(
+            tab.history()
+                .is_some_and(|history| !history.commits.is_empty()),
+            "fast-loaded submodule view must populate commit history"
+        );
+    });
+}
