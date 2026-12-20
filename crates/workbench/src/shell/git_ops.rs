@@ -1,5 +1,22 @@
 use super::*;
 
+/// Formats a foreground Git remote error, appending a localized host-environment
+/// troubleshooting hint when the stderr indicates a transport authentication failure.
+pub(super) fn format_git_remote_error(
+    error: &str,
+    origin: &githunk_git_types::RepoOrigin,
+) -> String {
+    if !githunk_git_types::is_git_auth_error_stderr(error) {
+        return error.to_owned();
+    }
+    let hint = if origin.is_remote() {
+        t!("sync.auth_hint_remote").to_string()
+    } else {
+        t!("sync.auth_hint_local").to_string()
+    };
+    format!("{error}\n\n{hint}")
+}
+
 async fn resolve_head_hex(
     bundle: &githunk_backend::RepoServiceBundle,
     context: &githunk_git_types::RepoContext,
@@ -2790,7 +2807,7 @@ impl AppShell {
                                 format!("{log_action} oid={log_oid}: {error}"),
                                 started,
                             );
-                            tab.error = Some(error.to_string());
+                            tab.error = Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             failed = true;
                             cx.notify();
                             false
@@ -3976,7 +3993,7 @@ impl AppShell {
                                 format!("{log_detail}: {error}"),
                                 started,
                             );
-                            tab.error = Some(error.to_string());
+                            tab.error = Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             failed = true;
                             cx.notify();
                             false
@@ -5244,7 +5261,7 @@ impl AppShell {
                                 format!("{log_detail}: {error}"),
                                 started,
                             );
-                            tab.error = Some(error.to_string());
+                            tab.error = Some(format_git_remote_error(&error.to_string(), &tab.origin));
                             cx.notify();
                             false
                         }
@@ -5364,5 +5381,32 @@ mod pull_no_tracking_tests {
             default_pull_remote_name(&[remote("upstream"), remote("origin")]),
             Some("origin".to_owned())
         );
+    }
+
+    #[test]
+    fn format_git_remote_error_appends_localized_hint_only_on_auth_errors() {
+        use super::format_git_remote_error;
+        use githunk_git_types::RepoOrigin;
+
+        let non_auth = "fatal: Could not resolve host: github.com";
+        assert_eq!(
+            format_git_remote_error(non_auth, &RepoOrigin::Local),
+            non_auth
+        );
+
+        let auth_err = "git@github.com: Permission denied (publickey).";
+        let local_msg = format_git_remote_error(auth_err, &RepoOrigin::Local);
+        assert!(local_msg.starts_with(auth_err));
+        assert!(local_msg.len() > auth_err.len());
+
+        let remote_msg = format_git_remote_error(
+            auth_err,
+            &RepoOrigin::RemoteWeb {
+                endpoint: "https://git.example.com".into(),
+            },
+        );
+        assert!(remote_msg.starts_with(auth_err));
+        assert!(remote_msg.len() > auth_err.len());
+        assert_ne!(local_msg, remote_msg);
     }
 }

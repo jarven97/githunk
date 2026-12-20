@@ -992,6 +992,12 @@ pub enum RpcRequest {
     WatchUnsubscribe {
         subscription_id: u64,
     },
+    /// Non-interactive background fetch with server-side single-flight and
+    /// short cooldown deduplication across concurrent sessions.
+    FetchBackground {
+        repo_path: String,
+        timeout_secs: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

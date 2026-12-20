@@ -569,6 +569,9 @@ fn rpc_command_log_info(request: &RpcRequest) -> Option<(PathBuf, String)> {
             Some((PathBuf::from(repo_path), args))
         }
         RpcRequest::Fetch { repo_path } => Some((PathBuf::from(repo_path), "fetch --all".into())),
+        RpcRequest::FetchBackground { repo_path, .. } => {
+            Some((PathBuf::from(repo_path), "fetch --all (background)".into()))
+        }
         RpcRequest::Pull { repo_path } => Some((PathBuf::from(repo_path), "pull".into())),
         RpcRequest::PullWithMode { repo_path, mode } => {
             Some((PathBuf::from(repo_path), format!("pull ({mode:?})")))
@@ -2032,16 +2035,22 @@ impl<C: AsyncRpcCaller> AsyncRepoWriteService for RpcAsyncGitService<C> {
         &self,
         context: RepoContext,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.fetch_all(context)
+        self.call_unit(RpcRequest::FetchBackground {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            timeout_secs: None,
+        })
     }
 
     fn fetch_all_background_with_timeout(
         &self,
         context: RepoContext,
-        _timeout: Duration,
+        timeout: Duration,
         _cancel: Option<CancellationToken>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.fetch_all(context)
+        self.call_unit(RpcRequest::FetchBackground {
+            repo_path: context.work_dir.to_string_lossy().into_owned(),
+            timeout_secs: Some(timeout.as_secs().max(1)),
+        })
     }
 
     fn fetch_remote(

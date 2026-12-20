@@ -2576,7 +2576,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
         self.tab_state.open_error = None;
-        let Some(bundle) = self.bundle_for_origin(&self.default_origin()) else {
+        let origin = self.default_origin();
+        let Some(bundle) = self.bundle_for_origin(&origin) else {
             let err = "backend unavailable".to_owned();
             self.tab_state.open_error = Some(err.clone());
             cx.notify();
@@ -2611,8 +2612,9 @@ impl AppShell {
                         Ok(())
                     }
                     Err(error) => {
-                        let message = error.to_string();
-                        app_log::warn("repo", "clone-failed", format!("{url}: {message}"));
+                        let raw = error.to_string();
+                        let message = super::git_ops::format_git_remote_error(&raw, &origin);
+                        app_log::warn("repo", "clone-failed", format!("{url}: {raw}"));
                         app.tab_state.open_error = Some(message.clone());
                         if let Some(tab) = app.active_tab() {
                             tab.update(cx, |tab, cx| {
@@ -3367,7 +3369,10 @@ impl AppShell {
                                 t.manual_refreshing = false;
                                 t.busy = None;
                                 if let Some(err) = &fetch_err {
-                                    t.error = Some(err.clone());
+                                    t.error = Some(super::git_ops::format_git_remote_error(
+                                        err,
+                                        &t.origin,
+                                    ));
                                     keep_messages = true;
                                 }
                                 cx.notify();

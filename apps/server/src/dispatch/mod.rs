@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use githunk_backend::{ActivityBackend, LocalReviewStore, RepoBackend};
 use githunk_git_core::{GitCli, LocalActivityBackend, LocalRepoBackend, RepoContextExt};
@@ -118,6 +119,34 @@ impl ActivityLineStatsLru {
     }
 }
 
+/// Short cooldown window preventing multi-tab / multi-client background fetch
+/// stampedes against the same repository on `githunk-server`.
+const BG_FETCH_COOLDOWN: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct BgFetchSlot {
+    in_flight: bool,
+    last_completed: Option<Instant>,
+}
+
+struct BgFetchGuard {
+    state: Arc<Mutex<HashMap<PathBuf, BgFetchSlot>>>,
+    key: PathBuf,
+    succeeded: bool,
+}
+
+impl Drop for BgFetchGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.state.lock() {
+            let slot = map.entry(self.key.clone()).or_default();
+            slot.in_flight = false;
+            if self.succeeded {
+                slot.last_completed = Some(Instant::now());
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ServerState {
     config: Arc<ServerConfig>,
@@ -127,6 +156,7 @@ pub struct ServerState {
     data_dir: Arc<PathBuf>,
     line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
     workspaces_write_lock: Arc<Mutex<()>>,
+    bg_fetch_state: Arc<Mutex<HashMap<PathBuf, BgFetchSlot>>>,
 }
 
 impl ServerState {
@@ -147,7 +177,30 @@ impl ServerState {
             data_dir: Arc::new(data_dir),
             line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
             workspaces_write_lock: Arc::new(Mutex::new(())),
+            bg_fetch_state: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Attempts to claim the per-repo background fetch single-flight slot.
+    /// Returns `None` when another background fetch is already running for the
+    /// same `common_dir` or one completed within `BG_FETCH_COOLDOWN`.
+    fn try_acquire_bg_fetch(&self, common_dir: &Path) -> Option<BgFetchGuard> {
+        let mut map = self.bg_fetch_state.lock().ok()?;
+        let slot = map.entry(common_dir.to_path_buf()).or_default();
+        if slot.in_flight {
+            return None;
+        }
+        if let Some(last) = slot.last_completed
+            && last.elapsed() < BG_FETCH_COOLDOWN
+        {
+            return None;
+        }
+        slot.in_flight = true;
+        Some(BgFetchGuard {
+            state: Arc::clone(&self.bg_fetch_state),
+            key: common_dir.to_path_buf(),
+            succeeded: false,
+        })
     }
 
     #[cfg(test)]
@@ -647,6 +700,26 @@ impl ServerState {
                 self.ensure_writable()?;
                 let backend = self.open_repo_backend(&repo_path)?;
                 backend.fetch(false).map_err(map_backend_error)?;
+                Ok(RpcResponse::Unit)
+            }
+            RpcRequest::FetchBackground {
+                repo_path,
+                timeout_secs,
+            } => {
+                self.ensure_writable()?;
+                let ctx = self.resolve_allowed_repo(&repo_path)?;
+                let Some(mut guard) = self.try_acquire_bg_fetch(&ctx.common_dir) else {
+                    return Ok(RpcResponse::Unit);
+                };
+                let timeout = Duration::from_secs(timeout_secs.unwrap_or(45).clamp(5, 300));
+                githunk_git_core::operations::fetch_all_background_with_timeout(
+                    &self.cli,
+                    &ctx,
+                    timeout,
+                    None,
+                )
+                .map_err(|err| RpcError::new(RpcErrorCode::GitError, err.to_string()))?;
+                guard.succeeded = true;
                 Ok(RpcResponse::Unit)
             }
             RpcRequest::Pull { repo_path } => {
@@ -1266,4 +1339,69 @@ fn read_git_blob(cli: &GitCli, work_dir: &Path, oid: &str, relative_path: &str) 
         .output_unchecked(work_dir, &["cat-file", "blob", "--", &spec], None)
         .ok()?;
     out.status.success().then_some(out.stdout)
+}
+
+#[cfg(test)]
+mod bg_fetch_dedup_tests {
+    use super::*;
+
+    fn test_server_state(read_only: bool) -> ServerState {
+        ServerState::new(ServerConfig {
+            allowed_root: Some(PathBuf::from("/tmp")),
+            read_only,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        })
+    }
+
+    #[test]
+    fn bg_fetch_single_flight_and_cooldown_deduplicate_per_repo() {
+        let state = test_server_state(false);
+        let repo_a = PathBuf::from("/tmp/githunk-bg-fetch-a/.git");
+        let repo_b = PathBuf::from("/tmp/githunk-bg-fetch-b/.git");
+
+        // First acquire succeeds; concurrent acquire on the same repo is deduplicated.
+        let mut guard_a = state
+            .try_acquire_bg_fetch(&repo_a)
+            .expect("first acquire for repo A should succeed");
+        assert!(
+            state.try_acquire_bg_fetch(&repo_a).is_none(),
+            "in-flight fetch for repo A must deduplicate"
+        );
+        // Independent repo is unaffected.
+        let guard_b = state
+            .try_acquire_bg_fetch(&repo_b)
+            .expect("repo B should acquire independently");
+        // Failed fetch (succeeded = false) does not trigger cooldown.
+        drop(guard_b);
+        assert!(
+            state.try_acquire_bg_fetch(&repo_b).is_some(),
+            "failed fetch should not block immediate retry"
+        );
+
+        // Successful fetch triggers short cooldown.
+        guard_a.succeeded = true;
+        drop(guard_a);
+        assert!(
+            state.try_acquire_bg_fetch(&repo_a).is_none(),
+            "successful fetch should be deduplicated during cooldown window"
+        );
+    }
+
+    #[test]
+    fn fetch_background_is_rejected_on_read_only_server() {
+        let state = test_server_state(true);
+        let session = state.new_session();
+        let err = state
+            .dispatch(
+                &session,
+                RpcRequest::FetchBackground {
+                    repo_path: "/tmp/any".into(),
+                    timeout_secs: Some(15),
+                },
+            )
+            .expect_err("read-only server must reject FetchBackground");
+        assert_eq!(err.code, RpcErrorCode::ReadOnly);
+    }
 }

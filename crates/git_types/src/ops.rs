@@ -465,6 +465,30 @@ pub fn classify_worktree_removal_blocker_stderr(stderr: &str) -> Option<Worktree
     }
 }
 
+/// Returns `true` when Git stderr indicates a transport authentication failure
+/// (SSH key/host-key rejection or HTTPS credential/token error).
+pub fn is_git_auth_error_stderr(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    [
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "permission denied (publickey",
+        "host key verification failed",
+        "invalid username or password",
+        "invalid username or token",
+        "support for password authentication was removed",
+        "401 unauthorized",
+        "403 forbidden",
+        "authentication prompt required",
+        "no such identity",
+        "publickey,keyboard-interactive",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 #[cfg(test)]
 mod clone_options_tests {
     use super::*;
@@ -492,5 +516,27 @@ mod clone_options_tests {
     fn parse_sparse_checkout_paths_trims_and_skips_blank_lines() {
         let paths = parse_sparse_checkout_paths("  src/\n\n  docs/ \nREADME.md\n");
         assert_eq!(paths, vec!["src/", "docs/", "README.md"]);
+    }
+
+    #[test]
+    fn is_git_auth_error_stderr_detects_ssh_and_https_auth_failures() {
+        assert!(is_git_auth_error_stderr(
+            "git@github.com: Permission denied (publickey)."
+        ));
+        assert!(is_git_auth_error_stderr(
+            "Host key verification failed.\nfatal: Could not read from remote repository."
+        ));
+        assert!(is_git_auth_error_stderr(
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+        ));
+        assert!(is_git_auth_error_stderr(
+            "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/org/repo.git/'"
+        ));
+        assert!(!is_git_auth_error_stderr(
+            "fatal: unable to access 'https://github.com/org/repo.git/': Could not resolve host: github.com"
+        ));
+        assert!(!is_git_auth_error_stderr(
+            "error: failed to push some refs to 'origin' (non-fast-forward)"
+        ));
     }
 }

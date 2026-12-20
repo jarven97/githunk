@@ -59,6 +59,9 @@ pub struct RepoSyncEntry {
     pub last_error: Option<String>,
     pub consecutive_failures: u32,
     pub auto_backoff_until_unix: Option<i64>,
+    /// Pauses periodic `Auto` background fetches after a Git transport
+    /// authentication failure until a manual sync succeeds.
+    pub auth_paused: bool,
 }
 
 /// Builds an ephemeral deduplication key for manual submodule refreshes from an
@@ -131,6 +134,7 @@ impl RepoSyncRegistry {
                 last_error: None,
                 consecutive_failures: 0,
                 auto_backoff_until_unix: None,
+                auth_paused: false,
             },
         );
         SyncBeginOutcome::Started
@@ -184,6 +188,7 @@ impl RepoSyncRegistry {
                     last_error: None,
                     consecutive_failures: 0,
                     auto_backoff_until_unix: None,
+                    auth_paused: false,
                 },
             );
         }
@@ -217,6 +222,7 @@ impl RepoSyncRegistry {
                 last_error: None,
                 consecutive_failures: 0,
                 auto_backoff_until_unix: None,
+                auth_paused: false,
             });
         entry.trigger = Some(req.trigger);
         entry.pending_trigger = None;
@@ -272,8 +278,11 @@ impl RepoSyncRegistry {
             self.in_flight_bg_count = self.in_flight_bg_count.saturating_sub(1);
         }
         entry.started_at = None;
-        if error.is_some() {
+        if let Some(ref err_text) = error {
             entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+            if githunk_git_types::is_git_auth_error_stderr(err_text) {
+                entry.auth_paused = true;
+            }
             let shift = entry.consecutive_failures.saturating_sub(1).min(4);
             let backoff_secs = AUTO_FETCH_BACKOFF_BASE_SECS
                 .saturating_mul(1u64 << shift)
@@ -282,18 +291,28 @@ impl RepoSyncRegistry {
         } else {
             entry.consecutive_failures = 0;
             entry.auto_backoff_until_unix = None;
+            entry.auth_paused = false;
         }
         entry.last_error = error;
         final_trigger
     }
 
     /// Returns `true` while automatic periodic fetches for `repo_id` should be
-    /// deferred due to prior failures or timeouts.
+    /// deferred due to prior failures, timeouts, or an unresolved transport
+    /// authentication error.
     pub fn is_auto_backed_off(&self, repo_id: &str, now_unix: i64) -> bool {
+        self.entries.get(repo_id).is_some_and(|entry| {
+            entry.auth_paused
+                || entry
+                    .auto_backoff_until_unix
+                    .is_some_and(|until| now_unix < until)
+        })
+    }
+
+    pub fn is_auth_paused(&self, repo_id: &str) -> bool {
         self.entries
             .get(repo_id)
-            .and_then(|entry| entry.auto_backoff_until_unix)
-            .is_some_and(|until| now_unix < until)
+            .is_some_and(|entry| entry.auth_paused)
     }
 
     pub fn consecutive_failures(&self, repo_id: &str) -> u32 {
@@ -777,5 +796,47 @@ mod tests {
         assert_eq!(reg.finish_at(repo_id, None, now), Some(SyncTrigger::Manual));
         assert_eq!(reg.consecutive_failures(repo_id), 0);
         assert!(!reg.is_auto_backed_off(repo_id, now));
+    }
+
+    #[test]
+    fn auth_failure_pauses_auto_fetch_until_manual_sync_succeeds() {
+        let mut reg = RepoSyncRegistry::default();
+        let repo_id = "r_auth0001";
+        let now = 20_000_i64;
+
+        assert_eq!(
+            reg.enqueue_background(
+                repo_id.into(),
+                PathBuf::from("/auth-repo"),
+                None,
+                SyncTrigger::Auto,
+                None,
+            ),
+            EnqueueOutcome::Queued
+        );
+        let _ = reg.pop_next_runnable().unwrap();
+        assert_eq!(
+            reg.finish_at(
+                repo_id,
+                Some("git@github.com: Permission denied (publickey).".into()),
+                now,
+            ),
+            Some(SyncTrigger::Auto)
+        );
+        assert!(reg.is_auth_paused(repo_id));
+        // Even far beyond the max exponential backoff window, auto fetch stays paused.
+        assert!(reg.is_auto_backed_off(repo_id, now + 86_400));
+
+        // A subsequent manual sync that succeeds clears the auth pause.
+        assert_eq!(
+            reg.try_begin(repo_id, SyncTrigger::Manual),
+            SyncBeginOutcome::Started
+        );
+        assert_eq!(
+            reg.finish_at(repo_id, None, now + 86_401),
+            Some(SyncTrigger::Manual)
+        );
+        assert!(!reg.is_auth_paused(repo_id));
+        assert!(!reg.is_auto_backed_off(repo_id, now + 86_401));
     }
 }

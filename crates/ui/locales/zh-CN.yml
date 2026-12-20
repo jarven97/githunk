@@ -25,6 +25,8 @@ sync.last_synced: "上次同步：%{time}"
 sync.refresh_tooltip_synced: "刷新（上次同步：%{time}）"
 sync.refresh_tooltip_never: "刷新（尚未同步）"
 sync.last_error_tooltip: "上次同步失败：%{error}"
+sync.auth_hint_local: "提示：请检查本机 SSH 密钥（ssh-agent）或 Git 凭据助手配置。"
+sync.auth_hint_remote: "提示：Git 鉴权使用远端主机的 SSH 密钥（ssh-agent）或 Git 凭据助手，请检查远端主机配置。"
 hub.status_missing: 路径不存在
 hub.status_clean: 干净
 hub.status_no_upstream: 未关联上游

@@ -77,8 +77,6 @@ fn is_askpass_environment_variable(name: &str) -> bool {
 }
 
 const RESTRICTED_BLOCKED_GIT_ENV: &[&str] = &[
-    "GIT_SSH",
-    "GIT_SSH_COMMAND",
     "GIT_EXTERNAL_DIFF",
     "GIT_CONFIG",
     "GIT_CONFIG_SYSTEM",
@@ -447,7 +445,10 @@ impl GitCli {
     }
 
     /// Returns a `GitCli` in restricted mode (similar to VS Code Workspace Trust),
-    /// disabling repository-controlled `core.fsmonitor`, `core.hooksPath`, and `core.sshCommand`.
+    /// disabling repository-controlled `core.fsmonitor`, `core.hooksPath`, `diff.external`,
+    /// and filter/signing hooks while preserving host Git transport authentication
+    /// (`core.sshCommand`, `credential.helper`, `GIT_SSH*`) so remote sync behaves
+    /// identically to Desktop.
     pub fn restricted() -> Self {
         Self {
             environment: ShellEnvironment::default(),
@@ -1167,11 +1168,7 @@ impl GitCli {
                     "-c",
                     NULL_HOOKS_PATH,
                     "-c",
-                    "core.sshCommand=false",
-                    "-c",
                     "diff.external=false",
-                    "-c",
-                    "credential.helper=",
                     "-c",
                     "commit.gpgsign=false",
                     "-c",
@@ -1699,8 +1696,15 @@ mod tests {
     }
 
     #[test]
-    fn restricted_git_cli_disables_fsmonitor_hooks_and_ssh_command() {
-        let cli = GitCli::restricted();
+    fn restricted_git_cli_disables_hooks_and_preserves_host_transport_auth() {
+        let mut vars = HashMap::new();
+        vars.insert(
+            "GIT_SSH_COMMAND".to_owned(),
+            "ssh -i /tmp/id_ed25519".to_owned(),
+        );
+        vars.insert("GIT_EXTERNAL_DIFF".to_owned(), "/tmp/evil-diff".to_owned());
+        let env = ShellEnvironment(Arc::new(vars));
+        let cli = GitCli::with_environment(env).with_restricted(true);
         assert!(cli.is_restricted());
         let command = cli.command(Path::new("/"), &["status"]);
         let args: Vec<String> = command
@@ -1709,8 +1713,22 @@ mod tests {
             .collect();
         assert!(args.iter().any(|arg| arg == "protocol.ext.allow=never"));
         assert!(args.iter().any(|arg| arg == "core.fsmonitor=false"));
-        assert!(args.iter().any(|arg| arg == "core.sshCommand=false"));
+        assert!(args.iter().any(|arg| arg == "diff.external=false"));
         assert!(args.iter().any(|arg| arg.starts_with("core.hooksPath=")));
+        assert!(!args.iter().any(|arg| arg == "core.sshCommand=false"));
+        assert!(!args.iter().any(|arg| arg == "credential.helper="));
+
+        let env_val = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(
+            env_val("GIT_SSH_COMMAND").as_deref(),
+            Some("ssh -i /tmp/id_ed25519")
+        );
+        assert_eq!(env_val("GIT_EXTERNAL_DIFF"), None);
 
         let default_cli = GitCli::default();
         assert!(!default_cli.is_restricted());

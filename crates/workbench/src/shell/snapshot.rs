@@ -1105,6 +1105,9 @@ impl AppShell {
         let mut seen_repo_ids = HashSet::new();
         let mut enqueued_any = false;
         for (origin, root_repo_path, worktree_path) in candidates {
+            if origin.is_remote() && self.bundle_for_origin(&origin).is_none() {
+                continue;
+            }
             let host = &self.host;
             let repo_id = self.tab_state.workspaces.ensure_repository_with_origin(
                 origin.clone(),
@@ -1344,7 +1347,10 @@ impl AppShell {
                                 format!("{}: {error}", worktree.display()),
                                 started,
                             );
-                            tab.error = Some(error.to_string());
+                            tab.error = Some(super::git_ops::format_git_remote_error(
+                                &error.to_string(),
+                                &tab.origin,
+                            ));
                             keep_messages = true;
                         }
                     }

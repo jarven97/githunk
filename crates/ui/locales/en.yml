@@ -25,6 +25,8 @@ sync.last_synced: "Last synced: %{time}"
 sync.refresh_tooltip_synced: "Refresh (Last synced: %{time})"
 sync.refresh_tooltip_never: "Refresh (Not synced yet)"
 sync.last_error_tooltip: "Last sync failed: %{error}"
+sync.auth_hint_local: "Hint: Check your local SSH key / ssh-agent or Git credential helper."
+sync.auth_hint_remote: "Hint: Git authentication uses the remote host's SSH key / ssh-agent or Git credential helper."
 hub.status_missing: Path missing
 hub.status_clean: Clean
 hub.status_no_upstream: No upstream
