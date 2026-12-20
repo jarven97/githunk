@@ -1,0 +1,991 @@
+pub mod commands;
+pub mod events;
+pub mod file_icon;
+pub mod services;
+pub mod settings;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use githunk_backend::{BackendRouter, OriginBackendProvider};
+use githunk_git_types::RepoOrigin;
+use githunk_platform::AppHost;
+use gpui_kit::{App, Window};
+use thiserror::Error;
+
+pub use commands::{
+    CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
+    UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
+};
+pub use events::{DiffAnnotationSeverity, DiffGutterAnnotation, EventBus, TextDecoration, WorkbenchEvent};
+pub use file_icon::{
+    FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
+    JsonFileIconThemeOverrides, JsonFileIconThemeProvider, JsonIconDefinition, ResolvedFileIcon,
+};
+pub use services::{ServiceKey, ServiceRegistry};
+pub use settings::{
+    PluginSettingsStore, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
+    SettingsSectionSpec, plugin_secret_key,
+};
+
+/// Determines when a plugin becomes active after being mounted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActivationPolicy {
+    /// Activate immediately when the workbench mounts plugins.
+    #[default]
+    Startup,
+    /// Activate lazily when the specified command ID is executed.
+    OnCommand(&'static str),
+    /// Activate lazily when a repository of the specified origin kind is opened.
+    OnOriginKind(&'static str),
+    /// Activate lazily when the specified contributed view is opened.
+    OnViewOpen(&'static str),
+}
+
+/// Static plugin metadata used for deduplication, dependency ordering, and
+/// lifecycle activation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginManifest {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub version: &'static str,
+    pub dependencies: &'static [&'static str],
+    pub activation: ActivationPolicy,
+}
+
+impl PluginManifest {
+    pub fn simple(id: &'static str, display_name: &'static str) -> Self {
+        Self {
+            id,
+            display_name,
+            version: env!("CARGO_PKG_VERSION"),
+            dependencies: &[],
+            activation: ActivationPolicy::Startup,
+        }
+    }
+}
+
+/// Error returned by plugin mount/activation hooks; isolated by [`PluginHost`]
+/// so a failing plugin never brings down the microkernel.
+#[derive(Debug, Error)]
+pub enum PluginError {
+    #[error("missing required plugin dependency: {0}")]
+    MissingDependency(&'static str),
+    #[error("cyclic plugin dependency involving: {0}")]
+    CyclicDependency(&'static str),
+    #[error("plugin mount failed: {0}")]
+    MountFailed(String),
+}
+
+/// Runtime lifecycle state of a registered plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginStatus {
+    Registered,
+    Mounted,
+    Active,
+    Failed(String),
+    Unmounted,
+}
+
+/// Read-only summary of the currently active repository tab passed to plugins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveRepoInfo {
+    pub origin: RepoOrigin,
+    pub worktree_path: PathBuf,
+    pub remotes: Vec<(String, String)>,
+    pub head_branch: Option<String>,
+}
+
+/// Read-only context supplied to plugins during render/snapshot collection.
+///
+/// Strictly immutable and side-effect-free to prevent GPUI re-entrant borrow
+/// panics during `render()`.
+pub struct PluginReadContext<'a> {
+    pub active_repo: Option<ActiveRepoInfo>,
+    pub host: &'a Arc<dyn AppHost>,
+    pub router: &'a Rc<dyn BackendRouter>,
+    pub services: &'a Rc<ServiceRegistry>,
+    pub settings: &'a Rc<PluginSettingsStore>,
+}
+
+impl PluginReadContext<'_> {
+    pub fn service<K: ServiceKey>(&self) -> Option<Rc<K::Service>> {
+        self.services.get::<K>()
+    }
+
+    pub fn setting<K: SettingKey>(&self) -> Option<K::Value> {
+        self.settings.get_typed::<K>()
+    }
+}
+
+/// Controlled execution context supplied to [`WorkbenchPlugin::execute_command`]
+/// and [`WorkbenchPlugin::on_event`].
+#[derive(Clone)]
+pub struct PluginContext {
+    pub active_repo: Option<ActiveRepoInfo>,
+    pub host: Arc<dyn AppHost>,
+    pub router: Rc<dyn BackendRouter>,
+    pub services: Rc<ServiceRegistry>,
+    pub settings: Rc<PluginSettingsStore>,
+    pub reviews_dir: PathBuf,
+    pub open_repository: Rc<dyn Fn(RepoOrigin, PathBuf, &mut App)>,
+    pub refresh_active_tab: Rc<dyn Fn(&mut App)>,
+    pub notify: Rc<dyn Fn(&mut App)>,
+}
+
+impl PluginContext {
+    pub fn read(&self) -> PluginReadContext<'_> {
+        PluginReadContext {
+            active_repo: self.active_repo.clone(),
+            host: &self.host,
+            router: &self.router,
+            services: &self.services,
+            settings: &self.settings,
+        }
+    }
+
+    pub fn service<K: ServiceKey>(&self) -> Option<Rc<K::Service>> {
+        self.services.get::<K>()
+    }
+
+    pub fn get_setting(&self, plugin_id: &str, key: &str) -> Option<serde_json::Value> {
+        self.settings.get(plugin_id, key)
+    }
+
+    pub fn get_setting_typed<K: SettingKey>(&self) -> Option<K::Value> {
+        self.settings.get_typed::<K>()
+    }
+
+    pub fn set_setting(&self, plugin_id: &str, key: &str, value: serde_json::Value) {
+        self.settings.set(plugin_id, key, value);
+    }
+
+    pub fn set_setting_typed<K: SettingKey>(
+        &self,
+        value: &K::Value,
+    ) -> Result<(), serde_json::Error> {
+        self.settings.set_typed::<K>(value)
+    }
+
+    pub fn get_plugin_secret(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<Option<String>, githunk_platform::PlatformError> {
+        self.host.get_secret(&plugin_secret_key(plugin_id, key))
+    }
+
+    pub fn set_plugin_secret(
+        &self,
+        plugin_id: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<(), githunk_platform::PlatformError> {
+        self.host
+            .set_secret(&plugin_secret_key(plugin_id, key), value)
+    }
+
+    pub fn delete_plugin_secret(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Result<(), githunk_platform::PlatformError> {
+        self.host.delete_secret(&plugin_secret_key(plugin_id, key))
+    }
+}
+
+/// Registrar passed to [`WorkbenchPlugin::on_mount`] allowing a plugin to
+/// statically declare commands, keybindings, views, icon providers, settings
+/// schemas, origin backends, and cross-plugin services.
+pub struct PluginRegistrar<'a> {
+    plugin_id: &'static str,
+    commands: &'a mut CommandBus,
+    views: &'a mut Vec<ViewContribution>,
+    origin_backends: &'a mut Vec<Rc<dyn OriginBackendProvider>>,
+    file_icons: &'a mut FileIconRegistry,
+    settings_sections: &'a mut Vec<SettingsSectionSpec>,
+    services: &'a Rc<ServiceRegistry>,
+}
+
+impl<'a> PluginRegistrar<'a> {
+    pub fn plugin_id(&self) -> &'static str {
+        self.plugin_id
+    }
+
+    pub fn register_command(&mut self, spec: CommandSpec) {
+        self.commands.register(spec);
+    }
+
+    pub fn register_view(&mut self, view: ViewContribution) {
+        self.views.push(view);
+    }
+
+    pub fn register_origin_backend(&mut self, provider: Rc<dyn OriginBackendProvider>) {
+        self.origin_backends.push(provider);
+    }
+
+    pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
+        self.file_icons.register(provider);
+    }
+
+    pub fn register_settings_section(&mut self, section: SettingsSectionSpec) {
+        self.settings_sections.push(section);
+    }
+
+    pub fn provide_service<K: ServiceKey>(&mut self, service: Rc<K::Service>) {
+        self.services.provide::<K>(service);
+    }
+}
+
+/// Unified microkernel plugin contract implemented by both built-in modules
+/// (Terminal, Pet, Activity, LogPanel, BuiltinIconPack) and external extensions
+/// (Remote-SSH, Forge GitHub/GitLab, AI Review).
+pub trait WorkbenchPlugin: 'static {
+    fn id(&self) -> &'static str;
+
+    fn display_name(&self) -> String;
+
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest::simple(self.id(), self.id())
+    }
+
+    /// Static mount hook executed once in dependency topological order.
+    fn on_mount(&self, _registrar: &mut PluginRegistrar<'_>, _cx: &mut App) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    /// Cleanup hook invoked when the host unmounts plugins.
+    fn on_unmount(&self, _cx: &mut App) {}
+
+    /// React to read-only microkernel events (only invoked while active).
+    fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {}
+
+    /// Optional repository origin backend automatically registered into the
+    /// shell's [`BackendRouter`].
+    fn origin_backend(&self) -> Option<Rc<dyn OriginBackendProvider>> {
+        None
+    }
+
+    /// Dynamic commands evaluated against the current read-only snapshot.
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        Vec::new()
+    }
+
+    /// Action items contributed to a [`UiSlot`].
+    fn ui_items(&self, _slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
+        Vec::new()
+    }
+
+    /// Execute a command ID; return `true` if handled by this plugin.
+    fn execute_command(
+        &self,
+        _command_id: &str,
+        _ctx: PluginContext,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    /// Inline text decorations (e.g. `#123` / `!45` autolinks).
+    fn decorate_text(&self, _text: &str, _ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
+        Vec::new()
+    }
+
+    /// Line-level diff gutter annotations for `file_path`.
+    fn diff_annotations(
+        &self,
+        _file_path: &str,
+        _ctx: &PluginReadContext<'_>,
+    ) -> Vec<DiffGutterAnnotation> {
+        Vec::new()
+    }
+}
+
+struct RegisteredPlugin {
+    plugin: Rc<dyn WorkbenchPlugin>,
+    manifest: PluginManifest,
+    status: PluginStatus,
+}
+
+/// Microkernel plugin host owning lifecycle ordering, fault isolation,
+/// command/view/icon/settings registries, event bus, and cross-plugin services.
+pub struct PluginHost {
+    entries: Vec<RegisteredPlugin>,
+    command_bus: CommandBus,
+    views: Vec<ViewContribution>,
+    file_icons: FileIconRegistry,
+    settings_sections: Vec<SettingsSectionSpec>,
+    settings_store: Rc<PluginSettingsStore>,
+    services: Rc<ServiceRegistry>,
+    event_bus: EventBus,
+}
+
+impl Default for PluginHost {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PluginHost {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            command_bus: CommandBus::new(),
+            views: Vec::new(),
+            file_icons: FileIconRegistry::new(),
+            settings_sections: Vec::new(),
+            settings_store: Rc::new(PluginSettingsStore::default()),
+            services: Rc::new(ServiceRegistry::new()),
+            event_bus: EventBus::new(128),
+        }
+    }
+
+    /// Registers a plugin (replacing any existing plugin with the same ID).
+    pub fn register(&mut self, plugin: Rc<dyn WorkbenchPlugin>) {
+        let id = plugin.id();
+        let manifest = plugin.manifest();
+        let entry = RegisteredPlugin {
+            plugin,
+            manifest,
+            status: PluginStatus::Registered,
+        };
+        if let Some(existing) = self.entries.iter_mut().find(|e| e.plugin.id() == id) {
+            *existing = entry;
+        } else {
+            self.entries.push(entry);
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn get(&self, id: &str) -> Option<Rc<dyn WorkbenchPlugin>> {
+        self.entries
+            .iter()
+            .find(|e| e.plugin.id() == id)
+            .map(|e| Rc::clone(&e.plugin))
+    }
+
+    pub fn status(&self, id: &str) -> Option<&PluginStatus> {
+        self.entries
+            .iter()
+            .find(|e| e.plugin.id() == id)
+            .map(|e| &e.status)
+    }
+
+    pub fn command_bus(&self) -> &CommandBus {
+        &self.command_bus
+    }
+
+    pub fn file_icons(&self) -> &FileIconRegistry {
+        &self.file_icons
+    }
+
+    pub fn file_icons_mut(&mut self) -> &mut FileIconRegistry {
+        &mut self.file_icons
+    }
+
+    pub fn settings_sections(&self) -> &[SettingsSectionSpec] {
+        &self.settings_sections
+    }
+
+    pub fn settings_store(&self) -> &Rc<PluginSettingsStore> {
+        &self.settings_store
+    }
+
+    pub fn services(&self) -> &Rc<ServiceRegistry> {
+        &self.services
+    }
+
+    pub fn event_bus(&self) -> &EventBus {
+        &self.event_bus
+    }
+
+    /// Returns registered plugin IDs ordered by dependency topology. Returns an
+    /// error if a declared dependency is missing or cyclic.
+    pub fn resolve_load_order(&self) -> Result<Vec<&'static str>, PluginError> {
+        let map: HashMap<&'static str, &PluginManifest> = self
+            .entries
+            .iter()
+            .map(|e| (e.plugin.id(), &e.manifest))
+            .collect();
+        let mut visiting: HashSet<&'static str> = HashSet::new();
+        let mut visited: HashSet<&'static str> = HashSet::new();
+        let mut order: Vec<&'static str> = Vec::with_capacity(self.entries.len());
+
+        fn dfs(
+            id: &'static str,
+            map: &HashMap<&'static str, &PluginManifest>,
+            visiting: &mut HashSet<&'static str>,
+            visited: &mut HashSet<&'static str>,
+            order: &mut Vec<&'static str>,
+        ) -> Result<(), PluginError> {
+            if visited.contains(id) {
+                return Ok(());
+            }
+            if !visiting.insert(id) {
+                return Err(PluginError::CyclicDependency(id));
+            }
+            let manifest = map
+                .get(id)
+                .ok_or(PluginError::MissingDependency(id))?;
+            for &dep in manifest.dependencies {
+                if !map.contains_key(dep) {
+                    return Err(PluginError::MissingDependency(dep));
+                }
+                dfs(dep, map, visiting, visited, order)?;
+            }
+            visiting.remove(id);
+            visited.insert(id);
+            order.push(id);
+            Ok(())
+        }
+
+        for entry in &self.entries {
+            dfs(
+                entry.plugin.id(),
+                &map,
+                &mut visiting,
+                &mut visited,
+                &mut order,
+            )?;
+        }
+        Ok(order)
+    }
+
+    /// Mounts all unmounted plugins in topological dependency order with fault
+    /// isolation, returning any newly registered [`OriginBackendProvider`]s.
+    pub fn mount_all(
+        &mut self,
+        cx: &mut App,
+    ) -> Result<Vec<Rc<dyn OriginBackendProvider>>, PluginError> {
+        let order = self.resolve_load_order()?;
+        let mut new_backends = Vec::new();
+
+        for id in order {
+            let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
+                continue;
+            };
+            if self.entries[idx].status != PluginStatus::Registered {
+                continue;
+            }
+            // If any dependency failed to mount, mark this plugin as failed too.
+            let failed_dep = self.entries[idx]
+                .manifest
+                .dependencies
+                .iter()
+                .find(|&&dep| {
+                    self.entries
+                        .iter()
+                        .find(|e| e.plugin.id() == dep)
+                        .is_some_and(|e| matches!(e.status, PluginStatus::Failed(_)))
+                })
+                .copied();
+            if let Some(dep) = failed_dep {
+                self.entries[idx].status =
+                    PluginStatus::Failed(format!("dependency '{dep}' failed to mount"));
+                continue;
+            }
+
+            let plugin = Rc::clone(&self.entries[idx].plugin);
+            let activation = self.entries[idx].manifest.activation;
+            if let Some(provider) = plugin.origin_backend() {
+                new_backends.push(provider);
+            }
+
+            let mut registrar = PluginRegistrar {
+                plugin_id: id,
+                commands: &mut self.command_bus,
+                views: &mut self.views,
+                origin_backends: &mut new_backends,
+                file_icons: &mut self.file_icons,
+                settings_sections: &mut self.settings_sections,
+                services: &self.services,
+            };
+            match plugin.on_mount(&mut registrar, cx) {
+                Ok(()) => {
+                    self.entries[idx].status = match activation {
+                        ActivationPolicy::Startup => PluginStatus::Active,
+                        _ => PluginStatus::Mounted,
+                    };
+                }
+                Err(err) => {
+                    log::warn!("plugin '{id}' failed to mount: {err}");
+                    self.entries[idx].status = PluginStatus::Failed(err.to_string());
+                }
+            }
+        }
+        self.views.sort_by_key(|v| v.order);
+        Ok(new_backends)
+    }
+
+    /// Mounts a single newly registered plugin immediately (convenient for
+    /// incremental `.with_plugin(...)` calls during shell construction).
+    pub fn mount_plugin(
+        &mut self,
+        id: &'static str,
+        cx: &mut App,
+    ) -> Vec<Rc<dyn OriginBackendProvider>> {
+        let mut new_backends = Vec::new();
+        let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
+            return new_backends;
+        };
+        if self.entries[idx].status != PluginStatus::Registered {
+            return new_backends;
+        }
+        let plugin = Rc::clone(&self.entries[idx].plugin);
+        let activation = self.entries[idx].manifest.activation;
+        if let Some(provider) = plugin.origin_backend() {
+            new_backends.push(provider);
+        }
+        let mut registrar = PluginRegistrar {
+            plugin_id: id,
+            commands: &mut self.command_bus,
+            views: &mut self.views,
+            origin_backends: &mut new_backends,
+            file_icons: &mut self.file_icons,
+            settings_sections: &mut self.settings_sections,
+            services: &self.services,
+        };
+        match plugin.on_mount(&mut registrar, cx) {
+            Ok(()) => {
+                self.entries[idx].status = match activation {
+                    ActivationPolicy::Startup => PluginStatus::Active,
+                    _ => PluginStatus::Mounted,
+                };
+            }
+            Err(err) => {
+                log::warn!("plugin '{id}' failed to mount: {err}");
+                self.entries[idx].status = PluginStatus::Failed(err.to_string());
+            }
+        }
+        self.views.sort_by_key(|v| v.order);
+        new_backends
+    }
+
+    /// Unmounts all plugins in reverse registration order.
+    pub fn unmount_all(&mut self, cx: &mut App) {
+        for entry in self.entries.iter_mut().rev() {
+            if matches!(entry.status, PluginStatus::Mounted | PluginStatus::Active) {
+                entry.plugin.on_unmount(cx);
+                entry.status = PluginStatus::Unmounted;
+            }
+        }
+    }
+
+    /// Broadcasts a [`WorkbenchEvent`] to all active plugins and records it in
+    /// the [`EventBus`].
+    pub fn emit_event(&mut self, event: WorkbenchEvent, ctx: &PluginContext, cx: &mut App) {
+        // Lazily activate OnOriginKind plugins when a matching repo opens.
+        if let WorkbenchEvent::RepoOpened { ref origin, .. } = event {
+            let kind = match origin {
+                RepoOrigin::Local => "local",
+                RepoOrigin::RemoteSsh { .. } => "remote_ssh",
+                _ => "remote",
+            };
+            for entry in &mut self.entries {
+                if entry.status == PluginStatus::Mounted
+                    && entry.manifest.activation == ActivationPolicy::OnOriginKind(kind)
+                {
+                    entry.status = PluginStatus::Active;
+                }
+            }
+        }
+
+        self.event_bus.record(event.clone());
+        let active_plugins: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| matches!(e.status, PluginStatus::Active | PluginStatus::Registered))
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        for plugin in active_plugins {
+            plugin.on_event(&event, ctx, cx);
+        }
+    }
+
+    /// Collects static + dynamic commands across all non-failed plugins.
+    pub fn collect_commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        let mut out: Vec<CommandSpec> = self.command_bus.all().to_vec();
+        let mut seen: HashSet<String> = out.iter().map(|c| c.id.clone()).collect();
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            for cmd in entry.plugin.commands(ctx) {
+                if seen.insert(cmd.id.clone()) {
+                    out.push(cmd);
+                } else if let Some(existing) = out.iter_mut().find(|c| c.id == cmd.id) {
+                    *existing = cmd;
+                }
+            }
+        }
+        out
+    }
+
+    /// Collects UI action items for a [`UiSlot`].
+    pub fn collect_ui_items(
+        &self,
+        slot: UiSlot,
+        ctx: &PluginReadContext<'_>,
+    ) -> Vec<UiItemContribution> {
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            out.extend(entry.plugin.ui_items(slot, ctx));
+        }
+        out
+    }
+
+    /// Returns all view contributions registered for a [`ViewSlot`], sorted by `order`.
+    pub fn views_for_slot(&self, slot: ViewSlot) -> Vec<ViewContribution> {
+        self.views
+            .iter()
+            .filter(|v| v.slot == slot)
+            .cloned()
+            .collect()
+    }
+
+    /// Marks any `OnViewOpen(view_id)` plugin as active.
+    pub fn notify_view_opened(&mut self, view_id: &str) {
+        for entry in &mut self.entries {
+            if entry.status == PluginStatus::Mounted
+                && matches!(entry.manifest.activation, ActivationPolicy::OnViewOpen(id) if id == view_id)
+            {
+                entry.status = PluginStatus::Active;
+            }
+        }
+    }
+
+    /// Dispatches a command ID to plugins, activating any lazy `OnCommand`
+    /// plugin matching `command_id`.
+    pub fn dispatch_command(
+        &mut self,
+        command_id: &str,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        for entry in &mut self.entries {
+            if entry.status == PluginStatus::Mounted
+                && matches!(entry.manifest.activation, ActivationPolicy::OnCommand(id) if id == command_id)
+            {
+                entry.status = PluginStatus::Active;
+            }
+        }
+        let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        for plugin in candidates {
+            if plugin.execute_command(command_id, ctx.clone(), window, cx) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Strongly-typed dispatch helper guaranteeing at compile time that the
+    /// command ID matches [`CommandMarker::ID`].
+    pub fn dispatch_typed<M: CommandMarker>(
+        &mut self,
+        ctx: PluginContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.dispatch_command(M::ID, ctx, window, cx)
+    }
+
+    /// Collects and sorts inline text decorations across all active plugins.
+    pub fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            out.extend(entry.plugin.decorate_text(text, ctx));
+        }
+        out.sort_by_key(|d| (d.range.start, d.range.end));
+        out
+    }
+
+    /// Collects line-level diff gutter annotations across all active plugins.
+    pub fn collect_diff_annotations(
+        &self,
+        file_path: &str,
+        ctx: &PluginReadContext<'_>,
+    ) -> Vec<DiffGutterAnnotation> {
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
+                continue;
+            }
+            out.extend(entry.plugin.diff_annotations(file_path, ctx));
+        }
+        out.sort_by_key(|a| a.line);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::assets::IconName;
+    use std::cell::Cell;
+
+    struct DepPlugin {
+        id: &'static str,
+        deps: &'static [&'static str],
+        fail_mount: bool,
+        events_seen: Rc<Cell<usize>>,
+    }
+
+    impl WorkbenchPlugin for DepPlugin {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+
+        fn display_name(&self) -> String {
+            self.id.to_owned()
+        }
+
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id,
+                display_name: self.id,
+                version: "1.0.0",
+                dependencies: self.deps,
+                activation: ActivationPolicy::Startup,
+            }
+        }
+
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut App,
+        ) -> Result<(), PluginError> {
+            if self.fail_mount {
+                return Err(PluginError::MountFailed("boom".into()));
+            }
+            registrar.register_command(CommandSpec {
+                id: format!("{}.run", self.id),
+                category: "Test".into(),
+                label: format!("Run {}", self.id),
+                detail: None,
+                icon: IconName::Globe,
+                keywords: vec![self.id.into()],
+                disabled: false,
+                default_keybinding: Some(
+                    KeybindingSpec::new("cmd-shift-k", KeybindingContext::ActiveRepo)
+                        .with_non_macos("ctrl-shift-k"),
+                ),
+            });
+            Ok(())
+        }
+
+        fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
+            self.events_seen.set(self.events_seen.get() + 1);
+        }
+    }
+
+    #[test]
+    fn plugin_host_topological_sort_detects_cycles_and_missing_deps() {
+        let mut host = PluginHost::new();
+        host.register(Rc::new(DepPlugin {
+            id: "child",
+            deps: &["parent"],
+            fail_mount: false,
+            events_seen: Rc::new(Cell::new(0)),
+        }));
+        host.register(Rc::new(DepPlugin {
+            id: "parent",
+            deps: &[],
+            fail_mount: false,
+            events_seen: Rc::new(Cell::new(0)),
+        }));
+        let order = host.resolve_load_order().expect("valid DAG");
+        assert_eq!(order, vec!["parent", "child"]);
+
+        // Missing dependency
+        let mut missing = PluginHost::new();
+        missing.register(Rc::new(DepPlugin {
+            id: "orphan",
+            deps: &["nonexistent"],
+            fail_mount: false,
+            events_seen: Rc::new(Cell::new(0)),
+        }));
+        assert!(matches!(
+            missing.resolve_load_order(),
+            Err(PluginError::MissingDependency("nonexistent"))
+        ));
+
+        // Cycle detection
+        let mut cyclic = PluginHost::new();
+        cyclic.register(Rc::new(DepPlugin {
+            id: "a",
+            deps: &["b"],
+            fail_mount: false,
+            events_seen: Rc::new(Cell::new(0)),
+        }));
+        cyclic.register(Rc::new(DepPlugin {
+            id: "b",
+            deps: &["a"],
+            fail_mount: false,
+            events_seen: Rc::new(Cell::new(0)),
+        }));
+        assert!(matches!(
+            cyclic.resolve_load_order(),
+            Err(PluginError::CyclicDependency(_))
+        ));
+    }
+
+    #[test]
+    fn service_registry_and_plugin_settings_store_isolate_correctly() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct SharedForgeContext {
+            repo_slug: String,
+        }
+
+        struct SharedForgeKey;
+        impl ServiceKey for SharedForgeKey {
+            type Service = SharedForgeContext;
+        }
+
+        let services = ServiceRegistry::new();
+        assert!(!services.has::<SharedForgeKey>());
+        services.provide::<SharedForgeKey>(Rc::new(SharedForgeContext {
+            repo_slug: "jarven97/githunk".into(),
+        }));
+        assert!(services.has::<SharedForgeKey>());
+        assert_eq!(
+            services.get::<SharedForgeKey>().unwrap().repo_slug,
+            "jarven97/githunk"
+        );
+
+        let settings = PluginSettingsStore::default();
+        settings.set("githunk.pet", "quiet", serde_json::json!(true));
+        settings.set("githunk.forge", "quiet", serde_json::json!(false));
+        assert_eq!(
+            settings.get("githunk.pet", "quiet"),
+            Some(serde_json::json!(true))
+        );
+        assert_eq!(
+            settings.get("githunk.forge", "quiet"),
+            Some(serde_json::json!(false))
+        );
+        assert_eq!(
+            plugin_secret_key("githunk.forge", "github.com"),
+            "plugin:githunk.forge:github.com"
+        );
+    }
+
+    #[test]
+    fn file_icon_registry_caches_and_resolves_json_theme_priorities() {
+        let json = r#"{
+            "id": "demo-theme",
+            "name": "Demo Theme",
+            "iconDefinitions": {
+                "_file": { "iconPath": "./icons/file.svg" },
+                "_folder": { "iconPath": "./icons/folder.svg" },
+                "_folder_open": { "iconPath": "./icons/folder-open.svg" },
+                "_rust": { "iconPath": "./icons/rust.svg" },
+                "_cargo": { "iconPath": "./icons/cargo.svg" },
+                "_ci": { "iconPath": "./icons/ci.svg" },
+                "_rust_light": { "iconPath": "./icons/rust-light.svg" }
+            },
+            "file": "_file",
+            "folder": "_folder",
+            "folderExpanded": "_folder_open",
+            "filePaths": { ".github/workflows/ci.yml": "_ci" },
+            "fileNames": { "cargo.toml": "_cargo" },
+            "fileExtensions": { "rs": "_rust" },
+            "light": {
+                "fileExtensions": { "rs": "_rust_light" }
+            }
+        }"#;
+
+        let provider =
+            JsonFileIconThemeProvider::from_json("demo-theme", json, "/themes/demo").expect("json");
+        let mut registry = FileIconRegistry::new();
+        registry.register(Rc::new(provider));
+
+        // 1. Exact relative path beats everything
+        let ci = registry.resolve(&FileIconQuery::for_file(".github/workflows/ci.yml"), true);
+        assert_eq!(
+            ci,
+            Some(ResolvedFileIcon::SvgAsset {
+                path: "/themes/demo/icons/ci.svg".into(),
+                tint: None,
+            })
+        );
+
+        // 2. Exact filename beats extension
+        let cargo = registry.resolve(&FileIconQuery::for_file("crates/app/Cargo.toml"), true);
+        assert_eq!(
+            cargo,
+            Some(ResolvedFileIcon::SvgAsset {
+                path: "/themes/demo/icons/cargo.svg".into(),
+                tint: None,
+            })
+        );
+
+        // 3. Extension dark vs light override
+        let rs_dark = registry.resolve(&FileIconQuery::for_file("src/main.rs"), true);
+        assert_eq!(
+            rs_dark,
+            Some(ResolvedFileIcon::SvgAsset {
+                path: "/themes/demo/icons/rust.svg".into(),
+                tint: None,
+            })
+        );
+        let rs_light = registry.resolve(&FileIconQuery::for_file("src/main.rs"), false);
+        assert_eq!(
+            rs_light,
+            Some(ResolvedFileIcon::SvgAsset {
+                path: "/themes/demo/icons/rust-light.svg".into(),
+                tint: None,
+            })
+        );
+
+        // 4. Directory collapsed vs expanded + cache invalidation
+        let dir_closed = registry.resolve(&FileIconQuery::for_dir("src", false), true);
+        assert_eq!(
+            dir_closed,
+            Some(ResolvedFileIcon::SvgAsset {
+                path: "/themes/demo/icons/folder.svg".into(),
+                tint: None,
+            })
+        );
+        let dir_open = registry.resolve(&FileIconQuery::for_dir("src", true), true);
+        assert_eq!(
+            dir_open,
+            Some(ResolvedFileIcon::SvgAsset {
+                path: "/themes/demo/icons/folder-open.svg".into(),
+                tint: None,
+            })
+        );
+        assert!(registry.cache_len() >= 6);
+        registry.invalidate_cache();
+        assert_eq!(registry.cache_len(), 0);
+    }
+
+    #[test]
+    fn keybinding_spec_selects_platform_keystroke() {
+        let kb = KeybindingSpec::new("cmd-shift-g", KeybindingContext::ActiveRepo)
+            .with_non_macos("ctrl-shift-g");
+        assert_eq!(kb.effective_keystroke(true), "cmd-shift-g");
+        assert_eq!(kb.effective_keystroke(false), "ctrl-shift-g");
+    }
+}

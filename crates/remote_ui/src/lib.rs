@@ -6,8 +6,10 @@ use std::rc::Rc;
 
 use githunk_backend::{AsyncDeliveryRunner, OriginBackendProvider};
 use githunk_logger::app_log;
-use githunk_ui::ui::{PluginActionItem, PluginCommandItem};
-use githunk_workbench::{PluginContext, PluginReadContext, UiSlot, WorkbenchPlugin};
+use githunk_plugin_api::{
+    CommandMarker, CommandSpec, PluginContext, PluginReadContext, UiItemContribution, UiSlot,
+    WorkbenchPlugin,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -35,9 +37,14 @@ impl Default for SshRemotePlugin {
     }
 }
 
+pub struct RemoteSshConnectCommand;
+impl CommandMarker for RemoteSshConnectCommand {
+    const ID: &'static str = "remote-ssh.connect";
+}
+
 impl SshRemotePlugin {
     pub const ID: &'static str = "remote-ssh";
-    pub const CMD_CONNECT: &'static str = "remote-ssh.connect";
+    pub const CMD_CONNECT: &'static str = RemoteSshConnectCommand::ID;
 
     pub fn new(delivery_runner: Option<AsyncDeliveryRunner>) -> Self {
         #[cfg(not(target_family = "wasm"))]
@@ -81,31 +88,30 @@ impl WorkbenchPlugin for SshRemotePlugin {
         }
     }
 
-    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<PluginCommandItem> {
-        vec![PluginCommandItem {
-            id: Self::CMD_CONNECT.to_owned(),
-            category: t!("command_palette.category.repo").to_string(),
-            label: t!("remote_ssh.connect").to_string(),
-            detail: None,
-            icon: AssetIconName::Globe,
-            keywords: vec![
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        vec![
+            CommandSpec::for_marker::<RemoteSshConnectCommand>(
+                t!("command_palette.category.repo").to_string(),
+                t!("remote_ssh.connect").to_string(),
+                AssetIconName::Globe,
+            )
+            .with_keywords(vec![
                 "remote".into(),
                 "ssh".into(),
                 "connect".into(),
                 "远端".into(),
                 "连接".into(),
-            ],
-            disabled: false,
-        }]
+            ]),
+        ]
     }
 
-    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<PluginActionItem> {
+    fn ui_items(&self, slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         if slot == UiSlot::HubHeader {
-            vec![PluginActionItem {
-                id: Self::CMD_CONNECT.to_owned(),
-                label: t!("hub.remote_ssh").to_string(),
-                icon: AssetIconName::Globe,
-            }]
+            vec![UiItemContribution::new(
+                Self::CMD_CONNECT,
+                t!("hub.remote_ssh").to_string(),
+                AssetIconName::Globe,
+            )]
         } else {
             Vec::new()
         }
@@ -691,10 +697,14 @@ mod tests {
         let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
             githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
         );
+        let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+        let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
         let ctx = PluginReadContext {
             active_repo: None,
             host: &host,
             router: &router,
+            services: &services,
+            settings: &settings,
         };
         let cmds = plugin.commands(&ctx);
         assert_eq!(cmds.len(), 1);

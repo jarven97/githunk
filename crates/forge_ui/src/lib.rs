@@ -8,9 +8,9 @@ use githunk_forge_api::{
     ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
     branch_name_for_issue, parse_autolinks, secret_key_for_host,
 };
-use githunk_ui::ui::PluginCommandItem;
-use githunk_workbench::{
-    ActiveRepoInfo, PluginContext, PluginReadContext, TextDecoration, WorkbenchPlugin,
+use githunk_plugin_api::{
+    ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginReadContext, TextDecoration,
+    WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -40,11 +40,26 @@ impl Default for ForgePlugin {
     }
 }
 
+pub struct ForgeAuthCommand;
+impl CommandMarker for ForgeAuthCommand {
+    const ID: &'static str = "forge.auth";
+}
+
+pub struct ForgePullRequestsCommand;
+impl CommandMarker for ForgePullRequestsCommand {
+    const ID: &'static str = "forge.pull_requests";
+}
+
+pub struct ForgeIssuesCommand;
+impl CommandMarker for ForgeIssuesCommand {
+    const ID: &'static str = "forge.issues";
+}
+
 impl ForgePlugin {
     pub const ID: &'static str = "forge";
-    pub const CMD_AUTH: &'static str = "forge.auth";
-    pub const CMD_PULL_REQUESTS: &'static str = "forge.pull_requests";
-    pub const CMD_ISSUES: &'static str = "forge.issues";
+    pub const CMD_AUTH: &'static str = ForgeAuthCommand::ID;
+    pub const CMD_PULL_REQUESTS: &'static str = ForgePullRequestsCommand::ID;
+    pub const CMD_ISSUES: &'static str = ForgeIssuesCommand::ID;
 
     pub fn new() -> Self {
         Self {
@@ -96,7 +111,7 @@ impl WorkbenchPlugin for ForgePlugin {
         "Forge (GitHub / GitLab)".to_owned()
     }
 
-    fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<PluginCommandItem> {
+    fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         if self.registry.is_empty() {
             return Vec::new();
         }
@@ -112,66 +127,62 @@ impl WorkbenchPlugin for ForgePlugin {
         let target_detail = active_target.as_ref().map(|(_, repo)| repo.full_name());
 
         vec![
-            PluginCommandItem {
-                id: Self::CMD_AUTH.to_owned(),
-                category: "Forge".to_owned(),
-                label: "Connect Forge Account (GitHub / GitLab)".to_owned(),
-                detail: detail_auth,
-                icon: AssetIconName::Globe,
-                keywords: vec![
-                    "forge".into(),
-                    "github".into(),
-                    "gitlab".into(),
-                    "oauth".into(),
-                    "login".into(),
-                    "auth".into(),
-                    "token".into(),
-                    "授权".into(),
-                    "登录".into(),
-                    "账号".into(),
-                ],
-                disabled: false,
-            },
-            PluginCommandItem {
-                id: Self::CMD_PULL_REQUESTS.to_owned(),
-                category: "Forge".to_owned(),
-                label: "Pull Requests / Merge Requests".to_owned(),
-                detail: target_detail.clone(),
-                icon: AssetIconName::GitBranch,
-                keywords: vec![
-                    "forge".into(),
-                    "github".into(),
-                    "gitlab".into(),
-                    "pr".into(),
-                    "mr".into(),
-                    "pull".into(),
-                    "merge".into(),
-                    "request".into(),
-                    "review".into(),
-                    "拉取请求".into(),
-                    "合并请求".into(),
-                ],
-                disabled: !has_target,
-            },
-            PluginCommandItem {
-                id: Self::CMD_ISSUES.to_owned(),
-                category: "Forge".to_owned(),
-                label: "Issues".to_owned(),
-                detail: target_detail,
-                icon: AssetIconName::Search,
-                keywords: vec![
-                    "forge".into(),
-                    "github".into(),
-                    "gitlab".into(),
-                    "issue".into(),
-                    "issues".into(),
-                    "bug".into(),
-                    "ticket".into(),
-                    "问题".into(),
-                    "议题".into(),
-                ],
-                disabled: !has_target,
-            },
+            CommandSpec::for_marker::<ForgeAuthCommand>(
+                "Forge",
+                "Connect Forge Account (GitHub / GitLab)",
+                AssetIconName::Globe,
+            )
+            .with_detail(detail_auth)
+            .with_keywords(vec![
+                "forge".into(),
+                "github".into(),
+                "gitlab".into(),
+                "oauth".into(),
+                "login".into(),
+                "auth".into(),
+                "token".into(),
+                "授权".into(),
+                "登录".into(),
+                "账号".into(),
+            ]),
+            CommandSpec::for_marker::<ForgePullRequestsCommand>(
+                "Forge",
+                "Pull Requests / Merge Requests",
+                AssetIconName::GitBranch,
+            )
+            .with_detail(target_detail.clone())
+            .with_disabled(!has_target)
+            .with_keywords(vec![
+                "forge".into(),
+                "github".into(),
+                "gitlab".into(),
+                "pr".into(),
+                "mr".into(),
+                "pull".into(),
+                "merge".into(),
+                "request".into(),
+                "review".into(),
+                "拉取请求".into(),
+                "合并请求".into(),
+            ]),
+            CommandSpec::for_marker::<ForgeIssuesCommand>(
+                "Forge",
+                "Issues",
+                AssetIconName::Search,
+            )
+            .with_detail(target_detail)
+            .with_disabled(!has_target)
+            .with_keywords(vec![
+                "forge".into(),
+                "github".into(),
+                "gitlab".into(),
+                "issue".into(),
+                "issues".into(),
+                "bug".into(),
+                "ticket".into(),
+                "问题".into(),
+                "议题".into(),
+            ]),
         ]
     }
 
@@ -1937,10 +1948,15 @@ mod tests {
             githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
         );
 
+        let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+        let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
+
         let no_repo_ctx = PluginReadContext {
             active_repo: None,
             host: &host,
             router: &router,
+            services: &services,
+            settings: &settings,
         };
         let cmds_without_repo = plugin.commands(&no_repo_ctx);
         assert_eq!(cmds_without_repo.len(), 3);
@@ -1957,6 +1973,8 @@ mod tests {
             }),
             host: &host,
             router: &router,
+            services: &services,
+            settings: &settings,
         };
         let cmds_with_repo = plugin.commands(&with_repo_ctx);
         assert!(!cmds_with_repo[1].disabled);

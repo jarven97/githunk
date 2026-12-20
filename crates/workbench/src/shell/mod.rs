@@ -1883,6 +1883,39 @@ impl AppShell {
         self
     }
 
+    /// Mounts all registered plugins in dependency topological order, syncs
+    /// persisted plugin settings, registers any origin backends contributed
+    /// during `on_mount`, and installs plugin default keybindings into GPUI.
+    pub fn mount_plugins(&mut self, cx: &mut App) {
+        self.plugins
+            .settings_store()
+            .replace_all(self.settings_form.settings.plugins.clone());
+        match self.plugins.mount_all(cx) {
+            Ok(extra_backends) => {
+                for provider in extra_backends {
+                    self.services.router.register_provider(provider);
+                }
+            }
+            Err(err) => {
+                log::warn!("plugin host mount failed: {err}");
+            }
+        }
+        let plugin_keybindings: Vec<(String, crate::plugin::KeybindingSpec)> = self
+            .plugins
+            .command_bus()
+            .keybindings()
+            .into_iter()
+            .map(|(id, spec)| (id.to_owned(), spec.clone()))
+            .collect();
+        if !plugin_keybindings.is_empty() {
+            githunk_ui::keymap::apply_plugin_keybindings(
+                &plugin_keybindings,
+                &self.settings_form.keymap,
+                cx,
+            );
+        }
+    }
+
     pub fn active_repo_info(&self, cx: &App) -> Option<crate::plugin::ActiveRepoInfo> {
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
@@ -1911,22 +1944,21 @@ impl AppShell {
             active_repo: self.active_repo_info(cx),
             host: &self.host,
             router: &self.services.router,
+            services: self.plugins.services(),
+            settings: self.plugins.settings_store(),
         }
     }
 
-    pub fn execute_plugin_command(
-        &mut self,
-        command_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn build_plugin_context(&self, cx: &mut Context<Self>) -> crate::plugin::PluginContext {
         let app_open = cx.weak_entity();
         let app_refresh = cx.weak_entity();
         let app_notify = cx.weak_entity();
-        let ctx = crate::plugin::PluginContext {
+        crate::plugin::PluginContext {
             active_repo: self.active_repo_info(cx),
             host: Arc::clone(&self.host),
             router: Rc::clone(&self.services.router),
+            services: Rc::clone(self.plugins.services()),
+            settings: Rc::clone(self.plugins.settings_store()),
             reviews_dir: self.reviews_dir.clone(),
             open_repository: Rc::new(move |origin, path, cx| {
                 app_open
@@ -1953,7 +1985,16 @@ impl AppShell {
                     })
                     .ok();
             }),
-        };
+        }
+    }
+
+    pub fn execute_plugin_command(
+        &mut self,
+        command_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ctx = self.build_plugin_context(cx);
         self.plugins.dispatch_command(command_id, ctx, window, cx);
     }
 

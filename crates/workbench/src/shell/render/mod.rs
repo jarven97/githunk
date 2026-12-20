@@ -403,6 +403,11 @@ impl Render for AppShell {
             .on_action(cx.listener(|app, _: &OpenCommandPalette, window, cx| {
                 app.open_command_palette(window, cx)
             }))
+            .on_action(cx.listener(
+                |app, action: &githunk_ui::actions::DispatchCommand, window, cx| {
+                    app.execute_plugin_command(&action.id, window, cx);
+                },
+            ))
             .on_action(
                 cx.listener(|app, _: &OpenFilePalette, window, cx| {
                     app.open_file_palette(window, cx)
@@ -801,7 +806,13 @@ impl AppShell {
                     installed_open_in_apps,
                     plugin_actions: self
                         .plugins
-                        .collect_ui_items(crate::plugin::UiSlot::HubHeader, &self.plugin_read_context(cx)),
+                        .collect_ui_items(
+                            crate::plugin::UiSlot::HubHeader,
+                            &self.plugin_read_context(cx),
+                        )
+                        .into_iter()
+                        .map(crate::plugin::ui_item_to_action_item)
+                        .collect(),
                     origin_filter,
                     has_remote_repos,
                     local_repo_count,

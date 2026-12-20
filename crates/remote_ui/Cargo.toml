@@ -11,9 +11,8 @@ githunk-backend = { path = "../backend" }
 githunk-executor = { path = "../executor" }
 githunk-git-types = { path = "../git_types" }
 githunk-logger = { path = "../logger" }
+githunk-plugin-api = { path = "../plugin_api" }
 githunk-remote-client = { path = "../remote_client" }
-githunk-ui = { path = "../ui" }
-githunk-workbench = { path = "../workbench" }
 gpui-kit.workspace = true
 rust-i18n.workspace = true
 

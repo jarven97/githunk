@@ -2748,9 +2748,8 @@ dependencies = [
  "githunk-forge-vfs",
  "githunk-git-types",
  "githunk-platform",
+ "githunk-plugin-api",
  "githunk-review-ledger",
- "githunk-ui",
- "githunk-workbench",
  "gpui-kit",
  "serde_json",
 ]
@@ -2830,6 +2829,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-plugin-api"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-backend",
+ "githunk-git-types",
+ "githunk-platform",
+ "gpui-kit",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "githunk-remote-client"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -2873,9 +2886,8 @@ dependencies = [
  "githunk-git-types",
  "githunk-logger",
  "githunk-platform",
+ "githunk-plugin-api",
  "githunk-remote-client",
- "githunk-ui",
- "githunk-workbench",
  "gpui-kit",
  "rust-i18n",
 ]
@@ -2950,6 +2962,7 @@ dependencies = [
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
+ "githunk-plugin-api",
  "githunk-review-ledger",
  "githunk-review-model",
  "gpui-kit",
@@ -3018,6 +3031,7 @@ dependencies = [
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
+ "githunk-plugin-api",
  "githunk-review-ledger",
  "githunk-review-model",
  "githunk-terminal",

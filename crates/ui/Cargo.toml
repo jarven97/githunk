@@ -14,6 +14,7 @@ githunk-git-types = { path = "../git_types" }
 githunk-logger = { path = "../logger" }
 githunk-pet = { path = "../pet" }
 githunk-platform = { path = "../platform" }
+githunk-plugin-api = { path = "../plugin_api" }
 githunk-review-ledger = { path = "../review_ledger" }
 githunk-review-model = { path = "../review_model" }
 gpui-kit.workspace = true

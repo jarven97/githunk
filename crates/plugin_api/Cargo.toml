@@ -1,0 +1,19 @@
+[package]
+name = "githunk-plugin-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-backend = { path = "../backend" }
+githunk-git-types = { path = "../git_types" }
+githunk-platform = { path = "../platform" }
+gpui-kit.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

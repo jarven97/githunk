@@ -282,7 +282,10 @@ impl AppShell {
             active_tab_index,
             plugin_commands: self
                 .plugins
-                .collect_commands(&self.plugin_read_context(cx)),
+                .collect_commands(&self.plugin_read_context(cx))
+                .into_iter()
+                .map(crate::plugin::command_spec_to_palette_item)
+                .collect(),
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,

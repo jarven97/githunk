@@ -11,9 +11,8 @@ githunk-forge-api = { path = "../forge_api" }
 githunk-forge-vfs = { path = "../forge_vfs" }
 githunk-git-types = { path = "../git_types" }
 githunk-platform = { path = "../platform" }
+githunk-plugin-api = { path = "../plugin_api" }
 githunk-review-ledger = { path = "../review_ledger" }
-githunk-ui = { path = "../ui" }
-githunk-workbench = { path = "../workbench" }
 gpui-kit.workspace = true
 serde_json.workspace = true
 

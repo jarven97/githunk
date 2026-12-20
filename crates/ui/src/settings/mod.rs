@@ -974,6 +974,10 @@ pub struct AppSettings {
     pub code_diff_font_size: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<SavedWindowBounds>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_icon_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -1039,6 +1043,10 @@ struct AppSettingsWire {
     code_diff_font_size: f32,
     #[serde(default)]
     window_bounds: Option<SavedWindowBounds>,
+    #[serde(default)]
+    file_icon_theme: Option<String>,
+    #[serde(default)]
+    plugins: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -1099,6 +1107,11 @@ impl<'de> Deserialize<'de> for AppSettings {
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
             code_diff_font_size: sanitize_code_diff_font_size(wire.code_diff_font_size),
             window_bounds: wire.window_bounds.and_then(SavedWindowBounds::sanitized),
+            file_icon_theme: wire
+                .file_icon_theme
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty()),
+            plugins: wire.plugins,
         })
     }
 }
@@ -1136,6 +1149,8 @@ impl Default for AppSettings {
             ui_zoom: UI_ZOOM_DEFAULT,
             code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
             window_bounds: None,
+            file_icon_theme: None,
+            plugins: std::collections::BTreeMap::new(),
         }
     }
 }

@@ -3901,6 +3901,7 @@ impl AppShell {
     /// the welcome page when there are none) and warms up external app icons and
     /// login shell environment via the platform callbacks.
     pub fn start_session(&mut self, cx: &mut Context<Self>) {
+        self.mount_plugins(cx);
         let icon_app = cx.weak_entity();
         let host = Arc::clone(&self.host);
         cx.spawn(async move |_, cx| {

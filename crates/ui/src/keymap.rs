@@ -804,6 +804,68 @@ pub fn apply_keybindings(store: &KeymapStore, cx: &mut App) {
     });
 }
 
+/// Maps a plugin [`githunk_plugin_api::KeybindingContext`] to a GPUI keymap
+/// context predicate string.
+pub fn plugin_keybinding_context_str(
+    ctx: githunk_plugin_api::KeybindingContext,
+) -> Option<&'static str> {
+    match ctx {
+        githunk_plugin_api::KeybindingContext::Global => None,
+        githunk_plugin_api::KeybindingContext::ActiveRepo => Some("Workspace"),
+        githunk_plugin_api::KeybindingContext::DiffFocus => Some("DiffView"),
+        githunk_plugin_api::KeybindingContext::BottomPanelOpen => Some("BottomPanel"),
+        githunk_plugin_api::KeybindingContext::SidebarFocus => Some("Sidebar"),
+    }
+}
+
+/// Resolves the effective keystrokes for a plugin command ID, honoring any user
+/// override or unbind stored in [`KeymapStore`].
+pub fn effective_plugin_keystrokes(
+    command_id: &str,
+    default_spec: &githunk_plugin_api::KeybindingSpec,
+    store: &KeymapStore,
+) -> Vec<String> {
+    if let Some(ov) = store.bindings.get(command_id) {
+        if ov.unbound {
+            return Vec::new();
+        }
+        return ov.keystrokes.clone();
+    }
+    vec![
+        default_spec
+            .effective_keystroke(is_macos_platform())
+            .to_owned(),
+    ]
+}
+
+/// Registers plugin-declared default keybindings (with user overrides from
+/// [`KeymapStore`]) into GPUI's keymap using [`DispatchCommand`].
+pub fn apply_plugin_keybindings(
+    specs: &[(String, githunk_plugin_api::KeybindingSpec)],
+    store: &KeymapStore,
+    cx: &mut App,
+) {
+    let mut bindings: Vec<KeyBinding> = Vec::new();
+    for (command_id, spec) in specs {
+        let predicate = parse_context_predicate(plugin_keybinding_context_str(spec.context));
+        for keystroke in effective_plugin_keystrokes(command_id, spec, store) {
+            if let Ok(binding) = KeyBinding::load(
+                &keystroke,
+                Box::new(crate::actions::DispatchCommand::new(command_id.clone())),
+                predicate.clone(),
+                false,
+                None,
+                cx,
+            ) {
+                bindings.push(binding);
+            }
+        }
+    }
+    if !bindings.is_empty() {
+        cx.bind_keys(bindings);
+    }
+}
+
 /// Parses a canonical or user-supplied keybinding string into an owned GPUI
 /// `Keystroke` suitable for `Kbd::new`.
 pub fn parse_keystroke(raw: &str) -> Option<Keystroke> {
