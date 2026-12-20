@@ -64,3 +64,29 @@ pub struct ReviewToggleAnnotationsCommand;
 impl CommandMarker for ReviewToggleAnnotationsCommand {
     const ID: &'static str = "review.toggle_annotations";
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn command_marker_ids_are_unique_and_prefixed() {
+        let ids = [
+            ReviewAddCommentCommand::ID,
+            ReviewStartBranchIncrementalCommand::ID,
+            ReviewStartBranchBaseCommand::ID,
+            ReviewClearBookmarkCommand::ID,
+            ReviewExportMultiRepoCommand::ID,
+            ReviewToggleAnnotationsCommand::ID,
+        ];
+        let unique: HashSet<&str> = ids.into_iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        for id in ids {
+            assert!(
+                id.starts_with(&format!("{REVIEW_PLUGIN_ID}.")),
+                "command id {id} must be prefixed with {REVIEW_PLUGIN_ID}."
+            );
+        }
+    }
+}
