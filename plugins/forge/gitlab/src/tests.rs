@@ -273,3 +273,83 @@ fn fetches_authenticated_user_emails_and_groups() {
     assert_eq!(identity.emails, vec!["jarven@corp.io", "pub@corp.io"]);
     assert_eq!(identity.orgs, vec!["corp/platform", "platform"]);
 }
+
+#[test]
+fn headers_distinguish_pat_from_oauth_and_clear_on_blank_token() {
+    let transport = Arc::new(MockTransport::new(vec![]));
+    let provider = GitLabForgeProvider::with_transport(transport);
+    provider.set_oauth_config(None);
+
+    assert!(matches!(
+        provider.auth_method("gitlab.com"),
+        ForgeAuthMethod::PatFallback { .. }
+    ));
+    assert!(matches!(
+        provider.oauth_client_id(),
+        Err(ForgeError::Unsupported(_))
+    ));
+
+    provider.set_token("gitlab.com", Some("glpat-secret-1".into()));
+    let pat_headers = provider.build_headers("gitlab.com", true);
+    assert!(
+        pat_headers
+            .iter()
+            .any(|(k, v)| k == "PRIVATE-TOKEN" && v == "glpat-secret-1")
+    );
+    assert!(
+        pat_headers
+            .iter()
+            .any(|(k, v)| k == "Content-Type" && v == "application/json")
+    );
+
+    provider.set_token("gitlab.com", Some("oauth_token_2".into()));
+    let oauth_headers = provider.build_headers("gitlab.com", false);
+    assert!(
+        oauth_headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer oauth_token_2")
+    );
+    assert!(!oauth_headers.iter().any(|(k, _)| k == "Content-Type"));
+
+    provider.set_token("gitlab.com", Some("   ".into()));
+    assert!(!provider.has_token("gitlab.com"));
+}
+
+#[test]
+fn maps_gitlab_http_errors_and_encodes_project_paths() {
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 401,
+            body: r#"{"message":"401 Unauthorized"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 404,
+            body: r#"{"message":"404 Project Not Found"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 429,
+            body: r#"{"message":"Too many requests"}"#.into(),
+        },
+    ]));
+    let provider = GitLabForgeProvider::with_transport(transport);
+    let repo = provider
+        .match_remote("git@gitlab.com:acme/platform/core/service.git")
+        .unwrap();
+    assert!(
+        GitLabForgeProvider::api_project_base(&repo)
+            .ends_with("/api/v4/projects/acme%2Fplatform%2Fcore%2Fservice")
+    );
+
+    assert!(matches!(
+        futures::executor::block_on(provider.list_issues(&repo, ListIssueQuery::default())),
+        Err(ForgeError::Unauthenticated(_))
+    ));
+    assert!(matches!(
+        futures::executor::block_on(provider.list_issues(&repo, ListIssueQuery::default())),
+        Err(ForgeError::NotFound(_))
+    ));
+    assert!(matches!(
+        futures::executor::block_on(provider.list_issues(&repo, ListIssueQuery::default())),
+        Err(ForgeError::RateLimited(_))
+    ));
+}

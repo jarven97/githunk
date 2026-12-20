@@ -231,4 +231,49 @@ mod tests {
             assert_eq!(store.stats().await.unwrap().total_records, 0);
         });
     }
+
+    #[gpui_kit::test]
+    fn review_plugin_registers_all_commands_and_default_settings(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let plugin = Rc::new(ReviewPlugin::in_memory());
+        let manifest = plugin.manifest();
+        assert_eq!(manifest.id, REVIEW_PLUGIN_ID);
+        assert_eq!(manifest.display_name, "Code Review");
+        assert_eq!(plugin.display_name(), "Code Review");
+        assert!(manifest.dependencies.is_empty());
+
+        let mut host = PluginHost::new();
+        host.register(plugin);
+        cx.update(|cx| {
+            host.mount_all(cx).expect("mount review plugin");
+        });
+
+        for cmd_id in [
+            ReviewAddCommentCommand::ID,
+            ReviewStartBranchIncrementalCommand::ID,
+            ReviewStartBranchBaseCommand::ID,
+            ReviewClearBookmarkCommand::ID,
+            ReviewExportMultiRepoCommand::ID,
+            ReviewToggleAnnotationsCommand::ID,
+        ] {
+            assert!(
+                host.command_bus().get(cmd_id).is_some(),
+                "expected command {cmd_id} to be registered"
+            );
+        }
+
+        let section = &host.settings_sections()[0];
+        assert_eq!(section.fields.len(), 2);
+        assert_eq!(section.fields[0].key, SETTING_SHOW_GUTTER_ANNOTATIONS);
+        assert_eq!(section.fields[1].key, SETTING_AUTO_UPDATE_BOOKMARK);
+        assert!(matches!(
+            section.fields[0].kind,
+            SettingFieldKind::Bool { default: true }
+        ));
+        assert!(matches!(
+            section.fields[1].kind,
+            SettingFieldKind::Bool { default: true }
+        ));
+    }
 }

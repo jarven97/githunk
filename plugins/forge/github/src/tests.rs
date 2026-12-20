@@ -296,3 +296,105 @@ fn fetches_authenticated_user_emails_and_orgs() {
     assert_eq!(identity.emails, vec!["me@personal.dev", "work@acme.io"]);
     assert_eq!(identity.orgs, vec!["acmecorp", "githunk-org"]);
 }
+
+#[test]
+fn enterprise_api_base_url_token_clearing_and_nested_namespace_rejection() {
+    let transport = Arc::new(MockTransport::new(vec![]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    provider.set_oauth_config(None);
+
+    assert!(GitHubForgeProvider::api_base_url("github.com").ends_with("api.github.com"));
+    assert!(
+        GitHubForgeProvider::api_base_url("ghe.corp.internal")
+            .ends_with("ghe.corp.internal/api/v3")
+    );
+    assert!(matches!(
+        provider.auth_method("github.com"),
+        ForgeAuthMethod::PatFallback { .. }
+    ));
+
+    // GitHub does not support nested subgroups like GitLab.
+    assert!(
+        provider
+            .match_remote("git@github.com:org/team/repo.git")
+            .is_none()
+    );
+
+    provider.set_token("GitHub.com", Some("  ghp_abc  ".into()));
+    assert!(provider.has_token("github.com"));
+    provider.set_token("github.com", Some("   ".into()));
+    assert!(!provider.has_token("github.com"));
+}
+
+#[test]
+fn device_flow_handles_slow_down_denied_and_expired_errors() {
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{ "error": "slow_down", "interval": 10 }"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{ "error": "access_denied" }"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            body: r#"{ "error": "expired_token" }"#.into(),
+        },
+    ]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    provider.set_oauth_config(Some(ForgeOAuthConfig {
+        client_id: "Ov23liTestClient".into(),
+        scopes: vec!["repo".into()],
+    }));
+
+    assert_eq!(
+        futures::executor::block_on(provider.poll_device_flow("github.com", "dev_1")).unwrap(),
+        DevicePollOutcome::SlowDown {
+            next_interval_secs: 10
+        }
+    );
+    assert_eq!(
+        futures::executor::block_on(provider.poll_device_flow("github.com", "dev_1")).unwrap(),
+        DevicePollOutcome::Denied
+    );
+    assert_eq!(
+        futures::executor::block_on(provider.poll_device_flow("github.com", "dev_1")).unwrap(),
+        DevicePollOutcome::Expired
+    );
+}
+
+#[test]
+fn maps_http_auth_and_rate_limit_errors_cleanly() {
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 401,
+            body: r#"{"message":"Bad credentials"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 403,
+            body: r#"{"message":"API rate limit exceeded"}"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 404,
+            body: r#"{"message":"Not Found"}"#.into(),
+        },
+    ]));
+    let provider = GitHubForgeProvider::with_transport(transport);
+    let repo = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .unwrap();
+
+    assert!(matches!(
+        futures::executor::block_on(provider.list_pull_requests(&repo, ListPrQuery::default())),
+        Err(ForgeError::Unauthenticated(_))
+    ));
+    assert!(matches!(
+        futures::executor::block_on(provider.list_pull_requests(&repo, ListPrQuery::default())),
+        Err(ForgeError::RateLimited(_))
+    ));
+    assert!(matches!(
+        futures::executor::block_on(provider.list_pull_requests(&repo, ListPrQuery::default())),
+        Err(ForgeError::NotFound(_))
+    ));
+}
