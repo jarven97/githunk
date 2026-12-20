@@ -4,7 +4,7 @@ use githunk_plugin_forge_api::{
     ForgeItemState, ForgePluginConfig, ForgeRepositorySummary, IssueSummary, ListIssueQuery,
     ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
 };
-use githunk_plugin_review_api::{ReviewCategory, ReviewComment, ReviewSeverity};
+use githunk_review_model::{ReviewCategory, ReviewComment, ReviewSeverity};
 use gpui_kit::AppContext as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

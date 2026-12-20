@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use githunk_plugin_review_ledger::{ReviewComment, ReviewSeverity, ReviewVerdict};
+use githunk_review_model::{ReviewComment, ReviewSeverity, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
