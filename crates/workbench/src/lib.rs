@@ -8,6 +8,7 @@ macro_rules! t {
 pub(crate) use t;
 
 pub mod builtin_plugins;
+pub mod cli_plugin;
 pub mod mru;
 pub mod plugin;
 pub mod shell;
@@ -17,9 +18,11 @@ pub use builtin_plugins::{
     LogOpenAppCommand, LogOpenReflogCommand, LogOpenRepoCommand, LogPanelAutoScrollSetting,
     LogPanelPlugin,
 };
+pub use cli_plugin::{GIT_CLI_COMMANDS, GitCliPlugin};
 pub use plugin::{
-    ActiveRepoInfo, PluginContext, PluginReadContext, PluginRegistry, TextDecoration, UiSlot,
-    WorkbenchPlugin,
+    ActiveRepoInfo, CliCommandRegistry, CliCommandSpec, CliInvocation, CliOutcome, PluginContext,
+    PluginReadContext, PluginRegistry, ShellNavigator, TextDecoration, UiSlot, WorkbenchPlugin,
+    WorkspaceSummary,
 };
 pub use shell::AppShell;
 

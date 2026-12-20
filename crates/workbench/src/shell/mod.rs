@@ -2003,6 +2003,7 @@ impl AppShell {
         let app_notify = cx.weak_entity();
         let app_open_sidebar = cx.weak_entity();
         let app_open_clone = cx.weak_entity();
+        let nav = Rc::new(AppShellNavigator::new(cx.weak_entity()));
         crate::plugin::PluginContext {
             active_repo: self.active_repo_info(cx),
             host: Arc::clone(&self.host),
@@ -2055,7 +2056,24 @@ impl AppShell {
                     })
                     .ok();
             }),
+            nav,
         }
+    }
+
+    /// Dispatches a CLI subcommand invocation to the owning plugin registered in
+    /// the shell's [`crate::plugin::PluginRegistry`].
+    pub fn execute_cli_invocation(
+        &mut self,
+        invocation: &crate::plugin::CliInvocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> crate::plugin::CliOutcome {
+        let ctx = self.build_plugin_context(cx);
+        self.plugins
+            .dispatch_cli_command(invocation, ctx, window, cx)
+            .unwrap_or_else(|| {
+                crate::plugin::CliOutcome::error(format!("unknown command: {}", invocation.command))
+            })
     }
 
     pub fn execute_plugin_command(
@@ -2265,5 +2283,225 @@ impl AppShell {
         apply_code_diff_font_size_to_window(next, window, cx);
         self.save_settings();
         cx.notify();
+    }
+}
+
+/// [`crate::plugin::ShellNavigator`] implementation backed by a weak handle to
+/// [`AppShell`], letting CLI and workbench plugins drive navigation without
+/// coupling to `AppShell` internals.
+struct AppShellNavigator {
+    app: WeakEntity<AppShell>,
+}
+
+impl AppShellNavigator {
+    fn new(app: WeakEntity<AppShell>) -> Self {
+        Self { app }
+    }
+}
+
+impl crate::plugin::ShellNavigator for AppShellNavigator {
+    fn open_repositories(&self, paths: Vec<PathBuf>, cx: &mut App) {
+        let _ = self.app.update(cx, |app, cx| {
+            app.open_repositories(paths, cx);
+        });
+    }
+
+    fn open_and_reveal_commit(
+        &self,
+        repo_path: PathBuf,
+        rev: String,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        let oid = resolve_commit_oid(&repo_path, &rev)?;
+        self.app
+            .update(cx, |app, cx| {
+                app.open_and_reveal_commit(repo_path, oid, cx);
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())
+    }
+
+    fn open_file_blame(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        line: Option<usize>,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                app.open_repository(repo_path, cx);
+                let Some(tab) = app.active_tab() else {
+                    return Err("could not open repository tab".to_owned());
+                };
+                let path = PathBuf::from(&rel_path);
+                if tab.read(cx).snapshot.is_some() {
+                    app.open_repo_file(path, cx);
+                } else {
+                    tab.update(cx, |tab, cx| {
+                        tab.open_file_preview(path);
+                        tab.error = None;
+                        cx.notify();
+                    });
+                }
+                app.file_tree_diff.diff_blame_enabled = true;
+                app.file_tree_diff.blame_rev_override = None;
+                app.file_tree_diff.blame_rev_stack.clear();
+                if let Some(line_no) = line {
+                    let pos = DiffLinePosition::new(rel_path, DiffSide::Modified, line_no.max(1));
+                    app.set_code_cursor(pos.clone(), cx);
+                    app.file_tree_diff.blame_expanded_line = Some(pos);
+                } else {
+                    app.file_tree_diff.blame_expanded_line = None;
+                }
+                app.ensure_active_blame_loaded(cx);
+                cx.notify();
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
+    fn open_file_history(
+        &self,
+        repo_path: PathBuf,
+        rel_path: String,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                app.open_repository(repo_path, cx);
+                let Some(tab) = app.active_tab() else {
+                    return Err("could not open repository tab".to_owned());
+                };
+                let path = PathBuf::from(&rel_path);
+                if tab.read(cx).snapshot.is_some() {
+                    app.open_repo_file(path, cx);
+                } else {
+                    tab.update(cx, |tab, cx| {
+                        tab.open_file_preview(path);
+                        tab.error = None;
+                        cx.notify();
+                    });
+                }
+                app.file_tree_diff.file_history_open = true;
+                app.file_tree_diff.file_history_range = None;
+                app.file_tree_diff.file_history_expanded_oid = None;
+                app.ensure_active_file_history_loaded(cx);
+                cx.notify();
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
+    fn open_workspace(&self, id_or_name: &str, cx: &mut App) -> Result<(), String> {
+        self.app
+            .update(cx, |app, cx| {
+                let matched_id = app
+                    .tab_state
+                    .workspaces
+                    .workspaces()
+                    .iter()
+                    .find(|ws| ws.id == id_or_name)
+                    .or_else(|| {
+                        app.tab_state
+                            .workspaces
+                            .workspaces()
+                            .iter()
+                            .find(|ws| ws.name.eq_ignore_ascii_case(id_or_name))
+                    })
+                    .map(|ws| ws.id.clone());
+                let Some(workspace_id) = matched_id else {
+                    return Err(format!("workspace not found: {id_or_name}"));
+                };
+                app.open_workspace_repositories(&workspace_id, cx);
+                Ok(())
+            })
+            .map_err(|_| "workbench window is unavailable".to_owned())?
+    }
+
+    fn list_workspaces(&self, cx: &App) -> Vec<crate::plugin::WorkspaceSummary> {
+        self.app
+            .upgrade()
+            .map(|entity| {
+                entity
+                    .read(cx)
+                    .tab_state
+                    .workspaces
+                    .workspaces()
+                    .iter()
+                    .map(|ws| crate::plugin::WorkspaceSummary {
+                        id: ws.id.clone(),
+                        name: ws.name.clone(),
+                        repo_count: ws.repositories.len(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn parse_hex_oid(hex: &str) -> Option<[u8; 20]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 40 {
+        return None;
+    }
+    let mut out = [0u8; 20];
+    for (idx, chunk) in bytes.chunks_exact(2).enumerate() {
+        let hi = (chunk[0] as char).to_digit(16)? as u8;
+        let lo = (chunk[1] as char).to_digit(16)? as u8;
+        out[idx] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn resolve_commit_oid(repo_path: &Path, rev: &str) -> Result<[u8; 20], String> {
+    let trimmed = rev.trim();
+    if trimmed.is_empty() {
+        return Err("revision must not be empty".to_owned());
+    }
+    if let Some(oid) = parse_hex_oid(trimmed) {
+        return Ok(oid);
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo_path)
+            .args(["rev-parse", "--verify", &format!("{trimmed}^{{commit}}")])
+            .output()
+            .map_err(|err| format!("failed to run git rev-parse: {err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail = stderr.trim();
+            return Err(if detail.is_empty() {
+                format!("unknown revision '{trimmed}' in {}", repo_path.display())
+            } else {
+                format!("unknown revision '{trimmed}': {detail}")
+            });
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        parse_hex_oid(stdout.trim())
+            .ok_or_else(|| format!("unexpected git rev-parse output for '{trimmed}'"))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = repo_path;
+        Err("revision resolution requires a 40-character commit SHA on wasm".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod navigator_tests {
+    use super::parse_hex_oid;
+
+    #[test]
+    fn parse_hex_oid_parses_40_char_hex_and_rejects_invalid() {
+        let oid = parse_hex_oid("0123456789abcdef0123456789abcdef01234567").expect("valid oid");
+        assert_eq!(oid[0], 0x01);
+        assert_eq!(oid[1], 0x23);
+        assert_eq!(oid[7], 0xef);
+        assert_eq!(oid[19], 0x67);
+
+        assert!(parse_hex_oid("012345").is_none());
+        assert!(parse_hex_oid("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_none());
     }
 }

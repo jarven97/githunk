@@ -5,15 +5,16 @@
 //! `githunk-workbench`.
 
 pub use githunk_plugin_api::{
-    ActivationPolicy, ActiveRepoInfo, CommandBus, CommandMarker, CommandSpec,
-    DiffAnnotationSeverity, DiffGutterAnnotation, EventBus, FileIconProvider, FileIconQuery,
-    FileIconRegistry, JsonFileIconTheme, JsonFileIconThemeOverrides, JsonFileIconThemeProvider,
-    JsonIconDefinition, KeybindingContext, KeybindingSpec, MenuTarget, PluginContext, PluginError,
+    ActivationPolicy, ActiveRepoInfo, CliCommandRegistry, CliCommandSpec, CliInvocation,
+    CliOutcome, CommandBus, CommandMarker, CommandSpec, DiffAnnotationSeverity,
+    DiffGutterAnnotation, EventBus, FileIconProvider, FileIconQuery, FileIconRegistry,
+    JsonFileIconTheme, JsonFileIconThemeOverrides, JsonFileIconThemeProvider, JsonIconDefinition,
+    KeybindingContext, KeybindingSpec, MenuTarget, NoopShellNavigator, PluginContext, PluginError,
     PluginHost, PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsStore,
     PluginStatus, ResolvedFileIcon, ServiceKey, ServiceRegistry, SettingFieldKind,
-    SettingFieldSpec, SettingKey, SettingOption, SettingsSectionSpec, TextDecoration,
-    UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot, WorkbenchEvent,
-    WorkbenchPlugin, plugin_secret_key,
+    SettingFieldSpec, SettingKey, SettingOption, SettingsSectionSpec, ShellNavigator,
+    TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
+    WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary, plugin_secret_key,
 };
 
 use githunk_ui::ui::{PluginActionItem, PluginCommandItem};
