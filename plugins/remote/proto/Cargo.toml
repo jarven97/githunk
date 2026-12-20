@@ -13,7 +13,7 @@ git-types = ["dep:githunk-git-types"]
 
 [dependencies]
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"], optional = true }
-githunk-git-types = { path = "../git_types", optional = true }
+githunk-git-types = { path = "../../../crates/git_types", optional = true }
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 serde.workspace = true
 thiserror.workspace = true

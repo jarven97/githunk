@@ -9,20 +9,20 @@ description = "Remote RPC client backends (native UDS/SSH and wasm32 WebSocket) 
 [dependencies]
 chrono.workspace = true
 futures.workspace = true
-githunk-backend = { path = "../backend" }
-githunk-executor = { path = "../executor" }
-githunk-git-types = { path = "../git_types" }
-githunk-logger = { path = "../logger" }
-githunk-remote-proto = { path = "../remote_proto", features = ["deflate", "git-types"] }
-githunk-review-ledger = { path = "../review_ledger" }
-githunk-review-model = { path = "../review_model" }
+githunk-backend = { path = "../../../crates/backend" }
+githunk-executor = { path = "../../../crates/executor" }
+githunk-git-types = { path = "../../../crates/git_types" }
+githunk-logger = { path = "../../../crates/logger" }
+githunk-remote-proto = { path = "../proto", features = ["deflate", "git-types"] }
+githunk-review-ledger = { path = "../../../crates/review_ledger" }
+githunk-review-model = { path = "../../../crates/review_model" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-githunk-remote-proto = { path = "../remote_proto", features = ["compression"] }
+githunk-remote-proto = { path = "../proto", features = ["compression"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "0.3"

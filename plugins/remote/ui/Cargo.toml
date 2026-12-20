@@ -1,0 +1,23 @@
+[package]
+name = "githunk-remote-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+futures.workspace = true
+githunk-backend = { path = "../../../crates/backend" }
+githunk-executor = { path = "../../../crates/executor" }
+githunk-git-types = { path = "../../../crates/git_types" }
+githunk-logger = { path = "../../../crates/logger" }
+githunk-plugin-api = { path = "../../../crates/plugin_api" }
+githunk-remote-client = { path = "../client" }
+gpui-kit.workspace = true
+rust-i18n.workspace = true
+
+[dev-dependencies]
+githunk-platform = { path = "../../../crates/platform" }
+
+[lints]
+workspace = true

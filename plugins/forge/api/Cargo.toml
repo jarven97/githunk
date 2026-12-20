@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-githunk-plugin-api = { path = "../../crates/plugin_api" }
+githunk-plugin-api = { path = "../../../crates/plugin_api" }
 regex.workspace = true
 serde.workspace = true
 sha2.workspace = true
