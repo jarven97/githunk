@@ -307,7 +307,7 @@ impl JsonFileIconThemeProvider {
         let lower_name = query.file_name.to_ascii_lowercase();
         let lower_ext = query.extension.map(str::to_ascii_lowercase);
 
-        let light = (!is_dark).then(|| self.theme.light.as_deref()).flatten();
+        let light = (!is_dark).then_some(self.theme.light.as_deref()).flatten();
 
         if query.is_dir {
             if query.is_expanded {

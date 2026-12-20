@@ -133,6 +133,7 @@ impl PluginReadContext<'_> {
 
 /// Controlled execution context supplied to [`WorkbenchPlugin::execute_command`]
 /// and [`WorkbenchPlugin::on_event`].
+#[allow(clippy::type_complexity)]
 #[derive(Clone)]
 pub struct PluginContext {
     pub active_repo: Option<ActiveRepoInfo>,
@@ -888,7 +889,8 @@ impl PluginHost {
     ) -> Option<CliOutcome> {
         let (normalized, candidates) = self.prepare_cli_dispatch(invocation);
         for plugin in candidates {
-            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx) {
+            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx)
+            {
                 return Some(outcome);
             }
         }
@@ -1131,10 +1133,7 @@ mod tests {
         let settings = PluginSettingsStore::default();
         settings.set("pet", "quiet", serde_json::json!(true));
         settings.set("forge", "quiet", serde_json::json!(false));
-        assert_eq!(
-            settings.get("pet", "quiet"),
-            Some(serde_json::json!(true))
-        );
+        assert_eq!(settings.get("pet", "quiet"), Some(serde_json::json!(true)));
         assert_eq!(
             settings.get("forge", "quiet"),
             Some(serde_json::json!(false))
@@ -1525,7 +1524,7 @@ mod tests {
 
         let ctx = dummy_plugin_context(&host);
         let window = cx.add_empty_window();
-        let handled = window.update(cx, |_, window, cx| {
+        let handled = window.update(|window, cx| {
             host.dispatch_cli_command(
                 &CliInvocation {
                     command: "ec".into(),
@@ -1540,7 +1539,7 @@ mod tests {
         assert_eq!(handled, Some(CliOutcome::ok_with_stdout("hello world")));
         assert_eq!(host.status("test.echo-cli"), Some(&PluginStatus::Active));
 
-        let failed = window.update(cx, |_, window, cx| {
+        let failed = window.update(|window, cx| {
             host.dispatch_cli_command(
                 &CliInvocation {
                     command: "echo".into(),
@@ -1554,7 +1553,7 @@ mod tests {
         });
         assert_eq!(failed, Some(CliOutcome::error("missing argument")));
 
-        let unknown = window.update(cx, |_, window, cx| {
+        let unknown = window.update(|window, cx| {
             host.dispatch_cli_command(
                 &CliInvocation {
                     command: "nonexistent".into(),

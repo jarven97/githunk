@@ -66,6 +66,7 @@ impl Default for PushReviewDialogState {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub(crate) fn open_push_review_dialog(
     provider: Rc<dyn ForgeProvider>,
     repo: ForgeRepoRef,

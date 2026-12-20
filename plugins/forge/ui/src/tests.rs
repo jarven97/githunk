@@ -178,6 +178,7 @@ impl ForgeProvider for DummyForgeProvider {
 fn keychain_token_persist_restore_and_clear_roundtrip() {
     let host = MemorySecretHost::new();
     let provider = DummyForgeProvider::new();
+    let account_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "alice");
     let token_set = OAuthTokenSet {
         access_token: "tok_secret_123".into(),
         refresh_token: Some("ref_456".into()),
@@ -186,26 +187,34 @@ fn keychain_token_persist_restore_and_clear_roundtrip() {
         expires_at_unix: Some(1_999_999_999),
     };
 
-    assert!(!restore_token_from_host(&host, &provider, "dummy.example"));
-    persist_token_set_to_host(&host, &provider, "dummy.example", &token_set)
+    assert!(!restore_account_token_from_host(
+        &host,
+        &provider,
+        "dummy.example",
+        Some(&account_id),
+    ));
+    persist_account_token_to_host(&host, &provider, "dummy.example", &account_id, &token_set)
         .expect("persist token");
     assert!(provider.has_token("dummy.example"));
 
     let fresh_provider = DummyForgeProvider::new();
     assert!(!fresh_provider.has_token("dummy.example"));
-    assert!(restore_token_from_host(
+    assert!(restore_account_token_from_host(
         &host,
         &fresh_provider,
-        "dummy.example"
+        "dummy.example",
+        Some(&account_id),
     ));
     assert!(fresh_provider.has_token("dummy.example"));
 
-    clear_token_from_host(&host, &fresh_provider, "dummy.example").expect("clear token");
+    clear_account_token_from_host(&host, &fresh_provider, "dummy.example", &account_id)
+        .expect("clear token");
     assert!(!fresh_provider.has_token("dummy.example"));
-    assert!(!restore_token_from_host(
+    assert!(!restore_account_token_from_host(
         &host,
         &fresh_provider,
-        "dummy.example"
+        "dummy.example",
+        Some(&account_id),
     ));
 }
 
@@ -612,11 +621,16 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
         "no issue row should render before auth"
     );
 
-    // Persist token to Keychain and bump auth_revision -> sidebar auto-refreshes and renders #42.
-    persist_token_set_to_host(
+    // Persist account + token to Keychain and bump auth_revision -> sidebar auto-refreshes and renders #42.
+    let account_id = ForgeAccountRecord::make_id("github", "github.com", "octocat");
+    let mut cfg = ForgePluginConfig::default();
+    cfg.upsert_account(ForgeAccountRecord::new("github", "github.com", "octocat"));
+    save_forge_config(&settings, &cfg);
+    persist_account_token_to_host(
         host.as_ref(),
         provider.as_ref(),
         "github.com",
+        &account_id,
         &OAuthTokenSet {
             access_token: "ghp_test_token".into(),
             refresh_token: None,
@@ -722,7 +736,6 @@ fn multi_account_per_account_keychain_and_config_roundtrip() {
         &provider,
         "dummy.example",
         Some(&personal_id),
-        false
     ));
     assert_eq!(
         provider
@@ -739,7 +752,6 @@ fn multi_account_per_account_keychain_and_config_roundtrip() {
         &provider,
         "dummy.example",
         Some(&work_id),
-        false
     ));
     assert_eq!(
         provider
@@ -757,7 +769,6 @@ fn multi_account_per_account_keychain_and_config_roundtrip() {
         &provider,
         "dummy.example",
         Some(&work_id),
-        false
     ));
 }
 

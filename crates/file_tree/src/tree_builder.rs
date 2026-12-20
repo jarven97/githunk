@@ -332,6 +332,7 @@ struct IterativeTreeFrame<'a, T> {
 /// Iteratively converts a [`TreeNode`] subtree into a target tree node type `T`
 /// using an explicit heap stack so deeply nested repositories cannot overflow
 /// the call stack (especially on `wasm32`).
+#[allow(clippy::too_many_arguments)]
 fn build_tree_iterative<'a, T>(
     root_name: String,
     root_node: TreeNode<'a>,

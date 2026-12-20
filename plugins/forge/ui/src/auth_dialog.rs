@@ -27,6 +27,9 @@ use crate::accounts::{
 use crate::provider_icon_path;
 
 #[allow(clippy::too_many_arguments)]
+type OnAuthChanged = Rc<dyn Fn(&mut App)>;
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn open_forge_auth_dialog(
     registry: &ForgeRegistry,
     host: &Arc<dyn githunk_platform::AppHost>,
@@ -34,7 +37,7 @@ pub(crate) fn open_forge_auth_dialog(
     ssh_aliases: &BTreeMap<String, String>,
     active_repo: Option<&ActiveRepoInfo>,
     auth_revision: Rc<Cell<u64>>,
-    on_changed: Option<Rc<dyn Fn(&mut App)>>,
+    on_changed: Option<OnAuthChanged>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -427,7 +430,7 @@ pub(crate) fn open_forge_auth_dialog(
                                 });
                                 cx.spawn(async move |cx| {
                                     let res = prov.start_device_flow(&host).await;
-                                    let _ = cx.update(|cx| {
+                                    cx.update(|cx| {
                                         state.update(cx, |s, cx| {
                                             s.busy = false;
                                             match res {
@@ -511,7 +514,7 @@ pub(crate) fn open_forge_auth_dialog(
                                                     settings,
                                                 )
                                                 .await;
-                                                let _ = cx.update(|cx| {
+                                                cx.update(|cx| {
                                                     let mut authed = false;
                                                     state.update(cx, |s, cx| {
                                                         s.busy = false;
@@ -534,7 +537,7 @@ pub(crate) fn open_forge_auth_dialog(
                                                 });
                                             }
                                             other => {
-                                                let _ = cx.update(|cx| {
+                                                cx.update(|cx| {
                                                     state.update(cx, |s, cx| {
                                                         s.busy = false;
                                                         match other {
@@ -688,7 +691,7 @@ pub(crate) fn open_forge_auth_dialog(
                                             }
                                             Err(err) => Err(err.to_string()),
                                         };
-                                        let _ = cx.update(|cx| {
+                                        cx.update(|cx| {
                                             let mut authed = false;
                                             state.update(cx, |s, cx| {
                                                 s.busy = false;
@@ -821,7 +824,7 @@ pub(crate) fn open_forge_auth_dialog(
                                                     settings,
                                                 )
                                                 .await;
-                                                let _ = cx.update(|cx| {
+                                                cx.update(|cx| {
                                                     let mut ok = false;
                                                     state.update(cx, |s, cx| {
                                                         s.busy = false;

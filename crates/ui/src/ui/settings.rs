@@ -813,9 +813,7 @@ pub fn render(
                                     colors,
                                 ))
                                 .when_some(global_hotkey_error.clone(), |col, err| {
-                                    col.child(
-                                        div().text_xs().text_color(colors.danger).child(err),
-                                    )
+                                    col.child(div().text_xs().text_color(colors.danger).child(err))
                                 }),
                         )
                 })

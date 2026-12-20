@@ -351,7 +351,10 @@ fn parse_ipc_response(line: &str) -> Option<IpcResponse> {
     serde_json::from_str::<IpcResponse>(trimmed).ok()
 }
 
-fn send_ipc_request_on<S: Read + Write>(stream: &mut S, request: &IpcRequest) -> Option<IpcResponse> {
+fn send_ipc_request_on<S: Read + Write>(
+    stream: &mut S,
+    request: &IpcRequest,
+) -> Option<IpcResponse> {
     let Ok(mut payload) = serde_json::to_string(request) else {
         return None;
     };
@@ -1065,7 +1068,12 @@ mod tests {
         );
 
         assert_eq!(
-            parse_cli_args(["--detach", "--", "-weird-repo"], &cwd, false, GIT_CLI_COMMANDS),
+            parse_cli_args(
+                ["--detach", "--", "-weird-repo"],
+                &cwd,
+                false,
+                GIT_CLI_COMMANDS
+            ),
             CliAction::Launch {
                 paths: vec![cwd.join("-weird-repo")],
                 detach: true,

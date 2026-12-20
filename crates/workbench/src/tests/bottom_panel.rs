@@ -526,10 +526,9 @@ fn run_log_panel_height_is_unrestricted_and_persists_dock_settings(
         "bottom log panel height should not be capped"
     );
 
-    let raw_json: serde_json::Value = serde_json::from_slice(
-        &fs::read(&settings_path).expect("read saved dock settings json"),
-    )
-    .expect("parse saved dock settings json");
+    let raw_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings_path).expect("read saved dock settings json"))
+            .expect("parse saved dock settings json");
     assert!(
         raw_json["dock"].get("bottom_open").is_none(),
         "bottom panel open state must not be persisted across restarts"

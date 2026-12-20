@@ -42,6 +42,8 @@ fn is_web_origin(origin: &RepoOrigin) -> bool {
 
 /// [`OriginBackendProvider`] managing Desktop HTTPS/WSS WebSocket connections
 /// and transport lifecycle for [`RepoOrigin::RemoteWeb`].
+type DropEventReceiver = Rc<RefCell<Option<UnboundedReceiver<(String, String)>>>>;
+
 pub struct WebSocketOriginBackendProvider {
     remotes: Rc<RefCell<HashMap<String, WsOriginSlot>>>,
     /// In-memory optional Bearer token cache keyed by normalized endpoint
@@ -49,7 +51,7 @@ pub struct WebSocketOriginBackendProvider {
     tokens: Rc<RefCell<HashMap<String, String>>>,
     ws_connector: WsConnectorFn,
     drop_tx: UnboundedSender<(String, String)>,
-    drop_rx: Rc<RefCell<Option<UnboundedReceiver<(String, String)>>>>,
+    drop_rx: DropEventReceiver,
 }
 
 impl WebSocketOriginBackendProvider {

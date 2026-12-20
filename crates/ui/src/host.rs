@@ -1110,8 +1110,11 @@ pub struct ShellPlatformCallbacks {
     pub titlebar_leading_inset_fn: Option<Rc<dyn Fn() -> Option<gpui_kit::Pixels>>>,
     pub window_chrome: WindowChromeOptions,
     pub command_palette_presentation: CommandPalettePresentation,
+    #[allow(clippy::type_complexity)]
     pub on_theme_change: Option<Rc<dyn Fn(crate::settings::ThemePreference, &mut App)>>,
+    #[allow(clippy::type_complexity)]
     pub on_locale_change: Option<Rc<dyn Fn(&'static str, &mut App)>>,
+    #[allow(clippy::type_complexity)]
     pub on_ui_zoom_change: Option<Rc<dyn Fn(f32, &mut App)>>,
 }
 

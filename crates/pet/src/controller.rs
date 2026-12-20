@@ -1,3 +1,5 @@
+pub type EmbeddedBoundsHandle = std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>;
+
 use web_time::{Duration, Instant};
 
 use chrono::{Datelike, Local, Timelike};
@@ -50,7 +52,7 @@ pub struct PetController {
     window_visible: bool,
     window_active: bool,
     card_revision: u64,
-    embedded_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
+    embedded_bounds: EmbeddedBoundsHandle,
 }
 
 impl EventEmitter<PetControllerEvent> for PetController {}
@@ -105,9 +107,7 @@ impl PetController {
         }
     }
 
-    pub fn embedded_bounds_handle(
-        &self,
-    ) -> std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>> {
+    pub fn embedded_bounds_handle(&self) -> EmbeddedBoundsHandle {
         std::rc::Rc::clone(&self.embedded_bounds)
     }
 

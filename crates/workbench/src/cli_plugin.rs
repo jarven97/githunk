@@ -49,21 +49,29 @@ pub const GIT_CLI_COMMANDS: &[CliCommandSpec] = &[
 pub struct GitCliPlugin;
 
 impl GitCliPlugin {
-    pub const ID: &'static str = "githunk.cli.git";
+    pub const ID: &'static str = "cli.git";
 }
 
 impl WorkbenchPlugin for GitCliPlugin {
+    fn id(&self) -> &'static str {
+        Self::ID
+    }
+
+    fn display_name(&self) -> String {
+        "Git CLI Commands".to_owned()
+    }
+
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             id: Self::ID,
-            name: "Git CLI Commands",
-            version: "0.1.0",
+            display_name: "Git CLI Commands",
+            version: env!("CARGO_PKG_VERSION"),
             activation: ActivationPolicy::Startup,
             dependencies: &[],
         }
     }
 
-    fn cli_commands(&self) -> &[CliCommandSpec] {
+    fn cli_commands(&self) -> &'static [CliCommandSpec] {
         GIT_CLI_COMMANDS
     }
 
@@ -73,7 +81,7 @@ impl WorkbenchPlugin for GitCliPlugin {
         ctx: PluginContext,
         _window: &mut Window,
         cx: &mut App,
-    ) -> CliOutcome {
+    ) -> Option<CliOutcome> {
         dispatch_git_cli(invocation, ctx.nav.as_ref(), cx)
     }
 }
@@ -82,22 +90,17 @@ fn dispatch_git_cli(
     invocation: &CliInvocation,
     nav: &dyn ShellNavigator,
     cx: &mut App,
-) -> CliOutcome {
+) -> Option<CliOutcome> {
     match invocation.command.as_str() {
-        "show" => execute_show(&invocation.args, &invocation.cwd, nav, cx),
-        "blame" | "annotate" => execute_blame(&invocation.args, &invocation.cwd, nav, cx),
-        "log" | "history" => execute_log(&invocation.args, &invocation.cwd, nav, cx),
-        "ws" | "workspace" => execute_ws(&invocation.args, nav, cx),
-        other => CliOutcome::error(format!("unknown command: {other}")),
+        "show" => Some(execute_show(&invocation.args, &invocation.cwd, nav, cx)),
+        "blame" | "annotate" => Some(execute_blame(&invocation.args, &invocation.cwd, nav, cx)),
+        "log" | "history" => Some(execute_log(&invocation.args, &invocation.cwd, nav, cx)),
+        "ws" | "workspace" => Some(execute_ws(&invocation.args, nav, cx)),
+        _ => None,
     }
 }
 
-fn execute_show(
-    args: &[String],
-    cwd: &Path,
-    nav: &dyn ShellNavigator,
-    cx: &mut App,
-) -> CliOutcome {
+fn execute_show(args: &[String], cwd: &Path, nav: &dyn ShellNavigator, cx: &mut App) -> CliOutcome {
     let Some(rev) = args.first() else {
         return CliOutcome::error("missing revision argument. Usage: githunk show <rev> [repo]");
     };
@@ -147,12 +150,7 @@ fn execute_blame(
     }
 }
 
-fn execute_log(
-    args: &[String],
-    cwd: &Path,
-    nav: &dyn ShellNavigator,
-    cx: &mut App,
-) -> CliOutcome {
+fn execute_log(args: &[String], cwd: &Path, nav: &dyn ShellNavigator, cx: &mut App) -> CliOutcome {
     let Some(raw_target) = args.first() else {
         return CliOutcome::error("missing file argument. Usage: githunk log <file>");
     };
@@ -225,7 +223,10 @@ pub(crate) fn find_git_repo_root(start: &Path) -> Option<PathBuf> {
 
 /// Resolves a user-supplied file path relative to `cwd` and returns
 /// `(repo_root, repo_relative_posix_path)`.
-pub(crate) fn resolve_file_in_repo(raw_file: &str, cwd: &Path) -> Result<(PathBuf, String), String> {
+pub(crate) fn resolve_file_in_repo(
+    raw_file: &str,
+    cwd: &Path,
+) -> Result<(PathBuf, String), String> {
     let candidate = resolve_path_against_cwd(Path::new(raw_file), cwd);
     if !candidate.exists() {
         return Err(format!("file not found: {}", candidate.display()));
@@ -269,7 +270,10 @@ mod tests {
 
     #[test]
     fn parse_file_and_line_handles_plain_line_and_windows_drive_paths() {
-        assert_eq!(parse_file_and_line("src/main.rs"), Ok(("src/main.rs", None)));
+        assert_eq!(
+            parse_file_and_line("src/main.rs"),
+            Ok(("src/main.rs", None))
+        );
         assert_eq!(
             parse_file_and_line("src/main.rs:42"),
             Ok(("src/main.rs", Some(42)))

@@ -3,7 +3,7 @@ use githunk_plugin_api::{CommandMarker, ServiceKey};
 pub use githunk_plugin_review_ledger::*;
 
 /// Stable plugin identifier for the built-in Code Review plugin.
-pub const REVIEW_PLUGIN_ID: &str = "githunk.review";
+pub const REVIEW_PLUGIN_ID: &str = "review";
 
 /// Service registry key exposing the active [`AsyncReviewStore`] provided by
 /// the Review plugin (injected by the host composition root).

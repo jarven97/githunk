@@ -1529,7 +1529,8 @@ impl Render for ForgeSidebarPanelView {
                                             .tooltip("向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）")
                                             .on_click(cx.listener(move |view, _, window, cx| {
                                                 let this_auth = cx.weak_entity();
-                                                let on_open_auth:
+                                                #[allow(clippy::type_complexity)]
+let on_open_auth:
                                                     Rc<dyn Fn(&mut Window, &mut App)> =
                                                     Rc::new(move |window, cx| {
                                                         let _ = this_auth.update(cx, |v, cx| {
@@ -1537,7 +1538,8 @@ impl Render for ForgeSidebarPanelView {
                                                         });
                                                     });
                                                 let this_done = cx.weak_entity();
-                                                let on_submitted: Rc<
+                                                #[allow(clippy::type_complexity)]
+let on_submitted: Rc<
                                                     dyn Fn(
                                                         u64,
                                                         githunk_plugin_forge_api::ReviewDecision,

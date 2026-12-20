@@ -480,9 +480,7 @@ fn execute_cli_invocation_in_main_window(
             GitHunk::dispatch_cli_invocation(&app, &invocation, window, cx)
         }) {
             Ok(outcome) => cli::IpcResponse::from_outcome(&outcome),
-            Err(error) => {
-                cli::IpcResponse::error(1, format!("failed to access window: {error}"))
-            }
+            Err(error) => cli::IpcResponse::error(1, format!("failed to access window: {error}")),
         };
         let _ = reply.send(response);
     });
@@ -536,48 +534,50 @@ fn main() {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cli_env_set = std::env::var_os(cli::CLI_ENV_FLAG).is_some();
     let known_commands = platform_host::desktop_cli_commands();
-    let (cli_paths, cli_invocation, cli_silent) =
-        match cli::parse_cli_args(std::env::args_os().skip(1), &cwd, cli_env_set, &known_commands) {
-            cli::CliAction::PrintVersion => {
-                println!("{}", cli::version_text());
+    let (cli_paths, cli_invocation, cli_silent) = match cli::parse_cli_args(
+        std::env::args_os().skip(1),
+        &cwd,
+        cli_env_set,
+        &known_commands,
+    ) {
+        cli::CliAction::PrintVersion => {
+            println!("{}", cli::version_text());
+            return;
+        }
+        cli::CliAction::PrintHelp => {
+            print!("{}", cli::help_text(&known_commands));
+            return;
+        }
+        cli::CliAction::PrintCommandHelp(spec) => {
+            print!("{}", cli::command_help_text(&spec));
+            return;
+        }
+        cli::CliAction::Launch {
+            paths,
+            detach,
+            silent,
+            ..
+        } => {
+            if cli::try_forward_to_running_instance(&paths).is_some() {
                 return;
             }
-            cli::CliAction::PrintHelp => {
-                print!("{}", cli::help_text(&known_commands));
+            if detach && cli::spawn_detached_gui(&paths, silent).is_ok() {
                 return;
             }
-            cli::CliAction::PrintCommandHelp(spec) => {
-                print!("{}", cli::command_help_text(&spec));
+            (paths, None, silent)
+        }
+        cli::CliAction::RunCommand {
+            invocation, detach, ..
+        } => {
+            if let Some(response) = cli::try_forward_command_to_running_instance(&invocation) {
+                emit_ipc_response_and_exit(response);
+            }
+            if detach && cli::spawn_detached_gui_for_command(&invocation).is_ok() {
                 return;
             }
-            cli::CliAction::Launch {
-                paths,
-                detach,
-                silent,
-                ..
-            } => {
-                if cli::try_forward_to_running_instance(&paths).is_some() {
-                    return;
-                }
-                if detach && cli::spawn_detached_gui(&paths, silent).is_ok() {
-                    return;
-                }
-                (paths, None, silent)
-            }
-            cli::CliAction::RunCommand {
-                invocation,
-                detach,
-                ..
-            } => {
-                if let Some(response) = cli::try_forward_command_to_running_instance(&invocation) {
-                    emit_ipc_response_and_exit(response);
-                }
-                if detach && cli::spawn_detached_gui_for_command(&invocation).is_ok() {
-                    return;
-                }
-                (Vec::new(), Some(invocation), false)
-            }
-        };
+            (Vec::new(), Some(invocation), false)
+        }
+    };
 
     // Raise the soft file-descriptor limit before worker pools or child Git
     // processes start so multi-repository sessions do not exhaust macOS's

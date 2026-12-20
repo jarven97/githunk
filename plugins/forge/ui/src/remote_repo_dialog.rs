@@ -30,6 +30,7 @@ use crate::{AccountReposCache, provider_icon_path};
 
 /// Parses a user-entered remote repository URL or `owner/repo` slug (including
 /// nested GitLab groups) into a resolved [`ForgeProvider`] and [`ForgeRepoRef`].
+#[allow(clippy::type_complexity)]
 pub fn parse_remote_repo_input(
     registry: &ForgeRegistry,
     raw_input: &str,
@@ -197,9 +198,7 @@ fn trigger_load_account_repos(
         return;
     };
 
-    if !force_refresh
-        && let Some(cached) = repos_cache.borrow().get(&account.id).cloned()
-    {
+    if !force_refresh && let Some(cached) = repos_cache.borrow().get(&account.id).cloned() {
         state.update(cx, |s, cx| {
             s.repos_gen = s.repos_gen.wrapping_add(1);
             s.repos = cached;
@@ -260,6 +259,7 @@ fn trigger_load_account_repos(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub(crate) fn open_forge_remote_repo_dialog(
     provider_id: &str,
     registry: &Rc<ForgeRegistry>,
@@ -303,15 +303,14 @@ pub(crate) fn open_forge_remote_repo_dialog(
         ..RemoteRepoDialogState::default()
     });
 
-    let _input_sub: Rc<Subscription> = Rc::new(window.subscribe(
-        &repo_input,
-        cx,
-        |_input, event, window, _cx| {
-            if matches!(event, InputEvent::Change) {
-                window.refresh();
-            }
-        },
-    ));
+    let _input_sub: Rc<Subscription> =
+        Rc::new(
+            window.subscribe(&repo_input, cx, |_input, event, window, _cx| {
+                if matches!(event, InputEvent::Change) {
+                    window.refresh();
+                }
+            }),
+        );
 
     if let Some(acc) = initial_account.clone() {
         trigger_load_account_repos(
@@ -340,9 +339,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
             let st = state.read(cx).clone();
             let current_query = repo_input.read(cx).value().to_string();
             let default_host = default_host_for_provider(&provider_id_owned);
-            let show_host_in_pill = accounts_rc
-                .iter()
-                .any(|acc| acc.host != default_host);
+            let show_host_in_pill = accounts_rc.iter().any(|acc| acc.host != default_host);
 
             let selected_account = st
                 .selected_account_id
@@ -350,22 +347,15 @@ pub(crate) fn open_forge_remote_repo_dialog(
                 .and_then(|id| accounts_rc.iter().find(|acc| acc.id == id))
                 .cloned();
 
-            let mut body = div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(
-                            t!(
-                                "forge.remote_repo.subtitle_provider",
-                                provider = provider_name.as_str()
-                            )
-                            .to_string(),
-                        ),
-                );
+            let mut body = div().flex().flex_col().gap(px(10.0)).child(
+                div().text_xs().text_color(colors.muted_foreground).child(
+                    t!(
+                        "forge.remote_repo.subtitle_provider",
+                        provider = provider_name.as_str()
+                    )
+                    .to_string(),
+                ),
+            );
 
             if !accounts_rc.is_empty() {
                 let mut account_pills = div().flex().flex_wrap().items_center().gap_1p5();
@@ -381,12 +371,11 @@ pub(crate) fn open_forge_remote_repo_dialog(
                     let host_click = Arc::clone(&host_api);
                     let cache_click = Rc::clone(&account_repos_cache);
                     let acc_click = acc.clone();
-                    let btn = Button::new(SharedString::from(format!(
-                        "forge-remote-account-{idx}"
-                    )))
-                    .xsmall()
-                    .disabled(st.busy)
-                    .label(pill_label);
+                    let btn =
+                        Button::new(SharedString::from(format!("forge-remote-account-{idx}")))
+                            .xsmall()
+                            .disabled(st.busy)
+                            .label(pill_label);
                     let btn = if is_selected {
                         btn.primary()
                     } else {
@@ -478,48 +467,38 @@ pub(crate) fn open_forge_remote_repo_dialog(
                 let provider_refresh = Rc::clone(&provider_rc);
                 let host_refresh = Arc::clone(&host_api);
                 let cache_refresh = Rc::clone(&account_repos_cache);
-                let mut picker_box = div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(
-                                        t!(
-                                            "forge.remote_repo.repo_list_label",
-                                            count = filtered.len()
-                                        )
-                                        .to_string(),
-                                    ),
-                            )
-                            .child(
-                                Button::new("forge-remote-repo-refresh")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Icon::new(AssetIconName::RefreshCw).size_3())
-                                    .label(t!("forge.remote_repo.refresh").to_string())
-                                    .disabled(st.repos_loading || st.busy)
-                                    .on_click(move |_, window, cx| {
-                                        trigger_load_account_repos(
-                                            state_refresh.clone(),
-                                            Rc::clone(&provider_refresh),
-                                            Arc::clone(&host_refresh),
-                                            Rc::clone(&cache_refresh),
-                                            Some(acc_for_refresh.clone()),
-                                            true,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
+                let mut picker_box = div().flex().flex_col().gap_1().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div().text_xs().text_color(colors.muted_foreground).child(
+                                t!("forge.remote_repo.repo_list_label", count = filtered.len())
+                                    .to_string(),
                             ),
-                    );
+                        )
+                        .child(
+                            Button::new("forge-remote-repo-refresh")
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(AssetIconName::RefreshCw).size_3())
+                                .label(t!("forge.remote_repo.refresh").to_string())
+                                .disabled(st.repos_loading || st.busy)
+                                .on_click(move |_, window, cx| {
+                                    trigger_load_account_repos(
+                                        state_refresh.clone(),
+                                        Rc::clone(&provider_refresh),
+                                        Arc::clone(&host_refresh),
+                                        Rc::clone(&cache_refresh),
+                                        Some(acc_for_refresh.clone()),
+                                        true,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        ),
+                );
 
                 let list_content: gpui_kit::AnyElement = if st.repos_loading && st.repos.is_empty()
                 {
@@ -670,7 +649,12 @@ pub(crate) fn open_forge_remote_repo_dialog(
 
             body = body
                 .when_some(st.status, |el, msg| {
-                    el.child(div().text_xs().text_color(colors.muted_foreground).child(msg))
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(msg),
+                    )
                 })
                 .when_some(st.error, |el, msg| {
                     el.child(div().text_xs().text_color(colors.danger).child(msg))
@@ -752,9 +736,8 @@ pub(crate) fn open_forge_remote_repo_dialog(
                                     };
 
                                     let binding_key = repo_binding_key(&repo_ref);
-                                    if let Some(acc) = selected_account_submit
-                                        .as_ref()
-                                        .filter(|acc| {
+                                    if let Some(acc) =
+                                        selected_account_submit.as_ref().filter(|acc| {
                                             acc.provider == provider.id()
                                                 && acc.host == repo_ref.host
                                         })
@@ -784,8 +767,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
                                     }
 
                                     let origin = githunk_plugin_forge_vfs::forge_virtual_origin(
-                                        &repo_ref,
-                                        None,
+                                        &repo_ref, None,
                                     );
                                     let virtual_path =
                                         githunk_plugin_forge_vfs::forge_virtual_path(&repo_ref);
@@ -803,8 +785,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
                                     let state_done = state_submit.clone();
                                     window
                                         .spawn(cx, async move |cx| {
-                                            let connect_res =
-                                                router.connect(origin.clone()).await;
+                                            let connect_res = router.connect(origin.clone()).await;
                                             let _ = cx.update(|window, cx| match connect_res {
                                                 Ok(_) => {
                                                     window.close_dialog(cx);

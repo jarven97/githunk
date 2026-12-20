@@ -353,6 +353,7 @@ struct FilteredGroup {
 }
 
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum PaletteRow {
     Heading {
         label: SharedString,

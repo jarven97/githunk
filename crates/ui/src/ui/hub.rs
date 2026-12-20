@@ -467,7 +467,7 @@ fn render_repo_row(
     let tooltip = SharedString::from(display_path.clone());
 
     let preferred_action = can_open_external
-        .then(|| preferred_app)
+        .then_some(preferred_app)
         .flatten()
         .map(|app| {
             let tooltip = crate::t!("open_in.tooltip", app = app.label.as_str()).to_string();

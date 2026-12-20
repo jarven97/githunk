@@ -442,7 +442,7 @@ impl CommandTerminalGrid {
         };
         let mut grid_rows = vec![vec![default_cell; screen_cols]; screen_lines];
 
-        for view_row in 0..screen_lines {
+        for (view_row, dst_row) in grid_rows.iter_mut().enumerate().take(screen_lines) {
             let visual_idx = visible_start + view_row;
             let Some(src_row) = visual_rows.get(visual_idx) else {
                 break;
@@ -468,7 +468,7 @@ impl CommandTerminalGrid {
                 if cell.style.hidden {
                     fg = bg.unwrap_or(colors.background);
                 }
-                grid_rows[view_row][col_idx] = RenderedCell {
+                dst_row[col_idx] = RenderedCell {
                     c: cell.c,
                     fg,
                     bg,
@@ -503,6 +503,7 @@ impl CommandTerminalGrid {
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn build_visual_rows(
         &self,
         cols: usize,

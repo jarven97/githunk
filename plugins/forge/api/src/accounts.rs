@@ -254,49 +254,47 @@ pub fn resolve_account_for_repo<'a>(
     }
 
     // Tier 2: SSH Host alias match.
-    if let Some(alias) = remote_ssh_alias.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(acc) = candidates
+    if let Some(alias) = remote_ssh_alias.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(acc) = candidates
             .iter()
             .copied()
             .find(|a| a.ssh_hosts.iter().any(|h| h.eq_ignore_ascii_case(alias)))
-        {
-            return Some(ResolvedForgeAccount {
-                account: acc,
-                reason: AccountMatchReason::SshHostAlias,
-            });
-        }
+    {
+        return Some(ResolvedForgeAccount {
+            account: acc,
+            reason: AccountMatchReason::SshHostAlias,
+        });
     }
 
     // Tier 3: Owner / Org match (full namespace or top-level group for GitLab subgroups).
     let namespace = repo.namespace.trim();
     let top_group = namespace.split('/').next().unwrap_or(namespace);
-    if !namespace.is_empty() {
-        if let Some(acc) = candidates.iter().copied().find(|a| {
+    if !namespace.is_empty()
+        && let Some(acc) = candidates.iter().copied().find(|a| {
             a.login.eq_ignore_ascii_case(namespace)
                 || a.login.eq_ignore_ascii_case(top_group)
                 || a.orgs.iter().any(|org| {
                     org.eq_ignore_ascii_case(namespace) || org.eq_ignore_ascii_case(top_group)
                 })
-        }) {
-            return Some(ResolvedForgeAccount {
-                account: acc,
-                reason: AccountMatchReason::OwnerOrOrg,
-            });
-        }
+        })
+    {
+        return Some(ResolvedForgeAccount {
+            account: acc,
+            reason: AccountMatchReason::OwnerOrOrg,
+        });
     }
 
     // Tier 4: Local Git `user.email` match.
-    if let Some(email) = local_git_email.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(acc) = candidates
+    if let Some(email) = local_git_email.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(acc) = candidates
             .iter()
             .copied()
             .find(|a| a.emails.iter().any(|e| e.eq_ignore_ascii_case(email)))
-        {
-            return Some(ResolvedForgeAccount {
-                account: acc,
-                reason: AccountMatchReason::LocalGitEmail,
-            });
-        }
+    {
+        return Some(ResolvedForgeAccount {
+            account: acc,
+            reason: AccountMatchReason::LocalGitEmail,
+        });
     }
 
     // Tier 5: Host default account (fallback to first candidate).
@@ -333,16 +331,16 @@ pub fn parse_ssh_config_aliases(content: &str) -> BTreeMap<String, String> {
                 })
                 .map(|token| token.to_ascii_lowercase())
                 .collect();
-        } else if key.eq_ignore_ascii_case("hostname") {
-            if let Some(hostname) = parts.next() {
-                let real_host = hostname.trim().to_ascii_lowercase();
-                if !real_host.is_empty() {
-                    for alias in &current_hosts {
-                        if alias != &real_host {
-                            aliases
-                                .entry(alias.clone())
-                                .or_insert_with(|| real_host.clone());
-                        }
+        } else if key.eq_ignore_ascii_case("hostname")
+            && let Some(hostname) = parts.next()
+        {
+            let real_host = hostname.trim().to_ascii_lowercase();
+            if !real_host.is_empty() {
+                for alias in &current_hosts {
+                    if alias != &real_host {
+                        aliases
+                            .entry(alias.clone())
+                            .or_insert_with(|| real_host.clone());
                     }
                 }
             }

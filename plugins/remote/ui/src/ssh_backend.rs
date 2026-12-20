@@ -37,11 +37,13 @@ struct RemoteOriginSlot {
 
 /// [`OriginBackendProvider`] managing Remote-SSH connections and transport
 /// lifecycle for [`RepoOrigin::RemoteSsh`].
+type DropEventReceiver = Rc<RefCell<Option<UnboundedReceiver<(String, String)>>>>;
+
 pub struct SshOriginBackendProvider {
     remotes: Rc<RefCell<HashMap<String, RemoteOriginSlot>>>,
     ssh_connector: SshConnectorFn,
     drop_tx: UnboundedSender<(String, String)>,
-    drop_rx: Rc<RefCell<Option<UnboundedReceiver<(String, String)>>>>,
+    drop_rx: DropEventReceiver,
 }
 
 impl SshOriginBackendProvider {

@@ -703,14 +703,13 @@ impl AppShell {
                 );
                 if let Some((group_name, group_color)) =
                     self.plugins.origin_default_workspace(&origin)
-                {
-                    if self.tab_state.workspaces.assign_repo_id_to_named_workspace(
+                    && self.tab_state.workspaces.assign_repo_id_to_named_workspace(
                         &session_id,
                         &group_name,
                         group_color,
-                    ) {
-                        self.save_workspaces(cx);
-                    }
+                    )
+                {
+                    self.save_workspaces(cx);
                 }
                 let id = self.tab_state.next_tab_id;
                 self.tab_state.next_tab_id += 1;
@@ -844,14 +843,13 @@ impl AppShell {
                 );
                 if let Some((group_name, group_color)) =
                     self.plugins.origin_default_workspace(&origin)
-                {
-                    if self.tab_state.workspaces.assign_repo_id_to_named_workspace(
+                    && self.tab_state.workspaces.assign_repo_id_to_named_workspace(
                         &session_id,
                         &group_name,
                         group_color,
-                    ) {
-                        self.save_workspaces(cx);
-                    }
+                    )
+                {
+                    self.save_workspaces(cx);
                 }
                 let id = self.tab_state.next_tab_id;
                 self.tab_state.next_tab_id += 1;
@@ -923,7 +921,7 @@ impl AppShell {
     ///   `discover_workspace_repositories`:
     ///   - 0 repos -> surfaces `hub.workspace_empty` error.
     ///   - 1 repo -> opens that single repository directly.
-    ///   - >= 2 repos -> creates or reuses an origin-aware workspace and opens
+    ///   - 2 or more repos -> creates or reuses an origin-aware workspace and opens
     ///     the first repository active and the rest lazily.
     pub fn open_folder_for_origin(
         &mut self,
