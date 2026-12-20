@@ -28,7 +28,7 @@ sync.last_error_tooltip: "上次同步失败：%{error}"
 hub.status_missing: 路径不存在
 hub.status_clean: 干净
 hub.status_no_upstream: 未关联上游
-hub.status_worktree: Worktree
+hub.status_worktree: 工作树
 hub.status_detached: 游离 HEAD
 common.choose_directory: 选择目录…
 settings.title: 设置
@@ -281,7 +281,7 @@ sidebar.show_group: "显示%{title}（%{count}）"
 sidebar.search_placeholder: 搜索分支、标签…
 sidebar.search_placeholder_branches: 搜索分支…
 sidebar.search_placeholder_tags: 搜索标签…
-sidebar.search_placeholder_stashes: 搜索贮藏…
+sidebar.search_placeholder_stashes: 搜索储藏…
 sidebar.search_placeholder_worktrees: 搜索工作树…
 sidebar.search_placeholder_submodules: 搜索子模块…
 sidebar.search_no_results: 未找到匹配项
@@ -504,7 +504,7 @@ workspace.delete: 删除工作区
 workspace.open_all: 全部打开
 workspace.pull_all: 批量拉取
 workspace.pull_all_ff_tooltip: "以 --ff-only 安全拉取所有干净仓库"
-workspace.pull_all_rebase: Rebase 拉取
+workspace.pull_all_rebase: 变基拉取
 workspace.pull_all_rebase_tooltip: "使用 --rebase --autostash 批量拉取工作区仓库"
 workspace.pulling_all: 拉取中…
 hub.pull_queued: 排队中
@@ -560,7 +560,7 @@ toolbar.pull_options: 拉取选项
 toolbar.pull_fetch_all: 获取全部（Fetch All）
 toolbar.pull_ff: 拉取（尽可能快进）
 toolbar.pull_ff_only: 拉取（仅快进）
-toolbar.pull_rebase: 拉取（变基 Rebase）
+toolbar.pull_rebase: 拉取（变基）
 toolbar.push: 推送
 toolbar.push_tooltip: 将提交推送到远程
 toolbar.branch: 分支
@@ -673,9 +673,9 @@ commit_menu.solo_exit: 退出 Solo
 commit_menu.hide: 隐藏
 commit_menu.hide_named: "隐藏 %{name}"
 commit_menu.show_named: "显示 %{name}"
-commit_menu.abort_rebase: 中止 Rebase
-commit_menu.aborting_rebase: 正在中止 Rebase…
-commit_menu.rebase_aborted: 已中止 Rebase
+commit_menu.abort_rebase: 中止变基
+commit_menu.aborting_rebase: 正在中止变基…
+commit_menu.rebase_aborted: 已中止变基
 commit_menu.deleting_remote_branch: 正在删除远程分支…
 commit_menu.renaming_branch: 正在重命名分支…
 commit_menu.setting_upstream: 正在设置上游分支…
@@ -1167,8 +1167,8 @@ history.restored_notice: "已将 %{path} 恢复至 %{rev}"
 history.hide_patch: 收起补丁
 history.renamed_from: "当时路径：%{path}"
 rebase.menu_action: "从此提交开始交互式变基…"
-rebase.continue_action: 继续 Rebase
-rebase.skip_action: 跳过当前 Rebase 提交
+rebase.continue_action: 继续变基
+rebase.skip_action: 跳过当前变基提交
 rebase.title: "交互式变基工作台（基点 %{base}）"
 rebase.description: "调整提交顺序，或设置 pick / reword / squash / fixup / drop（共 %{count} 个提交，按时间从旧到新）。"
 rebase.new_message_placeholder: 输入新的提交信息…
@@ -1263,9 +1263,9 @@ git_lfs_missing.description_error: "该 Git 操作失败，因为当前仓库使
 git_lfs_missing.install_hint: "请在终端运行以下命令安装 Git LFS，安装完成后再重试："
 git_lfs_missing.copy_command: 复制安装命令
 git_lfs_missing.copied_notice: 已复制 Git LFS 安装命令。
-worktree_force_remove.title: 确定强制删除 Worktree？
-worktree_force_remove.description_changes: "Worktree「%{path}」包含未提交的修改或未跟踪文件。强制删除将永久丢弃这些未提交的改动，且无法恢复。"
-worktree_force_remove.description_submodules: "Worktree「%{path}」包含子模块，无法常规删除。强制删除将永久移除该 worktree 目录及其中的未提交改动。"
+worktree_force_remove.title: 确定强制删除工作树？
+worktree_force_remove.description_changes: "工作树「%{path}」包含未提交的修改或未跟踪文件。强制删除将永久丢弃这些未提交的改动，且无法恢复。"
+worktree_force_remove.description_submodules: "工作树「%{path}」包含子模块，无法常规删除。强制删除将永久移除该工作树目录及其中的未提交改动。"
 worktree_force_remove.confirm: 强制删除
 worktree_force_remove.forcing: 正在强制删除 worktree...
 hub.web.connected_hint: 从已连接的 GitHunk Server 选择仓库在新标签页打开，或启动内置交互式 Demo 仓库。

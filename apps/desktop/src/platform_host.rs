@@ -328,8 +328,8 @@ impl AppHost for DesktopAppHost {
             .arg(path)
             .spawn();
         #[cfg(target_os = "windows")]
-        let spawn_result = std::process::Command::new("cmd")
-            .args(["/c", "start", ""])
+        let spawn_result = std::process::Command::new("rundll32.exe")
+            .arg("shell32.dll,ShellExec_RunDLL")
             .arg(path)
             .spawn();
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]

@@ -261,10 +261,76 @@ fn send_via_curl_blocking(
 }
 
 #[cfg(not(target_family = "wasm"))]
+struct BlockingThreadFuture<T: Send + 'static> {
+    state: std::sync::Arc<std::sync::Mutex<(Option<T>, Option<std::task::Waker>)>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl<T: Send + 'static> BlockingThreadFuture<T> {
+    fn spawn<F>(thread_name: &str, f: F) -> Self
+    where
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let state: std::sync::Arc<std::sync::Mutex<(Option<T>, Option<std::task::Waker>)>> =
+            std::sync::Arc::new(std::sync::Mutex::new((None, None)));
+        let task = std::sync::Arc::new(std::sync::Mutex::new(Some(f)));
+        let bg_state = std::sync::Arc::clone(&state);
+        let bg_task = std::sync::Arc::clone(&task);
+        let spawn_res = std::thread::Builder::new()
+            .name(thread_name.to_owned())
+            .spawn(move || {
+                let Some(f) = bg_task.lock().ok().and_then(|mut g| g.take()) else {
+                    return;
+                };
+                let value = f();
+                let waker = if let Ok(mut guard) = bg_state.lock() {
+                    guard.0 = Some(value);
+                    guard.1.take()
+                } else {
+                    None
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            });
+        if spawn_res.is_err()
+            && let Some(f) = task.lock().ok().and_then(|mut g| g.take())
+        {
+            let value = f();
+            if let Ok(mut guard) = state.lock() {
+                guard.0 = Some(value);
+            }
+        }
+        Self { state }
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl<T: Send + 'static> std::future::Future for BlockingThreadFuture<T> {
+    type Output = T;
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let Ok(mut guard) = self.state.lock() else {
+            return std::task::Poll::Pending;
+        };
+        if let Some(value) = guard.0.take() {
+            return std::task::Poll::Ready(value);
+        }
+        guard.1 = Some(cx.waker().clone());
+        std::task::Poll::Pending
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
 impl ForgeHttpTransport for CurlHttpTransport {
     fn send(&self, request: ForgeHttpRequest) -> ForgeFuture<ForgeHttpResponse> {
         let timeout_secs = self.timeout_secs;
-        Box::pin(async move { send_via_curl_blocking(timeout_secs, request) })
+        Box::pin(BlockingThreadFuture::spawn("githunk-forge-http", move || {
+            send_via_curl_blocking(timeout_secs, request)
+        }))
     }
 }
 
@@ -290,5 +356,33 @@ mod tests {
             escape_curl_config_value("Bearer \"a\\b\"\r\nc"),
             "\"Bearer \\\"a\\\\b\\\"  c\""
         );
+    }
+
+    #[test]
+    fn blocking_thread_future_runs_off_calling_thread_and_resolves() {
+        use std::future::Future as _;
+        use std::pin::Pin;
+        use std::sync::Arc;
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct NotifyWaker(std::thread::Thread);
+        impl Wake for NotifyWaker {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+
+        let caller_tid = std::thread::current().id();
+        let mut fut =
+            BlockingThreadFuture::spawn("test-forge-bg", || std::thread::current().id());
+        let waker = Waker::from(Arc::new(NotifyWaker(std::thread::current())));
+        let mut cx = Context::from_waker(&waker);
+        let worker_tid = loop {
+            match Pin::new(&mut fut).poll(&mut cx) {
+                Poll::Ready(tid) => break tid,
+                Poll::Pending => std::thread::park_timeout(std::time::Duration::from_millis(50)),
+            }
+        };
+        assert_ne!(worker_tid, caller_tid);
     }
 }

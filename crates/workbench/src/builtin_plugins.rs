@@ -37,7 +37,7 @@ impl SettingKey for LogPanelAutoScrollSetting {
 pub struct LogPanelPlugin;
 
 impl LogPanelPlugin {
-    pub const ID: &'static str = "githunk.log-panel";
+    pub const ID: &'static str = "githunk.log_panel";
 
     pub fn new() -> Self {
         Self
@@ -64,13 +64,13 @@ impl WorkbenchPlugin for LogPanelPlugin {
     }
 
     fn display_name(&self) -> String {
-        "Log & Reflog Panel".to_owned()
+        "Bottom Panel & Logs".to_owned()
     }
 
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             id: Self::ID,
-            display_name: "Log & Reflog Panel",
+            display_name: "Bottom Panel & Logs",
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,

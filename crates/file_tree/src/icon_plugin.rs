@@ -58,7 +58,7 @@ impl FileIconProvider for BuiltinFileIconProvider {
 pub struct BuiltinIconPackPlugin;
 
 impl BuiltinIconPackPlugin {
-    pub const ID: &'static str = "githunk.builtin-icons";
+    pub const ID: &'static str = "githunk.icons";
 }
 
 impl WorkbenchPlugin for BuiltinIconPackPlugin {

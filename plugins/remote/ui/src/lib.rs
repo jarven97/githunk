@@ -44,11 +44,11 @@ impl Default for SshRemotePlugin {
 
 pub struct RemoteSshConnectCommand;
 impl CommandMarker for RemoteSshConnectCommand {
-    const ID: &'static str = "remote-ssh.connect";
+    const ID: &'static str = "remote_ssh.connect";
 }
 
 impl SshRemotePlugin {
-    pub const ID: &'static str = "remote-ssh";
+    pub const ID: &'static str = "githunk.remote_ssh";
     pub const CMD_CONNECT: &'static str = RemoteSshConnectCommand::ID;
 
     pub fn new(delivery_runner: Option<AsyncDeliveryRunner>) -> Self {

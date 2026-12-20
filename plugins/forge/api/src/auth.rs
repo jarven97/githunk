@@ -193,8 +193,9 @@ impl LoopbackOAuthListener {
         &self.redirect_uri
     }
 
-    /// Blocks until a single OAuth callback hits `/callback`, verifies `state`,
-    /// writes a clean HTML response, and returns the authorization `code`.
+    /// Blocks until an OAuth callback hits `/callback`, ignoring unrelated
+    /// browser probes (such as `/favicon.ico` or empty preconnect sockets),
+    /// verifies `state`, writes a clean HTML response, and returns `code`.
     pub fn wait_for_code(
         self,
         expected_state: &str,
@@ -206,40 +207,79 @@ impl LoopbackOAuthListener {
             .set_nonblocking(true)
             .map_err(|err| ForgeError::Network(format!("loopback nonblocking failed: {err}")))?;
         let deadline = std::time::Instant::now() + timeout;
-        let mut stream = loop {
-            match self.listener.accept() {
-                Ok((stream, _)) => break stream,
+        loop {
+            let mut stream = match self.listener.accept() {
+                Ok((stream, _)) => stream,
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     if std::time::Instant::now() >= deadline {
                         return Err(ForgeError::Network("OAuth authorization timed out".into()));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
+                    continue;
                 }
                 Err(err) => {
                     return Err(ForgeError::Network(format!(
                         "OAuth loopback accept failed: {err}"
                     )));
                 }
+            };
+
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut buf = [0u8; 4096];
+            let n = match stream.read(&mut buf) {
+                Ok(0) => continue,
+                Ok(n) => n,
+                Err(_) => continue,
+            };
+            let request = String::from_utf8_lossy(&buf[..n]);
+            match handle_loopback_request(&request, expected_state) {
+                LoopbackRequestOutcome::Ignore { response } => {
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                    continue;
+                }
+                LoopbackRequestOutcome::Handled { response, result } => {
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                    return result;
+                }
             }
-        };
-
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-        let mut buf = [0u8; 4096];
-        let n = stream
-            .read(&mut buf)
-            .map_err(|err| ForgeError::Network(format!("failed to read OAuth callback: {err}")))?;
-        let request = String::from_utf8_lossy(&buf[..n]);
-        let (status_line, html_body, result) =
-            parse_oauth_callback_request(&request, expected_state);
-
-        let response = format!(
-            "{status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html_body}",
-            html_body.len()
-        );
-        let _ = stream.write_all(response.as_bytes());
-        let _ = stream.flush();
-        result
+        }
     }
+}
+
+#[cfg(not(target_family = "wasm"))]
+enum LoopbackRequestOutcome {
+    Ignore {
+        response: &'static str,
+    },
+    Handled {
+        response: String,
+        result: Result<String, ForgeError>,
+    },
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn handle_loopback_request(request: &str, expected_state: &str) -> LoopbackRequestOutcome {
+    let target = request
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or("");
+    let path = target.split_once('?').map_or(target, |(p, _)| p);
+    if path != "/callback" {
+        return LoopbackRequestOutcome::Ignore {
+            response: "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        };
+    }
+
+    let (status_line, html_body, result) = parse_oauth_callback_request(request, expected_state);
+    let response = format!(
+        "{status_line}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html_body}",
+        html_body.len()
+    );
+    LoopbackRequestOutcome::Handled { response, result }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -376,5 +416,34 @@ mod tests {
             "xyz-state",
         );
         assert!(matches!(denied, Err(ForgeError::Unauthenticated(_))));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn loopback_request_handler_ignores_favicon_and_handles_callback() {
+        match handle_loopback_request(
+            "GET /favicon.ico HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            "state-ok",
+        ) {
+            LoopbackRequestOutcome::Ignore { response } => {
+                assert!(response.starts_with("HTTP/1.1 404 Not Found"));
+            }
+            LoopbackRequestOutcome::Handled { .. } => {
+                panic!("favicon probe should be ignored, not handled as OAuth callback");
+            }
+        }
+
+        match handle_loopback_request(
+            "GET /callback?code=real_code_77&state=state-ok HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            "state-ok",
+        ) {
+            LoopbackRequestOutcome::Handled { response, result } => {
+                assert!(response.starts_with("HTTP/1.1 200 OK"));
+                assert_eq!(result.expect("should accept OAuth code"), "real_code_77");
+            }
+            LoopbackRequestOutcome::Ignore { .. } => {
+                panic!("callback path should be handled");
+            }
+        }
     }
 }

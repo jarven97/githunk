@@ -56,7 +56,7 @@ impl CommandMarker for ForgeIssuesCommand {
 }
 
 impl ForgePlugin {
-    pub const ID: &'static str = "forge";
+    pub const ID: &'static str = "githunk.forge";
     pub const CMD_AUTH: &'static str = ForgeAuthCommand::ID;
     pub const CMD_PULL_REQUESTS: &'static str = ForgePullRequestsCommand::ID;
     pub const CMD_ISSUES: &'static str = ForgeIssuesCommand::ID;

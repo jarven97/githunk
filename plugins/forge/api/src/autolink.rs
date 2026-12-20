@@ -1,4 +1,5 @@
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,8 @@ pub struct AutolinkSpan {
     pub closing_keyword: Option<String>,
 }
 
+const MAX_CUSTOM_REGEX_CACHE: usize = 128;
+
 fn builtin_issue_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -49,6 +52,24 @@ fn builtin_issue_regex() -> &'static Regex {
         )
         .expect("valid builtin autolink regex")
     })
+}
+
+fn cached_custom_regex(pattern: &str) -> Option<Regex> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(compiled) = guard.get(pattern)
+    {
+        return compiled.clone();
+    }
+    let compiled = Regex::new(pattern).ok();
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_CUSTOM_REGEX_CACHE {
+            guard.clear();
+        }
+        guard.insert(pattern.to_owned(), compiled.clone());
+    }
+    compiled
 }
 
 /// Parses `#123`, `!45`, `Fixes #123`, `owner/repo#42`, and optional custom
@@ -92,7 +113,7 @@ pub fn parse_autolinks(text: &str, custom_rules: &[AutolinkRule]) -> Vec<Autolin
     }
 
     for rule in custom_rules {
-        let Ok(re) = Regex::new(&rule.pattern) else {
+        let Some(re) = cached_custom_regex(&rule.pattern) else {
             continue;
         };
         for m in re.find_iter(text) {

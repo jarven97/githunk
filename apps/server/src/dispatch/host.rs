@@ -7,9 +7,9 @@ pub(super) fn reveal_path_on_host(target: &Path) -> Result<(), RpcError> {
     let mut cmd = {
         let mut c = std::process::Command::new("open");
         if target.is_file() {
-            c.arg("-R").arg(target);
+            c.arg("-R").arg("--").arg(target);
         } else {
-            c.arg(target);
+            c.arg("--").arg(target);
         }
         c
     };
@@ -74,6 +74,7 @@ pub(super) fn open_path_in_editor_on_host(
             std::process::Command::new("open")
                 .arg("-a")
                 .arg(app)
+                .arg("--")
                 .arg(target)
                 .spawn()
                 .map_err(|e| {
@@ -85,6 +86,7 @@ pub(super) fn open_path_in_editor_on_host(
             let status = std::process::Command::new("open")
                 .arg("-a")
                 .arg(app)
+                .arg("--")
                 .arg(target)
                 .status();
             if status.is_ok_and(|s| s.success()) {
