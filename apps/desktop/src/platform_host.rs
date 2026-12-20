@@ -240,6 +240,7 @@ pub(crate) fn new_desktop_app(
         window,
         cx,
     )
+    .with_repo_source_provider(Rc::new(githunk_remote_ui::SshRepoSourceProvider::new()))
 }
 
 /// Desktop implementation of [`AppHost`] backed by native OS integrations.

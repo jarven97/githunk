@@ -656,7 +656,7 @@ impl AppShell {
                 cx,
             );
             let app_open_picker = app_handle.clone();
-            let app_connect_ssh = app_handle.clone();
+            let app_open_repo_source = app_handle.clone();
             let app_clone_repo = app_handle.clone();
             let app_init_repo = app_handle.clone();
 
@@ -799,7 +799,14 @@ impl AppShell {
                     busy_message: open_busy.as_deref(),
                     preferred_open_in_app,
                     installed_open_in_apps,
-                    can_connect_ssh: self.host.capabilities().can_connect_ssh,
+                    repo_sources: self
+                        .repo_source_providers
+                        .iter()
+                        .map(|p| ui::HubRepoSourceEntry {
+                            id: p.id(),
+                            label: p.hub_label(),
+                        })
+                        .collect(),
                     origin_filter,
                     has_remote_repos,
                     local_repo_count,
@@ -811,9 +818,9 @@ impl AppShell {
                             .update(cx, |app, cx| app.open_picker(window, cx))
                             .ok();
                     }),
-                    on_connect_ssh: std::rc::Rc::new(move |_, window, cx| {
-                        app_connect_ssh
-                            .update(cx, |app, cx| app.open_remote_ssh_dialog(window, cx))
+                    on_open_repo_source: std::rc::Rc::new(move |id, window, cx| {
+                        app_open_repo_source
+                            .update(cx, |app, cx| app.open_repo_source_dialog(&id, window, cx))
                             .ok();
                     }),
                     on_clone_repo: std::rc::Rc::new(move |_, window, cx| {

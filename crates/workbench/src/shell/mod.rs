@@ -1255,6 +1255,7 @@ pub struct AppShell {
     pub services: githunk_backend::AppServices,
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub platform_callbacks: githunk_ui::ShellPlatformCallbacks,
+    pub repo_source_providers: Vec<Rc<dyn crate::RepoSourceProvider>>,
     pub titlebar_view: Entity<render::TitlebarView>,
     pub sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub host_adapter: githunk_ui::WorkspaceHostAdapter,
@@ -1785,6 +1786,7 @@ impl AppShell {
             services,
             host,
             platform_callbacks,
+            repo_source_providers: Vec::new(),
             titlebar_view,
             sidebar_view,
             host_adapter,
@@ -1867,6 +1869,14 @@ impl AppShell {
         } else {
             apply_theme(preference, window, cx);
         }
+    }
+
+    pub fn with_repo_source_provider(
+        mut self,
+        provider: Rc<dyn crate::RepoSourceProvider>,
+    ) -> Self {
+        self.repo_source_providers.push(provider);
+        self
     }
 
     pub fn ui_zoom(&self) -> f32 {

@@ -1,0 +1,18 @@
+[package]
+name = "githunk-remote-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-backend = { path = "../backend" }
+githunk-git-types = { path = "../git_types" }
+githunk-logger = { path = "../logger" }
+githunk-remote-client = { path = "../remote_client" }
+githunk-workbench = { path = "../workbench" }
+gpui-kit.workspace = true
+rust-i18n.workspace = true
+
+[lints]
+workspace = true

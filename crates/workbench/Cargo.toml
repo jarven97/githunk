@@ -31,7 +31,6 @@ serde_json.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-githunk-remote-client = { path = "../remote_client" }
 githunk-terminal = { path = "../terminal" }
 gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 tree-sitter.workspace = true

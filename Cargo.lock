@@ -2627,6 +2627,7 @@ dependencies = [
  "githunk-pet",
  "githunk-platform",
  "githunk-remote-client",
+ "githunk-remote-ui",
  "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",
@@ -2797,6 +2798,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-remote-ui"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-backend",
+ "githunk-git-types",
+ "githunk-logger",
+ "githunk-remote-client",
+ "githunk-workbench",
+ "gpui-kit",
+ "rust-i18n",
+]
+
+[[package]]
 name = "githunk-review-ledger"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -2934,7 +2948,6 @@ dependencies = [
  "githunk-logger",
  "githunk-pet",
  "githunk-platform",
- "githunk-remote-client",
  "githunk-review-ledger",
  "githunk-review-model",
  "githunk-terminal",

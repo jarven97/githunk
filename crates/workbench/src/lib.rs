@@ -8,10 +8,12 @@ macro_rules! t {
 pub(crate) use t;
 
 pub mod mru;
+pub mod repo_source;
 pub mod shell;
 mod shell_ui;
 pub mod terminal_shim;
 
+pub use repo_source::{RepoSourceConnectContext, RepoSourceProvider};
 pub use shell::AppShell;
 
 #[cfg(all(test, not(target_family = "wasm")))]

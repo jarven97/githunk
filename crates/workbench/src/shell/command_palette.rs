@@ -280,7 +280,19 @@ impl AppShell {
             repo,
             tab_count,
             active_tab_index,
-            can_connect_ssh: self.host.capabilities().can_connect_ssh,
+            repo_sources: self
+                .repo_source_providers
+                .iter()
+                .map(|p| ui::CommandPaletteRepoSource {
+                    id: p.id().to_owned(),
+                    label: p.command_palette_label(),
+                    keywords: p
+                        .command_palette_keywords()
+                        .iter()
+                        .map(|s| (*s).to_owned())
+                        .collect(),
+                })
+                .collect(),
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,
@@ -494,7 +506,9 @@ impl AppShell {
             }
             CommandPaletteAction::CloseAllTabs => self.close_all_tabs(cx),
             CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
-            CommandPaletteAction::ConnectRemoteSsh => self.open_remote_ssh_dialog(window, cx),
+            CommandPaletteAction::OpenRepoSource(id) => {
+                self.open_repo_source_dialog(&id, window, cx)
+            }
             CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
             CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
             CommandPaletteAction::OpenWorkspace => self.open_picker(window, cx),

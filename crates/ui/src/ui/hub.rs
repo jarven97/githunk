@@ -106,6 +106,12 @@ pub struct HubRepoOriginMeta {
     pub connection_state: Option<HubOriginConnectionState>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubRepoSourceEntry {
+    pub id: &'static str,
+    pub label: String,
+}
+
 pub struct HubProps<'a> {
     pub navigation_rail: AnyElement,
     pub recent: Vec<PathBuf>,
@@ -124,7 +130,7 @@ pub struct HubProps<'a> {
     pub busy_message: Option<&'a str>,
     pub preferred_open_in_app: Option<HubExternalApp>,
     pub installed_open_in_apps: Rc<[HubExternalApp]>,
-    pub can_connect_ssh: bool,
+    pub repo_sources: Vec<HubRepoSourceEntry>,
     pub origin_filter: HubOriginFilter,
     pub has_remote_repos: bool,
     pub local_repo_count: usize,
@@ -142,7 +148,7 @@ type HubOriginFilterFn = Rc<dyn Fn(HubOriginFilter, &mut Window, &mut App)>;
 
 pub struct HubCallbacks {
     pub on_open_picker: HubClickFn,
-    pub on_connect_ssh: HubClickFn,
+    pub on_open_repo_source: HubStringWindowFn,
     pub on_clone_repo: HubClickFn,
     pub on_init_repo: HubClickFn,
     pub on_create_workspace: HubClickFn,
@@ -843,7 +849,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
     let installed_apps = props.installed_open_in_apps;
 
     let on_open_picker = callbacks.on_open_picker.clone();
-    let on_connect_ssh = callbacks.on_connect_ssh.clone();
+    let on_open_repo_source = callbacks.on_open_repo_source.clone();
     let on_clone_repo = callbacks.on_clone_repo.clone();
     let on_init_repo = callbacks.on_init_repo.clone();
     let on_create_workspace = callbacks.on_create_workspace.clone();
@@ -1321,18 +1327,17 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                         .disabled(busy)
                         .on_click(move |e, w, cx| on_open_picker(e, w, cx)),
                 )
-                .when(props.can_connect_ssh, |row| {
-                    let on_connect_ssh = on_connect_ssh.clone();
-                    row.child(
-                        Button::new("hub-connect-ssh")
-                            .small()
-                            .icon(Icon::new(IconName::Globe))
-                            .label(crate::t!("hub.remote_ssh").to_string())
-                            .outline()
-                            .disabled(busy)
-                            .on_click(move |e, w, cx| on_connect_ssh(e, w, cx)),
-                    )
-                })
+                .children(props.repo_sources.into_iter().map(|source| {
+                    let id = source.id.to_owned();
+                    let on_open_repo_source = on_open_repo_source.clone();
+                    Button::new(SharedString::from(format!("hub-repo-source:{}", source.id)))
+                        .small()
+                        .icon(Icon::new(IconName::Globe))
+                        .label(source.label)
+                        .outline()
+                        .disabled(busy)
+                        .on_click(move |_, w, cx| on_open_repo_source(id.clone(), w, cx))
+                }))
                 .child(
                     Button::new("hub-new-workspace")
                         .small()

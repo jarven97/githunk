@@ -59,7 +59,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         }),
         tab_count: 2,
         active_tab_index: Some(0),
-        can_connect_ssh: true,
+        repo_sources: Vec::new(),
         default_pull: PullAction::FastForwardIfPossible,
         external_apps: vec![
             CommandPaletteExternalApp {
@@ -968,4 +968,34 @@ fn command_palette_exposes_submodules_and_return_to_parent() {
             path: PathBuf::from("/tmp/repo"),
         } && !disabled
     }));
+}
+
+#[test]
+fn command_palette_repo_sources_follow_registered_providers() {
+    rust_i18n::set_locale("en");
+    let empty_snapshot = sample_snapshot();
+    let empty_catalog = CommandPaletteCatalog::build(&empty_snapshot);
+    assert!(
+        !empty_catalog
+            .filter(">")
+            .all_actions()
+            .iter()
+            .any(|(a, _)| matches!(a, CommandPaletteAction::OpenRepoSource(_))),
+        "no OpenRepoSource action should appear when no providers are registered"
+    );
+
+    let mut snapshot = sample_snapshot();
+    snapshot.repo_sources.push(crate::ui::CommandPaletteRepoSource {
+        id: "remote-ssh".into(),
+        label: "Connect Remote SSH...".into(),
+        keywords: vec!["remote".into(), "ssh".into(), "connect".into()],
+    });
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+    let results = catalog.filter("> ssh");
+    let expected = CommandPaletteAction::OpenRepoSource("remote-ssh".into());
+    assert_eq!(expected.mru_key(), "repo.source:remote-ssh");
+    assert!(results
+        .all_actions()
+        .iter()
+        .any(|(a, disabled)| *a == expected && !disabled));
 }

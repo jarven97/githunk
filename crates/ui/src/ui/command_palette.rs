@@ -54,7 +54,7 @@ pub enum CommandPaletteAction {
     CloseTabsToRight,
     CloseAllTabs,
     OpenRepository,
-    ConnectRemoteSsh,
+    OpenRepoSource(String),
     CloneRepository,
     InitRepository,
     OpenWorkspace,
@@ -131,7 +131,7 @@ impl CommandPaletteAction {
             Self::CloseTabsToRight => "tab.close_right".into(),
             Self::CloseAllTabs => "tab.close_all".into(),
             Self::OpenRepository => "repo.open".into(),
-            Self::ConnectRemoteSsh => "repo.connect_remote_ssh".into(),
+            Self::OpenRepoSource(id) => format!("repo.source:{id}"),
             Self::CloneRepository => "repo.clone".into(),
             Self::InitRepository => "repo.init".into(),
             Self::OpenWorkspace => "repo.open_workspace".into(),
@@ -240,11 +240,18 @@ pub struct CommandPalettePetSnapshot {
 }
 
 #[derive(Clone, Debug)]
+pub struct CommandPaletteRepoSource {
+    pub id: String,
+    pub label: String,
+    pub keywords: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct CommandPaletteSnapshot {
     pub repo: Option<CommandPaletteRepoSnapshot>,
     pub tab_count: usize,
     pub active_tab_index: Option<usize>,
-    pub can_connect_ssh: bool,
+    pub repo_sources: Vec<CommandPaletteRepoSource>,
     pub default_pull: PullAction,
     pub external_apps: Vec<CommandPaletteExternalApp>,
     pub inspector_collapsed: bool,
@@ -945,18 +952,19 @@ impl CommandPaletteCatalog {
             ),
         ];
 
-        if snapshot.can_connect_ssh {
+        for source in &snapshot.repo_sources {
+            let kws: Vec<&str> = source.keywords.iter().map(String::as_str).collect();
             nav_items.push(entry(
                 PaletteEntryKind::Command,
                 cat_repo.clone(),
-                crate::t!("remote_ssh.connect").to_string(),
+                source.label.clone(),
                 None,
                 None,
                 AssetIconName::Globe,
-                &["remote", "ssh", "connect", "远端", "连接"],
+                &kws,
                 false,
                 false,
-                CommandPaletteAction::ConnectRemoteSsh,
+                CommandPaletteAction::OpenRepoSource(source.id.clone()),
             ));
         }
 
