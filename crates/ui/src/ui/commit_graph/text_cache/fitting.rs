@@ -1,0 +1,530 @@
+use super::*;
+
+#[derive(Clone)]
+pub(crate) struct FittedText {
+    pub(crate) line: gpui_kit::ShapedLine,
+    pub(crate) text: String,
+    pub(crate) truncated: bool,
+    pub(crate) max_width: gpui_kit::Pixels,
+    pub(crate) font_size: gpui_kit::Pixels,
+    pub(crate) has_highlights: bool,
+}
+
+impl FittedText {
+    pub(crate) fn tooltip_text(&self) -> Option<&str> {
+        (self.truncated && self.max_width > px(0.0)).then_some(self.text.as_str())
+    }
+}
+
+pub(crate) struct PreparedCommitText {
+    pub(crate) refs: Option<PreparedRefSlot>,
+    pub(crate) subject: FittedText,
+    pub(crate) subject_tooltip: Option<String>,
+    pub(crate) date: FittedText,
+    pub(crate) author: FittedText,
+    pub(crate) commit: FittedText,
+}
+
+impl PreparedCommitText {
+    pub(crate) fn tooltip_text(&self, column: CommitGraphTooltipColumn) -> Option<&str> {
+        match column {
+            CommitGraphTooltipColumn::Ref => {
+                self.refs.as_ref().and_then(PreparedRefSlot::tooltip_text)
+            }
+            CommitGraphTooltipColumn::Subject => self
+                .subject_tooltip
+                .as_deref()
+                .or_else(|| self.subject.tooltip_text()),
+            CommitGraphTooltipColumn::Date => self.date.tooltip_text(),
+            CommitGraphTooltipColumn::Author => self.author.tooltip_text(),
+            CommitGraphTooltipColumn::Commit => self.commit.tooltip_text(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SearchHighlightStyle {
+    pub(crate) color: gpui_kit::Hsla,
+    pub(crate) background: Option<gpui_kit::Hsla>,
+    pub(crate) weight: gpui_kit::FontWeight,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fitted_commit_text(
+    commit: &githunk_core::CommitInfo,
+    ref_metadata: &RefSlotMetadata,
+    column_widths: [f32; 6],
+    rem_size: gpui_kit::Pixels,
+    ref_color: gpui_kit::Hsla,
+    colors: ThemeColor,
+    selected: bool,
+    is_active_search_match: bool,
+    content_opacity: f32,
+    author_filter_active: bool,
+    is_dimmed: bool,
+    search_query: &str,
+    search_options: githunk_core::SearchOptions,
+    window: &mut gpui_kit::Window,
+) -> PreparedCommitText {
+    let subject = display_subject(&commit.subject);
+    let date = format_date(&commit.authored_at);
+    let mut short_oid = [0; 7];
+    let short_oid = short_oid_text(&commit.oid, &mut short_oid);
+    let author_matches = author_filter_active && !is_dimmed;
+    let search_query = search_query.trim();
+    let search_highlight = (!search_query.is_empty()).then(|| {
+        if is_active_search_match {
+            SearchHighlightStyle {
+                color: if selected {
+                    colors.accent_foreground
+                } else {
+                    colors.foreground
+                },
+                background: Some(colors.warning.opacity(0.32)),
+                weight: gpui_kit::FontWeight::SEMIBOLD,
+            }
+        } else {
+            SearchHighlightStyle {
+                color: colors.list_highlight_foreground.opacity(content_opacity),
+                background: Some(
+                    colors
+                        .list_highlight_foreground
+                        .opacity(0.18 * content_opacity),
+                ),
+                weight: gpui_kit::FontWeight::SEMIBOLD,
+            }
+        }
+    });
+    let ref_highlight = (!search_query.is_empty()).then(|| {
+        if is_active_search_match {
+            SearchHighlightStyle {
+                color: colors.foreground,
+                background: Some(colors.warning.opacity(0.32)),
+                weight: gpui_kit::FontWeight::BOLD,
+            }
+        } else {
+            SearchHighlightStyle {
+                color: colors.foreground.opacity(content_opacity),
+                background: Some(
+                    colors
+                        .list_highlight_foreground
+                        .opacity(0.24 * content_opacity),
+                ),
+                weight: gpui_kit::FontWeight::BOLD,
+            }
+        }
+    });
+
+    let subject_ranges = if !search_query.is_empty() {
+        githunk_core::search_match_ranges(subject, search_query, search_options).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let author_ranges = if !search_query.is_empty() {
+        githunk_core::search_match_ranges(commit.author_name(), search_query, search_options)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let oid_ranges = if !search_query.is_empty() {
+        githunk_core::oid_prefix_match_range(&commit.oid, short_oid.len(), search_query)
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let body_trimmed = commit.body.trim();
+    let first_body_line = body_trimmed
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    let display_description = match first_body_line {
+        Some(line) => std::borrow::Cow::Owned(format!("{subject} — {line}")),
+        None => std::borrow::Cow::Borrowed(subject),
+    };
+    let subject_tooltip =
+        (!body_trimmed.is_empty()).then(|| format!("{subject}\n\n{body_trimmed}"));
+
+    PreparedCommitText {
+        refs: prepare_ref_slot(
+            &commit.refs,
+            ref_metadata,
+            column_text_width(column_widths, CommitGraphColumn::Ref, rem_size),
+            ref_color,
+            colors.warning.opacity(content_opacity),
+            search_query,
+            search_options,
+            ref_highlight,
+            window,
+        ),
+        subject: fit_text_highlighted(
+            &display_description,
+            column_text_width(column_widths, CommitGraphColumn::Description, rem_size),
+            rem_size * 0.875,
+            if selected {
+                colors.accent_foreground
+            } else {
+                colors.foreground.opacity(content_opacity)
+            },
+            gpui_kit::FontWeight::MEDIUM,
+            &subject_ranges,
+            search_highlight,
+            window,
+        ),
+        subject_tooltip,
+        date: fit_text_highlighted(
+            &date,
+            column_text_width(column_widths, CommitGraphColumn::Date, rem_size),
+            rem_size * 0.8125,
+            colors.muted_foreground.opacity(content_opacity),
+            gpui_kit::FontWeight::NORMAL,
+            &[],
+            None,
+            window,
+        ),
+        author: fit_text_highlighted(
+            commit.author_name(),
+            column_text_width(column_widths, CommitGraphColumn::Author, rem_size),
+            rem_size * 0.8125,
+            if author_matches {
+                colors.foreground.opacity(content_opacity)
+            } else {
+                colors.muted_foreground.opacity(content_opacity)
+            },
+            if author_matches {
+                gpui_kit::FontWeight::MEDIUM
+            } else {
+                gpui_kit::FontWeight::NORMAL
+            },
+            &author_ranges,
+            search_highlight,
+            window,
+        ),
+        commit: fit_text_highlighted(
+            short_oid,
+            column_text_width(column_widths, CommitGraphColumn::Commit, rem_size),
+            rem_size * 0.8125,
+            colors.muted_foreground.opacity(content_opacity),
+            gpui_kit::FontWeight::NORMAL,
+            &oid_ranges,
+            search_highlight,
+            window,
+        ),
+    }
+}
+
+pub(crate) fn column_text_width(
+    column_widths: [f32; 6],
+    column: CommitGraphColumn,
+    rem_size: gpui_kit::Pixels,
+) -> gpui_kit::Pixels {
+    let cell_width = px(column_widths[column.index()]);
+    match column {
+        CommitGraphColumn::Ref => ref_text_width(cell_width, rem_size),
+        CommitGraphColumn::Commit => (cell_width - refs_inset(rem_size)).max(px(0.0)),
+        _ => cell_width.max(px(0.0)),
+    }
+}
+
+pub(crate) fn ref_text_width(
+    cell_width: gpui_kit::Pixels,
+    rem_size: gpui_kit::Pixels,
+) -> gpui_kit::Pixels {
+    (cell_width - refs_inset(rem_size) - px(COLUMN_GAP + TAG_HORIZONTAL_PADDING * 2.0)).max(px(0.0))
+}
+
+pub(crate) fn build_highlighted_runs(
+    text: &str,
+    base_run: &TextRun,
+    highlights: &[std::ops::Range<usize>],
+    highlight: Option<SearchHighlightStyle>,
+) -> Vec<TextRun> {
+    let Some(highlight) = highlight else {
+        return vec![base_run.clone()];
+    };
+    if highlights.is_empty() || text.is_empty() {
+        return vec![base_run.clone()];
+    }
+    let mut runs = Vec::with_capacity(highlights.len() * 2 + 1);
+    let mut cursor = 0;
+    for range in highlights {
+        let start = range.start.max(cursor).min(text.len());
+        let end = range.end.max(start).min(text.len());
+        if !text.is_char_boundary(start) || !text.is_char_boundary(end) || start >= end {
+            continue;
+        }
+        if start > cursor {
+            runs.push(TextRun {
+                len: start - cursor,
+                ..base_run.clone()
+            });
+        }
+        let mut font = base_run.font.clone();
+        font.weight = highlight.weight;
+        runs.push(TextRun {
+            len: end - start,
+            font,
+            color: highlight.color,
+            background_color: highlight.background,
+            ..base_run.clone()
+        });
+        cursor = end;
+    }
+    if cursor < text.len() {
+        runs.push(TextRun {
+            len: text.len() - cursor,
+            ..base_run.clone()
+        });
+    }
+    if runs.is_empty() {
+        vec![base_run.clone()]
+    } else {
+        runs
+    }
+}
+
+pub(crate) fn slice_runs_with_ellipsis(
+    runs: &[TextRun],
+    prefix_len: usize,
+    tail_run: &TextRun,
+) -> Vec<TextRun> {
+    let mut sliced = Vec::with_capacity(runs.len() + 1);
+    let mut remaining = prefix_len;
+    for run in runs {
+        if remaining == 0 {
+            break;
+        }
+        let take = run.len.min(remaining);
+        if take > 0 {
+            let mut next = run.clone();
+            next.len = take;
+            sliced.push(next);
+            remaining -= take;
+        }
+    }
+    sliced.push(TextRun {
+        len: "…".len(),
+        ..tail_run.clone()
+    });
+    sliced
+}
+
+#[cfg(test)]
+pub(crate) fn fit_text(
+    text: &str,
+    max_width: gpui_kit::Pixels,
+    font_size: gpui_kit::Pixels,
+    color: gpui_kit::Hsla,
+    font_weight: gpui_kit::FontWeight,
+    window: &mut gpui_kit::Window,
+) -> FittedText {
+    fit_text_highlighted(
+        text,
+        max_width,
+        font_size,
+        color,
+        font_weight,
+        &[],
+        None,
+        window,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fit_text_highlighted(
+    text: &str,
+    max_width: gpui_kit::Pixels,
+    font_size: gpui_kit::Pixels,
+    color: gpui_kit::Hsla,
+    font_weight: gpui_kit::FontWeight,
+    highlights: &[std::ops::Range<usize>],
+    highlight_style: Option<SearchHighlightStyle>,
+    window: &mut gpui_kit::Window,
+) -> FittedText {
+    let mut font = window.text_style().font();
+    font.weight = font_weight;
+    let base_run = TextRun {
+        len: text.len(),
+        font,
+        color,
+        ..Default::default()
+    };
+    let runs = build_highlighted_runs(text, &base_run, highlights, highlight_style);
+    let has_highlights = runs.iter().any(|run| run.background_color.is_some());
+    let line = window
+        .text_system()
+        .shape_line(text.into(), font_size, &runs, None);
+    if line.width <= max_width || text.is_empty() {
+        return FittedText {
+            line,
+            text: text.to_owned(),
+            truncated: false,
+            max_width,
+            font_size,
+            has_highlights,
+        };
+    }
+
+    let (truncated_text, truncated_runs) = window
+        .text_system()
+        .line_wrapper(base_run.font.clone(), font_size)
+        .truncate_line(
+            text.into(),
+            max_width,
+            "…",
+            &runs,
+            gpui_kit::TruncateFrom::End,
+        );
+    let has_truncated_highlights = truncated_runs
+        .iter()
+        .any(|run| run.background_color.is_some());
+    let line = window
+        .text_system()
+        .shape_line(truncated_text, font_size, &truncated_runs, None);
+    if line.width <= max_width {
+        return FittedText {
+            line,
+            text: text.to_owned(),
+            truncated: true,
+            max_width,
+            font_size,
+            has_highlights: has_truncated_highlights,
+        };
+    }
+
+    if let Some((line, prefix_highlights)) =
+        fit_utf8_prefix_runs(text, max_width, font_size, &base_run, &runs, window)
+    {
+        return FittedText {
+            line,
+            text: text.to_owned(),
+            truncated: true,
+            max_width,
+            font_size,
+            has_highlights: prefix_highlights,
+        };
+    }
+
+    let ellipsis_run = TextRun {
+        len: "…".len(),
+        ..base_run.clone()
+    };
+    let ellipsis = window.text_system().shape_line(
+        "…".into(),
+        font_size,
+        std::slice::from_ref(&ellipsis_run),
+        None,
+    );
+    if ellipsis.width > max_width {
+        let empty_run = TextRun { len: 0, ..base_run };
+        return FittedText {
+            line: window.text_system().shape_line(
+                "".into(),
+                font_size,
+                std::slice::from_ref(&empty_run),
+                None,
+            ),
+            text: text.to_owned(),
+            truncated: true,
+            max_width,
+            font_size,
+            has_highlights: false,
+        };
+    }
+
+    FittedText {
+        line: ellipsis,
+        text: text.to_owned(),
+        truncated: true,
+        max_width,
+        font_size,
+        has_highlights: false,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fit_utf8_prefix(
+    text: &str,
+    max_width: gpui_kit::Pixels,
+    font_size: gpui_kit::Pixels,
+    run: &TextRun,
+    window: &mut gpui_kit::Window,
+) -> Option<gpui_kit::ShapedLine> {
+    fit_utf8_prefix_runs(
+        text,
+        max_width,
+        font_size,
+        run,
+        std::slice::from_ref(run),
+        window,
+    )
+    .map(|(line, _)| line)
+}
+
+pub(crate) fn fit_utf8_prefix_runs(
+    text: &str,
+    max_width: gpui_kit::Pixels,
+    font_size: gpui_kit::Pixels,
+    base_run: &TextRun,
+    runs: &[TextRun],
+    window: &mut gpui_kit::Window,
+) -> Option<(gpui_kit::ShapedLine, bool)> {
+    let boundaries: Vec<usize> = text
+        .char_indices()
+        .skip(1)
+        .map(|(index, _)| index)
+        .collect();
+    if boundaries.is_empty() {
+        return None;
+    }
+    let mut low = 0usize;
+    let mut high = boundaries.len();
+    let mut best = None;
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let end = boundaries[mid];
+        let candidate = format!("{}…", &text[..end]);
+        let candidate_runs = slice_runs_with_ellipsis(runs, end, base_run);
+        let has_highlights = candidate_runs
+            .iter()
+            .any(|run| run.background_color.is_some());
+        let line = window.text_system().shape_line(
+            candidate.as_str().into(),
+            font_size,
+            &candidate_runs,
+            None,
+        );
+        if line.width <= max_width {
+            best = Some((line, has_highlights));
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    best
+}
+
+pub(crate) fn display_subject(subject: &str) -> &str {
+    ["A: ", "B: ", "[A] ", "[B] "]
+        .into_iter()
+        .find_map(|prefix| subject.strip_prefix(prefix))
+        .unwrap_or(subject)
+}
+
+pub(crate) fn lane_palette(colors: ThemeColor) -> [gpui_kit::Hsla; 8] {
+    [
+        colors.blue,
+        colors.red,
+        colors.green,
+        colors.yellow,
+        colors.magenta,
+        colors.cyan,
+        colors.chart_1,
+        colors.chart_2,
+    ]
+}
+
+pub(crate) fn lane_color(color: usize, palette: &[gpui_kit::Hsla; 8]) -> gpui_kit::Hsla {
+    palette[color % palette.len()]
+}

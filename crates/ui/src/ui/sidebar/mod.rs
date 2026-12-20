@@ -1,3 +1,4 @@
+pub use render::render_collapsed;
 mod cache;
 mod menu;
 mod model;
@@ -90,7 +91,6 @@ pub use model::{
     SidebarSyncProps, SidebarTarget, resolve_remote_branch_checkout,
     resolve_remote_branch_double_click,
 };
-pub use render::render_collapsed;
 use render::*;
 
 pub struct SidebarView {

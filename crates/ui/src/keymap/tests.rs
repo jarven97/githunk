@@ -1,0 +1,127 @@
+use super::*;
+
+#[test]
+fn keymap_store_round_trips_override_and_unbound() {
+    let dir = std::env::temp_dir().join(format!("githunk-keymap-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("keymap.json");
+
+    let mut store = KeymapStore::default();
+    assert!(store.set_keystroke("git.refresh", "Shift-Cmd-R"));
+    assert!(store.unbind("view.activity"));
+    assert!(store.is_customized("git.refresh"));
+    assert!(store.is_unbound("view.activity"));
+    assert_eq!(
+        store.effective_keystrokes("git.refresh"),
+        vec!["shift-cmd-r"]
+    );
+    assert!(store.effective_keystrokes("view.activity").is_empty());
+
+    store.save(&path).expect("save keymap.json");
+    let loaded = KeymapStore::load(&path);
+    assert_eq!(loaded, store);
+    assert_eq!(loaded.version, KEYMAP_SCHEMA_VERSION);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn conflict_detection_flags_overlapping_contexts_and_ignores_disjoint_contexts() {
+    let mut store = KeymapStore::default();
+    // Bind git.refresh to the same keystroke as repo.open (both in "GitHunk" context).
+    let open_key = store.primary_keystroke("repo.open").unwrap();
+    assert!(store.set_keystroke("git.refresh", &open_key));
+    let conflicts = store.detect_conflicts();
+    assert!(
+        conflicts
+            .get("git.refresh")
+            .is_some_and(|list| list.contains(&"repo.open".to_owned()))
+    );
+    assert!(
+        conflicts
+            .get("repo.open")
+            .is_some_and(|list| list.contains(&"git.refresh".to_owned()))
+    );
+
+    // Resetting resolves the conflict.
+    assert!(store.reset_action("git.refresh"));
+    let after = store.detect_conflicts();
+    assert!(!after.contains_key("git.refresh"));
+}
+
+#[test]
+fn normalize_and_format_handles_dash_and_modifiers() {
+    assert_eq!(normalize_binding_string("Cmd--").as_deref(), Some("cmd--"));
+    assert_eq!(
+        normalize_binding_string("Shift-Ctrl-P").as_deref(),
+        Some("ctrl-shift-p")
+    );
+    assert_eq!(normalize_binding_string("shift"), None);
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(format_keystroke_for_display("cmd-shift-a"), "⇧⌘A");
+        assert_eq!(format_keystroke_for_display("cmd-enter"), "⌘↵");
+        assert_eq!(format_keystroke_for_display("cmd--"), "⌘-");
+    }
+}
+
+#[test]
+fn diff_hunk_actions_are_registered_in_code_cursor_context_without_conflicts() {
+    let store = KeymapStore::default();
+    for id in [
+        "diff.next_hunk",
+        "diff.prev_hunk",
+        "diff.stage_hunk",
+        "diff.unstage_hunk",
+        "diff.discard_hunk",
+    ] {
+        let spec = action_spec(id).expect("diff hunk action spec must exist");
+        assert_eq!(spec.category, ActionCategory::Diff);
+        assert_eq!(spec.context, Some("CodeCursorView"));
+        assert!(!store.effective_keystrokes(id).is_empty());
+    }
+    assert!(store.detect_conflicts().is_empty());
+}
+
+#[test]
+fn every_action_has_a_single_default_shortcut_per_platform() {
+    let store = KeymapStore::default();
+    for spec in ACTION_REGISTRY {
+        assert_eq!(
+            spec.default_macos.len(),
+            1,
+            "action {} must have exactly one default macOS shortcut",
+            spec.id
+        );
+        assert_eq!(
+            spec.default_other.len(),
+            1,
+            "action {} must have exactly one default non-macOS shortcut",
+            spec.id
+        );
+        assert_eq!(
+            store.effective_keystrokes(spec.id).len(),
+            1,
+            "action {} must resolve to a single default keystroke",
+            spec.id
+        );
+    }
+}
+
+#[test]
+fn parse_keystroke_handles_modifiers_dash_and_single_keys() {
+    let cmd_shift_p = parse_keystroke("cmd-shift-p").expect("parse cmd-shift-p");
+    assert!(cmd_shift_p.modifiers.platform && cmd_shift_p.modifiers.shift);
+    assert_eq!(cmd_shift_p.key, "p");
+
+    let cmd_minus = parse_keystroke("cmd--").expect("parse cmd--");
+    assert!(cmd_minus.modifiers.platform);
+    assert_eq!(cmd_minus.key, "-");
+
+    let bracket = parse_keystroke("]").expect("parse ]");
+    assert!(!bracket.modifiers.modified());
+    assert_eq!(bracket.key, "]");
+
+    assert!(parse_keystroke("shift").is_none());
+    assert!(parse_keystroke("").is_none());
+}
