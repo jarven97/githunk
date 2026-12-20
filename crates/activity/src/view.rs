@@ -2502,8 +2502,7 @@ impl ActivityView {
                     .bg(colors.background)
                     .border_1()
                     .border_color(colors.border)
-                    .when(peak_date.is_some(), |card| {
-                        let date = peak_date.unwrap();
+                    .when_some(peak_date, |card, date| {
                         card.cursor_pointer()
                             .hover(|s| s.bg(colors.list_hover))
                             .on_click(move |_, _, cx| {

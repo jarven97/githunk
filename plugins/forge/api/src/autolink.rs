@@ -79,7 +79,9 @@ pub fn parse_autolinks(text: &str, custom_rules: &[AutolinkRule]) -> Vec<Autolin
     let bytes = text.as_bytes();
 
     for caps in builtin_issue_regex().captures_iter(text) {
-        let full = caps.get(0).unwrap();
+        let Some(full) = caps.get(0) else {
+            continue;
+        };
         // Avoid matching inside URLs (`https://...#123`) or mid-identifier (`foo#123`).
         if full.start() > 0 {
             let prev = bytes[full.start() - 1];

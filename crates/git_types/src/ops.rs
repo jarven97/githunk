@@ -182,8 +182,9 @@ pub fn parse_clone_custom_flags(input: &str) -> Result<Vec<String>, String> {
             } else if ch == '\\' {
                 if let Some(&next) = chars.peek()
                     && matches!(next, '"' | '\\' | '$' | '`')
+                    && let Some(escaped) = chars.next()
                 {
-                    current.push(chars.next().unwrap());
+                    current.push(escaped);
                 } else {
                     current.push(ch);
                 }

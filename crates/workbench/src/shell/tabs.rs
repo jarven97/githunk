@@ -1000,9 +1000,8 @@ impl AppShell {
                     return;
                 }
 
-                if repos.len() == 1 {
-                    let repo = repos.into_iter().next().unwrap();
-                    app.open_repository_for_origin(origin, repo, true, cx);
+                if let [repo] = repos.as_slice() {
+                    app.open_repository_for_origin(origin, repo.clone(), true, cx);
                     return;
                 }
 

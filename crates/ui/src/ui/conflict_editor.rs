@@ -460,12 +460,13 @@ impl ThreeWayConflictModel {
         if unresolved.is_empty() {
             return None;
         }
+        let (&first, &last) = (unresolved.first()?, unresolved.last()?);
         let target = match self.active_hunk {
             None => {
                 if forward {
-                    unresolved[0]
+                    first
                 } else {
-                    *unresolved.last().unwrap()
+                    last
                 }
             }
             Some(current) => {
@@ -474,14 +475,14 @@ impl ThreeWayConflictModel {
                         .iter()
                         .copied()
                         .find(|&ix| ix > current)
-                        .unwrap_or(unresolved[0])
+                        .unwrap_or(first)
                 } else {
                     unresolved
                         .iter()
                         .copied()
                         .rev()
                         .find(|&ix| ix < current)
-                        .unwrap_or(*unresolved.last().unwrap())
+                        .unwrap_or(last)
                 }
             }
         };

@@ -185,6 +185,8 @@ pub(crate) struct ForgeSidebarPanelView {
     detail_gen: u64,
     branch_ci: Option<(String, CiStatusSummary)>,
     ci_gen: u64,
+    submit_gen: u64,
+    template_gen: u64,
     status: Option<String>,
     error: Option<String>,
     error_needs_auth: bool,
@@ -300,6 +302,8 @@ impl ForgeSidebarPanelView {
             detail_gen: 0,
             branch_ci: None,
             ci_gen: 0,
+            submit_gen: 0,
+            template_gen: 0,
             status: None,
             error: None,
             error_needs_auth: false,
@@ -428,6 +432,10 @@ impl ForgeSidebarPanelView {
         self.error = None;
         self.error_needs_auth = false;
         self.error_is_access_denied = false;
+        self.submit_gen = self.submit_gen.wrapping_add(1);
+        self.template_gen = self.template_gen.wrapping_add(1);
+        self.detail_gen = self.detail_gen.wrapping_add(1);
+        self.ci_gen = self.ci_gen.wrapping_add(1);
         self.creating = false;
         self.detail_loading = false;
         self.selected_pr_detail = None;
@@ -529,6 +537,18 @@ impl ForgeSidebarPanelView {
         if auth_changed {
             self.pr_cache.clear();
             self.issue_cache.clear();
+        }
+
+        if repo_changed {
+            self.submit_gen = self.submit_gen.wrapping_add(1);
+            self.template_gen = self.template_gen.wrapping_add(1);
+            self.detail_gen = self.detail_gen.wrapping_add(1);
+            self.ci_gen = self.ci_gen.wrapping_add(1);
+            self.creating = false;
+            self.detail_loading = false;
+            self.selected_pr_detail = None;
+            self.selected_issue_detail = None;
+            self.branch_ci = None;
         }
 
         if repo_changed || auth_changed {
@@ -930,6 +950,8 @@ impl ForgeSidebarPanelView {
                     cx.notify();
                     return;
                 }
+                self.submit_gen = self.submit_gen.wrapping_add(1);
+                let submit_gen = self.submit_gen;
                 self.loading = true;
                 self.error = None;
                 cx.notify();
@@ -947,6 +969,9 @@ impl ForgeSidebarPanelView {
                         )
                         .await;
                     let _ = this.update(cx, |view, cx| {
+                        if view.submit_gen != submit_gen {
+                            return;
+                        }
                         view.loading = false;
                         match res {
                             Ok(pr) => {
@@ -969,6 +994,8 @@ impl ForgeSidebarPanelView {
                 .detach();
             }
             ForgeSidebarMode::Issues => {
+                self.submit_gen = self.submit_gen.wrapping_add(1);
+                let submit_gen = self.submit_gen;
                 self.loading = true;
                 self.error = None;
                 cx.notify();
@@ -984,6 +1011,9 @@ impl ForgeSidebarPanelView {
                         )
                         .await;
                     let _ = this.update(cx, |view, cx| {
+                        if view.submit_gen != submit_gen {
+                            return;
+                        }
                         view.loading = false;
                         match res {
                             Ok(issue) => {
@@ -1194,6 +1224,7 @@ impl Render for ForgeSidebarPanelView {
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.creating = !view.creating;
                                         view.error = None;
+                                        view.template_gen = view.template_gen.wrapping_add(1);
                                         if view.creating {
                                             view.selected_pr_detail = None;
                                             view.selected_issue_detail = None;
@@ -1206,13 +1237,51 @@ impl Render for ForgeSidebarPanelView {
                                                     .trim()
                                                     .is_empty()
                                                 && let Some(repo) = view.active_repo.as_ref()
-                                                && let Some(tpl) = load_pr_template_from_worktree(
-                                                    &repo.worktree_path,
-                                                )
                                             {
-                                                view.body_input.update(cx, |input, cx| {
-                                                    input.set_value(tpl, window, cx);
-                                                });
+                                                let worktree = repo.worktree_path.clone();
+                                                let template_gen = view.template_gen;
+                                                let window_handle = window.window_handle();
+                                                cx.spawn(async move |this, cx| {
+                                                    let tpl = cx
+                                                        .background_executor()
+                                                        .spawn(async move {
+                                                            load_pr_template_from_worktree(
+                                                                &worktree,
+                                                            )
+                                                        })
+                                                        .await;
+                                                    let Some(tpl) = tpl else {
+                                                        return;
+                                                    };
+                                                    let _ = window_handle.update(
+                                                        cx,
+                                                        |_, window, cx| {
+                                                            let _ = this.update(cx, |view, cx| {
+                                                                if !view.creating
+                                                                    || view.template_gen
+                                                                        != template_gen
+                                                                    || !view
+                                                                        .body_input
+                                                                        .read(cx)
+                                                                        .value()
+                                                                        .trim()
+                                                                        .is_empty()
+                                                                {
+                                                                    return;
+                                                                }
+                                                                view.body_input.update(
+                                                                    cx,
+                                                                    |input, cx| {
+                                                                        input.set_value(
+                                                                            tpl, window, cx,
+                                                                        );
+                                                                    },
+                                                                );
+                                                            });
+                                                        },
+                                                    );
+                                                })
+                                                .detach();
                                             }
                                         }
                                         cx.notify();

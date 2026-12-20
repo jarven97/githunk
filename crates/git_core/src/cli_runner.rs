@@ -568,11 +568,11 @@ impl GitCli {
                 source,
             })?;
             crate::oplog::set_command_process(log_id, child.id(), own_process_group);
-            let stdin = input.map(|bytes| {
-                let mut pipe = child.stdin.take().unwrap();
-                scope.spawn(move || {
+            let stdin = input.and_then(|bytes| {
+                let mut pipe = child.stdin.take()?;
+                Some(scope.spawn(move || {
                     let _ = io::copy(&mut &bytes[..], &mut pipe);
-                })
+                }))
             });
             let output: Result<Output, CliError> = if stream_live_output
                 || may_require_auth

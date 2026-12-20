@@ -83,7 +83,12 @@ fn load_worktree_file_diff(
     staged: bool,
 ) -> Result<FileDiff, DiffError> {
     let mut diffs = load_worktree_file_diffs(context, std::slice::from_ref(change), staged)?;
-    Ok(diffs.pop().expect("single change yields single diff"))
+    diffs.pop().ok_or_else(|| {
+        DiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("missing diff for {}", change.path.display()),
+        ))
+    })
 }
 
 /// Loads diffs for a batch of working-tree changes while opening the cached
@@ -157,7 +162,12 @@ pub fn load_commit_file_diff(
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
     let mut diffs = load_commit_file_diffs(context, oid, std::slice::from_ref(change))?;
-    Ok(diffs.pop().expect("single change yields single diff"))
+    diffs.pop().ok_or_else(|| {
+        DiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("missing diff for {}", change.path.display()),
+        ))
+    })
 }
 
 /// Loads diffs for a batch of files in a single commit while resolving the
@@ -226,7 +236,12 @@ pub fn load_commit_pair_file_diff(
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
     let mut diffs = load_commit_pair_file_diffs(context, pair, std::slice::from_ref(change))?;
-    Ok(diffs.pop().expect("single change yields single diff"))
+    diffs.pop().ok_or_else(|| {
+        DiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("missing diff for {}", change.path.display()),
+        ))
+    })
 }
 
 /// Loads diffs for a batch of files between two commits while resolving both
@@ -268,7 +283,12 @@ pub fn load_commit_worktree_file_diff(
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
     let mut diffs = load_commit_worktree_file_diffs(context, oid, std::slice::from_ref(change))?;
-    Ok(diffs.pop().expect("single change yields single diff"))
+    diffs.pop().ok_or_else(|| {
+        DiffError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("missing diff for {}", change.path.display()),
+        ))
+    })
 }
 
 /// Loads diffs for a batch of files between a commit and the working tree while

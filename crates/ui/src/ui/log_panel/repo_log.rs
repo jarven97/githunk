@@ -628,12 +628,12 @@ pub(super) fn render_repo_log_view(
                         .expanded_detail
                         .as_ref()
                         .is_some_and(|(id, _)| *id == entry_id);
-                    if !detail_hit {
+                    if detail_hit && let Some((_, rows)) = cached.expanded_detail.as_ref() {
+                        Arc::clone(rows)
+                    } else {
                         let rows = Arc::new(build_expanded_detail_rows(entry));
                         cached.expanded_detail = Some((entry_id, Arc::clone(&rows)));
                         rows
-                    } else {
-                        Arc::clone(&cached.expanded_detail.as_ref().unwrap().1)
                     }
                 }
                 None => {
