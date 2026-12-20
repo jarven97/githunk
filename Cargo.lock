@@ -2661,6 +2661,7 @@ dependencies = [
  "githunk-backend",
  "githunk-git-types",
  "githunk-pet",
+ "githunk-plugin-api",
  "githunk-review-ledger",
  "gpui-kit",
  "jiff 1.1.1",
@@ -2815,6 +2816,7 @@ name = "githunk-pet"
 version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
+ "githunk-plugin-api",
  "gpui-kit",
  "rust-i18n",
  "serde",
@@ -2946,6 +2948,7 @@ dependencies = [
  "alacritty_terminal",
  "futures",
  "githunk-logger",
+ "githunk-plugin-api",
  "gpui-kit",
  "rust-i18n",
 ]

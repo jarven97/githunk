@@ -244,6 +244,10 @@ pub(crate) fn new_desktop_app(
         window,
         cx,
     )
+    .with_plugin(Rc::new(githunk_pet::PetPlugin::new()))
+    .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
+    .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()))
+    .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()))
     .with_plugin(Rc::new(githunk_remote_ui::SshRemotePlugin::new(
         parts.delivery_runner,
     )))

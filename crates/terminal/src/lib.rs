@@ -1,6 +1,11 @@
 mod element;
 mod keymap;
+pub mod plugin;
 mod session;
+
+pub use plugin::{
+    TerminalFontSizeSetting, TerminalNewSessionCommand, TerminalPlugin, TerminalToggleCommand,
+};
 
 rust_i18n::i18n!("locales", fallback = "en");
 

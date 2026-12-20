@@ -4,10 +4,13 @@ pub mod export;
 pub mod heatmap;
 pub mod model;
 pub mod monthly_report;
+pub mod plugin;
 pub mod scanner;
 pub mod sidebar;
 pub mod types;
 pub mod view;
+
+pub use plugin::{ActivityOpenCommand, ActivityPlugin, ActivityRefreshCommand};
 
 rust_i18n::i18n!("locales", fallback = "en");
 

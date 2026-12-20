@@ -5,10 +5,16 @@ pub mod model;
 pub mod overlay;
 pub mod painter;
 pub mod physics;
+pub mod plugin;
 pub mod rig;
 pub mod runtime;
 pub mod sprites;
 pub mod status_bar;
+
+pub use plugin::{
+    PetHabitatSetting, PetPlugin, PetQuietModeSetting, PetToggleHabitatCommand,
+    PetToggleQuietCommand, PetToggleVisibleCommand,
+};
 
 #[cfg(test)]
 mod tests;

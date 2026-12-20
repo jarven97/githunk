@@ -7,12 +7,17 @@ macro_rules! t {
 }
 pub(crate) use t;
 
+pub mod builtin_plugins;
 pub mod mru;
 pub mod plugin;
 pub mod shell;
 mod shell_ui;
 pub mod terminal_shim;
 
+pub use builtin_plugins::{
+    LogOpenAppCommand, LogOpenReflogCommand, LogOpenRepoCommand, LogPanelAutoScrollSetting,
+    LogPanelPlugin,
+};
 pub use plugin::{
     ActiveRepoInfo, PluginContext, PluginReadContext, PluginRegistry, TextDecoration, UiSlot,
     WorkbenchPlugin,

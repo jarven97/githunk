@@ -397,6 +397,12 @@ fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
 }
 
 /// Creates a standalone `AppShell` entity preloaded with the in-memory demo repository.
+fn attach_web_plugins(app: AppShell) -> AppShell {
+    app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()))
+        .with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()))
+        .with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()))
+}
+
 pub fn create_demo_app_shell(window: &mut Window, cx: &mut App) -> Entity<AppShell> {
     create_demo_app_shell_with_callbacks(standalone_web_platform_callbacks(), window, cx)
 }
@@ -413,7 +419,7 @@ pub fn create_demo_app_shell_with_callbacks(
     let paths = web_bootstrap_paths();
     let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
     cx.new(|cx| {
-        let mut app = AppShell::new_with_services(
+        let mut app = attach_web_plugins(AppShell::new_with_services(
             startup,
             paths,
             services,
@@ -421,7 +427,8 @@ pub fn create_demo_app_shell_with_callbacks(
             platform_callbacks,
             window,
             cx,
-        );
+        ));
+        app.mount_plugins(cx);
         app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
         app
     })
@@ -910,7 +917,7 @@ pub fn launch_demo_workbench() {
                 let paths = web_bootstrap_paths();
                 let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
                 let shell = cx.new(|cx| {
-                    let mut app = AppShell::new_with_services(
+                    let mut app = attach_web_plugins(AppShell::new_with_services(
                         startup,
                         paths,
                         services,
@@ -918,7 +925,8 @@ pub fn launch_demo_workbench() {
                         standalone_web_platform_callbacks(),
                         window,
                         cx,
-                    );
+                    ));
+                    app.mount_plugins(cx);
                     app.open_repository_for_origin(RepoOrigin::Demo, demo_path, true, cx);
                     app
                 });
@@ -957,7 +965,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                 let paths = web_bootstrap_paths();
                 let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
                 let shell = cx.new(|cx| {
-                    let mut app = AppShell::new_with_services(
+                    let mut app = attach_web_plugins(AppShell::new_with_services(
                         startup,
                         paths,
                         services,
@@ -965,7 +973,8 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                         standalone_web_platform_callbacks(),
                         window,
                         cx,
-                    );
+                    ));
+                    app.mount_plugins(cx);
                     app.show_initial_hub(cx);
                     app
                 });

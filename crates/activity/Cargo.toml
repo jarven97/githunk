@@ -11,6 +11,7 @@ futures.workspace = true
 githunk-backend = { path = "../backend" }
 githunk-git-types = { path = "../git_types" }
 githunk-pet = { path = "../pet" }
+githunk-plugin-api = { path = "../plugin_api" }
 githunk-review-ledger = { path = "../review_ledger" }
 gpui-kit.workspace = true
 jiff.workspace = true
