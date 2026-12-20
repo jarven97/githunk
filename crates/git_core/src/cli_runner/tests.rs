@@ -1,0 +1,523 @@
+use super::*;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn temp_dir(label: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "githunk-cli-{label}-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+#[test]
+fn restricted_git_cli_disables_hooks_and_preserves_host_transport_auth() {
+    let mut vars = HashMap::new();
+    vars.insert(
+        "GIT_SSH_COMMAND".to_owned(),
+        "ssh -i /tmp/id_ed25519".to_owned(),
+    );
+    vars.insert("GIT_EXTERNAL_DIFF".to_owned(), "/tmp/evil-diff".to_owned());
+    let env = ShellEnvironment(Arc::new(vars));
+    let cli = GitCli::with_environment(env).with_restricted(true);
+    assert!(cli.is_restricted());
+    let command = cli.command(Path::new("/"), &["status"]);
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(args.iter().any(|arg| arg == "protocol.ext.allow=never"));
+    assert!(args.iter().any(|arg| arg == "core.fsmonitor=false"));
+    assert!(args.iter().any(|arg| arg == "diff.external=false"));
+    assert!(args.iter().any(|arg| arg.starts_with("core.hooksPath=")));
+    assert!(!args.iter().any(|arg| arg == "core.sshCommand=false"));
+    assert!(!args.iter().any(|arg| arg == "credential.helper="));
+
+    let env_val = |name: &str| {
+        command
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    };
+    assert_eq!(
+        env_val("GIT_SSH_COMMAND").as_deref(),
+        Some("ssh -i /tmp/id_ed25519")
+    );
+    assert_eq!(env_val("GIT_EXTERNAL_DIFF"), None);
+
+    let default_cli = GitCli::default();
+    assert!(!default_cli.is_restricted());
+    let default_args: Vec<String> = default_cli
+        .command(Path::new("/"), &["status"])
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(!default_args.iter().any(|arg| arg == "core.fsmonitor=false"));
+}
+
+#[test]
+fn git_commands_are_non_interactive() {
+    let cli = GitCli::default();
+    let command = cli.command(Path::new("/"), &["pull", "--ff", "--progress"]);
+
+    let env = |name: &str| {
+        command
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    };
+
+    assert_eq!(env("GIT_TERMINAL_PROMPT").as_deref(), Some("0"));
+    assert_eq!(env("GIT_MERGE_AUTOEDIT").as_deref(), Some("no"));
+    assert_eq!(env("GIT_ASKPASS"), None);
+    assert_eq!(env("SSH_ASKPASS"), None);
+    // Foreground operations (Pull included) mirror GitComet: no
+    // `GCM_INTERACTIVE=Never` and no `credential.interactive=false`.
+    // Those belong to GitComet's background-git branch only.
+    assert_eq!(env("GCM_INTERACTIVE"), None);
+
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(!args.iter().any(|arg| arg == "credential.interactive=false"));
+}
+
+#[test]
+fn reports_spawn_errors_for_missing_working_directories() {
+    let root = temp_dir("missing");
+    let cli = GitCli::default();
+    let error = cli
+        .run(&root.join("does-not-exist"), &["status"])
+        .unwrap_err();
+    assert!(matches!(error, CliError::Spawn { .. }));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn checked_and_unchecked_commands_preserve_git_failures() {
+    let root = temp_dir("failure");
+    let cli = GitCli::default();
+    cli.run(&root, &["init", "-q"]).unwrap();
+
+    let output = cli
+        .output_unchecked(&root, &["rev-parse", "--verify", "missing-ref"], None)
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!output.stderr.is_empty());
+
+    let error = cli
+        .output(&root, &["rev-parse", "--verify", "missing-ref"], None)
+        .unwrap_err();
+    match error {
+        CliError::Failed { stderr, .. } => assert!(!stderr.is_empty()),
+        other => panic!("expected CliError::Failed, got {other:?}"),
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn streams_large_stdin_without_deadlocking() {
+    let root = temp_dir("stdin");
+    let cli = GitCli::default();
+    cli.run(&root, &["init", "-q"]).unwrap();
+    let content = vec![b'x'; 1024 * 1024];
+    let streamed = cli
+        .output(&root, &["hash-object", "--stdin"], Some(&content))
+        .unwrap();
+    std::fs::write(root.join("input.bin"), &content).unwrap();
+    let file = cli
+        .output(&root, &["hash-object", "input.bin"], None)
+        .unwrap();
+    assert_eq!(streamed.stdout, file.stdout);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn applies_shell_environment_overrides() {
+    let root = temp_dir("environment");
+    let cli = GitCli::default();
+    cli.run(&root, &["init", "-q"]).unwrap();
+    let environment = ShellEnvironment(Arc::new(HashMap::from([
+        ("GIT_CONFIG_COUNT".into(), "1".into()),
+        ("GIT_CONFIG_KEY_0".into(), "user.name".into()),
+        ("GIT_CONFIG_VALUE_0".into(), "Environment User".into()),
+    ])));
+    let output = GitCli::with_environment(environment)
+        .output(&root, &["config", "--get", "user.name"], None)
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        "Environment User"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn repository_environment_cannot_redirect_writes_to_another_repository() {
+    let root = temp_dir("repository-environment");
+    let target = root.join("target");
+    let other = root.join("other");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let cli = GitCli::default();
+    for dir in [&target, &other] {
+        cli.run(dir, &["init", "-q"]).unwrap();
+    }
+    let environment = ShellEnvironment(Arc::new(HashMap::from([
+        (
+            "GIT_DIR".into(),
+            other.join(".git").to_string_lossy().into_owned(),
+        ),
+        ("GIT_WORK_TREE".into(), other.to_string_lossy().into_owned()),
+        (
+            "GIT_COMMON_DIR".into(),
+            other.join(".git").to_string_lossy().into_owned(),
+        ),
+        (
+            "GIT_INDEX_FILE".into(),
+            other.join(".git/index").to_string_lossy().into_owned(),
+        ),
+        (
+            "GIT_OBJECT_DIRECTORY".into(),
+            other.join(".git/objects").to_string_lossy().into_owned(),
+        ),
+        (
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES".into(),
+            other.join(".git/objects").to_string_lossy().into_owned(),
+        ),
+        ("GIT_NAMESPACE".into(), "redirected".into()),
+        (
+            "git_dir".into(),
+            other.join(".git").to_string_lossy().into_owned(),
+        ),
+        ("GIT_CONFIG_COUNT".into(), "1".into()),
+        ("GIT_CONFIG_KEY_0".into(), "user.name".into()),
+        ("GIT_CONFIG_VALUE_0".into(), "Environment User".into()),
+    ])));
+    let cli = GitCli::with_environment(environment);
+    std::fs::write(target.join("target.txt"), "target\n").unwrap();
+    cli.run(&target, &["add", "target.txt"]).unwrap();
+
+    let target_files = cli.output(&target, &["ls-files", "-z"], None).unwrap();
+    assert_eq!(target_files.stdout, b"target.txt\0");
+    let other_files = cli.output(&other, &["ls-files", "-z"], None).unwrap();
+    assert!(other_files.stdout.is_empty());
+    let user = cli
+        .output(&target, &["config", "--get", "user.name"], None)
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(user.stdout).unwrap().trim(),
+        "Environment User"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn parses_only_valid_nul_separated_environment_entries() {
+    let values = parse_environment(b"A=1\0B=x=y\0EMPTY=\0BAD\0=value\0\xff=z\0");
+    assert_eq!(values.get("A").map(String::as_str), Some("1"));
+    assert_eq!(values.get("B").map(String::as_str), Some("x=y"));
+    assert_eq!(values.get("EMPTY").map(String::as_str), Some(""));
+    assert_eq!(values.len(), 3);
+}
+
+#[test]
+fn run_program_does_not_invoke_a_shell() {
+    let root = temp_dir("no-shell");
+    let error = GitCli::default()
+        .run_program(&root, "not-a-program-;touch pwned", &[] as &[&str])
+        .unwrap_err();
+    assert!(matches!(error, CliError::Spawn { .. }));
+    assert!(!root.join("pwned").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn run_program_passes_metacharacters_as_one_literal_argument() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_dir("program-args");
+    let script = root.join("capture.sh");
+    std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\" > args.txt\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let hostile = "$(touch pwned) ; echo pwned | `id` 'quoted' \"double\"";
+    GitCli::default()
+        .run_program(
+            &root,
+            script.to_string_lossy().as_ref(),
+            &["first", hostile],
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("args.txt")).unwrap(),
+        format!("first\n{hostile}\n")
+    );
+    assert!(!root.join("pwned").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn run_program_preserves_failure_stderr() {
+    let root = temp_dir("program-failure");
+    let error = GitCli::default()
+        .run_program(&root, "git", &["rev-parse", "--verify", "missing-ref"])
+        .unwrap_err();
+    match error {
+        CliError::Failed { stderr, .. } => assert!(!stderr.is_empty()),
+        other => panic!("expected CliError::Failed, got {other:?}"),
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn process_spawner_runs_git_commands_after_init() {
+    init_process_spawner();
+    let root = temp_dir("spawner");
+    let cli = GitCli::default();
+    let output = cli.output(&root, &["--version"], None).unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("git version"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cancellation_token_short_circuits_before_spawn() {
+    let root = temp_dir("cancel-pre");
+    let token = crate::CancellationToken::new();
+    token.cancel();
+    let err = GitCli::default()
+        .output_with_cancel(&root, &["--version"], None, Some(&token))
+        .unwrap_err();
+    assert!(matches!(err, CliError::Cancelled { .. }));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cancellation_token_terminates_running_subprocess_promptly() {
+    let root = temp_dir("cancel-running");
+    let token = crate::CancellationToken::new();
+    let canceller = token.clone();
+    let started = Instant::now();
+    let handle = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(60));
+        canceller.cancel();
+    });
+    // `git hash-object --stdin` blocks waiting for stdin until killed.
+    let mut command = Command::new("sleep");
+    command
+        .arg("10")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = spawn_command(command).expect("spawn sleep");
+    let liveness = LivenessClock::new();
+    let outcome = wait_child_with_liveness_timeout(
+        &mut child,
+        &liveness,
+        Duration::from_secs(10),
+        false,
+        Some(&token),
+    )
+    .expect("wait outcome");
+    handle.join().unwrap();
+    assert!(matches!(outcome, ChildWaitOutcome::Cancelled));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "expected prompt cancellation, took {:?}",
+        started.elapsed()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failure_message_preserves_both_stdout_and_stderr() {
+    #[cfg(unix)]
+    let status = {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(1 << 8)
+    };
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(1)
+    };
+
+    let make_output = |stdout: &[u8], stderr: &[u8]| Output {
+        status,
+        stdout: stdout.to_vec(),
+        stderr: stderr.to_vec(),
+    };
+
+    let combined = failure_message_from_output(&make_output(
+        b"Failed to merge submodule earth-web\nCONFLICT (submodule): Merge conflict in earth-web\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+        b"hint: Recursive merging with submodules currently only supports trivial cases.\n",
+    ));
+    assert!(combined.contains("CONFLICT (submodule): Merge conflict in earth-web"));
+    assert!(combined.contains("Automatic merge failed; fix conflicts"));
+    assert!(combined.contains("hint: Recursive merging with submodules"));
+
+    let stderr_only = failure_message_from_output(&make_output(b"  \n", b"fatal: bad ref\n"));
+    assert_eq!(stderr_only, "fatal: bad ref\n");
+
+    let stdout_only = failure_message_from_output(&make_output(b"CONFLICT (content)\n", b""));
+    assert_eq!(stdout_only, "CONFLICT (content)\n");
+
+    let empty = failure_message_from_output(&make_output(b"", b""));
+    assert_eq!(empty, "");
+
+    let long_middle = "中".repeat(3000);
+    let long_stdout = format!(
+        "Failed to merge submodule earth-web\n{long_middle}\nAutomatic merge failed; fix conflicts and then commit the result.\n"
+    );
+    let truncated = failure_message_from_output(&make_output(
+        long_stdout.as_bytes(),
+        b"hint: Please manually handle the merging of each conflicted submodule.\n",
+    ));
+    assert!(truncated.starts_with("Failed to merge submodule earth-web"));
+    assert!(truncated.contains("\n...\n"));
+    assert!(truncated.contains("Automatic merge failed; fix conflicts"));
+    assert!(truncated.contains("hint: Please manually handle the merging"));
+}
+
+#[test]
+fn git_commands_enable_trace_performance_by_default_and_strip_returned_stderr() {
+    let cli = GitCli::default();
+    let command = cli.command(Path::new("/"), &["status"]);
+    let trace_env = command
+        .get_envs()
+        .find(|(key, _)| key.eq_ignore_ascii_case("GIT_TRACE_PERFORMANCE"))
+        .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+    assert_eq!(trace_env.as_deref(), Some("1"));
+
+    let raw_stderr = concat!(
+        "22:03:54.970470 trace.c:416             performance: 0.001937000 s: git command: /usr/bin/git rev-parse --verify missing\n",
+        "fatal: Needed a single revision\n",
+        "22:03:54.971000 read-cache.c:2360       performance: 0.000500000 s: read cache .git/index\n",
+    );
+    let cleaned = strip_git_trace_performance_lines(raw_stderr.as_bytes());
+    assert_eq!(
+        String::from_utf8(cleaned).unwrap(),
+        "fatal: Needed a single revision\n"
+    );
+
+    let root = temp_dir("trace-perf");
+    cli.run(&root, &["init", "-q"]).unwrap();
+    let ok_output = cli
+        .output(&root, &["rev-parse", "--git-dir"], None)
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&ok_output.stderr).contains("performance:"),
+        "returned stderr should strip GIT_TRACE_PERFORMANCE lines: {:?}",
+        String::from_utf8_lossy(&ok_output.stderr)
+    );
+    let err = cli
+        .output(&root, &["rev-parse", "--verify", "missing-ref"], None)
+        .unwrap_err();
+    match err {
+        CliError::Failed { stderr, .. } => {
+            assert!(
+                !stderr.contains("performance:"),
+                "error stderr should strip trace lines: {stderr:?}"
+            );
+            assert!(!stderr.trim().is_empty());
+        }
+        other => panic!("expected CliError::Failed, got {other:?}"),
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn fallback_path_augments_bare_launchd_path_and_preserves_custom_path() {
+    let existing = |dirs: &'static [&'static str]| {
+        move |dir: &Path| dirs.iter().any(|item| dir == Path::new(item))
+    };
+
+    let augmented = build_fallback_path(
+        Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+        || vec![PathBuf::from("/Library/Apple/usr/bin")],
+        existing(&[
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/Library/Apple/usr/bin",
+        ]),
+    );
+    assert_eq!(
+        augmented.as_deref(),
+        Some(
+            "/opt/homebrew/bin:/usr/local/bin:/Library/Apple/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        )
+    );
+
+    let custom = build_fallback_path(
+        Some(OsStr::new("/Users/me/.cargo/bin:/usr/bin:/bin")),
+        || panic!("custom PATH must not read /etc/paths"),
+        existing(&["/opt/homebrew/bin"]),
+    );
+    assert_eq!(custom, None);
+
+    let empty = build_fallback_path(None, Vec::new, existing(&["/opt/homebrew/bin"]));
+    assert_eq!(
+        empty.as_deref(),
+        Some("/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn path_helper_dirs_reads_paths_and_sorted_paths_d() {
+    let root = temp_dir("etc-paths");
+    std::fs::write(root.join("paths"), "/usr/local/bin\n/usr/bin\n\n").unwrap();
+    let paths_d = root.join("paths.d");
+    std::fs::create_dir(&paths_d).unwrap();
+    std::fs::write(paths_d.join("20-homebrew"), "/opt/homebrew/bin\n").unwrap();
+    std::fs::write(
+        paths_d.join("10-cryptex"),
+        "  /System/Cryptexes/App/usr/bin  \n",
+    )
+    .unwrap();
+
+    assert_eq!(
+        path_helper_dirs(&root),
+        vec![
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/System/Cryptexes/App/usr/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+        ]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn login_shell_capture_times_out_promptly_on_hanging_shell() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_dir("shell-timeout");
+    let script = root.join("hang-shell.sh");
+    std::fs::write(&script, "#!/bin/sh\nsleep 10\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let started = Instant::now();
+    let err = capture_login_shell_environment_with_timeout(&script, Duration::from_millis(120))
+        .unwrap_err();
+    match err {
+        CliError::Failed { stderr, .. } => {
+            assert!(stderr.contains("timed out"), "unexpected stderr: {stderr}");
+        }
+        other => panic!("expected timeout CliError::Failed, got {other:?}"),
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "expected prompt timeout, took {:?}",
+        started.elapsed()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

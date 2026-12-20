@@ -1,0 +1,466 @@
+use crate::cli_runner::{CliError, GitCli};
+use crate::context::RepoContext;
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::Path;
+
+use super::*;
+
+/// Merges `branch` (local or remote ref) into the currently checked out branch.
+pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
+    if branch.trim().is_empty() || branch.starts_with('-') {
+        return Err(invalid_remote_input("invalid branch reference"));
+    }
+    let prev_branches = snapshot_submodule_branches(context);
+    run_merge_ort_command(
+        cli,
+        context,
+        &["merge", "--no-ff", "--no-edit", "--no-stat", "--", branch],
+    )?;
+    if repo_has_submodules(context) {
+        let current_branch = current_local_branch(&context.work_dir);
+        attach_submodules_to_branches_with_previous(
+            cli,
+            context,
+            current_branch.as_deref(),
+            &prev_branches,
+        );
+    }
+    Ok(())
+}
+
+/// Aborts an in-progress merge and restores the pre-merge state.
+pub fn abort_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    let gitmodules_entries = read_gitmodules_entries(context);
+    let (prev_submodule_branches, merge_head_gitlinks) = if !gitmodules_entries.is_empty() {
+        let paths: Vec<String> = gitmodules_entries.iter().map(|(p, _)| p.clone()).collect();
+        (
+            snapshot_submodule_branches(context),
+            submodule_gitlink_oids(context, "MERGE_HEAD", &paths),
+        )
+    } else {
+        (HashMap::new(), HashMap::new())
+    };
+    cli.run(&context.work_dir, &["merge", "--abort"])?;
+    if !gitmodules_entries.is_empty() {
+        let superproject_branch = current_local_branch(&context.work_dir);
+        let paths: Vec<String> = gitmodules_entries.iter().map(|(p, _)| p.clone()).collect();
+        let head_gitlinks = submodule_gitlink_oids(context, "HEAD", &paths);
+        for (sub_path, configured_branch) in &gitmodules_entries {
+            let sub_dir = context.work_dir.join(sub_path);
+            if !sub_dir.join(".git").exists() {
+                continue;
+            }
+            let prev_branch = prev_submodule_branches.get(sub_path).map(String::as_str);
+            let (cur_branch, cur_oid) = submodule_head_state(&sub_dir);
+            if cur_branch.is_none()
+                && let Some(cur_oid) = cur_oid
+                && let Some(&head_oid) = head_gitlinks.get(sub_path)
+                && cur_oid != head_oid
+                && merge_head_gitlinks.get(sub_path) == Some(&cur_oid)
+                && is_submodule_worktree_clean(cli, &sub_dir)
+            {
+                if let Some(branch) = find_matching_submodule_branch(
+                    &sub_dir,
+                    head_oid,
+                    prev_branch,
+                    superproject_branch.as_deref(),
+                    configured_branch.as_deref(),
+                ) {
+                    let _ =
+                        cli.output_unchecked(&sub_dir, &["switch", "--quiet", "--", &branch], None);
+                } else {
+                    let _ = cli.output_unchecked(
+                        &sub_dir,
+                        &["checkout", "--detach", "--", &head_oid.to_string()],
+                        None,
+                    );
+                }
+            }
+            attach_submodule_to_branch(
+                cli,
+                &sub_dir,
+                prev_branch,
+                superproject_branch.as_deref(),
+                configured_branch.as_deref(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Completes an in-progress merge after all conflicts have been resolved and staged.
+pub fn continue_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["commit", "--no-edit"])
+}
+
+/// Continues an in-progress cherry-pick after all conflicts have been resolved and staged.
+pub fn continue_cherry_pick(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["-c", "core.editor=true", "cherry-pick", "--continue"],
+    )
+}
+
+/// Aborts an in-progress cherry-pick and restores the pre-cherry-pick state.
+pub fn abort_cherry_pick(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["cherry-pick", "--abort"])
+}
+
+/// Continues an in-progress revert after all conflicts have been resolved and staged.
+pub fn continue_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["-c", "core.editor=true", "revert", "--continue"],
+    )
+}
+
+/// Aborts an in-progress revert and restores the pre-revert state.
+pub fn abort_revert(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["revert", "--abort"])
+}
+
+/// Safely writes resolved conflict content back to a worktree file (refusing
+/// path traversal or symlink escapes) and stages it in the Git index.
+pub fn write_resolved_file(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+    content: &str,
+) -> Result<(), CliError> {
+    let target =
+        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
+            program: format!("resolve {}", path.display()),
+            source: err,
+        })?;
+    if let Ok(meta) = std::fs::symlink_metadata(&target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CliError::Output {
+            program: format!("resolve {}", path.display()),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to write resolved conflict through symlink",
+            ),
+        });
+    }
+    std::fs::write(&target, content).map_err(|err| CliError::Output {
+        program: format!("resolve {}", path.display()),
+        source: err,
+    })?;
+    stage_file(cli, context, path)
+}
+
+/// Adds a linked worktree at `path`. Without a branch name the new worktree is
+/// detached at `start`, which is what "from this commit" means.
+pub fn add_worktree(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+    branch: Option<&str>,
+    start: &str,
+) -> Result<(), CliError> {
+    if start.trim().is_empty() || start.starts_with('-') {
+        return Err(invalid_remote_input("invalid start commit reference"));
+    }
+    let path = path.as_os_str();
+    match branch {
+        Some(branch) => {
+            validate_branch_name(branch)?;
+            cli.run(
+                &context.work_dir,
+                &[
+                    OsStr::new("worktree"),
+                    OsStr::new("add"),
+                    OsStr::new("-b"),
+                    OsStr::new(branch),
+                    OsStr::new("--"),
+                    path,
+                    OsStr::new(start),
+                ],
+            )
+        }
+        None => cli.run(
+            &context.work_dir,
+            &[
+                OsStr::new("worktree"),
+                OsStr::new("add"),
+                OsStr::new("--detach"),
+                OsStr::new("--"),
+                path,
+                OsStr::new(start),
+            ],
+        ),
+    }
+}
+
+pub use githunk_core::ops::WorktreeRemovalBlocker;
+
+pub fn classify_worktree_removal_blocker(error: &CliError) -> Option<WorktreeRemovalBlocker> {
+    let CliError::Failed { stderr, .. } = error else {
+        return None;
+    };
+    githunk_core::classify_worktree_removal_blocker_stderr(stderr)
+}
+
+pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    cli.run_with_environment(
+        &context.work_dir,
+        &[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+        &[("LC_ALL", "C")],
+    )
+}
+
+pub fn remove_worktree_force(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+) -> Result<(), CliError> {
+    cli.run_with_environment(
+        &context.work_dir,
+        &[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--force"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+        &[("LC_ALL", "C")],
+    )
+}
+
+pub fn stash_push(
+    cli: &GitCli,
+    context: &RepoContext,
+    message: Option<&str>,
+) -> Result<(), CliError> {
+    match message.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(message) => cli.run(&context.work_dir, &["stash", "push", "-m", message]),
+        None => cli.run(&context.work_dir, &["stash", "push"]),
+    }
+}
+
+pub fn stash_pop(
+    cli: &GitCli,
+    context: &RepoContext,
+    reference: Option<&str>,
+) -> Result<(), CliError> {
+    match reference.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(reference) => cli.run(&context.work_dir, &["stash", "pop", "--", reference]),
+        None => cli.run(&context.work_dir, &["stash", "pop"]),
+    }
+}
+
+pub fn stash_apply(cli: &GitCli, context: &RepoContext, reference: &str) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["stash", "apply", "--", reference])
+}
+
+pub fn stash_drop(cli: &GitCli, context: &RepoContext, reference: &str) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["stash", "drop", "--", reference])
+}
+
+/// Applies a patch to the working tree without touching the index or HEAD.
+pub fn apply_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(&context.work_dir, &["apply", "-"], Some(patch))
+        .map(|_| ())
+}
+
+/// Stages a partial (hunk or line selection) unified patch into the Git index.
+pub fn stage_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(
+        &context.work_dir,
+        &[
+            "apply",
+            "--cached",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        Some(patch),
+    )
+    .map(|_| ())
+}
+
+/// Unstages a partial (hunk or line selection) unified patch from the Git index.
+pub fn unstage_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(
+        &context.work_dir,
+        &[
+            "apply",
+            "--cached",
+            "--reverse",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        Some(patch),
+    )
+    .map(|_| ())
+}
+
+/// Discards a partial (hunk or line selection) unified patch from the working tree.
+pub fn discard_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(
+        &context.work_dir,
+        &[
+            "apply",
+            "--reverse",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        Some(patch),
+    )
+    .map(|_| ())
+}
+
+pub(super) fn invalid_remote_input(message: &str) -> CliError {
+    CliError::Output {
+        program: "git remote".to_owned(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, message),
+    }
+}
+
+pub(super) fn validate_remote_name(name: &str) -> Result<(), CliError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed != name {
+        return Err(invalid_remote_input(
+            "remote name cannot be empty or have leading/trailing whitespace",
+        ));
+    }
+    if name.starts_with('-') || name.chars().any(char::is_whitespace) {
+        return Err(invalid_remote_input(
+            "remote name cannot start with '-' or contain whitespace",
+        ));
+    }
+    let synthetic_ref = format!("refs/remotes/{name}/HEAD");
+    validate_full_ref_name(&synthetic_ref)
+}
+
+pub(super) fn validate_remote_url(url: &str) -> Result<(), CliError> {
+    if url.chars().any(|c| c == '\0' || c == '\n' || c == '\r') {
+        return Err(invalid_remote_input(
+            "remote URL cannot contain control characters",
+        ));
+    }
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err(invalid_remote_input("remote URL cannot be empty"));
+    }
+    if trimmed.starts_with('-') {
+        return Err(invalid_remote_input("remote URL cannot start with '-'"));
+    }
+    if trimmed.chars().any(|c| c == '\0' || c == '\n' || c == '\r') {
+        return Err(invalid_remote_input(
+            "remote URL cannot contain control characters",
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("ext::")
+        || lower.starts_with("fd::")
+        || (!lower.starts_with("http://")
+            && !lower.starts_with("https://")
+            && !lower.starts_with("ssh://")
+            && !lower.starts_with("git://")
+            && !lower.starts_with("file://")
+            && trimmed.contains("::"))
+    {
+        return Err(invalid_remote_input(
+            "unsupported remote transport helper in URL",
+        ));
+    }
+    Ok(())
+}
+
+pub fn fetch_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
+    validate_remote_name(name)?;
+    cli.run(&context.work_dir, &["fetch", "--prune", "--", name])
+}
+
+pub fn add_remote(
+    cli: &GitCli,
+    context: &RepoContext,
+    name: &str,
+    fetch_url: &str,
+    push_url: Option<&str>,
+) -> Result<(), CliError> {
+    validate_remote_name(name)?;
+    validate_remote_url(fetch_url)?;
+    let fetch_url = fetch_url.trim();
+    let push_url = push_url.map(str::trim).filter(|value| !value.is_empty());
+    if let Some(push_url) = push_url {
+        validate_remote_url(push_url)?;
+    }
+    cli.run(&context.work_dir, &["remote", "add", "--", name, fetch_url])?;
+    if let Some(push_url) = push_url
+        && push_url != fetch_url
+    {
+        cli.run(
+            &context.work_dir,
+            &["remote", "set-url", "--push", "--", name, push_url],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn edit_remote(
+    cli: &GitCli,
+    context: &RepoContext,
+    current_name: &str,
+    new_name: &str,
+    fetch_url: &str,
+    push_url: Option<&str>,
+) -> Result<(), CliError> {
+    validate_remote_name(current_name)?;
+    validate_remote_name(new_name)?;
+    validate_remote_url(fetch_url)?;
+    let fetch_url = fetch_url.trim();
+    let push_url = push_url.map(str::trim).filter(|value| !value.is_empty());
+    if let Some(push_url) = push_url {
+        validate_remote_url(push_url)?;
+    }
+    if current_name != new_name {
+        cli.run(
+            &context.work_dir,
+            &["remote", "rename", "--", current_name, new_name],
+        )?;
+    }
+    cli.run(
+        &context.work_dir,
+        &["remote", "set-url", "--", new_name, fetch_url],
+    )?;
+    if let Some(push_url) = push_url
+        && push_url != fetch_url
+    {
+        cli.run(
+            &context.work_dir,
+            &["remote", "set-url", "--push", "--", new_name, push_url],
+        )?;
+    } else {
+        let key = format!("remote.{new_name}.pushurl");
+        let unset = cli.output_unchecked(
+            &context.work_dir,
+            &["config", "--unset-all", "--", key.as_str()],
+            None,
+        )?;
+        // `git config --unset-all` exits with 5 when the key does not exist.
+        if !unset.status.success() && unset.status.code() != Some(5) {
+            return Err(CliError::Failed {
+                program: format!("git config --unset-all {key}"),
+                status: unset.status,
+                stderr: String::from_utf8_lossy(&unset.stderr).into_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
+    validate_remote_name(name)?;
+    cli.run(&context.work_dir, &["remote", "remove", "--", name])
+}
