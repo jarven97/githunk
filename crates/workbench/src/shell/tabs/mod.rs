@@ -19,6 +19,7 @@ use githunk_core::workspace as workspaces;
 pub struct ActivityHostState {
     pub services: githunk_backend::AppServices,
     pub(super) review_store: Option<std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>>,
+    pub(super) plugin_settings: std::rc::Rc<crate::plugin::PluginSettingsStore>,
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)>,
     pub workspaces: workspaces::WorkspaceStore,
@@ -121,8 +122,16 @@ impl ActivityHostState {
         let display_name = self
             .resolve_review_repo_display_name(&record.repo_id, record.submodule_path.as_deref());
         let excerpts = HashMap::new();
-        let markdown =
-            githunk_plugin_review_api::format_review_markdown(record, &display_name, &excerpts);
+        let options = githunk_plugin_review_api::markdown_export_options_from_settings(
+            &self.plugin_settings,
+            &i18n::current(),
+        );
+        let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
+            record,
+            &display_name,
+            &excerpts,
+            &options,
+        );
         let filename =
             githunk_plugin_review_api::suggested_review_markdown_filename(record, &display_name);
         (display_name, filename, markdown)
@@ -138,6 +147,10 @@ impl ActivityHostState {
             self.resolve_review_work_dir(&record.repo_id, record.submodule_path.as_deref());
         let origin = self.resolve_review_origin(&record.repo_id);
         let bundle = self.services.router.resolve(&origin);
+        let options = githunk_plugin_review_api::markdown_export_options_from_settings(
+            &self.plugin_settings,
+            &i18n::current(),
+        );
         Box::pin(async move {
             let excerpts = match bundle {
                 Some(bundle) => {
@@ -151,10 +164,11 @@ impl ActivityHostState {
                 }
                 None => HashMap::new(),
             };
-            let markdown = githunk_plugin_review_api::format_review_markdown(
+            let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
                 &record,
                 &display_name,
                 &excerpts,
+                &options,
             );
             let filename = githunk_plugin_review_api::suggested_review_markdown_filename(
                 &record,

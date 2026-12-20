@@ -5,6 +5,51 @@ pub use githunk_plugin_review_ledger::*;
 /// Stable plugin identifier for the built-in Code Review plugin.
 pub const REVIEW_PLUGIN_ID: &str = "review";
 
+/// Settings key for the Markdown export template preset (`standard`, `compact`, `ai_agent`, `custom`).
+pub const SETTING_EXPORT_TEMPLATE_PRESET: &str = "export_template_preset";
+/// Settings key controlling whether resolved comments are included in exported reports.
+pub const SETTING_EXPORT_INCLUDE_RESOLVED: &str = "export_include_resolved";
+/// Settings key controlling whether code excerpts are embedded in exported Markdown.
+pub const SETTING_EXPORT_INCLUDE_CODE_EXCERPTS: &str = "export_include_code_excerpts";
+/// Settings key for the custom report Markdown template.
+pub const SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE: &str = "export_custom_report_template";
+/// Settings key for the custom per-comment Markdown template.
+pub const SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE: &str = "export_custom_comment_template";
+
+/// Builds [`MarkdownExportOptions`] from the review plugin's persisted
+/// [`githunk_plugin_api::PluginSettingsStore`] entries.
+pub fn markdown_export_options_from_settings(
+    store: &githunk_plugin_api::PluginSettingsStore,
+    locale: &str,
+) -> MarkdownExportOptions {
+    let preset = store
+        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_TEMPLATE_PRESET)
+        .and_then(|v| v.as_str().map(MarkdownTemplatePreset::parse))
+        .unwrap_or_default();
+    let include_resolved = store
+        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_INCLUDE_RESOLVED)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let include_code_excerpts = store
+        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_INCLUDE_CODE_EXCERPTS)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let custom_report_template = store
+        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
+        .and_then(|v| v.as_str().map(str::to_owned));
+    let custom_comment_template = store
+        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
+        .and_then(|v| v.as_str().map(str::to_owned));
+    MarkdownExportOptions {
+        locale: MarkdownLocale::from_locale(locale),
+        preset,
+        include_resolved,
+        include_code_excerpts,
+        custom_report_template,
+        custom_comment_template,
+    }
+}
+
 /// Service registry key exposing the active [`AsyncReviewStore`] provided by
 /// the Review plugin (injected by the host composition root).
 pub struct ReviewStoreServiceKey;

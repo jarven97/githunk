@@ -431,9 +431,11 @@ impl AppShell {
                 githunk_pet::PetControllerEvent::FloatingPointerOverChanged(_) => {}
             },
         );
+        let plugins = crate::plugin::PluginRegistry::new();
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
             review_store: None,
+            plugin_settings: std::rc::Rc::clone(plugins.settings_store()),
             host: Arc::clone(&host),
             open_repo_tabs: Vec::new(),
             workspaces: workspaces.clone(),
@@ -461,7 +463,7 @@ impl AppShell {
             services,
             host,
             platform_callbacks,
-            plugins: crate::plugin::PluginRegistry::new(),
+            plugins,
             titlebar_view,
             sidebar_view,
             host_adapter,

@@ -466,6 +466,15 @@ impl AppShell {
         })
     }
 
+    pub(crate) fn review_markdown_export_options(
+        &self,
+    ) -> githunk_plugin_review_api::MarkdownExportOptions {
+        githunk_plugin_review_api::markdown_export_options_from_settings(
+            self.plugins.settings_store(),
+            &githunk_ui::i18n::current(),
+        )
+    }
+
     pub fn copy_review_markdown(&mut self, cx: &mut Context<Self>) {
         let Some(context) = self.review_context(cx) else {
             return;
@@ -491,12 +500,18 @@ impl AppShell {
             context.submodule_path.as_deref(),
             cx,
         );
+        let export_options = self.review_markdown_export_options();
         cx.spawn(async move |_, cx| {
             let record = build_review_record_async(request, &bundle, &*review_store).await;
             let excerpts =
                 extract_excerpts_async(&bundle, Some(&work_dir), &record.target, &record.comments)
                     .await;
-            let markdown = format_review_markdown(&record, &display_name, &excerpts);
+            let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
+                &record,
+                &display_name,
+                &excerpts,
+                &export_options,
+            );
             cx.update(|cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
             });
@@ -515,6 +530,7 @@ impl AppShell {
         let Some(comment) = draft.comments.iter().find(|c| c.id == comment_id).cloned() else {
             return;
         };
+        let export_options = self.review_markdown_export_options();
         let immediate_excerpt = comment
             .code_excerpt
             .clone()
@@ -529,11 +545,12 @@ impl AppShell {
                 )
             });
         if let Some(excerpt) = immediate_excerpt {
-            let markdown = format_single_comment_markdown(
+            let markdown = githunk_plugin_review_api::format_single_comment_markdown_with_options(
                 &context.repo_name,
                 &context.target,
                 &comment,
                 Some(excerpt.as_str()),
+                &export_options,
             );
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
             githunk_logger::app_log::info(
@@ -562,8 +579,13 @@ impl AppShell {
             )
             .await;
             let excerpt = excerpts.remove(&comment.id);
-            let markdown =
-                format_single_comment_markdown(&repo_name, &target, &comment, excerpt.as_deref());
+            let markdown = githunk_plugin_review_api::format_single_comment_markdown_with_options(
+                &repo_name,
+                &target,
+                &comment,
+                excerpt.as_deref(),
+                &export_options,
+            );
             cx.update(|cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
             });
@@ -602,13 +624,19 @@ impl AppShell {
             context.submodule_path.as_deref(),
             cx,
         );
+        let export_options = self.review_markdown_export_options();
         let window_handle = window.window_handle();
         cx.spawn(async move |_, cx| {
             let record = build_review_record_async(request, &bundle, &*review_store).await;
             let excerpts =
                 extract_excerpts_async(&bundle, Some(&work_dir), &record.target, &record.comments)
                     .await;
-            let markdown = format_review_markdown(&record, &display_name, &excerpts);
+            let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
+                &record,
+                &display_name,
+                &excerpts,
+                &export_options,
+            );
             let filename = suggested_review_markdown_filename(&record, &display_name);
             let _ = window_handle.update(cx, |_, window, cx| {
                 open_markdown_preview_dialog(display_name, filename, markdown, host, window, cx);
@@ -643,12 +671,18 @@ impl AppShell {
             context.submodule_path.as_deref(),
             cx,
         );
+        let export_options = self.review_markdown_export_options();
         cx.spawn(async move |_, cx| {
             let record = build_review_record_async(request, &bundle, &*review_store).await;
             let excerpts =
                 extract_excerpts_async(&bundle, Some(&work_dir), &record.target, &record.comments)
                     .await;
-            let markdown = format_review_markdown(&record, &display_name, &excerpts);
+            let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
+                &record,
+                &display_name,
+                &excerpts,
+                &export_options,
+            );
             let filename = suggested_review_markdown_filename(&record, &display_name);
             cx.update(|cx| {
                 export_markdown_bytes_to_downloads(filename, markdown.into_bytes(), host, cx);

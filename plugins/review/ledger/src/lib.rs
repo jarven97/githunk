@@ -14,11 +14,14 @@ pub use local_async_store::LocalAsyncReviewStore;
 #[cfg(not(target_family = "wasm"))]
 pub use local_store::{LocalReviewStore, default_reviews_dir};
 pub use markdown::{
-    MarkdownLocale, ReviewMarkdownInput, format_multi_repo_review_markdown,
-    format_multi_repo_review_markdown_with_locale, format_review_markdown,
-    format_review_markdown_with_locale, format_single_comment_markdown,
-    format_single_comment_markdown_with_locale, suggested_multi_repo_review_markdown_filename,
-    suggested_review_markdown_filename,
+    DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE, MarkdownExportOptions,
+    MarkdownLocale, MarkdownTemplatePreset, ReviewMarkdownInput,
+    format_multi_repo_review_markdown, format_multi_repo_review_markdown_with_locale,
+    format_multi_repo_review_markdown_with_options, format_review_markdown,
+    format_review_markdown_with_locale, format_review_markdown_with_options,
+    format_single_comment_markdown, format_single_comment_markdown_with_locale,
+    format_single_comment_markdown_with_options, render_template,
+    suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
 pub use model::{
     BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewComment,
@@ -472,5 +475,122 @@ mod tests {
         );
         assert_eq!(MarkdownLocale::from_locale("en-US"), MarkdownLocale::En);
         assert_eq!(MarkdownLocale::from_locale("zh-CN"), MarkdownLocale::ZhCn);
+    }
+
+    #[test]
+    fn template_renderer_handles_vars_conditionals_and_nested_if() {
+        let mut vars = HashMap::new();
+        vars.insert("repo", "GitHunk".to_owned());
+        vars.insert("summary", "Needs work".to_owned());
+        vars.insert("empty", String::new());
+        vars.insert("extra", "detail".to_owned());
+
+        let tpl = "Repo: {{repo}}{{#if summary}} | {{summary}}{{#if extra}} ({{extra}}){{/if}}{{/if}}{{#if empty}} HIDDEN{{/if}}{{#if missing}} NOPE{{/if}}";
+        assert_eq!(
+            render_template(tpl, &vars),
+            "Repo: GitHunk | Needs work (detail)"
+        );
+    }
+
+    #[test]
+    fn export_options_support_presets_filters_and_custom_templates() {
+        let mut record = sample_record("r-tpl", "repo-githunk", 1_700_000_000);
+        record.comments[1].resolved = true;
+        let mut excerpts = HashMap::new();
+        excerpts.insert("c1".to_owned(), "let x = charge();".to_owned());
+
+        // Filter out resolved comments and code excerpts in Standard preset.
+        let filtered = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::Standard,
+                include_resolved: false,
+                include_code_excerpts: false,
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert!(filtered.contains("扣款重试路径"));
+        assert!(!filtered.contains("这里命名很清晰"));
+        assert!(!filtered.contains("let x = charge();"));
+
+        // Compact preset produces one-line bullets.
+        let compact = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::Compact,
+                include_resolved: false,
+                include_code_excerpts: true,
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert!(compact.contains("**`GitHunk`**"));
+        assert!(compact.contains("- [Blocker][Bug] `crates/pay/src/checkout.rs:L42–L48`:"));
+        assert!(compact.contains("let x = charge();"));
+
+        // AI Agent preset produces structured XML tags.
+        let agent = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::AiAgent,
+                include_resolved: true,
+                include_code_excerpts: true,
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert!(agent.contains("<code_review repo=\"GitHunk\""));
+        assert!(agent.contains("<comment file=\"crates/pay/src/checkout.rs\""));
+        assert!(agent.contains("resolved=\"true\""));
+        assert!(agent.contains("</code_review>"));
+
+        // Custom preset renders report and comment templates.
+        let custom = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::Custom,
+                include_resolved: false,
+                include_code_excerpts: false,
+                custom_report_template: Some(
+                    "REPORT {{repo}} ({{comment_count}})\n{{comments}}".to_owned(),
+                ),
+                custom_comment_template: Some(
+                    "#{{index}} {{file}} {{severity}} {{body}}\n".to_owned(),
+                ),
+            },
+        );
+        assert!(custom.starts_with("REPORT GitHunk (1)\n"));
+        assert!(custom.contains("#1 crates/pay/src/checkout.rs Blocker 扣款重试路径未做幂等键校验。"));
+
+        // Single comment respects Custom preset.
+        let single_custom = format_single_comment_markdown_with_options(
+            "GitHunk",
+            &record.target,
+            &record.comments[0],
+            Some("let x = charge();"),
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::Custom,
+                include_code_excerpts: false,
+                custom_comment_template: Some(
+                    "{{file}}@{{location}}: {{body}}{{#if code_block}} CODE{{/if}}".to_owned(),
+                ),
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert_eq!(
+            single_custom,
+            "crates/pay/src/checkout.rs@L42–L48 (new): 扣款重试路径未做幂等键校验。"
+        );
     }
 }

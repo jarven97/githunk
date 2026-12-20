@@ -10,6 +10,24 @@ settings:
   auto_update_bookmark: Update branch review bookmark on submit
   auto_update_bookmark_desc: Automatically advance the branch review bookmark after saving a range review.
 
+export:
+  section_title: Markdown Export Templates
+  section_description: Customize the format used when previewing, copying, or exporting review reports and comments.
+  preset: Template preset
+  preset_desc: Choose a built-in format or select Custom to use your own template below.
+  preset_standard: Standard
+  preset_compact: Compact
+  preset_ai_agent: AI Agent (XML)
+  preset_custom: Custom
+  include_resolved: Include resolved comments
+  include_resolved_desc: Include comments marked as resolved in exported Markdown reports.
+  include_code_excerpts: Include code excerpts
+  include_code_excerpts_desc: Embed surrounding code snippets under each review comment.
+  custom_report_template: Custom report template
+  custom_report_template_desc: "Used when Preset is Custom. Variables: {{repo}}, {{target}}, {{verdict}}, {{blockers}}, {{majors}}, {{suggestions}}, {{notes}}, {{reviewer}}, {{authors}}, {{time}}, {{coverage}}, {{summary}}, {{comments}}, {{comment_count}}. Supports {{#if var}}...{{/if}}."
+  custom_comment_template: Custom comment template
+  custom_comment_template_desc: "Used per comment in Custom mode and single-comment copy. Variables: {{index}}, {{repo}}, {{target}}, {{file}}, {{location}}, {{lines}}, {{side}}, {{severity}}, {{category}}, {{resolved}}, {{body}}, {{body_quoted}}, {{excerpt}}, {{code_block}}."
+
 command:
   category: Review
   add_comment: Add Review Comment

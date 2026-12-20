@@ -22,8 +22,7 @@ use githunk_core::{DiffRow, LineKind};
 use githunk_plugin_review_api::{
     BranchReviewBookmark, ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewDraft,
     ReviewMarkdownInput, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
-    draft_key_for_commit, draft_key_for_range, format_multi_repo_review_markdown,
-    format_review_markdown, format_single_comment_markdown, new_ledger_id,
+    draft_key_for_commit, draft_key_for_range, new_ledger_id,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
 use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};

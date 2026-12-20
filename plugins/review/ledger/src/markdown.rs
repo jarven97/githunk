@@ -28,10 +28,144 @@ impl MarkdownLocale {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkdownTemplatePreset {
+    #[default]
+    Standard,
+    Compact,
+    AiAgent,
+    Custom,
+}
+
+impl MarkdownTemplatePreset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Compact => "compact",
+            Self::AiAgent => "ai_agent",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "compact" => Self::Compact,
+            "ai_agent" | "ai-agent" | "agent" => Self::AiAgent,
+            "custom" => Self::Custom,
+            _ => Self::Standard,
+        }
+    }
+}
+
+pub const DEFAULT_CUSTOM_REPORT_TEMPLATE: &str = "\
+### Code Review — `{{repo}}` ({{target}})
+- Verdict: **{{verdict}}** (Blocker {{blockers}} · Major {{majors}} · Suggestion {{suggestions}} · Note {{notes}})
+{{#if reviewer}}- Reviewer: {{reviewer}}
+{{/if}}{{#if authors}}- Author: {{authors}}
+{{/if}}{{#if time}}- Time: {{time}}
+{{/if}}{{#if coverage}}- Coverage: {{coverage}}
+{{/if}}{{#if summary}}- Summary: {{summary}}
+{{/if}}{{#if comments}}
+{{comments}}{{/if}}";
+
+pub const DEFAULT_CUSTOM_COMMENT_TEMPLATE: &str = "\
+- **[{{severity}}][{{category}}]** `{{file}}`{{#if location}} ({{location}}){{/if}}{{#if resolved}} [{{resolved}}]{{/if}}
+{{#if body_quoted}}{{body_quoted}}
+{{/if}}{{#if code_block}}{{code_block}}
+{{/if}}";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkdownExportOptions {
+    pub locale: MarkdownLocale,
+    pub preset: MarkdownTemplatePreset,
+    pub include_resolved: bool,
+    pub include_code_excerpts: bool,
+    pub custom_report_template: Option<String>,
+    pub custom_comment_template: Option<String>,
+}
+
+impl Default for MarkdownExportOptions {
+    fn default() -> Self {
+        Self {
+            locale: MarkdownLocale::ZhCn,
+            preset: MarkdownTemplatePreset::Standard,
+            include_resolved: true,
+            include_code_excerpts: true,
+            custom_report_template: None,
+            custom_comment_template: None,
+        }
+    }
+}
+
 pub struct ReviewMarkdownInput<'a> {
     pub record: &'a ReviewRecord,
     pub repo_display_name: &'a str,
     pub excerpts: &'a HashMap<String, String>,
+}
+
+/// Zero-dependency template renderer supporting `{{var}}` interpolation and
+/// `{{#if var}}...{{/if}}` conditional blocks (including nested blocks).
+/// A variable is truthy iff present and non-empty. Unknown variables render as `""`.
+pub fn render_template(template: &str, vars: &HashMap<&str, String>) -> String {
+    render_template_slice(template, vars)
+}
+
+fn render_template_slice(template: &str, vars: &HashMap<&str, String>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open_idx) = rest.find("{{") {
+        out.push_str(&rest[..open_idx]);
+        let after_open = &rest[open_idx + 2..];
+        let Some(close_idx) = after_open.find("}}") else {
+            out.push_str(&rest[open_idx..]);
+            return out;
+        };
+        let token = after_open[..close_idx].trim();
+        let after_tag = &after_open[close_idx + 2..];
+
+        if let Some(cond_name) = token.strip_prefix("#if ").map(str::trim) {
+            if let Some((inner, tail)) = split_if_block(after_tag) {
+                let truthy = vars.get(cond_name).is_some_and(|v| !v.is_empty());
+                if truthy {
+                    out.push_str(&render_template_slice(inner, vars));
+                }
+                rest = tail;
+            } else {
+                // Unclosed {{#if ...}}; emit literally to avoid silent data loss.
+                out.push_str(&rest[open_idx..open_idx + 2 + close_idx + 2]);
+                rest = after_tag;
+            }
+        } else {
+            if let Some(val) = vars.get(token) {
+                out.push_str(val);
+            }
+            rest = after_tag;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn split_if_block(s: &str) -> Option<(&str, &str)> {
+    let mut depth = 1usize;
+    let mut cursor = 0usize;
+    while let Some(rel) = s[cursor..].find("{{") {
+        let open = cursor + rel;
+        let after_open = &s[open + 2..];
+        let close_rel = after_open.find("}}")?;
+        let token = after_open[..close_rel].trim();
+        let tag_end = open + 2 + close_rel + 2;
+        if token.starts_with("#if ") {
+            depth += 1;
+        } else if token == "/if" {
+            depth -= 1;
+            if depth == 0 {
+                return Some((&s[..open], &s[tag_end..]));
+            }
+        }
+        cursor = tag_end;
+    }
+    None
 }
 
 pub fn format_review_markdown(
@@ -48,8 +182,68 @@ pub fn format_review_markdown_with_locale(
     excerpts: &HashMap<String, String>,
     locale: MarkdownLocale,
 ) -> String {
-    let mut out = String::new();
-    let target_label = match &record.target {
+    let options = MarkdownExportOptions {
+        locale,
+        ..MarkdownExportOptions::default()
+    };
+    format_review_markdown_with_options(record, repo_display_name, excerpts, &options)
+}
+
+pub fn format_review_markdown_with_options(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+    options: &MarkdownExportOptions,
+) -> String {
+    match options.preset {
+        MarkdownTemplatePreset::Standard => {
+            format_review_standard(record, repo_display_name, excerpts, options)
+        }
+        MarkdownTemplatePreset::Compact => {
+            format_review_compact(record, repo_display_name, excerpts, options)
+        }
+        MarkdownTemplatePreset::AiAgent => {
+            format_review_ai_agent(record, repo_display_name, excerpts, options)
+        }
+        MarkdownTemplatePreset::Custom => {
+            format_review_custom(record, repo_display_name, excerpts, options)
+        }
+    }
+}
+
+fn filtered_comments<'a>(
+    record: &'a ReviewRecord,
+    include_resolved: bool,
+) -> Vec<&'a ReviewComment> {
+    record
+        .comments
+        .iter()
+        .filter(|comment| include_resolved || !comment.resolved)
+        .collect()
+}
+
+fn resolved_comment_excerpt<'a>(
+    comment: &'a ReviewComment,
+    excerpts: &'a HashMap<String, String>,
+    include_code_excerpts: bool,
+) -> Option<&'a str> {
+    if !include_code_excerpts {
+        return None;
+    }
+    excerpts
+        .get(&comment.id)
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            comment
+                .code_excerpt
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+        })
+}
+
+fn format_target_label(target: &ReviewTarget) -> String {
+    match target {
         ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
         ReviewTarget::CommitRange {
             base_oid,
@@ -64,7 +258,33 @@ pub fn format_review_markdown_with_locale(
             None => format!("`{}..{}`", short_oid(base_oid), short_oid(target_oid)),
         },
         ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
-    };
+    }
+}
+
+fn format_target_plain(target: &ReviewTarget) -> String {
+    match target {
+        ReviewTarget::Commit { oid } => short_oid(oid).to_owned(),
+        ReviewTarget::CommitRange {
+            base_oid,
+            target_oid,
+            branch_name,
+        } => match branch_name {
+            Some(branch) => format!("{branch}: {}..{}", short_oid(base_oid), short_oid(target_oid)),
+            None => format!("{}..{}", short_oid(base_oid), short_oid(target_oid)),
+        },
+        ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
+    }
+}
+
+fn format_review_standard(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+    options: &MarkdownExportOptions,
+) -> String {
+    let locale = options.locale;
+    let mut out = String::new();
+    let target_label = format_target_label(&record.target);
 
     if locale.is_zh() {
         let _ = writeln!(
@@ -153,13 +373,14 @@ pub fn format_review_markdown_with_locale(
         }
     }
 
-    if record.comments.is_empty() {
+    let visible_comments = filtered_comments(record, options.include_resolved);
+    if visible_comments.is_empty() {
         return out;
     }
 
     let mut file_order: Vec<&str> = Vec::new();
     let mut by_file: HashMap<&str, Vec<&ReviewComment>> = HashMap::new();
-    for comment in &record.comments {
+    for comment in visible_comments {
         let path = comment.path.as_str();
         if !by_file.contains_key(path) {
             file_order.push(path);
@@ -199,17 +420,9 @@ pub fn format_review_markdown_with_locale(
             for line in comment.body.trim().lines() {
                 let _ = writeln!(out, "   > {line}");
             }
-            let resolved_excerpt = excerpts
-                .get(&comment.id)
-                .map(String::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| {
-                    comment
-                        .code_excerpt
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                });
-            if let Some(excerpt) = resolved_excerpt {
+            if let Some(excerpt) =
+                resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts)
+            {
                 let lang = fence_language(path);
                 let marker = backtick_fence(excerpt);
                 let _ = writeln!(out, "   {marker}{lang}");
@@ -222,6 +435,285 @@ pub fn format_review_markdown_with_locale(
     }
 
     out
+}
+
+fn format_review_compact(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+    options: &MarkdownExportOptions,
+) -> String {
+    let locale = options.locale;
+    let mut out = String::new();
+    let target_label = format_target_label(&record.target);
+    let verdict = verdict_label(record.verdict, locale);
+    let _ = writeln!(out, "**`{repo_display_name}`** ({target_label}) — **{verdict}**");
+    if !record.summary.trim().is_empty() {
+        let _ = writeln!(out, "{}", record.summary.trim());
+    }
+    let visible = filtered_comments(record, options.include_resolved);
+    if !visible.is_empty() {
+        let _ = writeln!(out);
+        for comment in visible {
+            let sev = severity_label(comment.severity, locale);
+            let cat = category_label(comment.category);
+            let line_label = format_line_range(comment.start_line, comment.end_line);
+            let loc = if line_label.is_empty() {
+                format!("`{}`", comment.path)
+            } else {
+                format!("`{}:{line_label}`", comment.path)
+            };
+            let resolved_suffix = if comment.resolved {
+                if locale.is_zh() { " [已解决]" } else { " [Resolved]" }
+            } else {
+                ""
+            };
+            let body_one_line = comment
+                .body
+                .trim()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let _ = writeln!(out, "- [{sev}][{cat}] {loc}{resolved_suffix}: {body_one_line}");
+            if let Some(excerpt) =
+                resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts)
+            {
+                let lang = fence_language(&comment.path);
+                let marker = backtick_fence(excerpt);
+                let _ = writeln!(out, "  {marker}{lang}");
+                for line in clean_code_excerpt_lines(excerpt, lang) {
+                    let _ = writeln!(out, "  {line}");
+                }
+                let _ = writeln!(out, "  {marker}");
+            }
+        }
+    }
+    out
+}
+
+fn format_review_ai_agent(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+    options: &MarkdownExportOptions,
+) -> String {
+    let locale = options.locale;
+    let mut out = String::new();
+    let target = format_target_plain(&record.target);
+    let verdict = verdict_label(record.verdict, locale);
+    let _ = writeln!(
+        out,
+        "<code_review repo=\"{repo_display_name}\" target=\"{target}\" verdict=\"{verdict}\">"
+    );
+    if !record.summary.trim().is_empty() {
+        let _ = writeln!(out, "<summary>{}</summary>", record.summary.trim());
+    }
+    for comment in filtered_comments(record, options.include_resolved) {
+        let sev = severity_label(comment.severity, locale);
+        let cat = category_label(comment.category);
+        let location = format_comment_location(comment);
+        let resolved_attr = if comment.resolved {
+            " resolved=\"true\""
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            out,
+            "<comment file=\"{}\" location=\"{location}\" severity=\"{sev}\" category=\"{cat}\"{resolved_attr}>",
+            comment.path
+        );
+        let body = comment.body.trim();
+        if !body.is_empty() {
+            let _ = writeln!(out, "{body}");
+        }
+        if let Some(excerpt) =
+            resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts)
+        {
+            let lang = fence_language(&comment.path);
+            let marker = backtick_fence(excerpt);
+            let _ = writeln!(out, "{marker}{lang}");
+            for line in clean_code_excerpt_lines(excerpt, lang) {
+                let _ = writeln!(out, "{line}");
+            }
+            let _ = writeln!(out, "{marker}");
+        }
+        let _ = writeln!(out, "</comment>");
+    }
+    let _ = writeln!(out, "</code_review>");
+    out
+}
+
+fn format_review_custom(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+    options: &MarkdownExportOptions,
+) -> String {
+    let locale = options.locale;
+    let report_tpl = options
+        .custom_report_template
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(DEFAULT_CUSTOM_REPORT_TEMPLATE);
+    let comment_tpl = options
+        .custom_comment_template
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(DEFAULT_CUSTOM_COMMENT_TEMPLATE);
+
+    let visible = filtered_comments(record, options.include_resolved);
+    let mut rendered_comments = String::new();
+    for (ix, comment) in visible.iter().enumerate() {
+        let excerpt = resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
+        let vars = build_comment_template_vars(
+            ix + 1,
+            repo_display_name,
+            &record.target,
+            comment,
+            excerpt,
+            locale,
+        );
+        rendered_comments.push_str(&render_template(comment_tpl, &vars));
+    }
+
+    let counts = record.issue_counts();
+    let reviewees: Vec<&str> = record
+        .reviewees
+        .iter()
+        .map(|author| author.name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    let coverage = if record.total_files > 0
+        || record.covered_commits > 0
+        || record.covered_insertions > 0
+        || record.covered_deletions > 0
+    {
+        if locale.is_zh() {
+            format!(
+                "{} 文件 · {} commits（+{} / -{}）",
+                record.total_files,
+                record.covered_commits,
+                record.covered_insertions,
+                record.covered_deletions
+            )
+        } else {
+            format!(
+                "{} files · {} commits (+{} / -{})",
+                record.total_files,
+                record.covered_commits,
+                record.covered_insertions,
+                record.covered_deletions
+            )
+        }
+    } else {
+        String::new()
+    };
+
+    let mut vars: HashMap<&str, String> = HashMap::new();
+    vars.insert("repo", repo_display_name.to_owned());
+    vars.insert("target", format_target_label(&record.target));
+    vars.insert("verdict", verdict_label(record.verdict, locale).to_owned());
+    vars.insert("blockers", counts.blockers.to_string());
+    vars.insert("majors", counts.majors.to_string());
+    vars.insert("suggestions", counts.suggestions.to_string());
+    vars.insert("notes", counts.notes.to_string());
+    vars.insert("reviewer", record.reviewer.name.trim().to_owned());
+    vars.insert("authors", reviewees.join(", "));
+    vars.insert(
+        "time",
+        format_timestamp(record.updated_at.max(record.created_at)).unwrap_or_default(),
+    );
+    vars.insert("coverage", coverage);
+    vars.insert("summary", record.summary.trim().to_owned());
+    vars.insert("comments", rendered_comments);
+    vars.insert("comment_count", visible.len().to_string());
+
+    render_template(report_tpl, &vars)
+}
+
+fn build_comment_template_vars<'a>(
+    index: usize,
+    repo_display_name: &str,
+    target: &ReviewTarget,
+    comment: &ReviewComment,
+    excerpt: Option<&str>,
+    locale: MarkdownLocale,
+) -> HashMap<&'a str, String> {
+    let lines = format_line_range(comment.start_line, comment.end_line);
+    let side = match comment.side.as_deref() {
+        Some("original") => "old".to_owned(),
+        Some("modified") => "new".to_owned(),
+        Some(other) => other.trim().to_owned(),
+        None => String::new(),
+    };
+    let location = format_comment_location(comment);
+    let body = comment.body.trim().to_owned();
+    let body_quoted = if body.is_empty() {
+        String::new()
+    } else {
+        body.lines()
+            .map(|l| format!("> {l}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let (excerpt_str, code_block) = if let Some(raw) = excerpt.filter(|s| !s.trim().is_empty()) {
+        let lang = fence_language(&comment.path);
+        let is_diff = looks_like_diff_excerpt(raw, lang);
+        let fence = if is_diff { "diff" } else { lang };
+        let marker = backtick_fence(raw);
+        let mut block = String::new();
+        let _ = writeln!(block, "{marker}{fence}");
+        for line in raw.lines() {
+            let _ = writeln!(block, "{line}");
+        }
+        let _ = write!(block, "{marker}");
+        (raw.to_owned(), block)
+    } else {
+        (String::new(), String::new())
+    };
+    let resolved = if comment.resolved {
+        if locale.is_zh() {
+            "已解决".to_owned()
+        } else {
+            "Resolved".to_owned()
+        }
+    } else {
+        String::new()
+    };
+
+    let mut vars: HashMap<&'a str, String> = HashMap::new();
+    vars.insert("index", index.to_string());
+    vars.insert("repo", repo_display_name.to_owned());
+    vars.insert("target", format_target_label(target));
+    vars.insert("file", comment.path.clone());
+    vars.insert("location", location);
+    vars.insert("lines", lines);
+    vars.insert("side", side);
+    vars.insert("severity", severity_label(comment.severity, locale).to_owned());
+    vars.insert("category", category_label(comment.category).to_owned());
+    vars.insert("resolved", resolved);
+    vars.insert("body", body);
+    vars.insert("body_quoted", body_quoted);
+    vars.insert("excerpt", excerpt_str);
+    vars.insert("code_block", code_block);
+    vars
+}
+
+fn format_comment_location(comment: &ReviewComment) -> String {
+    let line_range = format_line_range(comment.start_line, comment.end_line);
+    let side_label = match comment.side.as_deref() {
+        Some("original") => Some("old"),
+        Some("modified") => Some("new"),
+        Some(other) if !other.trim().is_empty() => Some(other.trim()),
+        _ => None,
+    };
+    match (side_label, line_range.is_empty()) {
+        (Some(side), false) => format!("{line_range} ({side})"),
+        (None, false) => line_range,
+        (_, true) => "File level".to_owned(),
+    }
 }
 
 /// Formats a single review comment into concise, Agent-friendly structured
@@ -249,6 +741,87 @@ pub fn format_single_comment_markdown_with_locale(
     code_excerpt: Option<&str>,
     locale: MarkdownLocale,
 ) -> String {
+    let options = MarkdownExportOptions {
+        locale,
+        ..MarkdownExportOptions::default()
+    };
+    format_single_comment_markdown_with_options(
+        repo_display_name,
+        target,
+        comment,
+        code_excerpt,
+        &options,
+    )
+}
+
+pub fn format_single_comment_markdown_with_options(
+    repo_display_name: &str,
+    target: &ReviewTarget,
+    comment: &ReviewComment,
+    code_excerpt: Option<&str>,
+    options: &MarkdownExportOptions,
+) -> String {
+    let locale = options.locale;
+    let resolved_excerpt = if options.include_code_excerpts {
+        code_excerpt.filter(|s| !s.trim().is_empty()).or_else(|| {
+            comment
+                .code_excerpt
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+        })
+    } else {
+        None
+    };
+
+    if options.preset == MarkdownTemplatePreset::Custom {
+        let tpl = options
+            .custom_comment_template
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(DEFAULT_CUSTOM_COMMENT_TEMPLATE);
+        let vars = build_comment_template_vars(
+            1,
+            repo_display_name,
+            target,
+            comment,
+            resolved_excerpt,
+            locale,
+        );
+        return render_template(tpl, &vars);
+    }
+
+    if options.preset == MarkdownTemplatePreset::AiAgent {
+        let mut out = String::new();
+        let sev = severity_label(comment.severity, locale);
+        let cat = category_label(comment.category);
+        let location = format_comment_location(comment);
+        let target_plain = format_target_plain(target);
+        let _ = writeln!(
+            out,
+            "<comment repo=\"{repo_display_name}\" target=\"{target_plain}\" file=\"{}\" location=\"{location}\" severity=\"{sev}\" category=\"{cat}\">",
+            comment.path
+        );
+        if !comment.body.trim().is_empty() {
+            let _ = writeln!(out, "{}", comment.body.trim());
+        }
+        if let Some(excerpt) = resolved_excerpt {
+            let lang = fence_language(&comment.path);
+            let fence = if looks_like_diff_excerpt(excerpt, lang) {
+                "diff"
+            } else {
+                lang
+            };
+            let marker = backtick_fence(excerpt);
+            let _ = writeln!(out, "{marker}{fence}");
+            for line in excerpt.lines() {
+                let _ = writeln!(out, "{line}");
+            }
+            let _ = writeln!(out, "{marker}");
+        }
+        let _ = writeln!(out, "</comment>");
+        return out;
+    }
+
     let mut out = String::new();
     let target_label = match target {
         ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
@@ -267,19 +840,7 @@ pub fn format_single_comment_markdown_with_locale(
         ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
     };
 
-    let line_range = format_line_range(comment.start_line, comment.end_line);
-    let side_label = match comment.side.as_deref() {
-        Some("original") => Some("old"),
-        Some("modified") => Some("new"),
-        Some(other) if !other.trim().is_empty() => Some(other.trim()),
-        _ => None,
-    };
-    let location = match (side_label, line_range.is_empty()) {
-        (Some(side), false) => format!("{line_range} ({side})"),
-        (None, false) => line_range,
-        (_, true) => "File level".to_owned(),
-    };
-
+    let location = format_comment_location(comment);
     let sev = severity_label(comment.severity, locale);
     let cat = category_label(comment.category);
     let resolved_suffix = if comment.resolved {
@@ -305,12 +866,6 @@ pub fn format_single_comment_markdown_with_locale(
         }
     }
 
-    let resolved_excerpt = code_excerpt.filter(|s| !s.trim().is_empty()).or_else(|| {
-        comment
-            .code_excerpt
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-    });
     if let Some(excerpt) = resolved_excerpt {
         let lang = fence_language(&comment.path);
         let is_diff = looks_like_diff_excerpt(excerpt, lang);
@@ -365,6 +920,19 @@ pub fn format_multi_repo_review_markdown_with_locale(
     title: Option<&str>,
     locale: MarkdownLocale,
 ) -> String {
+    let options = MarkdownExportOptions {
+        locale,
+        ..MarkdownExportOptions::default()
+    };
+    format_multi_repo_review_markdown_with_options(items, title, &options)
+}
+
+pub fn format_multi_repo_review_markdown_with_options(
+    items: &[ReviewMarkdownInput<'_>],
+    title: Option<&str>,
+    options: &MarkdownExportOptions,
+) -> String {
+    let locale = options.locale;
     let mut out = String::new();
     let default_heading = if locale.is_zh() {
         "多仓库 Code Review 汇总"
@@ -428,22 +996,7 @@ pub fn format_multi_repo_review_markdown_with_locale(
         for item in items {
             let record = item.record;
             let counts = record.issue_counts();
-            let target_label = match &record.target {
-                ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
-                ReviewTarget::CommitRange {
-                    base_oid,
-                    target_oid,
-                    branch_name,
-                } => match branch_name {
-                    Some(branch) => format!(
-                        "`{branch}`: `{}..{}`",
-                        short_oid(base_oid),
-                        short_oid(target_oid)
-                    ),
-                    None => format!("`{}..{}`", short_oid(base_oid), short_oid(target_oid)),
-                },
-                ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
-            };
+            let target_label = format_target_label(&record.target);
             let verdict = verdict_label(record.verdict, locale);
             let _ = writeln!(
                 out,
@@ -464,11 +1017,11 @@ pub fn format_multi_repo_review_markdown_with_locale(
         let _ = writeln!(out, "---");
         let _ = writeln!(out);
         out.push_str(
-            format_review_markdown_with_locale(
+            format_review_markdown_with_options(
                 item.record,
                 item.repo_display_name,
                 item.excerpts,
-                locale,
+                options,
             )
             .trim_end(),
         );

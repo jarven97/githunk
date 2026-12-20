@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, CommandSpec, KeybindingContext, LocalizedText, PluginError, PluginManifest,
-    PluginRegistrar, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingsPlacement,
-    SettingsSectionSpec, WorkbenchPlugin,
+    PluginRegistrar, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
+    SettingsPlacement, SettingsSectionSpec, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_PLUGIN_ID, ReviewAddCommentCommand,
@@ -20,6 +20,12 @@ pub const SETTING_SHOW_GUTTER_ANNOTATIONS: &str = "show_gutter_annotations";
 /// Settings key controlling whether submitting a branch range review updates
 /// the incremental branch bookmark automatically.
 pub const SETTING_AUTO_UPDATE_BOOKMARK: &str = "auto_update_bookmark";
+
+pub use githunk_plugin_review_api::{
+    SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE, SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE,
+    SETTING_EXPORT_INCLUDE_CODE_EXCERPTS, SETTING_EXPORT_INCLUDE_RESOLVED,
+    SETTING_EXPORT_TEMPLATE_PRESET, markdown_export_options_from_settings,
+};
 
 pub fn set_locale(locale: &str) {
     rust_i18n::set_locale(locale);
@@ -164,14 +170,16 @@ impl WorkbenchPlugin for ReviewPlugin {
             .with_context(KeybindingContext::Global),
         );
 
+        let page_placement = SettingsPlacement::Page {
+            id: REVIEW_PLUGIN_ID.to_owned(),
+            title: localized("page.title"),
+            description: Some(localized("page.description")),
+            icon: Some(IconName::FileText),
+        };
+
         registrar.register_settings_section(SettingsSectionSpec {
             plugin_id: REVIEW_PLUGIN_ID,
-            placement: SettingsPlacement::Page {
-                id: REVIEW_PLUGIN_ID.to_owned(),
-                title: localized("page.title"),
-                description: Some(localized("page.description")),
-                icon: Some(IconName::FileText),
-            },
+            placement: page_placement.clone(),
             order: 0,
             title: localized("settings.section_title"),
             description: Some(localized("settings.section_description")),
@@ -187,6 +195,76 @@ impl WorkbenchPlugin for ReviewPlugin {
                     label: localized("settings.auto_update_bookmark"),
                     description: Some(localized("settings.auto_update_bookmark_desc")),
                     kind: SettingFieldKind::Bool { default: true },
+                },
+            ],
+        });
+
+        registrar.register_settings_section(SettingsSectionSpec {
+            plugin_id: REVIEW_PLUGIN_ID,
+            placement: page_placement,
+            order: 1,
+            title: localized("export.section_title"),
+            description: Some(localized("export.section_description")),
+            fields: vec![
+                SettingFieldSpec {
+                    key: SETTING_EXPORT_TEMPLATE_PRESET.to_owned(),
+                    label: localized("export.preset"),
+                    description: Some(localized("export.preset_desc")),
+                    kind: SettingFieldKind::Select {
+                        default: "standard".to_owned(),
+                        options: vec![
+                            SettingOption {
+                                value: "standard".to_owned(),
+                                label: localized("export.preset_standard"),
+                            },
+                            SettingOption {
+                                value: "compact".to_owned(),
+                                label: localized("export.preset_compact"),
+                            },
+                            SettingOption {
+                                value: "ai_agent".to_owned(),
+                                label: localized("export.preset_ai_agent"),
+                            },
+                            SettingOption {
+                                value: "custom".to_owned(),
+                                label: localized("export.preset_custom"),
+                            },
+                        ],
+                    },
+                },
+                SettingFieldSpec {
+                    key: SETTING_EXPORT_INCLUDE_RESOLVED.to_owned(),
+                    label: localized("export.include_resolved"),
+                    description: Some(localized("export.include_resolved_desc")),
+                    kind: SettingFieldKind::Bool { default: true },
+                },
+                SettingFieldSpec {
+                    key: SETTING_EXPORT_INCLUDE_CODE_EXCERPTS.to_owned(),
+                    label: localized("export.include_code_excerpts"),
+                    description: Some(localized("export.include_code_excerpts_desc")),
+                    kind: SettingFieldKind::Bool { default: true },
+                },
+                SettingFieldSpec {
+                    key: SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE.to_owned(),
+                    label: localized("export.custom_report_template"),
+                    description: Some(localized("export.custom_report_template_desc")),
+                    kind: SettingFieldKind::TextArea {
+                        default: githunk_plugin_review_api::DEFAULT_CUSTOM_REPORT_TEMPLATE
+                            .to_owned(),
+                        placeholder: None,
+                        rows: 8,
+                    },
+                },
+                SettingFieldSpec {
+                    key: SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE.to_owned(),
+                    label: localized("export.custom_comment_template"),
+                    description: Some(localized("export.custom_comment_template_desc")),
+                    kind: SettingFieldKind::TextArea {
+                        default: githunk_plugin_review_api::DEFAULT_CUSTOM_COMMENT_TEMPLATE
+                            .to_owned(),
+                        placeholder: None,
+                        rows: 6,
+                    },
                 },
             ],
         });
@@ -228,8 +306,9 @@ mod tests {
                 .get(ReviewExportMultiRepoCommand::ID)
                 .is_some()
         );
-        assert_eq!(host.settings_sections().len(), 1);
+        assert_eq!(host.settings_sections().len(), 2);
         assert_eq!(host.settings_sections()[0].plugin_id, REVIEW_PLUGIN_ID);
+        assert_eq!(host.settings_sections()[1].plugin_id, REVIEW_PLUGIN_ID);
 
         let store = host
             .services()

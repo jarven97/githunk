@@ -447,6 +447,7 @@ fn open_multi_repo_review_export_dialog_window(
                 let records_rc = std::rc::Rc::clone(&records_rc);
                 let selected_indices = selected_indices.clone();
                 let title_input = title_input.clone();
+                let app_weak = app_weak.clone();
                 move |cx: &App| -> (String, String) {
                     let selected = selected_indices.read(cx);
                     let chosen: Vec<&MultiRepoReviewCandidate> = records_rc
@@ -465,7 +466,16 @@ fn open_multi_repo_review_export_dialog_window(
                             excerpts: &candidate.excerpts,
                         })
                         .collect();
-                    let md = format_multi_repo_review_markdown(&inputs, title_opt);
+                    let export_options = app_weak
+                        .upgrade()
+                        .map(|app| app.read(cx).review_markdown_export_options())
+                        .unwrap_or_default();
+                    let md =
+                        githunk_plugin_review_api::format_multi_repo_review_markdown_with_options(
+                            &inputs,
+                            title_opt,
+                            &export_options,
+                        );
                     let records_only: Vec<ReviewRecord> =
                         chosen.iter().map(|c| c.record.clone()).collect();
                     let filename =
