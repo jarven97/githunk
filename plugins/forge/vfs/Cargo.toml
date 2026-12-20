@@ -9,12 +9,16 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+githunk-backend.workspace = true
+githunk-git-types.workspace = true
 githunk-plugin-forge-api.workspace = true
+githunk-review-model.workspace = true
 gix-imara-diff.workspace = true
 lru.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+smallvec.workspace = true
 
 [dev-dependencies]
 futures.workspace = true

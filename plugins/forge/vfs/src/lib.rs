@@ -1,4 +1,5 @@
 pub mod cache;
+pub mod origin_backend;
 pub mod overlay;
 
 use std::rc::Rc;
@@ -9,6 +10,10 @@ use githunk_plugin_forge_api::{
 };
 
 pub use cache::{CacheStats, ImmutableShaCache};
+pub use origin_backend::{
+    FORGE_VIRTUAL_PROVIDER_ID, ForgeOriginBackendProvider, forge_virtual_locator,
+    forge_virtual_origin, forge_virtual_path, parse_forge_virtual_locator,
+};
 pub use overlay::{VirtualFileChange, VirtualFileDiff, VirtualWorkspaceOverlay};
 
 /// Clone-less virtual workspace backed by a [`ForgeProvider`]'s Git Data API,

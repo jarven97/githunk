@@ -16,8 +16,8 @@ use githunk_plugin_forge_api::{
     ForgeRegistry, ForgeRepoRef, ForgeStateFilter, InlineReviewComment, IssueSummary,
     ListIssueQuery, ListPrQuery, OAuthTokenSet, PullRequestSummary, ReviewDecision,
     SubmitReviewRequest, branch_name_for_issue, load_user_ssh_config_aliases,
-    parse_autolinks, read_git_user_email, resolve_account_for_repo, secret_key_for_account,
-    secret_key_for_host,
+    parse_autolinks, parse_git_remote_url, read_git_user_email, resolve_account_for_repo,
+    secret_key_for_account, secret_key_for_host,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -61,6 +61,11 @@ impl CommandMarker for ForgeAuthCommand {
     const ID: &'static str = "forge.auth";
 }
 
+pub struct ForgeOpenRemoteRepoCommand;
+impl CommandMarker for ForgeOpenRemoteRepoCommand {
+    const ID: &'static str = "forge.open_remote_repo";
+}
+
 pub struct ForgePullRequestsCommand;
 impl CommandMarker for ForgePullRequestsCommand {
     const ID: &'static str = "forge.pull_requests";
@@ -74,6 +79,7 @@ impl CommandMarker for ForgeIssuesCommand {
 impl ForgePlugin {
     pub const ID: &'static str = "githunk.forge";
     pub const CMD_AUTH: &'static str = ForgeAuthCommand::ID;
+    pub const CMD_OPEN_REMOTE_REPO: &'static str = ForgeOpenRemoteRepoCommand::ID;
     pub const CMD_PULL_REQUESTS: &'static str = ForgePullRequestsCommand::ID;
     pub const CMD_ISSUES: &'static str = ForgeIssuesCommand::ID;
     pub const VIEW_PULL_REQUESTS: &'static str = "forge.sidebar.pull_requests";
@@ -253,19 +259,33 @@ impl WorkbenchPlugin for ForgePlugin {
         Ok(())
     }
 
+    fn origin_backend(&self) -> Option<Rc<dyn githunk_backend::OriginBackendProvider>> {
+        (!self.registry.is_empty()).then(|| {
+            Rc::new(githunk_plugin_forge_vfs::ForgeOriginBackendProvider::new(
+                Rc::clone(&self.registry),
+            )) as Rc<dyn githunk_backend::OriginBackendProvider>
+        })
+    }
+
     fn ui_items(&self, slot: UiSlot, ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         if self.registry.is_empty() {
             return Vec::new();
         }
         match slot {
             UiSlot::HubHeader => {
-                let mut item = UiItemContribution::new(
+                let mut open_remote = UiItemContribution::new(
+                    Self::CMD_OPEN_REMOTE_REPO,
+                    t!("forge.hub.open_remote_repo").to_string(),
+                    AssetIconName::GitBranch,
+                );
+                open_remote.tooltip = Some(t!("forge.hub.open_remote_repo_tooltip").to_string());
+                let mut accounts = UiItemContribution::new(
                     Self::CMD_AUTH,
                     t!("forge.hub.accounts").to_string(),
                     AssetIconName::Globe,
                 );
-                item.tooltip = Some(t!("forge.hub.accounts_tooltip").to_string());
-                vec![item]
+                accounts.tooltip = Some(t!("forge.hub.accounts_tooltip").to_string());
+                vec![open_remote, accounts]
             }
             UiSlot::RepoToolbar => {
                 let config = load_forge_config(ctx.settings);
@@ -326,7 +346,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 t!("forge.cmd.auth").to_string(),
                 AssetIconName::Globe,
             )
-            .with_detail(detail_auth)
+            .with_detail(detail_auth.clone())
             .with_keywords(vec![
                 "forge".into(),
                 "github".into(),
@@ -338,6 +358,27 @@ impl WorkbenchPlugin for ForgePlugin {
                 "授权".into(),
                 "登录".into(),
                 "账号".into(),
+                "代码托管".into(),
+            ]),
+            CommandSpec::for_marker::<ForgeOpenRemoteRepoCommand>(
+                category.clone(),
+                t!("forge.cmd.open_remote_repo").to_string(),
+                AssetIconName::GitBranch,
+            )
+            .with_detail(detail_auth)
+            .with_keywords(vec![
+                "forge".into(),
+                "github".into(),
+                "gitlab".into(),
+                "remote".into(),
+                "open".into(),
+                "virtual".into(),
+                "vfs".into(),
+                "cloud".into(),
+                "远程".into(),
+                "打开".into(),
+                "免克隆".into(),
+                "仓库".into(),
                 "代码托管".into(),
             ]),
             CommandSpec::for_marker::<ForgePullRequestsCommand>(
@@ -398,6 +439,19 @@ impl WorkbenchPlugin for ForgePlugin {
                     ctx.active_repo.as_ref(),
                     Rc::clone(&self.auth_revision),
                     Some(Rc::clone(&ctx.notify)),
+                    window,
+                    cx,
+                );
+                true
+            }
+            Self::CMD_OPEN_REMOTE_REPO => {
+                open_forge_remote_repo_dialog(
+                    &self.registry,
+                    &ctx.host,
+                    Rc::clone(&ctx.settings),
+                    &self.ssh_aliases,
+                    Rc::clone(&ctx.router),
+                    Rc::clone(&ctx.open_repository),
                     window,
                     cx,
                 );
@@ -2823,6 +2877,359 @@ fn open_forge_auth_dialog(
     });
 }
 
+/// Parses a user-entered remote repository URL or `owner/repo` slug (including
+/// nested GitLab groups) into a resolved [`ForgeProvider`] and [`ForgeRepoRef`].
+pub fn parse_remote_repo_input(
+    registry: &ForgeRegistry,
+    raw_input: &str,
+    selected_provider_id: &str,
+    host_override: Option<&str>,
+    ssh_aliases: &BTreeMap<String, String>,
+) -> Result<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>), String> {
+    let trimmed = raw_input.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return Err(t!("forge.remote_repo.invalid_input").to_string());
+    }
+
+    if trimmed.contains(':') {
+        if let Some(resolved) =
+            registry.resolve_remotes_with_ssh_aliases(std::iter::once(("origin", trimmed)), ssh_aliases)
+        {
+            return Ok(resolved);
+        }
+        let Some(parsed) = parse_git_remote_url(trimmed) else {
+            return Err(t!("forge.remote_repo.invalid_input").to_string());
+        };
+        let raw_host = parsed.host.to_ascii_lowercase();
+        let (resolved_host, matched_alias) = match ssh_aliases.get(&raw_host) {
+            Some(actual) => (actual.to_ascii_lowercase(), Some(raw_host)),
+            None => (raw_host, None),
+        };
+        if parsed.namespace.is_empty() || parsed.name.is_empty() {
+            return Err(t!("forge.remote_repo.invalid_input").to_string());
+        }
+        let Some(provider) = registry.provider(selected_provider_id) else {
+            return Err(t!("forge.remote_repo.unsupported_provider").to_string());
+        };
+        provider.register_custom_host(&resolved_host);
+        return Ok((
+            Rc::clone(&provider),
+            ForgeRepoRef {
+                provider_id: provider.id().to_owned(),
+                host: resolved_host,
+                namespace: parsed.namespace,
+                name: parsed.name,
+            },
+            matched_alias,
+        ));
+    }
+
+    let clean = trimmed.trim_matches('/').trim_end_matches(".git");
+    if let Some((first, rest)) = clean.split_once('/')
+        && first.contains('.')
+        && rest.contains('/')
+    {
+        let seg_host = first.to_ascii_lowercase();
+        let synthetic = format!("https:{}{}/{seg_host}/{rest}", '/', '/');
+        if let Some(resolved) = registry.resolve_remotes_with_ssh_aliases(
+            std::iter::once(("origin", synthetic.as_str())),
+            ssh_aliases,
+        ) {
+            return Ok(resolved);
+        }
+        let Some((namespace, name)) = rest.rsplit_once('/') else {
+            return Err(t!("forge.remote_repo.invalid_input").to_string());
+        };
+        if namespace.is_empty() || name.is_empty() {
+            return Err(t!("forge.remote_repo.invalid_input").to_string());
+        }
+        let Some(provider) = registry.provider(selected_provider_id) else {
+            return Err(t!("forge.remote_repo.unsupported_provider").to_string());
+        };
+        provider.register_custom_host(&seg_host);
+        return Ok((
+            Rc::clone(&provider),
+            ForgeRepoRef {
+                provider_id: provider.id().to_owned(),
+                host: seg_host,
+                namespace: namespace.to_owned(),
+                name: name.to_owned(),
+            },
+            None,
+        ));
+    }
+
+    let Some((namespace, name)) = clean.rsplit_once('/') else {
+        return Err(t!("forge.remote_repo.invalid_input").to_string());
+    };
+    if namespace.is_empty() || name.is_empty() {
+        return Err(t!("forge.remote_repo.invalid_input").to_string());
+    }
+    let Some(provider) = registry.provider(selected_provider_id) else {
+        return Err(t!("forge.remote_repo.unsupported_provider").to_string());
+    };
+    let host = host_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| default_host_for_provider(provider.id()));
+    provider.register_custom_host(&host);
+    Ok((
+        Rc::clone(&provider),
+        ForgeRepoRef {
+            provider_id: provider.id().to_owned(),
+            host,
+            namespace: namespace.to_owned(),
+            name: name.to_owned(),
+        },
+        None,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_forge_remote_repo_dialog(
+    registry: &Rc<ForgeRegistry>,
+    host: &Arc<dyn githunk_platform::AppHost>,
+    settings: Rc<PluginSettingsStore>,
+    ssh_aliases: &Rc<BTreeMap<String, String>>,
+    router: Rc<dyn githunk_backend::BackendRouter>,
+    open_repository: Rc<dyn Fn(githunk_git_types::RepoOrigin, PathBuf, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let providers: Vec<Rc<dyn ForgeProvider>> = registry.providers().to_vec();
+    if providers.is_empty() {
+        return;
+    }
+    let initial_config = load_forge_config(&settings);
+    sync_custom_hosts_from_config(registry, &initial_config);
+
+    let initial_host = default_host_for_provider(providers[0].id());
+    let repo_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(t!("forge.remote_repo.input_placeholder").to_string())
+    });
+    let host_input = cx.new(|cx| {
+        let mut input = InputState::new(window, cx).placeholder(initial_host.clone());
+        input.set_value(initial_host.clone(), window, cx);
+        input
+    });
+
+    #[derive(Clone, Default)]
+    struct RemoteRepoDialogState {
+        provider_idx: usize,
+        busy: bool,
+        status: Option<String>,
+        error: Option<String>,
+    }
+
+    let state = cx.new(|_| RemoteRepoDialogState::default());
+    let registry_rc = Rc::clone(registry);
+    let ssh_aliases_rc = Rc::clone(ssh_aliases);
+    let providers_rc = Rc::new(providers);
+    let host_api = Arc::clone(host);
+
+    window.defer(cx, move |window, cx| {
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let colors = cx.theme().colors;
+            let st = state.read(cx).clone();
+            let selected_provider = Rc::clone(&providers_rc[st.provider_idx]);
+
+            let provider_buttons: Vec<_> = providers_rc
+                .iter()
+                .enumerate()
+                .map(|(idx, p)| {
+                    let selected = idx == st.provider_idx;
+                    let state = state.clone();
+                    let host_input = host_input.clone();
+                    let providers_rc = Rc::clone(&providers_rc);
+                    let label = p.display_name().to_owned();
+                    let btn = Button::new(SharedString::from(format!("forge-remote-prov-{idx}")))
+                        .small()
+                        .disabled(st.busy)
+                        .label(label);
+                    let btn = if selected { btn.primary() } else { btn.secondary() };
+                    btn.on_click(move |_, window, cx| {
+                        let next_host = default_host_for_provider(providers_rc[idx].id());
+                        host_input.update(cx, |input, cx| {
+                            input.set_value(next_host, window, cx);
+                        });
+                        state.update(cx, |s, cx| {
+                            s.provider_idx = idx;
+                            s.error = None;
+                            s.status = None;
+                            cx.notify();
+                        });
+                        window.refresh();
+                    })
+                })
+                .collect();
+
+            let body = div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(t!("forge.remote_repo.subtitle").to_string()),
+                )
+                .child(div().flex().flex_row().gap_2().children(provider_buttons))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("forge.remote_repo.input_label").to_string()),
+                        )
+                        .child(Input::new(&repo_input).small()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(t!("forge.remote_repo.host_label").to_string()),
+                        )
+                        .child(Input::new(&host_input).small()),
+                )
+                .when_some(st.status, |el, msg| {
+                    el.child(div().text_xs().text_color(colors.muted_foreground).child(msg))
+                })
+                .when_some(st.error, |el, msg| {
+                    el.child(div().text_xs().text_color(colors.danger).child(msg))
+                });
+
+            let state_submit = state.clone();
+            let repo_input_submit = repo_input.clone();
+            let host_input_submit = host_input.clone();
+            let registry_submit = Rc::clone(&registry_rc);
+            let ssh_submit = Rc::clone(&ssh_aliases_rc);
+            let settings_submit = Rc::clone(&settings);
+            let host_api_submit = Arc::clone(&host_api);
+            let router_submit = Rc::clone(&router);
+            let open_repo_submit = Rc::clone(&open_repository);
+            let selected_provider_id = selected_provider.id().to_owned();
+
+            let connect_label = if st.busy {
+                t!("forge.remote_repo.connecting").to_string()
+            } else {
+                t!("forge.remote_repo.connect").to_string()
+            };
+
+            dialog
+                .width(px(520.0))
+                .title(t!("forge.remote_repo.title").to_string())
+                .child(body)
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            DialogClose::new().trigger(|b| {
+                                b.label(t!("common.cancel").to_string()).disabled(st.busy)
+                            }),
+                        )
+                        .child(
+                            Button::new("forge-remote-repo-connect")
+                                .primary()
+                                .small()
+                                .disabled(st.busy)
+                                .label(connect_label)
+                                .on_click(move |_, window, cx| {
+                                    let raw_repo = repo_input_submit.read(cx).value().to_string();
+                                    let raw_host = host_input_submit.read(cx).value().to_string();
+                                    let config = load_forge_config(&settings_submit);
+                                    sync_custom_hosts_from_config(&registry_submit, &config);
+                                    let parsed = parse_remote_repo_input(
+                                        &registry_submit,
+                                        &raw_repo,
+                                        &selected_provider_id,
+                                        Some(&raw_host),
+                                        &ssh_submit,
+                                    );
+                                    let (provider, repo_ref, ssh_alias) = match parsed {
+                                        Ok(res) => res,
+                                        Err(err) => {
+                                            state_submit.update(cx, |s, cx| {
+                                                s.error = Some(err);
+                                                s.status = None;
+                                                cx.notify();
+                                            });
+                                            return;
+                                        }
+                                    };
+
+                                    let binding_key = repo_binding_key(&repo_ref);
+                                    let host_accounts =
+                                        config.accounts_for_host(provider.id(), &repo_ref.host);
+                                    let resolved_account = resolve_account_for_repo(
+                                        &config,
+                                        &repo_ref,
+                                        &[binding_key.as_str()],
+                                        ssh_alias.as_deref(),
+                                        None,
+                                    );
+                                    restore_account_token_from_host(
+                                        host_api_submit.as_ref(),
+                                        provider.as_ref(),
+                                        &repo_ref.host,
+                                        resolved_account.map(|r| r.account.id.as_str()),
+                                        host_accounts.len() <= 1,
+                                    );
+
+                                    let origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+                                        &repo_ref,
+                                        None,
+                                    );
+                                    let virtual_path =
+                                        githunk_plugin_forge_vfs::forge_virtual_path(&repo_ref);
+
+                                    state_submit.update(cx, |s, cx| {
+                                        s.busy = true;
+                                        s.error = None;
+                                        s.status = Some(
+                                            t!("forge.remote_repo.connecting").to_string(),
+                                        );
+                                        cx.notify();
+                                    });
+
+                                    let router = Rc::clone(&router_submit);
+                                    let open_repo = Rc::clone(&open_repo_submit);
+                                    let state_done = state_submit.clone();
+                                    window
+                                        .spawn(cx, async move |cx| {
+                                            let connect_res = router.connect(origin.clone()).await;
+                                            let _ = cx.update(|window, cx| match connect_res {
+                                                Ok(_) => {
+                                                    window.close_dialog(cx);
+                                                    (open_repo)(origin, virtual_path, cx);
+                                                }
+                                                Err(err) => {
+                                                    state_done.update(cx, |s, cx| {
+                                                        s.busy = false;
+                                                        s.status = None;
+                                                        s.error = Some(err.to_string());
+                                                        cx.notify();
+                                                    });
+                                                }
+                                            });
+                                        })
+                                        .detach();
+                                }),
+                        ),
+                )
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3098,15 +3505,19 @@ mod tests {
             services: &services,
             settings: &settings,
         };
+        assert!(plugin.origin_backend().is_some());
+
         let cmds_without_repo = plugin.commands(&no_repo_ctx);
-        assert_eq!(cmds_without_repo.len(), 3);
+        assert_eq!(cmds_without_repo.len(), 4);
         assert!(!cmds_without_repo[0].disabled);
-        assert!(cmds_without_repo[1].disabled);
+        assert!(!cmds_without_repo[1].disabled);
         assert!(cmds_without_repo[2].disabled);
+        assert!(cmds_without_repo[3].disabled);
 
         let hub_items = plugin.ui_items(UiSlot::HubHeader, &no_repo_ctx);
-        assert_eq!(hub_items.len(), 1);
-        assert_eq!(hub_items[0].id, ForgePlugin::CMD_AUTH);
+        assert_eq!(hub_items.len(), 2);
+        assert_eq!(hub_items[0].id, ForgePlugin::CMD_OPEN_REMOTE_REPO);
+        assert_eq!(hub_items[1].id, ForgePlugin::CMD_AUTH);
 
         let with_repo_ctx = PluginReadContext {
             active_repo: Some(ActiveRepoInfo {
@@ -3123,6 +3534,7 @@ mod tests {
         let cmds_with_repo = plugin.commands(&with_repo_ctx);
         assert!(!cmds_with_repo[1].disabled);
         assert!(!cmds_with_repo[2].disabled);
+        assert!(!cmds_with_repo[3].disabled);
 
         let toolbar_items = plugin.ui_items(UiSlot::RepoToolbar, &with_repo_ctx);
         assert_eq!(toolbar_items.len(), 1);
@@ -3890,15 +4302,67 @@ mod tests {
         let zh_cmds = plugin.commands(&ctx);
         assert_eq!(zh_cmds[0].category, "代码托管");
         assert!(zh_cmds[0].label.contains("账号"));
-        assert!(zh_cmds[1].label.contains("拉取请求"));
-        assert!(zh_cmds[2].label.contains("议题"));
+        assert!(zh_cmds[1].label.contains("远程"));
+        assert!(zh_cmds[2].label.contains("拉取请求"));
+        assert!(zh_cmds[3].label.contains("议题"));
         assert_eq!(plugin.display_name(), "代码托管（GitHub / GitLab）");
 
         rust_i18n::set_locale("en");
         let en_cmds = plugin.commands(&ctx);
         assert_eq!(en_cmds[0].category, "Forge");
         assert!(en_cmds[0].label.contains("GitHub"));
-        assert_eq!(en_cmds[1].label, "Pull Requests / Merge Requests");
-        assert_eq!(en_cmds[2].label, "Issues");
+        assert!(en_cmds[1].label.contains("Remote"));
+        assert_eq!(en_cmds[2].label, "Pull Requests / Merge Requests");
+        assert_eq!(en_cmds[3].label, "Issues");
+    }
+
+    #[test]
+    fn parse_remote_repo_input_supports_slugs_nested_groups_and_urls() {
+        let mut registry = ForgeRegistry::new();
+        registry.register(Rc::new(DummyForgeProvider::new()));
+        let ssh_aliases = BTreeMap::new();
+
+        // Standard owner/repo slug with custom host override
+        let (prov, repo, alias) = parse_remote_repo_input(
+            &registry,
+            "acme/widget",
+            "dummy",
+            Some("self.example"),
+            &ssh_aliases,
+        )
+        .expect("parse slug");
+        assert_eq!(prov.id(), "dummy");
+        assert_eq!(repo.host, "self.example");
+        assert_eq!(repo.namespace, "acme");
+        assert_eq!(repo.name, "widget");
+        assert!(alias.is_none());
+
+        // Nested GitLab-style group/subgroup/repo
+        let (_, nested, _) = parse_remote_repo_input(
+            &registry,
+            "corp/platform/core-service.git",
+            "dummy",
+            Some("git.internal.example"),
+            &ssh_aliases,
+        )
+        .expect("parse nested group");
+        assert_eq!(nested.namespace, "corp/platform");
+        assert_eq!(nested.name, "core-service");
+
+        // Matched remote URL
+        let (_, from_remote, _) = parse_remote_repo_input(
+            &registry,
+            "git@dummy.example:repo.git",
+            "dummy",
+            None,
+            &ssh_aliases,
+        )
+        .expect("parse ssh remote");
+        assert_eq!(from_remote.host, "dummy.example");
+        assert_eq!(from_remote.name, "repo");
+
+        // Invalid input rejected
+        assert!(parse_remote_repo_input(&registry, "not-a-repo", "dummy", None, &ssh_aliases).is_err());
+        assert!(parse_remote_repo_input(&registry, "", "dummy", None, &ssh_aliases).is_err());
     }
 }
