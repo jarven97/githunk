@@ -9,11 +9,10 @@ license.workspace = true
 test-support = []
 
 [dependencies]
-alacritty_terminal.workspace = true
-futures.workspace = true
-gpui-kit.workspace = true
+githunk-backend.workspace = true
 githunk-logger.workspace = true
 githunk-plugin-api.workspace = true
+gpui-kit.workspace = true
 rust-i18n.workspace = true
 
 [dev-dependencies]

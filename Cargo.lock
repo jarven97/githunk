@@ -2631,6 +2631,7 @@ dependencies = [
  "githunk-plugin-forge-ui",
  "githunk-plugin-remote-client",
  "githunk-plugin-remote-ui",
+ "githunk-plugin-terminal-pty",
  "githunk-review-model",
  "githunk-terminal",
  "githunk-ui",
@@ -2908,6 +2909,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-plugin-terminal-command"
+version = "0.0.1-beta.1"
+dependencies = [
+ "githunk-backend",
+ "githunk-plugin-api",
+ "githunk-terminal",
+ "gpui-kit",
+]
+
+[[package]]
+name = "githunk-plugin-terminal-pty"
+version = "0.0.1-beta.1"
+dependencies = [
+ "alacritty_terminal",
+ "futures",
+ "githunk-backend",
+ "githunk-logger",
+ "githunk-plugin-api",
+ "githunk-terminal",
+ "gpui-kit",
+]
+
+[[package]]
 name = "githunk-review-ledger"
 version = "0.0.1-beta.1"
 dependencies = [
@@ -2957,8 +2981,7 @@ dependencies = [
 name = "githunk-terminal"
 version = "0.0.1-beta.1"
 dependencies = [
- "alacritty_terminal",
- "futures",
+ "githunk-backend",
  "githunk-logger",
  "githunk-plugin-api",
  "gpui-kit",
@@ -3020,6 +3043,8 @@ dependencies = [
  "githunk-pet",
  "githunk-platform",
  "githunk-plugin-remote-client",
+ "githunk-plugin-terminal-command",
+ "githunk-terminal",
  "githunk-ui",
  "githunk-workbench",
  "gpui-kit",

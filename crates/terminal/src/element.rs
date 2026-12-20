@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::{RenderedCell, TerminalCursorShape, TerminalRenderSnapshot};
 
 pub(super) struct TerminalElement {
     pub(super) view: Entity<TerminalView>,
@@ -13,7 +14,7 @@ pub(super) struct BgQuad {
 pub(super) struct CursorPaint {
     pub(super) bounds: Bounds<Pixels>,
     pub(super) color: Hsla,
-    pub(super) shape: CursorShape,
+    pub(super) shape: TerminalCursorShape,
     pub(super) focused: bool,
 }
 
@@ -44,19 +45,6 @@ pub(super) struct TerminalPrepaint {
     pub(super) marked: Option<MarkedTextPaint>,
     pub(super) scrollbar: Option<ScrollbarPaint>,
     pub(super) line_height: Pixels,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct RenderedCell {
-    pub(super) c: char,
-    pub(super) fg: Hsla,
-    pub(super) bg: Option<Hsla>,
-    pub(super) bold: bool,
-    pub(super) italic: bool,
-    pub(super) underline: bool,
-    pub(super) strikeout: bool,
-    pub(super) wide: bool,
-    pub(super) spacer: bool,
 }
 
 impl Element for TerminalElement {
@@ -101,25 +89,28 @@ impl Element for TerminalElement {
         let line_height = cell_size.height;
 
         let (cols, rows) = grid_size_for_bounds(bounds.size, cell_size);
-        let (session_term, marked_text, focused, scrollbar_active) =
+        let (snapshot, marked_text, focused, scrollbar_active) =
             self.view.update(cx, |view, _| {
                 view.last_bounds = Some(bounds);
                 view.last_cell_size = Some(cell_size);
-                if view.last_grid_size != (cols, rows) {
-                    view.last_grid_size = (cols, rows);
-                    if let Some(session) = &view.session {
-                        session.resize(cols, rows, cell_size);
-                    }
-                }
+                let snapshot = view.render_snapshot(cols, rows, cell_size, colors);
                 (
-                    view.session.as_ref().map(|session| session.term.clone()),
+                    snapshot,
                     view.marked_text.clone(),
                     view.focus_handle.is_focused(window),
                     view.scrollbar_drag.is_some() || view.scrollbar_hovered,
                 )
             });
 
-        let Some(term_arc) = session_term else {
+        let Some(TerminalRenderSnapshot {
+            screen_lines,
+            screen_cols,
+            history_size,
+            grid_rows,
+            cursor: cursor_info,
+            display_offset,
+        }) = snapshot
+        else {
             return TerminalPrepaint {
                 bg_color: colors.background,
                 bg_quads: Vec::new(),
@@ -129,87 +120,6 @@ impl Element for TerminalElement {
                 scrollbar: None,
                 line_height,
             };
-        };
-
-        let (screen_lines, screen_cols, history_size, grid_rows, cursor_info, display_offset) = {
-            let term = term_arc.lock();
-            let content = term.renderable_content();
-            let screen_lines = term.screen_lines();
-            let screen_cols = term.columns();
-            let history_size = term.grid().history_size();
-            let default_cell = RenderedCell {
-                c: ' ',
-                fg: colors.foreground,
-                bg: None,
-                bold: false,
-                italic: false,
-                underline: false,
-                strikeout: false,
-                wide: false,
-                spacer: false,
-            };
-            let mut grid_rows = vec![vec![default_cell; screen_cols]; screen_lines];
-
-            for indexed in content.display_iter {
-                let row = indexed.point.line.0 + content.display_offset as i32;
-                let col = indexed.point.column.0;
-                if row < 0 || row as usize >= screen_lines || col >= screen_cols {
-                    continue;
-                }
-                let flags = indexed.cell.flags;
-                let selected = content.selection.is_some_and(|selection| {
-                    selection.contains_cell(&indexed, content.cursor.point, content.cursor.shape)
-                });
-                let mut fg = ansi_color_to_hsla(
-                    indexed.cell.fg,
-                    content.colors,
-                    colors,
-                    flags.contains(Flags::BOLD),
-                    flags.contains(Flags::DIM),
-                );
-                let mut bg = match indexed.cell.bg {
-                    Color::Named(NamedColor::Background) => None,
-                    other => Some(ansi_color_to_hsla(
-                        other,
-                        content.colors,
-                        colors,
-                        false,
-                        false,
-                    )),
-                };
-                if flags.contains(Flags::INVERSE) {
-                    let prev_fg = fg;
-                    fg = bg.unwrap_or(colors.background);
-                    bg = Some(prev_fg);
-                }
-                if selected {
-                    bg = Some(colors.primary.opacity(0.28));
-                }
-                if flags.contains(Flags::HIDDEN) {
-                    fg = bg.unwrap_or(colors.background);
-                }
-                grid_rows[row as usize][col] = RenderedCell {
-                    c: indexed.cell.c,
-                    fg,
-                    bg,
-                    bold: flags.contains(Flags::BOLD),
-                    italic: flags.contains(Flags::ITALIC),
-                    underline: flags.intersects(Flags::ALL_UNDERLINES),
-                    strikeout: flags.contains(Flags::STRIKEOUT),
-                    wide: flags.contains(Flags::WIDE_CHAR),
-                    spacer: flags
-                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
-                };
-            }
-
-            (
-                screen_lines,
-                screen_cols,
-                history_size,
-                grid_rows,
-                content.cursor,
-                content.display_offset,
-            )
         };
 
         let origin_x = bounds.left() + px(TERMINAL_PADDING_X);
@@ -304,41 +214,47 @@ impl Element for TerminalElement {
             }
         }
 
-        let cursor_row = cursor_info.point.line.0 + display_offset as i32;
-        let cursor = if cursor_info.shape != CursorShape::Hidden
-            && cursor_row >= 0
-            && (cursor_row as usize) < screen_lines
-        {
-            let cursor_x = origin_x + cell_size.width * cursor_info.point.column.0 as f32;
-            let cursor_y = origin_y + cell_size.height * cursor_row as f32;
-            let cursor_bounds = match cursor_info.shape {
-                CursorShape::Underline => Bounds::new(
+        let cursor = cursor_info.and_then(|info| {
+            if info.shape == TerminalCursorShape::Hidden
+                || info.row < 0
+                || (info.row as usize) >= screen_lines
+            {
+                return None;
+            }
+            let cursor_x = origin_x + cell_size.width * info.col as f32;
+            let cursor_y = origin_y + cell_size.height * info.row as f32;
+            let cursor_bounds = match info.shape {
+                TerminalCursorShape::Underline => Bounds::new(
                     point(cursor_x, cursor_y + cell_size.height - px(2.0)),
                     size(cell_size.width, px(2.0)),
                 ),
-                CursorShape::Beam => {
+                TerminalCursorShape::Beam => {
                     Bounds::new(point(cursor_x, cursor_y), size(px(2.0), cell_size.height))
                 }
-                CursorShape::Block | CursorShape::HollowBlock | CursorShape::Hidden => {
-                    Bounds::new(point(cursor_x, cursor_y), cell_size)
-                }
+                TerminalCursorShape::Block
+                | TerminalCursorShape::HollowBlock
+                | TerminalCursorShape::Hidden => Bounds::new(point(cursor_x, cursor_y), cell_size),
             };
             Some(CursorPaint {
                 bounds: cursor_bounds,
                 color: colors.primary,
-                shape: cursor_info.shape,
+                shape: info.shape,
                 focused,
             })
-        } else {
-            None
-        };
+        });
 
         let marked = marked_text
             .as_deref()
             .filter(|text| !text.is_empty())
             .map(|text| {
-                let row = (cursor_row.max(0) as usize).min(screen_lines.saturating_sub(1));
-                let col = cursor_info.point.column.0;
+                let (row, col) = cursor_info
+                    .map(|info| {
+                        (
+                            (info.row.max(0) as usize).min(screen_lines.saturating_sub(1)),
+                            info.col,
+                        )
+                    })
+                    .unwrap_or((0, 0));
                 let run = TextRun {
                     len: text.len(),
                     font: mono_font(&font_family, false, false),
@@ -420,7 +336,7 @@ impl Element for TerminalElement {
 
         if let Some(cursor) = &prepaint.cursor
             && cursor.focused
-            && matches!(cursor.shape, CursorShape::Block)
+            && matches!(cursor.shape, TerminalCursorShape::Block)
         {
             window.paint_quad(fill(cursor.bounds, cursor.color.opacity(0.45)));
         }
@@ -437,10 +353,10 @@ impl Element for TerminalElement {
         }
 
         if let Some(cursor) = &prepaint.cursor
-            && (!cursor.focused || !matches!(cursor.shape, CursorShape::Block))
+            && (!cursor.focused || !matches!(cursor.shape, TerminalCursorShape::Block))
         {
             match cursor.shape {
-                CursorShape::HollowBlock | CursorShape::Block => {
+                TerminalCursorShape::HollowBlock | TerminalCursorShape::Block => {
                     window.paint_quad(quad(
                         cursor.bounds,
                         Corners::default(),
@@ -450,10 +366,10 @@ impl Element for TerminalElement {
                         gpui_kit::BorderStyle::default(),
                     ));
                 }
-                CursorShape::Underline | CursorShape::Beam => {
+                TerminalCursorShape::Underline | TerminalCursorShape::Beam => {
                     window.paint_quad(fill(cursor.bounds, cursor.color));
                 }
-                CursorShape::Hidden => {}
+                TerminalCursorShape::Hidden => {}
             }
         }
 

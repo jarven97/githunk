@@ -1311,13 +1311,18 @@ impl AppShell {
             return;
         }
 
+        let pid_inspector = self
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalBackendKey>()
+            .map(|factory| factory.pid_inspector());
         let window_handle = window.window_handle();
         let app_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let running = cx
                 .background_executor()
                 .spawn(async move {
-                    crate::terminal_shim::TerminalView::running_child_commands_for_pids(&shell_pids)
+                    pid_inspector.map_or_else(Vec::new, |inspect| inspect(&shell_pids))
                 })
                 .await;
             let _ = window_handle.update(cx, |_, window, cx| {
@@ -1650,7 +1655,6 @@ impl AppShell {
         }
     }
 
-    #[cfg(target_family = "wasm")]
     pub fn set_terminal_executor(
         &mut self,
         executor: Option<Rc<dyn githunk_backend::AsyncTerminalExecutor>>,
@@ -1679,13 +1683,14 @@ impl AppShell {
     ) -> TerminalInstance {
         let id = self.bottom_panel.next_terminal_id;
         self.bottom_panel.next_terminal_id += 1;
-        #[cfg(target_family = "wasm")]
-        let view = {
-            let executor = self.services.terminal.clone();
-            cx.new(|cx| ui::TerminalView::new_with_executor(dir, executor, cx))
-        };
-        #[cfg(not(target_family = "wasm"))]
-        let view = cx.new(|cx| ui::TerminalView::new(dir, cx));
+        let factory = self
+            .plugins
+            .services()
+            .get::<githunk_terminal::TerminalBackendKey>();
+        let executor = self.services.terminal.clone();
+        let view = cx.new(|cx| {
+            ui::TerminalView::new_with_factory(factory.as_deref(), dir, executor, cx)
+        });
         let _subscription = cx.observe(&view, |_, view, cx| {
             if view.read(cx).is_visible() {
                 cx.notify();

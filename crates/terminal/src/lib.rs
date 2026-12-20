@@ -1,8 +1,12 @@
+pub mod backend;
 mod element;
-mod keymap;
 pub mod plugin;
-mod session;
 
+pub use backend::{
+    RenderedCell, RenderedCursor, TerminalBackend, TerminalBackendFactory, TerminalBackendKey,
+    TerminalCursorShape, TerminalPidInspector, TerminalRenderSnapshot, TerminalScrollCommand,
+    TerminalSelectionMode,
+};
 pub use plugin::{
     TerminalFontSizeSetting, TerminalNewSessionCommand, TerminalPlugin, TerminalToggleCommand,
 };
@@ -13,27 +17,22 @@ pub fn set_locale(locale: &str) {
     rust_i18n::set_locale(locale);
 }
 
-use std::borrow::Cow;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+pub fn format_spawn_failed_banner(error: &str) -> String {
+    rust_i18n::t!("terminal.spawn_failed", error = error).to_string()
+}
 
-use alacritty_terminal::event::{Event as AlacEvent, EventListener, WindowSize};
-use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg, State as EventLoopState};
-use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point as TermPoint, Side};
-use alacritty_terminal::selection::{Selection, SelectionType};
-use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
-use alacritty_terminal::tty::{self, Options as PtyOptions, Shell};
-use alacritty_terminal::vte::ansi::{ClearMode, Color, CursorShape, Handler as _, NamedColor, Rgb};
-#[cfg(not(any(test, feature = "test-support")))]
-use futures::StreamExt as _;
-#[cfg(not(any(test, feature = "test-support")))]
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+pub fn format_exited_banner(code: Option<i32>) -> String {
+    match code {
+        Some(code) => rust_i18n::t!("terminal.exited", code = code).to_string(),
+        None => rust_i18n::t!("terminal.exited_unknown").to_string(),
+    }
+}
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use githunk_backend::AsyncTerminalExecutor;
 use gpui_kit::Task;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -44,19 +43,20 @@ use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, Edges, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, Font, FontStyle, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
-    Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size,
-    StrikethroughStyle, Style, Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    Window, div, fill, point, px, quad, size,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollEvent, SharedString, Size, StrikethroughStyle, Style, Styled as _,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, px, quad, size,
 };
 
-const DEFAULT_COLUMNS: usize = 80;
-const DEFAULT_ROWS: usize = 24;
-const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
-const TERMINAL_FRAME_PACE: Duration = Duration::from_millis(16);
+use backend::UnavailableTerminalBackend;
+use element::TerminalElement;
+
+pub const DEFAULT_COLUMNS: usize = 80;
+pub const DEFAULT_ROWS: usize = 24;
+pub const MIN_COLUMNS: u16 = 20;
+pub const MIN_ROWS: u16 = 2;
+
 const DRAG_AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(40);
-const MIN_COLUMNS: u16 = 20;
-const MIN_ROWS: u16 = 2;
 const TERMINAL_PADDING_X: f32 = 8.0;
 const TERMINAL_PADDING_Y: f32 = 4.0;
 const SCROLLBAR_TRACK_WIDTH: f32 = 12.0;
@@ -153,37 +153,50 @@ fn accumulate_scroll_lines(accumulator: &mut f32, delta_y: f32, line_height: f32
     lines
 }
 
-/// Computes how long the PTY event loop should wait before flushing the next
-/// batch of terminal events to GPUI. Interactive typing after idle flushes
-/// immediately (`0ms`), while continuous high-throughput output is paced to
-/// ~60fps (`16ms`) so GPUI is not flooded with per-chunk redraw notifications.
-#[cfg_attr(any(test, feature = "test-support"), allow(dead_code))]
-fn next_terminal_flush_delay(last_flush: Option<Instant>, now: Instant) -> Duration {
-    let Some(last_flush) = last_flush else {
-        return Duration::ZERO;
-    };
-    TERMINAL_FRAME_PACE.saturating_sub(now.saturating_duration_since(last_flush))
+/// Sanitizes clipboard text for terminal paste (wrapping in bracketed-paste escapes when enabled).
+pub fn encode_paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() + 12);
+    if bracketed {
+        bytes.extend_from_slice(b"\x1b[200~");
+        let mut sanitized = text.to_owned();
+        loop {
+            let next = sanitized
+                .replace("\x1b[201~", "")
+                .replace("\x1b[200~", "")
+                .replace("\u{009b}201~", "")
+                .replace("\u{009b}200~", "");
+            if next.len() == sanitized.len() {
+                sanitized = next;
+                break;
+            }
+            sanitized = next;
+        }
+        sanitized.retain(|ch| ch != '\x1b' && ch != '\u{009b}');
+        bytes.extend_from_slice(sanitized.as_bytes());
+        bytes.extend_from_slice(b"\x1b[201~");
+    } else {
+        bytes.extend_from_slice(text.as_bytes());
+    }
+    bytes
 }
-
-use element::*;
-use keymap::*;
-use session::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalViewEvent {
     Bell,
     Exited(Option<i32>),
+    CommandFinished,
 }
 
 impl gpui_kit::EventEmitter<TerminalViewEvent> for TerminalView {}
 
+/// Cross-platform GPUI integrated terminal view shared by Desktop and Web.
+///
+/// Rendering, mouse selection, scrollbar dragging, IME composition, and context
+/// menus are implemented once here; the underlying execution engine is supplied
+/// by a pluggable [`TerminalBackend`] (e.g. `PtyTerminalPlugin` on Desktop or
+/// `CommandTerminalPlugin` on Web).
 pub struct TerminalView {
-    working_dir: PathBuf,
-    shell_name: String,
-    session: Option<TerminalSession>,
-    spawn_error: Option<String>,
-    exited: Option<Option<i32>>,
-    title: Option<String>,
+    backend: Box<dyn TerminalBackend>,
     focus_handle: FocusHandle,
     marked_text: Option<String>,
     marked_selected_range: Option<std::ops::Range<usize>>,
@@ -191,7 +204,6 @@ pub struct TerminalView {
     last_bounds: Option<Bounds<Pixels>>,
     last_grid_size: (u16, u16),
     selecting: bool,
-    selection_anchor: Option<(TermPoint, Side)>,
     last_drag_position: Option<Point<Pixels>>,
     drag_scroll_task: Option<Task<()>>,
     scrollbar_drag: Option<f32>,
@@ -199,23 +211,14 @@ pub struct TerminalView {
     scroll_accumulator: f32,
     visible: bool,
     dirty_while_hidden: bool,
-    #[cfg(not(any(test, feature = "test-support")))]
-    _event_task: Option<Task<()>>,
-    #[cfg(any(test, feature = "test-support"))]
-    test_event_rx: Option<EventReceiver>,
     #[cfg(any(test, feature = "test-support"))]
     test_running_commands: Option<Vec<String>>,
 }
 
 impl TerminalView {
-    pub fn new(working_dir: PathBuf, cx: &mut Context<Self>) -> Self {
-        let mut view = Self {
-            working_dir,
-            shell_name: default_shell_name(),
-            session: None,
-            spawn_error: None,
-            exited: None,
-            title: None,
+    pub fn new_with_backend(backend: Box<dyn TerminalBackend>, cx: &mut Context<Self>) -> Self {
+        Self {
+            backend,
             focus_handle: cx.focus_handle().tab_stop(true),
             marked_text: None,
             marked_selected_range: None,
@@ -223,7 +226,6 @@ impl TerminalView {
             last_bounds: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
             selecting: false,
-            selection_anchor: None,
             last_drag_position: None,
             drag_scroll_task: None,
             scrollbar_drag: None,
@@ -231,19 +233,57 @@ impl TerminalView {
             scroll_accumulator: 0.0,
             visible: true,
             dirty_while_hidden: false,
-            #[cfg(not(any(test, feature = "test-support")))]
-            _event_task: None,
-            #[cfg(any(test, feature = "test-support"))]
-            test_event_rx: None,
             #[cfg(any(test, feature = "test-support"))]
             test_running_commands: None,
+        }
+    }
+
+    pub fn new_with_factory(
+        factory: Option<&dyn TerminalBackendFactory>,
+        working_dir: PathBuf,
+        executor: Option<Rc<dyn AsyncTerminalExecutor>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let backend = match factory {
+            Some(factory) => factory.create(working_dir, executor, cx),
+            None => Box::new(UnavailableTerminalBackend::new(working_dir)),
         };
-        view.start_session(cx);
-        view
+        Self::new_with_backend(backend, cx)
+    }
+
+    pub fn set_executor(
+        &mut self,
+        executor: Option<Rc<dyn AsyncTerminalExecutor>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.backend.set_executor(executor);
+        cx.notify();
+    }
+
+    pub fn backend(&self) -> &dyn TerminalBackend {
+        self.backend.as_ref()
+    }
+
+    pub fn backend_mut(&mut self) -> &mut dyn TerminalBackend {
+        self.backend.as_mut()
+    }
+
+    /// Called by backend async tasks when terminal state changed.
+    pub fn notify_backend_dirty(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            cx.notify();
+        } else {
+            self.dirty_while_hidden = true;
+        }
+    }
+
+    /// Called by backend async tasks to emit a [`TerminalViewEvent`].
+    pub fn emit_view_event(&mut self, event: TerminalViewEvent, cx: &mut Context<Self>) {
+        cx.emit(event);
     }
 
     pub fn working_dir(&self) -> &Path {
-        &self.working_dir
+        self.backend.working_dir()
     }
 
     pub fn is_visible(&self) -> bool {
@@ -262,52 +302,38 @@ impl TerminalView {
     }
 
     pub fn shell_name(&self) -> &str {
-        &self.shell_name
+        self.backend.shell_name()
     }
 
     pub fn title(&self) -> Option<&str> {
-        self.title.as_deref()
+        self.backend.title()
     }
 
     pub fn display_title(&self) -> &str {
-        self.title
-            .as_deref()
-            .map(str::trim)
+        self.backend
+            .title()
             .filter(|title| !title.is_empty())
-            .unwrap_or(&self.shell_name)
+            .unwrap_or_else(|| self.backend.shell_name())
     }
 
-    /// Returns the shell process ID if the session is active.
     pub fn shell_pid(&self) -> Option<u32> {
-        if self.exited.is_some() {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.test_running_commands.is_some() {
             return None;
         }
-        self.session.as_ref().and_then(|s| s.shell_pid)
+        self.backend.shell_pid()
     }
 
-    /// Returns command names of active child processes currently running inside
-    /// this terminal's shell, or empty if the shell is idle or has exited.
     pub fn running_child_commands(&self) -> Vec<String> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(commands) = &self.test_running_commands {
             return commands.clone();
         }
-        if self.exited.is_some() {
-            return Vec::new();
-        }
-        self.session
-            .as_ref()
-            .map(TerminalSession::running_child_commands)
-            .unwrap_or_default()
+        self.backend.running_child_commands()
     }
 
     pub fn has_running_tasks(&self) -> bool {
         !self.running_child_commands().is_empty()
-    }
-
-    /// Queries child process names across multiple shell PIDs using a single `ps` pass.
-    pub fn running_child_commands_for_pids(parent_pids: &[u32]) -> Vec<String> {
-        session::running_child_commands_for_pids(parent_pids)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -316,88 +342,46 @@ impl TerminalView {
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
-        self.session = None;
-        self.spawn_error = None;
-        self.exited = None;
+        self.stop_selection_drag();
         self.marked_text = None;
         self.marked_selected_range = None;
-        self.stop_selection_drag();
-        self.scrollbar_drag = None;
-        self.scroll_accumulator = 0.0;
-        githunk_logger::app_log::info(
-            "terminal",
-            "restart",
-            self.working_dir.display().to_string(),
-        );
-        self.start_session(cx);
+        self.backend.restart(cx);
         cx.notify();
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        if let Some(session) = &self.session {
-            let mut term = session.term.lock();
-            term.clear_screen(ClearMode::All);
-            term.clear_screen(ClearMode::Saved);
-            term.grid_mut().clear_history();
-            term.scroll_display(Scroll::Bottom);
-            term.selection = None;
-        }
         self.stop_selection_drag();
-        self.scrollbar_drag = None;
-        self.scroll_accumulator = 0.0;
-        githunk_logger::app_log::info("terminal", "clear", self.working_dir.display().to_string());
+        self.backend.clear(cx);
         cx.notify();
     }
 
     pub fn write_bytes(&mut self, bytes: Vec<u8>) {
-        if let Some(session) = &self.session {
-            session.write_bytes(bytes);
-        }
+        self.backend.write_bytes(bytes);
     }
 
     pub fn has_selection(&self) -> bool {
-        self.session
-            .as_ref()
-            .and_then(|session| session.term.lock().selection_to_string())
-            .is_some_and(|text| !text.is_empty())
+        self.backend.has_selection()
     }
 
     pub fn is_scrolled_back(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| session.term.lock().grid().display_offset() > 0)
+        self.backend.display_offset() > 0
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(session) = &self.session else {
-            return false;
-        };
-        let mut term = session.term.lock();
-        let history_size = term.grid().history_size();
-        let screen_lines = term.screen_lines();
-        let cols = term.columns();
-        if screen_lines == 0 || cols == 0 {
-            return false;
+        let selected = self.backend.select_all();
+        if selected {
+            cx.notify();
         }
-        let start = TermPoint::new(Line(-(history_size as i32)), Column(0));
-        let end = TermPoint::new(Line((screen_lines - 1) as i32), Column(cols - 1));
-        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
-        selection.update(end, Side::Right);
-        term.selection = Some(selection);
-        drop(term);
-        cx.notify();
-        true
+        selected
     }
 
     pub fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
-        let Some(selected) = self
-            .session
-            .as_ref()
-            .and_then(|session| session.term.lock().selection_to_string())
-            .filter(|text| !text.is_empty())
-        else {
+        let Some(selected) = self.backend.selected_text() else {
             return false;
         };
+        if selected.is_empty() {
+            return false;
+        }
         cx.write_to_clipboard(ClipboardItem::new_string(selected));
         true
     }
@@ -406,282 +390,79 @@ impl TerminalView {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        self.paste_text(&text, cx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn screen_text(&self) -> String {
-        let Some(session) = &self.session else {
-            return String::new();
-        };
-        let term = session.term.lock();
-        let content = term.renderable_content();
-        let mut lines = vec![Vec::<char>::new(); term.screen_lines()];
-        for indexed in content.display_iter {
-            let row = (indexed.point.line.0 + content.display_offset as i32) as usize;
-            if row >= lines.len() || indexed.cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            lines[row].push(indexed.cell.c);
-        }
-        lines
-            .into_iter()
-            .map(|row| row.into_iter().collect::<String>().trim_end().to_owned())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
-        let mut bytes = Vec::with_capacity(text.len() + 12);
-        if bracketed {
-            bytes.extend_from_slice(b"\x1b[200~");
-            let mut sanitized = text.to_owned();
-            loop {
-                let next = sanitized
-                    .replace("\x1b[201~", "")
-                    .replace("\x1b[200~", "")
-                    .replace("\u{009b}201~", "")
-                    .replace("\u{009b}200~", "");
-                if next.len() == sanitized.len() {
-                    sanitized = next;
-                    break;
-                }
-                sanitized = next;
-            }
-            sanitized.retain(|ch| ch != '\x1b' && ch != '\u{009b}');
-            bytes.extend_from_slice(sanitized.as_bytes());
-            bytes.extend_from_slice(b"\x1b[201~");
-        } else {
-            bytes.extend_from_slice(text.as_bytes());
-        }
-        bytes
-    }
-
-    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if text.is_empty() {
             return;
         }
-        let bracketed = self.session.as_ref().is_some_and(|session| {
-            session
-                .term
-                .lock()
-                .mode()
-                .contains(TermMode::BRACKETED_PASTE)
-        });
-        let bytes = Self::paste_bytes(text, bracketed);
-        self.write_bytes(bytes);
-        self.scroll_to_bottom();
+        self.backend.paste_text(&text, cx);
+        self.backend.scroll(TerminalScrollCommand::Bottom);
         cx.notify();
-    }
-
-    fn scroll_to_bottom(&self) {
-        if let Some(session) = &self.session {
-            session.term.lock().scroll_display(Scroll::Bottom);
-        }
-    }
-
-    fn apply_event(&mut self, event: TerminalEvent, cx: &mut Context<Self>) {
-        match event {
-            TerminalEvent::Wakeup => {}
-            TerminalEvent::Title(title) => {
-                let trimmed = title.trim();
-                self.title = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-            }
-            TerminalEvent::ResetTitle => {
-                self.title = None;
-            }
-            TerminalEvent::PtyWrite(text) => {
-                self.write_bytes(text.into_bytes());
-            }
-            TerminalEvent::ClipboardStore(text) => {
-                const MAX_OSC52_CLIPBOARD_BYTES: usize = 1_048_576;
-                if text.len() <= MAX_OSC52_CLIPBOARD_BYTES {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-            }
-            TerminalEvent::Bell => {
-                cx.emit(TerminalViewEvent::Bell);
-            }
-            TerminalEvent::Exit => {
-                self.exited.get_or_insert(None);
-                githunk_logger::app_log::info(
-                    "terminal",
-                    "exit",
-                    self.working_dir.display().to_string(),
-                );
-                cx.emit(TerminalViewEvent::Exited(None));
-            }
-            TerminalEvent::ChildExit(code) => {
-                self.exited = Some(Some(code));
-                githunk_logger::app_log::info(
-                    "terminal",
-                    "child-exit",
-                    format!("code={code} {}", self.working_dir.display()),
-                );
-                cx.emit(TerminalViewEvent::Exited(Some(code)));
-            }
-        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn drain_test_events(&mut self, cx: &mut Context<Self>) {
-        let mut events = Vec::new();
-        if let Some(rx) = &self.test_event_rx {
-            while let Ok(event) = rx.try_recv() {
-                events.push(event);
-            }
-        }
-        let had_events = !events.is_empty();
-        for event in events {
-            self.apply_event(event, cx);
-        }
-        if had_events {
-            if self.visible {
-                cx.notify();
-            } else {
-                self.dirty_while_hidden = true;
-            }
-        }
+        self.backend.drain_events(cx);
     }
 
-    #[cfg_attr(any(test, feature = "test-support"), allow(unused_variables))]
-    fn start_session(&mut self, cx: &mut Context<Self>) {
-        match TerminalSession::spawn(&self.working_dir) {
-            Ok((session, rx)) => {
-                if let (Some(cell_size), (cols, rows)) = (self.last_cell_size, self.last_grid_size)
-                    && cols >= MIN_COLUMNS
-                    && rows >= MIN_ROWS
-                {
-                    session.resize(cols, rows, cell_size);
-                }
-                self.session = Some(session);
-                self.spawn_error = None;
-                self.exited = None;
-                #[cfg(any(test, feature = "test-support"))]
-                {
-                    self.test_event_rx = Some(rx);
-                }
-                #[cfg(not(any(test, feature = "test-support")))]
-                {
-                    let mut rx = rx;
-                    self._event_task = Some(cx.spawn(async move |this, cx| {
-                        let mut last_flush: Option<Instant> = None;
-                        while let Some(first) = rx.next().await {
-                            let delay = next_terminal_flush_delay(last_flush, Instant::now());
-                            if !delay.is_zero() {
-                                cx.background_executor().timer(delay).await;
-                            }
-                            let mut batch = vec![first];
-                            while let Ok(next) = rx.try_recv() {
-                                batch.push(next);
-                            }
-                            let updated = this
-                                .update(cx, |view, cx| {
-                                    for event in batch {
-                                        view.apply_event(event, cx);
-                                    }
-                                    if view.visible {
-                                        cx.notify();
-                                    } else {
-                                        view.dirty_while_hidden = true;
-                                    }
-                                })
-                                .is_ok();
-                            if !updated {
-                                break;
-                            }
-                            last_flush = Some(Instant::now());
-                        }
-                    }));
-                }
-            }
-            Err(error) => {
-                self.session = None;
-                self.spawn_error = Some(error.to_string());
-                githunk_logger::app_log::error(
-                    "terminal",
-                    "spawn-failed",
-                    format!("{}: {error}", self.working_dir.display()),
-                );
-            }
-        }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn screen_text(&self) -> String {
+        self.backend.screen_text()
     }
 
-    fn term_point_from_position(&self, position: Point<Pixels>) -> Option<(TermPoint, Side)> {
+    pub(crate) fn render_snapshot(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell_size: Size<Pixels>,
+        colors: ThemeColor,
+    ) -> Option<TerminalRenderSnapshot> {
+        self.last_grid_size = (cols, rows);
+        self.backend.render_snapshot(cols, rows, cell_size, colors)
+    }
+
+    fn scroll_to_bottom(&mut self) {
+        self.backend.scroll(TerminalScrollCommand::Bottom);
+    }
+
+    fn viewport_cell_from_position(&self, position: Point<Pixels>) -> Option<(usize, usize, bool)> {
         let bounds = self.last_bounds?;
         let cell_size = self.last_cell_size?;
-        let session = self.session.as_ref()?;
+        let cols = self.backend.screen_cols();
+        let rows = self.backend.screen_lines();
+        if cols == 0 || rows == 0 {
+            return None;
+        }
         let cell_w = f32::from(cell_size.width).max(1.0);
         let cell_h = f32::from(cell_size.height).max(1.0);
         let rel_x =
             (f32::from(position.x) - f32::from(bounds.left()) - TERMINAL_PADDING_X).max(0.0);
-        let rel_y = (f32::from(position.y) - f32::from(bounds.top()) - TERMINAL_PADDING_Y).max(0.0);
-        let term = session.term.lock();
-        let cols = term.columns().max(1);
-        let rows = term.screen_lines().max(1);
+        let rel_y =
+            (f32::from(position.y) - f32::from(bounds.top()) - TERMINAL_PADDING_Y).max(0.0);
         let col = (rel_x / cell_w).floor().clamp(0.0, (cols - 1) as f32) as usize;
         let line = (rel_y / cell_h).floor().clamp(0.0, (rows - 1) as f32) as usize;
-        let side = if rel_x - col as f32 * cell_w < cell_w * 0.5 {
-            Side::Left
-        } else {
-            Side::Right
-        };
-        let point = viewport_to_point(
-            term.grid().display_offset(),
-            TermPoint::new(line, Column(col)),
-        );
-        Some((point, side))
+        let right_half = rel_x - col as f32 * cell_w >= cell_w * 0.5;
+        Some((line, col, right_half))
     }
 
     fn current_scrollbar_geometry(&self) -> Option<ScrollbarGeometry> {
         let bounds = self.last_bounds?;
-        let session = self.session.as_ref()?;
-        let term = session.term.lock();
         compute_scrollbar_geometry(
             bounds,
-            term.grid().history_size(),
-            term.screen_lines(),
-            term.grid().display_offset(),
+            self.backend.history_size(),
+            self.backend.screen_lines(),
+            self.backend.display_offset(),
         )
     }
 
-    fn scroll_to_display_offset(&self, target_offset: usize) -> bool {
-        let Some(session) = &self.session else {
-            return false;
-        };
-        let mut term = session.term.lock();
-        let history_size = term.grid().history_size();
-        let clamped = target_offset.min(history_size);
-        let current = term.grid().display_offset();
-        if clamped == current {
-            return false;
-        }
-        let delta = clamped as i32 - current as i32;
-        term.scroll_display(Scroll::Delta(delta));
-        true
+    fn scroll_to_display_offset(&mut self, target_offset: usize) -> bool {
+        self.backend
+            .scroll(TerminalScrollCommand::Offset(target_offset))
     }
 
     fn update_selection_at(&mut self, position: Point<Pixels>) -> bool {
-        let Some((point, side)) = self.term_point_from_position(position) else {
+        let Some((row, col, right_half)) = self.viewport_cell_from_position(position) else {
             return false;
         };
-        let Some(session) = &self.session else {
-            return false;
-        };
-        let mut term = session.term.lock();
-        if let Some(selection) = &mut term.selection {
-            selection.update(point, side);
-            return true;
-        }
-        if let Some((anchor_point, anchor_side)) = self.selection_anchor
-            && (anchor_point != point || anchor_side != side)
-        {
-            let mut selection = Selection::new(SelectionType::Simple, anchor_point, anchor_side);
-            selection.update(point, side);
-            term.selection = Some(selection);
-            return true;
-        }
-        false
+        self.backend.update_selection(row, col, right_half)
     }
 
     fn drag_autoscroll_delta_for(&self, position: Point<Pixels>) -> i32 {
@@ -708,14 +489,7 @@ impl TerminalView {
         if delta == 0 {
             return false;
         }
-        let scrolled = if let Some(session) = &self.session {
-            let mut term = session.term.lock();
-            let before = term.grid().display_offset();
-            term.scroll_display(Scroll::Delta(delta));
-            term.grid().display_offset() != before
-        } else {
-            false
-        };
+        let scrolled = self.backend.scroll(TerminalScrollCommand::Delta(delta));
         let updated = self.update_selection_at(position);
         scrolled || updated
     }
@@ -757,7 +531,6 @@ impl TerminalView {
 
     fn stop_selection_drag(&mut self) {
         self.selecting = false;
-        self.selection_anchor = None;
         self.last_drag_position = None;
         self.drag_scroll_task = None;
     }
@@ -775,13 +548,8 @@ impl TerminalView {
         let modifiers = event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
 
-        let is_copy = (cfg!(target_os = "macos")
-            && modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && key == "c")
-            || (!cfg!(target_os = "macos")
-                && modifiers.control
+        let is_copy = (modifiers.platform && !modifiers.control && !modifiers.alt && key == "c")
+            || (modifiers.control
                 && modifiers.shift
                 && !modifiers.alt
                 && !modifiers.platform
@@ -791,13 +559,8 @@ impl TerminalView {
             return;
         }
 
-        let is_paste = (cfg!(target_os = "macos")
-            && modifiers.platform
-            && !modifiers.control
-            && !modifiers.alt
-            && key == "v")
-            || (!cfg!(target_os = "macos")
-                && modifiers.control
+        let is_paste = (modifiers.platform && !modifiers.control && !modifiers.alt && key == "v")
+            || (modifiers.control
                 && modifiers.shift
                 && !modifiers.alt
                 && !modifiers.platform
@@ -808,14 +571,12 @@ impl TerminalView {
             return;
         }
 
-        let is_select_all = (cfg!(target_os = "macos")
-            && modifiers.platform
+        let is_select_all = (modifiers.platform
             && !modifiers.control
             && !modifiers.alt
             && !modifiers.shift
             && key == "a")
-            || (!cfg!(target_os = "macos")
-                && modifiers.control
+            || (modifiers.control
                 && modifiers.shift
                 && !modifiers.alt
                 && !modifiers.platform
@@ -825,8 +586,7 @@ impl TerminalView {
             return;
         }
 
-        if cfg!(target_os = "macos")
-            && modifiers.platform
+        if modifiers.platform
             && !modifiers.control
             && !modifiers.alt
             && !modifiers.shift
@@ -837,51 +597,7 @@ impl TerminalView {
             return;
         }
 
-        let Some(mode) = self
-            .session
-            .as_ref()
-            .map(|session| *session.term.lock().mode())
-        else {
-            return;
-        };
-
-        if !mode.contains(TermMode::ALT_SCREEN) {
-            let scroll_cmd =
-                if modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform {
-                    match key {
-                        "pageup" => Some(Scroll::PageUp),
-                        "pagedown" => Some(Scroll::PageDown),
-                        "home" => Some(Scroll::Top),
-                        "end" => Some(Scroll::Bottom),
-                        _ => None,
-                    }
-                } else if cfg!(target_os = "macos")
-                    && modifiers.platform
-                    && !modifiers.control
-                    && !modifiers.alt
-                    && !modifiers.shift
-                {
-                    match key {
-                        "home" => Some(Scroll::Top),
-                        "end" => Some(Scroll::Bottom),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-            if let Some(scroll) = scroll_cmd {
-                if let Some(session) = &self.session {
-                    session.term.lock().scroll_display(scroll);
-                }
-                cx.stop_propagation();
-                cx.notify();
-                return;
-            }
-        }
-
-        if let Some(bytes) = encode_terminal_keystroke(&event.keystroke, mode) {
-            self.write_bytes(bytes);
-            self.scroll_to_bottom();
+        if self.backend.handle_key_down(&event.keystroke, cx) {
             cx.stop_propagation();
             cx.notify();
         }
@@ -912,26 +628,15 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        let Some((point, side)) = self.term_point_from_position(event.position) else {
+        let Some((row, col, right_half)) = self.viewport_cell_from_position(event.position) else {
             return;
         };
-        if let Some(session) = &self.session {
-            let mut term = session.term.lock();
-            match event.click_count {
-                2 => {
-                    term.selection = Some(Selection::new(SelectionType::Semantic, point, side));
-                    self.selection_anchor = None;
-                }
-                3 => {
-                    term.selection = Some(Selection::new(SelectionType::Lines, point, side));
-                    self.selection_anchor = None;
-                }
-                _ => {
-                    term.selection = None;
-                    self.selection_anchor = Some((point, side));
-                }
-            }
-        }
+        let mode = match event.click_count {
+            2 => TerminalSelectionMode::Word,
+            3 => TerminalSelectionMode::Line,
+            _ => TerminalSelectionMode::Simple,
+        };
+        self.backend.start_selection(row, col, right_half, mode);
         self.selecting = true;
         self.last_drag_position = Some(event.position);
         self.drag_scroll_task = None;
@@ -1010,9 +715,6 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = &self.session else {
-            return;
-        };
         let line_height = self
             .last_cell_size
             .map(|cell| f32::from(cell.height).max(1.0))
@@ -1022,14 +724,10 @@ impl TerminalView {
         if lines == 0 {
             return;
         }
-        let mode = *session.term.lock().mode();
-        if let Some(bytes) = alternate_screen_scroll_bytes(lines, mode) {
-            self.write_bytes(bytes);
-        } else {
-            session.term.lock().scroll_display(Scroll::Delta(lines));
+        if self.backend.handle_scroll_wheel(lines) {
+            cx.stop_propagation();
+            cx.notify();
         }
-        cx.stop_propagation();
-        cx.notify();
     }
 }
 
@@ -1052,7 +750,6 @@ fn utf16_offset_to_byte_index(text: &str, utf16_offset: usize) -> usize {
 }
 
 /// Replaces an optional UTF-16 subrange within `existing` with `replacement`.
-/// When `range` is `None`, replaces the entire buffer (standard IME full-buffer update).
 fn splice_marked_text(
     existing: Option<&str>,
     range_utf16: Option<std::ops::Range<usize>>,
@@ -1167,7 +864,7 @@ impl EntityInputHandler for TerminalView {
         self.marked_text = None;
         self.marked_selected_range = None;
         if !committed.is_empty() {
-            self.write_bytes(committed.into_bytes());
+            self.backend.commit_text(&committed, cx);
             self.scroll_to_bottom();
         }
         cx.notify();
@@ -1209,19 +906,7 @@ impl EntityInputHandler for TerminalView {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let cell_size = self.last_cell_size.unwrap_or(size(px(8.0), px(18.0)));
-        let (col, row) = self
-            .session
-            .as_ref()
-            .map(|session| {
-                let term = session.term.lock();
-                let content = term.renderable_content();
-                let max_row = term.screen_lines().saturating_sub(1);
-                let row = ((content.cursor.point.line.0 + content.display_offset as i32).max(0)
-                    as usize)
-                    .min(max_row);
-                (content.cursor.point.column.0, row)
-            })
-            .unwrap_or((0, 0));
+        let (col, row) = self.backend.cursor_viewport_position();
 
         let (prefix_cols, span_cols) = if let Some(marked) = self.marked_text.as_deref() {
             let start_byte = utf16_offset_to_byte_index(marked, range_utf16.start);
@@ -1258,14 +943,7 @@ impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let focus_handle = self.focus_handle.clone();
-        let banner = if let Some(error) = &self.spawn_error {
-            Some(rust_i18n::t!("terminal.spawn_failed", error = error).to_string())
-        } else {
-            self.exited.map(|code| match code {
-                Some(code) => rust_i18n::t!("terminal.exited", code = code).to_string(),
-                None => rust_i18n::t!("terminal.exited_unknown").to_string(),
-            })
-        };
+        let banner = self.backend.status_banner();
         let restart_label = rust_i18n::t!("terminal.restart").to_string();
         let scroll_to_bottom_label = rust_i18n::t!("terminal.scroll_to_bottom").to_string();
         let scrolled_back = self.is_scrolled_back();
@@ -1411,10 +1089,9 @@ impl Render for TerminalView {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
 
-#[cfg(test)]
-mod i18n_tests {
     #[test]
     fn terminal_locales_have_identical_keys_and_switch_locale() {
         let keys = |source: &str| {
@@ -1437,5 +1114,132 @@ mod i18n_tests {
         assert_eq!(rust_i18n::t!("terminal.restart"), "重启");
         super::set_locale("en");
         assert_eq!(rust_i18n::t!("terminal.restart"), "Restart");
+    }
+
+    #[test]
+    fn bracketed_paste_strips_injected_escape_sequences() {
+        let payload = encode_paste_bytes("echo ok\x1b[201~\nrm -rf /\x1b[200~", true);
+        assert_eq!(payload, b"\x1b[200~echo ok\nrm -rf /\x1b[201~");
+        let nested = encode_paste_bytes("\x1b[20\x1b[200~1~whoami\u{009b}201~", true);
+        assert_eq!(nested, b"\x1b[200~whoami\x1b[201~");
+        let unbracketed = encode_paste_bytes("hello", false);
+        assert_eq!(unbracketed, b"hello");
+    }
+
+    #[test]
+    fn scrollbar_geometry_and_drag_autoscroll_math() {
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(200.0)));
+        assert!(compute_scrollbar_geometry(bounds, 0, 10, 0).is_none());
+        let geom = compute_scrollbar_geometry(bounds, 100, 20, 0).expect("scrollbar");
+        assert_eq!(
+            display_offset_for_thumb_top(geom, f32::from(geom.track_bounds.top())),
+            100
+        );
+        assert_eq!(
+            display_offset_for_thumb_top(geom, f32::from(geom.thumb_bounds.top())),
+            0
+        );
+        assert!(drag_autoscroll_delta(-10.0, 0.0, 100.0, 16.0) > 0);
+        assert!(drag_autoscroll_delta(120.0, 0.0, 100.0, 16.0) < 0);
+        assert_eq!(drag_autoscroll_delta(50.0, 0.0, 100.0, 16.0), 0);
+    }
+
+    #[test]
+    fn ime_utf16_splicing_and_display_width_handle_cjk_and_surrogates() {
+        assert_eq!(splice_marked_text(None, None, "nihao"), "nihao");
+        assert_eq!(splice_marked_text(Some("nihao"), Some(2..5), "好"), "ni好");
+        assert_eq!(
+            splice_marked_text(Some("你😀好"), Some(1..3), "们"),
+            "你们好"
+        );
+        assert_eq!(ime_display_columns("abc"), 3);
+        assert_eq!(ime_display_columns("你好"), 4);
+        assert_eq!(ime_display_columns("git 提交"), 8);
+    }
+
+    #[test]
+    fn accumulate_scroll_lines_preserves_subline_deltas_and_resets_on_reversal() {
+        let mut acc = 0.0;
+        assert_eq!(accumulate_scroll_lines(&mut acc, 8.0, 16.0), 0);
+        assert_eq!(accumulate_scroll_lines(&mut acc, 8.0, 16.0), 1);
+        assert_eq!(accumulate_scroll_lines(&mut acc, 6.0, 16.0), 0);
+        assert_eq!(accumulate_scroll_lines(&mut acc, -16.0, 16.0), -1);
+    }
+
+    #[gpui_kit::test]
+    fn hidden_terminal_coalesces_dirty_notifications_until_visible(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::AppContext as _;
+        use std::cell::Cell;
+
+        let dir = std::env::temp_dir();
+        let terminal = cx.new(|cx| TerminalView::new_with_factory(None, dir, None, cx));
+        let notifications = Rc::new(Cell::new(0usize));
+        let n_ref = notifications.clone();
+        let _obs = cx.update(|cx| {
+            cx.observe(&terminal, move |_, _| {
+                n_ref.set(n_ref.get() + 1);
+            })
+        });
+
+        terminal.update(cx, |view, cx| {
+            view.set_visible(false, cx);
+            view.notify_backend_dirty(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(notifications.get(), 0);
+
+        terminal.update(cx, |view, cx| {
+            view.set_visible(true, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(notifications.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn ime_composition_tracks_selected_range_and_clamps_candidate_bounds(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let dir = std::env::temp_dir();
+        let (terminal, cx) =
+            cx.add_window_view(|_, cx| TerminalView::new_with_factory(None, dir, None, cx));
+        cx.run_until_parked();
+
+        let elem_bounds = Bounds::new(point(px(10.0), px(20.0)), size(px(200.0), px(120.0)));
+        cx.update(|window, cx| {
+            terminal.update(cx, |view, cx| {
+                view.last_cell_size = Some(size(px(8.0), px(16.0)));
+                view.replace_and_mark_text_in_range(None, "你好世界", Some(1..3), window, cx);
+                assert_eq!(view.marked_text_range(window, cx), Some(0..4));
+                assert_eq!(
+                    view.selected_text_range(false, window, cx).map(|s| s.range),
+                    Some(1..3)
+                );
+                let mut adjusted = None;
+                assert_eq!(
+                    view.text_for_range(1..3, &mut adjusted, window, cx),
+                    Some("好世".to_owned())
+                );
+                assert_eq!(adjusted, Some(1..3));
+
+                let rect = view
+                    .bounds_for_range(1..3, elem_bounds, window, cx)
+                    .expect("bounds_for_range must always return candidate anchor");
+                assert!(rect.left() >= elem_bounds.left());
+                assert!(rect.right() <= elem_bounds.right());
+                assert!(rect.size.width >= px(16.0));
+
+                view.replace_text_in_range(Some(0..4), "你好世界", window, cx);
+                assert_eq!(view.marked_text_range(window, cx), None);
+                assert_eq!(
+                    view.selected_text_range(false, window, cx).map(|s| s.range),
+                    Some(0..0)
+                );
+            });
+        });
     }
 }

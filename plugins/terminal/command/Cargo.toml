@@ -1,0 +1,18 @@
+[package]
+name = "githunk-plugin-terminal-command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+githunk-backend.workspace = true
+githunk-plugin-api.workspace = true
+githunk-terminal.workspace = true
+gpui-kit.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

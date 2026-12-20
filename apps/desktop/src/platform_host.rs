@@ -246,6 +246,7 @@ pub(crate) fn new_desktop_app(
     )
     .with_plugin(Rc::new(githunk_pet::PetPlugin::new()))
     .with_plugin(Rc::new(githunk_activity::ActivityPlugin::new()))
+    .with_plugin(Rc::new(githunk_plugin_terminal_pty::PtyTerminalPlugin::new()))
     .with_plugin(Rc::new(githunk_terminal::TerminalPlugin::new()))
     .with_plugin(Rc::new(githunk_workbench::LogPanelPlugin::new()))
     .with_plugin(Rc::new(githunk_plugin_remote_ui::SshRemotePlugin::new(

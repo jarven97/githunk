@@ -4,7 +4,7 @@ pub use githunk_ui::ui::{
     pane_stack, rebase_dialog, repo_dialogs, settings, sidebar, workspace_dialog, workspace_dock,
 };
 
-pub use crate::terminal_shim::{TerminalView, TerminalViewEvent};
+pub use githunk_terminal::{TerminalView, TerminalViewEvent};
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
     CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,

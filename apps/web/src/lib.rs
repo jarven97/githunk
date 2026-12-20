@@ -400,6 +400,10 @@ fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
 fn attach_web_plugins(app: AppShell) -> AppShell {
     app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()))
         .with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()))
+        .with_plugin(std::rc::Rc::new(
+            githunk_plugin_terminal_command::CommandTerminalPlugin::new(),
+        ))
+        .with_plugin(std::rc::Rc::new(githunk_terminal::TerminalPlugin::new()))
         .with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()))
 }
 

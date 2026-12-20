@@ -21,6 +21,7 @@ githunk-platform.workspace = true
 githunk-plugin-api.workspace = true
 githunk-review-ledger.workspace = true
 githunk-review-model.workspace = true
+githunk-terminal.workspace = true
 githunk-ui.workspace = true
 chrono.workspace = true
 futures.workspace = true
@@ -32,7 +33,6 @@ serde_json.workspace = true
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-githunk-terminal.workspace = true
 gpui-kit = { workspace = true, features = ["tree-sitter-languages"] }
 tree-sitter.workspace = true
 arborium-vue.workspace = true
