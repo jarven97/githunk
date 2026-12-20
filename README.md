@@ -27,71 +27,7 @@ GitHunk 是一款使用 **Rust**、**GPUI Kit** 和 **gix** 打造的跨平台 G
 
 ## 架构概览
 
-```mermaid
-flowchart TB
-    subgraph Apps["应用入口层 (apps/)"]
-        desktop["apps/desktop (githunk)<br/>原生桌面壳层 (窗口 · 托盘/Dock · 热键 · CLI/IPC · 桌宠浮窗 · SSH 路由)"]
-        web["apps/web (githunk-web)<br/>wasm32 浏览器端 + Cookie 登录弹窗 + 演示仓库"]
-        server["apps/server (githunk-server)<br/>daemon (UDS) · proxy (SSH) · web (axum)"]
-    end
-
-    subgraph UI["UI 与工作台层 (gpui-kit 1.0.0)"]
-        workbench["crates/workbench (AppShell)<br/>跨平台共享完整工作台 (含 WASM)"]
-        ui["crates/ui<br/>共享 UI 组件 · 主题 · 设置 · 快捷键 · locales"]
-        shared_views["跨平台功能视图<br/>file_tree · activity · pet"]
-        terminal["crates/terminal<br/>原生 PTY 内嵌终端 (桌面专属)"]
-    end
-
-    subgraph Core["WASM 兼容核心抽象层"]
-        backend["crates/backend<br/>BackendRouter · AppServices · AsyncGitService<br/>DemoRepoBackend (纯内存演示仓库)"]
-        platform["crates/platform<br/>AppHost · HostCapabilities · NoopAppHost"]
-        domain["领域模型与账本<br/>git_types · review_model · review_ledger"]
-    end
-
-    subgraph Remote["远程协议与传输层"]
-        rclient["crates/remote_client<br/>Native (UDS/SSH) · WASM (WebSocket + oplog)"]
-        rproto["crates/remote_proto<br/>FrameDecoder · zstd/deflate<br/>RPC v1 · path_safety"]
-    end
-
-    subgraph Native["原生引擎与基础设施层"]
-        gitcore["crates/git_core<br/>gix 0.91 · GitCli::restricted() · notify · resource_limits"]
-        infra["基础支撑<br/>executor · external_apps · updater · logger"]
-        xtask["crates/xtask<br/>cargo web / web-build / web-bundle"]
-    end
-
-    desktop --> workbench
-    desktop --> ui
-    desktop --> backend
-    desktop --> platform
-    desktop --> gitcore
-    desktop --> rclient
-    desktop --> infra
-
-    web --> workbench
-    web --> ui
-    web --> backend
-    web --> platform
-    web --> rclient
-
-    workbench --> ui
-    workbench --> shared_views
-    workbench -. "仅原生目标" .-> terminal
-    workbench --> backend
-    workbench --> platform
-    workbench --> domain
-    ui --> domain
-    shared_views --> domain
-    backend --> domain
-
-    rclient --> rproto
-    server --> rproto
-    server --> gitcore
-    server --> domain
-    server --> infra
-
-    rclient -. "SSH stdio -> proxy -> UDS (0600 + peer_cred)" .-> server
-    rclient -. "WebSocket /ws (HttpOnly Cookie + Origin 校验 + deflate)" .-> server
-```
+![GitHunk 分层架构图](./docs/architecture.svg)
 
 三条核心运行链路：
 
@@ -120,6 +56,7 @@ flowchart TB
 | `crates/workbench` | `githunk-workbench` | 跨平台（含 WASM）共享完整工作台 `AppShell`、工作区/标签编排、命令面板与实时刷新 |
 | `crates/remote_proto` | `githunk-remote-proto` | 二进制帧协议、`FrameDecoder`、压缩、RPC v1 消息、类型转换与路径安全校验 |
 | `crates/remote_client` | `githunk-remote-client` | 远程客户端实现，支持原生 UDS/SSH 与 `wasm32` WebSocket RPC（含 RepoLog 记录） |
+| `crates/remote_ui` | `githunk-remote-ui` | 可插拔 Remote-SSH 连接弹窗（`SshRepoSourceProvider`），通过 `RepoSourceProvider` 注入 `AppShell` |
 | `crates/git_core` | `githunk-git-core` | 仓库发现、快照/状态、进程内 `gix` 历史与 Diff、暂存/提交、受限 `GitCli`、文件监听与进程级 `RLIMIT_NOFILE` 提升 |
 | `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 Diff 行模型、提交图谱布局与审阅会话模型 |
 | `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件追踪、评论存储与 Markdown 导出 |
