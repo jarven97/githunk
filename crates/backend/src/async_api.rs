@@ -182,6 +182,9 @@ pub struct GitBackendCapabilities {
     pub supports_review_ledger: bool,
     pub supports_oplog: bool,
     pub supports_lfs_check: bool,
+    pub supports_local_filesystem: bool,
+    pub supports_network_sync: bool,
+    pub prefers_warm_cache: bool,
 }
 
 impl GitBackendCapabilities {
@@ -203,6 +206,9 @@ impl GitBackendCapabilities {
             supports_review_ledger: true,
             supports_oplog: true,
             supports_lfs_check: true,
+            supports_local_filesystem: true,
+            supports_network_sync: true,
+            prefers_warm_cache: false,
         }
     }
 
@@ -224,6 +230,9 @@ impl GitBackendCapabilities {
             supports_review_ledger: false,
             supports_oplog: false,
             supports_lfs_check: false,
+            supports_local_filesystem: false,
+            supports_network_sync: !read_only,
+            prefers_warm_cache: true,
         }
     }
 
@@ -245,6 +254,9 @@ impl GitBackendCapabilities {
             supports_review_ledger: true,
             supports_oplog: true,
             supports_lfs_check: true,
+            supports_local_filesystem: false,
+            supports_network_sync: !read_only,
+            prefers_warm_cache: true,
         }
     }
 
@@ -266,7 +278,38 @@ impl GitBackendCapabilities {
             supports_review_ledger: true,
             supports_oplog: false,
             supports_lfs_check: false,
+            supports_local_filesystem: false,
+            supports_network_sync: false,
+            prefers_warm_cache: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::GitBackendCapabilities;
+
+    #[test]
+    fn backend_capabilities_presets_set_filesystem_sync_and_warm_cache_flags() {
+        let local = GitBackendCapabilities::local_full();
+        assert!(local.supports_local_filesystem);
+        assert!(local.supports_network_sync);
+        assert!(!local.prefers_warm_cache);
+
+        let remote_ro = GitBackendCapabilities::remote_basic(true);
+        assert!(!remote_ro.supports_local_filesystem);
+        assert!(!remote_ro.supports_network_sync);
+        assert!(remote_ro.prefers_warm_cache);
+
+        let remote_rw = GitBackendCapabilities::remote_full(false);
+        assert!(!remote_rw.supports_local_filesystem);
+        assert!(remote_rw.supports_network_sync);
+        assert!(remote_rw.prefers_warm_cache);
+
+        let demo = GitBackendCapabilities::demo();
+        assert!(!demo.supports_local_filesystem);
+        assert!(!demo.supports_network_sync);
+        assert!(!demo.prefers_warm_cache);
     }
 }
 

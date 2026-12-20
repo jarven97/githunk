@@ -156,6 +156,27 @@ impl AppShell {
         self.active_app_tab().and_then(|tab| tab.repository.clone())
     }
 
+    pub fn capabilities_for_origin(
+        &self,
+        origin: &githunk_git_types::RepoOrigin,
+    ) -> githunk_backend::GitBackendCapabilities {
+        if let Some(bundle) = self.bundle_for_origin(origin) {
+            bundle.capabilities
+        } else if origin.is_local() {
+            githunk_backend::GitBackendCapabilities::local_full()
+        } else {
+            githunk_backend::GitBackendCapabilities::remote_basic(true)
+        }
+    }
+
+    pub fn active_tab_capabilities(
+        &self,
+        cx: &App,
+    ) -> Option<githunk_backend::GitBackendCapabilities> {
+        self.active_tab()
+            .map(|tab| self.capabilities_for_origin(&tab.read(cx).origin))
+    }
+
     pub fn repository_tabs(&self) -> impl Iterator<Item = Entity<RepoTab>> + '_ {
         self.tab_state
             .tabs
@@ -3957,6 +3978,17 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<gpui_kit::component::menu::PopupMenu>,
     ) -> gpui_kit::component::menu::PopupMenu {
+        let allowed = app_weak.upgrade().is_some_and(|app| {
+            let app_ref = app.read(cx);
+            app_ref.host.capabilities().can_open_in_external_app
+                && (!is_repo_relative
+                    || app_ref
+                        .active_tab_capabilities(cx)
+                        .is_some_and(|c| c.supports_local_filesystem))
+        });
+        if !allowed {
+            return menu;
+        }
         let snapshot = app_weak
             .upgrade()
             .map(|app| {

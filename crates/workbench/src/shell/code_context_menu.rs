@@ -316,9 +316,11 @@ impl AppShell {
             )
         });
         let tab_ref = tab.read(cx);
+        let caps = self.capabilities_for_origin(&tab_ref.origin);
+        let can_open_external =
+            self.host.capabilities().can_open_in_external_app && caps.supports_local_filesystem;
         let worktree_file_exists = safe_rel
-            && tab_ref.origin.is_local()
-            && self.host.capabilities().can_open_in_external_app
+            && can_open_external
             && tab_ref
                 .snapshot
                 .as_ref()
@@ -332,9 +334,9 @@ impl AppShell {
             copy_text,
             copy_is_selection,
             line_ref,
-            can_history: true,
-            can_blame: !change_is_conflict,
-            can_open_default: is_worktree || worktree_file_exists,
+            can_history: caps.supports_file_history,
+            can_blame: !change_is_conflict && caps.supports_blame,
+            can_open_default: (is_worktree && can_open_external) || worktree_file_exists,
             partial_actions,
         })
     }
@@ -545,6 +547,10 @@ impl AppShell {
         }
         let path_buf = tab.read(cx).file_preview_path()?.to_path_buf();
         let path = path_buf.display().to_string();
+        let can_open_default = self.host.capabilities().can_open_in_external_app
+            && self
+                .capabilities_for_origin(&tab.read(cx).origin)
+                .supports_local_filesystem;
 
         if !self.file_tree_diff.diff_blame_enabled
             && let Some(editor) = self.file_tree_diff.file_preview_editor.clone()
@@ -589,7 +595,7 @@ impl AppShell {
                 copy_text,
                 copy_is_selection: has_selection,
                 line_ref,
-                can_open_default: true,
+                can_open_default,
             });
         }
 
@@ -651,7 +657,7 @@ impl AppShell {
             copy_text,
             copy_is_selection: false,
             line_ref,
-            can_open_default: true,
+            can_open_default,
         })
     }
 }

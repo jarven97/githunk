@@ -11,6 +11,9 @@ hub.rename_repo_title: 重命名仓库
 hub.rename_repo_placeholder: 自定义显示名称（留空恢复默认目录名）
 hub.rename_repo_hint: 仅修改 GitHunk 内的显示别名，不会重命名本地文件夹或 Git 仓库。
 hub.rename_repo_reset: 恢复默认名称
+hub.copy_repo_path: 复制仓库路径
+hub.copy_repo_url: 复制仓库地址
+hub.open_in_browser: 在浏览器中打开
 hub.recent: 最近仓库
 hub.empty_recent: 最近打开的仓库会显示在这里。
 hub.open_error: 无法打开 %{error}

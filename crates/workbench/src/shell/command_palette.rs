@@ -224,7 +224,11 @@ impl AppShell {
         let active_tab_index = self.tab_state.active_tab;
         let tab_count = self.tab_state.tabs.len();
 
-        let external_apps = if self.host.capabilities().can_open_in_external_app {
+        let external_apps = if self.host.capabilities().can_open_in_external_app
+            && self
+                .active_tab_capabilities(cx)
+                .is_none_or(|c| c.supports_local_filesystem)
+        {
             let ext_snapshot = self
                 .host
                 .external_apps_snapshot(self.settings_form.settings.open_in_app.as_deref(), true);

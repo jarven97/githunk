@@ -105,11 +105,6 @@ impl AppShell {
                                         cx.notify();
                                     })),
                             )
-                    })
-                    .when_some(self.remote_connection_badge.as_ref(), |left, badge| {
-                        left.child(githunk_ui::ui::status_bar::render_remote_status_badge(
-                            badge, cx,
-                        ))
                     }),
             )
             .child(

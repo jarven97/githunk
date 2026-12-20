@@ -101,11 +101,12 @@ impl AppShell {
         let key = self.titlebar_cache_key(active, window, cx);
         let view = self.titlebar_view.clone();
         view.update(cx, |view, cx| view.sync(active, key, cx));
-        let style = gpui_kit::StyleRefinement::default()
+        div()
             .w_full()
             .h_10()
-            .flex_shrink_0();
-        view.cached(style).into_any_element()
+            .flex_shrink_0()
+            .child(view)
+            .into_any_element()
     }
 
     #[inline(never)]
@@ -169,6 +170,14 @@ impl AppShell {
                         } else {
                             (repo.origin.short_badge_label(), None, None)
                         };
+                    let display_path = self.plugins.origin_display_path(&repo.origin);
+                    let is_url_path = display_path
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("http://") || p.starts_with("https://"));
+                    let can_open_external = self.host.capabilities().can_open_in_external_app
+                        && self
+                            .capabilities_for_origin(&repo.origin)
+                            .supports_local_filesystem;
                     let current_workspace_id = self
                         .tab_state
                         .workspaces
@@ -180,6 +189,9 @@ impl AppShell {
                             id: tab.id,
                             name,
                             path: Some(root_path.to_path_buf()),
+                            display_path,
+                            can_open_external,
+                            is_url_path,
                             current_workspace_id,
                             remote_badge,
                             remote_icon_path,
@@ -200,6 +212,9 @@ impl AppShell {
                             id: tab.id,
                             name,
                             path: None,
+                            display_path: None,
+                            can_open_external: false,
+                            is_url_path: false,
                             current_workspace_id: None,
                             remote_badge: None,
                             remote_icon_path: None,

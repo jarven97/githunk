@@ -11,6 +11,9 @@ hub.rename_repo_title: Rename repository
 hub.rename_repo_placeholder: Custom display name (leave empty for default)
 hub.rename_repo_hint: Display-only alias in GitHunk. Does not rename the folder or Git repository.
 hub.rename_repo_reset: Reset to default
+hub.copy_repo_path: Copy repository path
+hub.copy_repo_url: Copy repository URL
+hub.open_in_browser: Open in browser
 hub.recent: Recent repositories
 hub.empty_recent: Your recently opened repositories will appear here.
 hub.open_error: Cannot open %{error}

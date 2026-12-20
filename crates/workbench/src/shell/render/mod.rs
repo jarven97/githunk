@@ -335,9 +335,9 @@ impl Render for AppShell {
         let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
-                Some(AppTabId::Activity) => self
-                    .ensure_activity_view(window, cx)
-                    .cached(gpui_kit::StyleRefinement::default().size_full())
+                Some(AppTabId::Activity) => div()
+                    .size_full()
+                    .child(self.ensure_activity_view(window, cx))
                     .into_any_element(),
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
@@ -642,8 +642,9 @@ impl AppShell {
         let open_error = self.tab_state.open_error.clone();
         let open_busy = self.tab_state.open_busy.clone();
         if self.tab_state.hub_section == HubSection::Activity {
-            self.ensure_activity_view(window, cx)
-                .cached(gpui_kit::StyleRefinement::default().size_full())
+            div()
+                .size_full()
+                .child(self.ensure_activity_view(window, cx))
                 .into_any_element()
         } else {
             self.ensure_hub_repo_statuses(false, cx);
@@ -771,13 +772,23 @@ impl AppShell {
                 } else {
                     None
                 };
+                let caps = self.capabilities_for_origin(&entry.origin);
+                let display_path = self.plugins.origin_display_path(&entry.origin);
+                let web_url = display_path
+                    .as_ref()
+                    .filter(|p| p.starts_with("http://") || p.starts_with("https://"))
+                    .cloned();
+                let can_open_external = self.host.capabilities().can_open_in_external_app
+                    && caps.supports_local_filesystem;
                 repo_origin_meta.insert(
                     entry.path.clone(),
                     ui::HubRepoOriginMeta {
                         is_remote,
+                        can_open_external,
                         badge_label: entry.origin.short_badge_label(),
                         connection_state,
-                        display_path: self.plugins.origin_display_path(&entry.origin),
+                        display_path,
+                        web_url,
                     },
                 );
             }
@@ -888,6 +899,18 @@ impl AppShell {
                             })
                             .ok();
                     }),
+                    on_open_url: {
+                        let app_open_url = app_handle.clone();
+                        std::rc::Rc::new(move |url, cx| {
+                            app_open_url
+                                .update(cx, |app, _| {
+                                    if let Err(err) = app.host.open_url(&url) {
+                                        log::warn!("Could not open url {url}: {err}");
+                                    }
+                                })
+                                .ok();
+                        })
+                    },
                     on_toggle_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
                         app_toggle_ws
                             .update(cx, |app, cx| {

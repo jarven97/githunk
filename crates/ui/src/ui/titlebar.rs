@@ -61,6 +61,9 @@ pub struct TitleBarTabItem {
     pub id: AppTabId,
     pub name: String,
     pub path: Option<PathBuf>,
+    pub display_path: Option<String>,
+    pub can_open_external: bool,
+    pub is_url_path: bool,
     pub current_workspace_id: Option<String>,
     pub remote_badge: Option<String>,
     pub remote_icon_path: Option<SharedString>,
@@ -506,6 +509,9 @@ pub fn render(
             let id = tab.id;
             let name = tab.name;
             let path = tab.path;
+            let display_path = tab.display_path;
+            let can_open_external = tab.can_open_external;
+            let is_url_path = tab.is_url_path;
             let selected = props.active == Some(id);
             let key = id.key();
             let element_kind = match id {
@@ -523,6 +529,7 @@ pub fn render(
                 .filter(|&(target, _)| target == id)
                 .map(|(_, side)| side);
             let menu_path = path.clone();
+            let menu_display_path = display_path.clone();
             let menu_ws_list = Rc::clone(&props.workspaces);
             let current_repo_ws_id = tab.current_workspace_id;
             let remote_badge = tab.remote_badge;
@@ -685,17 +692,24 @@ pub fn render(
                                     }),
                             );
                         }
-                        let copy_path = repo_path.clone();
+                        let copy_value = menu_display_path
+                            .clone()
+                            .unwrap_or_else(|| repo_path.display().to_string());
+                        let copy_label = if is_url_path {
+                            t!("hub.copy_repo_url")
+                        } else {
+                            t!("hub.copy_repo_path")
+                        };
                         menu = menu.item(
-                            PopupMenuItem::new(t!("files.copy_path").to_string())
+                            PopupMenuItem::new(copy_label.to_string())
                                 .icon(AssetIconName::Copy)
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
-                                        copy_path.display().to_string(),
+                                        copy_value.clone(),
                                     ));
                                 }),
                         );
-                        if let Some(cb_open_with) = &menu_open_with {
+                        if can_open_external && let Some(cb_open_with) = &menu_open_with {
                             menu = cb_open_with(menu, repo_path.clone(), window, cx);
                         }
                         if !menu_ws_list.is_empty()
@@ -743,6 +757,8 @@ pub fn render(
                 .occlude(true)
                 .child({
                     let on_activate_btn = Rc::clone(&on_activate);
+                    let tooltip_path = display_path
+                        .or_else(|| path.map(|p| p.display().to_string()));
                     Button::new((element_kind, key))
                         .label(name.clone())
                         .custom(tab_button_variant)
@@ -752,10 +768,10 @@ pub fn render(
                         .when(!only_hub_tab, |button| button.pl_3().pr_1())
                         .flex_1()
                         .min_w_0()
-                        .when_some(path, |button, path| {
+                        .when_some(tooltip_path, |button, tip| {
                             button
-                                .tooltip(path.display().to_string())
-                                .accessibility_label(format!("{name}: {}", path.display()))
+                                .tooltip(tip.clone())
+                                .accessibility_label(format!("{name}: {tip}"))
                         })
                         .when(selected, |tab| tab.text_color(colors.accent_foreground))
                         .when(!selected, |tab| tab.text_color(colors.muted_foreground))

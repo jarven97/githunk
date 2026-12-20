@@ -546,6 +546,9 @@ impl AppShell {
             });
 
         let has_active_tab = self.active_tab().is_some();
+        let active_caps = self.active_tab_capabilities(cx);
+        let can_mutate = active_caps.is_none_or(|c| !c.is_readonly);
+        let can_oplog = active_caps.is_none_or(|c| !c.is_readonly && c.supports_oplog);
         let (can_stash, can_pop_stash) = self
             .active_tab()
             .map(|tab| {
@@ -555,7 +558,7 @@ impl AppShell {
                     .snapshot
                     .as_ref()
                     .is_some_and(|snapshot| !snapshot.stashes.is_empty());
-                (has_changes, has_stashes)
+                (can_mutate && has_changes, can_mutate && has_stashes)
             })
             .unwrap_or((false, false));
         let (can_undo, undo_tooltip, can_redo, redo_tooltip) = self
@@ -570,7 +573,12 @@ impl AppShell {
                     .peek_redo()
                     .map(|entry| t!("toolbar.redo_action", action = &entry.label).to_string())
                     .unwrap_or_else(|| t!("toolbar.redo_empty").to_string());
-                (tab.has_undo(), undo_tip, tab.has_redo(), redo_tip)
+                (
+                    can_oplog && tab.has_undo(),
+                    undo_tip,
+                    can_oplog && tab.has_redo(),
+                    redo_tip,
+                )
             })
             .unwrap_or_else(|| {
                 (
@@ -601,11 +609,10 @@ impl AppShell {
         let active_tab_id = breadcrumb_with_id.as_ref().map(|(id, _)| *id);
         let breadcrumb = breadcrumb_with_id.map(|(_, props)| props);
 
-        let active_tab_is_local = self
-            .active_tab()
-            .is_some_and(|tab| tab.read(cx).origin.is_local());
         let app = cx.weak_entity();
-        let open_in = if self.host.capabilities().can_open_in_external_app && active_tab_is_local {
+        let open_in = if self.host.capabilities().can_open_in_external_app
+            && active_caps.is_some_and(|c| c.supports_local_filesystem)
+        {
             let ext_snapshot = self
                 .host
                 .external_apps_snapshot(self.settings_form.settings.open_in_app.as_deref(), false);
@@ -739,10 +746,10 @@ impl AppShell {
             pull_label: default_pull.toolbar_label(),
             pull_tooltip,
             pull_loading: pulling,
-            pull_disabled: false,
+            pull_disabled: active_caps.is_some_and(|c| !c.supports_network_sync),
             push_tooltip,
             push_loading: pushing,
-            push_disabled: false,
+            push_disabled: active_caps.is_some_and(|c| !c.supports_network_sync),
             branch_loading: active_op == Some(state::ActiveToolbarOperation::Branch),
             branch_disabled: false,
             can_stash,

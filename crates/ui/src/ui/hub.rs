@@ -102,9 +102,11 @@ pub enum HubOriginConnectionState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HubRepoOriginMeta {
     pub is_remote: bool,
+    pub can_open_external: bool,
     pub badge_label: Option<String>,
     pub connection_state: Option<HubOriginConnectionState>,
     pub display_path: Option<String>,
+    pub web_url: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +146,7 @@ pub struct HubProps<'a> {
 type HubClickFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type HubPathWindowFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 type HubOpenInAppFn = Rc<dyn Fn(PathBuf, &'static str, &mut App)>;
+type HubOpenUrlFn = Rc<dyn Fn(String, &mut App)>;
 type HubStringWindowFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 type HubBatchPullFn = Rc<dyn Fn(String, BatchPullStrategy, &mut Window, &mut App)>;
 type HubAssignRepoFn = Rc<dyn Fn(PathBuf, Option<String>, &mut App)>;
@@ -159,6 +162,7 @@ pub struct HubCallbacks {
     pub on_refresh_statuses: HubClickFn,
     pub on_open_repo: HubPathWindowFn,
     pub on_open_in_app: HubOpenInAppFn,
+    pub on_open_url: HubOpenUrlFn,
     pub on_toggle_workspace: HubStringWindowFn,
     pub on_open_workspace_all: HubStringWindowFn,
     pub on_batch_pull_workspace: HubBatchPullFn,
@@ -432,6 +436,7 @@ fn render_repo_row(
     installed_apps: &[HubExternalApp],
     on_open_repo: HubPathWindowFn,
     on_open_in_app: HubOpenInAppFn,
+    on_open_url: HubOpenUrlFn,
     on_rename_repo: HubPathWindowFn,
     on_remove_repo: HubPathAppFn,
     cx: &App,
@@ -439,11 +444,14 @@ fn render_repo_row(
     let theme = cx.theme();
     let colors = theme.colors;
     let is_remote = origin_meta.is_some_and(|m| m.is_remote);
+    let can_open_external = origin_meta.map_or(!is_remote, |m| m.can_open_external);
+    let web_url = origin_meta.and_then(|m| m.web_url.clone());
     let full_path = path.display().to_string();
     let display_path = origin_meta
         .and_then(|m| m.display_path.as_deref())
         .unwrap_or(&full_path)
         .to_owned();
+    let is_url_path = display_path.starts_with("http://") || display_path.starts_with("https://");
     let name = custom_alias
         .map(str::trim)
         .filter(|alias| !alias.is_empty())
@@ -458,12 +466,14 @@ fn render_repo_row(
     let hover_group = SharedString::from(format!("hub-repo-hover:{id_prefix}:{full_path}"));
     let tooltip = SharedString::from(display_path.clone());
 
-    let preferred_action = (!is_remote).then(|| preferred_app).flatten().map(|app| {
+    let preferred_action = can_open_external.then(|| preferred_app).flatten().map(|app| {
         let tooltip = crate::t!("open_in.tooltip", app = app.label.as_str()).to_string();
         (app.id, tooltip, (app.render_icon)(px(14.0)))
     });
-    let has_external_apps = !is_remote && (preferred_action.is_some() || !installed_apps.is_empty());
+    let has_external_apps =
+        can_open_external && (preferred_action.is_some() || !installed_apps.is_empty());
     let finder_tooltip = crate::t!("files.show_in_finder").to_string();
+    let browser_tooltip = crate::t!("hub.open_in_browser").to_string();
     let remove_tooltip = crate::t!("hub.remove_repo").to_string();
 
     let open_click_path = path.clone();
@@ -472,23 +482,32 @@ fn render_repo_row(
     let preferred_cb = on_open_in_app.clone();
     let finder_path = path.clone();
     let finder_cb = on_open_in_app.clone();
+    let hover_web_url = web_url.clone();
+    let hover_url_cb = on_open_url.clone();
     let remove_path = path.clone();
     let remove_cb = on_remove_repo.clone();
 
     let menu_open_path = path.clone();
     let menu_open_cb = on_open_repo;
+    let menu_web_url = web_url;
+    let menu_url_cb = on_open_url;
     let menu_app_path = path.clone();
     let menu_app_cb = on_open_in_app;
-    let menu_apps: Vec<HubExternalApp> = if is_remote {
-        Vec::new()
-    } else {
+    let menu_apps: Vec<HubExternalApp> = if can_open_external {
         installed_apps.to_vec()
+    } else {
+        Vec::new()
     };
     let menu_rename_path = path.clone();
     let menu_rename_cb = on_rename_repo;
     let menu_remove_path = path.clone();
     let menu_remove_cb = on_remove_repo;
     let menu_copy_path = display_path;
+    let menu_copy_label = if is_url_path {
+        crate::t!("hub.copy_repo_url").to_string()
+    } else {
+        crate::t!("hub.copy_repo_path").to_string()
+    };
     let drag_payload = DraggedHubRepo {
         path: path.clone(),
         name: name.clone(),
@@ -528,6 +547,14 @@ fn render_repo_row(
                     .icon(IconName::FolderGit2)
                     .on_click(move |_, window, cx| open_cb(open_path.clone(), window, cx)),
             );
+            if let Some(url) = menu_web_url.clone() {
+                let url_cb = menu_url_cb.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(crate::t!("hub.open_in_browser").to_string())
+                        .icon(IconName::ExternalLink)
+                        .on_click(move |_, _, cx| url_cb(url.clone(), cx)),
+                );
+            }
             if !menu_apps.is_empty() {
                 menu = menu.separator();
                 for candidate in &menu_apps {
@@ -556,6 +583,7 @@ fn render_repo_row(
             let rename_path = menu_rename_path.clone();
             let rename_cb = menu_rename_cb.clone();
             let copy_text = menu_copy_path.clone();
+            let copy_label = menu_copy_label.clone();
             let remove_path = menu_remove_path.clone();
             let remove_cb = menu_remove_cb.clone();
             menu.separator()
@@ -567,7 +595,7 @@ fn render_repo_row(
                         }),
                 )
                 .item(
-                    PopupMenuItem::new(crate::t!("files.copy_path").to_string())
+                    PopupMenuItem::new(copy_label)
                         .icon(IconName::Copy)
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
@@ -760,6 +788,20 @@ fn render_repo_row(
                         )
                     },
                 )
+                .when_some(hover_web_url, |row, url| {
+                    let url_cb = hover_url_cb.clone();
+                    row.child(
+                        Button::new(SharedString::from(format!("hub-repo-browser:{id}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::ExternalLink).size_3p5())
+                            .tooltip(browser_tooltip)
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                url_cb(url.clone(), cx);
+                            }),
+                    )
+                })
                 .when(has_external_apps, |row| {
                     let finder_path = finder_path.clone();
                     let finder_cb = finder_cb.clone();
@@ -804,6 +846,7 @@ fn render_repo_grid(
     installed_apps: &[HubExternalApp],
     on_open_repo: HubPathWindowFn,
     on_open_in_app: HubOpenInAppFn,
+    on_open_url: HubOpenUrlFn,
     on_rename_repo: HubPathWindowFn,
     on_remove_repo: HubPathAppFn,
     cx: &App,
@@ -833,6 +876,7 @@ fn render_repo_grid(
                 installed_apps,
                 on_open_repo.clone(),
                 on_open_in_app.clone(),
+                on_open_url.clone(),
                 on_rename_repo.clone(),
                 on_remove_repo.clone(),
                 cx,
@@ -1085,6 +1129,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                             &installed_apps,
                             callbacks.on_open_repo.clone(),
                             callbacks.on_open_in_app.clone(),
+                            callbacks.on_open_url.clone(),
                             callbacks.on_rename_repo.clone(),
                             callbacks.on_remove_repo.clone(),
                             cx,
@@ -1158,6 +1203,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                     &installed_apps,
                     callbacks.on_open_repo.clone(),
                     callbacks.on_open_in_app.clone(),
+                    callbacks.on_open_url.clone(),
                     callbacks.on_rename_repo.clone(),
                     callbacks.on_remove_repo.clone(),
                     cx,
@@ -1221,6 +1267,7 @@ pub fn render(props: HubProps<'_>, callbacks: HubCallbacks, cx: &App) -> AnyElem
                     &installed_apps,
                     callbacks.on_open_repo.clone(),
                     callbacks.on_open_in_app.clone(),
+                    callbacks.on_open_url.clone(),
                     callbacks.on_rename_repo.clone(),
                     callbacks.on_remove_repo.clone(),
                     cx,
@@ -1598,18 +1645,22 @@ mod tests {
             local_path.clone(),
             HubRepoOriginMeta {
                 is_remote: false,
+                can_open_external: true,
                 badge_label: None,
                 connection_state: None,
                 display_path: None,
+                web_url: None,
             },
         );
         meta.insert(
             remote_path.clone(),
             HubRepoOriginMeta {
                 is_remote: true,
+                can_open_external: false,
                 badge_label: Some("dev-box".to_owned()),
                 connection_state: Some(HubOriginConnectionState::Connected),
-                display_path: None,
+                display_path: Some("https://github.com/org/remote-repo".to_owned()),
+                web_url: Some("https://github.com/org/remote-repo".to_owned()),
             },
         );
 
