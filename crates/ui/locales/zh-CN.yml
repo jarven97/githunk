@@ -940,6 +940,7 @@ command_palette.category.worktree: 工作树
 command_palette.category.submodule: 子模块
 command_palette.category.view: 视图
 command_palette.category.terminal: 终端
+command_palette.category.logs: 日志
 command_palette.category.settings: 设置
 command_palette.category.pet: 宠物
 command_palette.action.refresh: 刷新仓库
@@ -982,6 +983,10 @@ command_palette.action.open_inspector: 打开检查器
 command_palette.action.close_inspector: 关闭检查器
 command_palette.action.open_log_panel: 打开控制台
 command_palette.action.close_log_panel: 关闭控制台
+command_palette.action.open_app_log: 打开应用日志
+command_palette.action.open_repo_log: 打开仓库 Git 日志
+command_palette.action.open_reflog: 打开 Git Reflog
+command_palette.action.refresh_activity: 刷新活跃度统计
 command_palette.action.open_terminal: 打开终端
 command_palette.action.close_terminal: 关闭当前终端
 command_palette.action.open_settings_general: 打开通用设置

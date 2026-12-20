@@ -940,6 +940,7 @@ command_palette.category.worktree: Worktree
 command_palette.category.submodule: Submodule
 command_palette.category.view: View
 command_palette.category.terminal: Terminal
+command_palette.category.logs: Logs
 command_palette.category.settings: Settings
 command_palette.category.pet: Pet
 command_palette.action.refresh: Refresh Repository
@@ -982,6 +983,10 @@ command_palette.action.open_inspector: Open Inspector
 command_palette.action.close_inspector: Close Inspector
 command_palette.action.open_log_panel: Open Console
 command_palette.action.close_log_panel: Close Console
+command_palette.action.open_app_log: Open Application Log
+command_palette.action.open_repo_log: Open Repository Git Log
+command_palette.action.open_reflog: Open Git Reflog
+command_palette.action.refresh_activity: Refresh Activity Statistics
 command_palette.action.open_terminal: Open Terminal
 command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.open_settings_general: Open General Settings

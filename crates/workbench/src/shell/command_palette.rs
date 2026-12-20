@@ -284,7 +284,28 @@ impl AppShell {
                 .plugins
                 .collect_commands(&self.plugin_read_context(cx))
                 .into_iter()
-                .map(crate::plugin::command_spec_to_palette_item)
+                // Built-in shell commands already represented with dedicated
+                // localized CommandPaletteAction entries are skipped here to
+                // avoid duplicate/unlocalized palette items.
+                .filter(|spec| {
+                    !matches!(
+                        spec.id.as_str(),
+                        "activity.open"
+                            | "terminal.toggle"
+                            | "terminal.new_session"
+                            | "pet.toggle_visible"
+                            | "pet.toggle_quiet"
+                            | "pet.toggle_habitat"
+                    )
+                })
+                .map(|mut spec| {
+                    if spec.id == "activity.refresh" {
+                        spec.category = crate::t!("command_palette.category.view").to_string();
+                        spec.label =
+                            crate::t!("command_palette.action.refresh_activity").to_string();
+                    }
+                    crate::plugin::command_spec_to_palette_item(spec)
+                })
                 .collect(),
             default_pull: self.settings_form.settings.pull_action,
             external_apps,

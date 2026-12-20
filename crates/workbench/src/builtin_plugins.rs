@@ -88,27 +88,45 @@ impl WorkbenchPlugin for LogPanelPlugin {
 
     fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let has_repo = ctx.active_repo.is_some();
+        let cat_logs = crate::t!("command_palette.category.logs").to_string();
         vec![
             CommandSpec::for_marker::<LogOpenAppCommand>(
-                "Logs",
-                "Open Application Log",
+                cat_logs.clone(),
+                crate::t!("command_palette.action.open_app_log").to_string(),
                 IconName::FileText,
             )
-            .with_keywords(vec!["log".into(), "app".into(), "output".into(), "日志".into()]),
+            .with_keywords(vec![
+                "log".into(),
+                "app".into(),
+                "output".into(),
+                "日志".into(),
+                "应用日志".into(),
+            ]),
             CommandSpec::for_marker::<LogOpenRepoCommand>(
-                "Logs",
-                "Open Repository Git Log",
+                cat_logs.clone(),
+                crate::t!("command_palette.action.open_repo_log").to_string(),
                 IconName::FileTerminal,
             )
             .with_disabled(!has_repo)
-            .with_keywords(vec!["log".into(), "git".into(), "repo".into(), "仓库日志".into()]),
+            .with_keywords(vec![
+                "log".into(),
+                "git".into(),
+                "repo".into(),
+                "日志".into(),
+                "仓库日志".into(),
+            ]),
             CommandSpec::for_marker::<LogOpenReflogCommand>(
-                "Logs",
-                "Open Git Reflog",
+                cat_logs,
+                crate::t!("command_palette.action.open_reflog").to_string(),
                 IconName::Clock,
             )
             .with_disabled(!has_repo)
-            .with_keywords(vec!["reflog".into(), "history".into(), "恢复".into()]),
+            .with_keywords(vec![
+                "reflog".into(),
+                "git".into(),
+                "history".into(),
+                "恢复".into(),
+            ]),
         ]
     }
 }
@@ -116,6 +134,15 @@ impl WorkbenchPlugin for LogPanelPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    struct DummyHost;
+    impl githunk_platform::AppHost for DummyHost {
+        fn capabilities(&self) -> githunk_platform::HostCapabilities {
+            githunk_platform::HostCapabilities::desktop()
+        }
+    }
 
     #[test]
     fn log_panel_plugin_declares_schema_and_command_markers() {
@@ -125,5 +152,30 @@ mod tests {
         assert_eq!(LogOpenRepoCommand::ID, "log_panel.open_repo_log");
         assert_eq!(LogOpenReflogCommand::ID, "log_panel.open_reflog");
         assert_eq!(LogPanelPlugin::settings_section().fields.len(), 1);
+    }
+
+    #[test]
+    fn log_panel_plugin_commands_respect_locale() {
+        githunk_ui::i18n::apply_locale("zh-CN");
+        let plugin = LogPanelPlugin::new();
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(DummyHost);
+        let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+            githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+        );
+        let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+        let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
+        let ctx = PluginReadContext {
+            active_repo: None,
+            host: &host,
+            router: &router,
+            services: &services,
+            settings: &settings,
+        };
+        let cmds = plugin.commands(&ctx);
+        assert_eq!(cmds.len(), 3);
+        assert_eq!(cmds[0].category, "日志");
+        assert_eq!(cmds[0].label, "打开应用日志");
+        assert_eq!(cmds[1].label, "打开仓库 Git 日志");
+        assert_eq!(cmds[2].label, "打开 Git Reflog");
     }
 }

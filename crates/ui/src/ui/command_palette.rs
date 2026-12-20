@@ -2997,6 +2997,7 @@ pub struct CommandPaletteView {
     last_query: SharedString,
     filtered: Arc<FilteredCommandPalette>,
     selected_row: Option<usize>,
+    executed: bool,
     on_execute: CommandPaletteExecuteCallback,
     on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
@@ -3036,15 +3037,11 @@ impl CommandPaletteView {
         let _input_subscription = cx.subscribe_in(
             &input,
             window,
-            |this, input, event, window, cx| match event {
-                InputEvent::Change => {
+            |this, input, event, _window, cx| {
+                if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
                     this.sync_query(&query, cx);
                 }
-                InputEvent::PressEnter { .. } => {
-                    this.execute_selected(window, cx);
-                }
-                _ => {}
             },
         );
         let _tab_observer = active_tab.map(|tab| {
@@ -3066,6 +3063,7 @@ impl CommandPaletteView {
             last_query: initial_query.to_owned().into(),
             filtered,
             selected_row,
+            executed: false,
             on_execute,
             on_switch_mode,
             on_close,
@@ -3127,7 +3125,11 @@ impl CommandPaletteView {
     }
 
     fn execute_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.executed {
+            return;
+        }
         if let Some(action) = self.filtered.action_at_row(row) {
+            self.executed = true;
             self.close_dialog(window, cx);
             (self.on_execute)(action, window, cx);
         }

@@ -2021,7 +2021,63 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let ctx = self.build_plugin_context(cx);
-        self.plugins.dispatch_command(command_id, ctx, window, cx);
+        if self.plugins.dispatch_command(command_id, ctx, window, cx) {
+            return;
+        }
+        // Fallback dispatch for built-in workbench plugin commands whose
+        // execution mutates AppShell state directly.
+        match command_id {
+            "log_panel.open_app_log" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::AppLog, window, cx);
+            }
+            "log_panel.open_repo_log" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::RepoLog, window, cx);
+            }
+            "log_panel.open_reflog" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::Reflog, window, cx);
+            }
+            "activity.open" | "activity.refresh" => {
+                self.open_activity(None, window, cx);
+            }
+            "terminal.toggle" => {
+                if self.bottom_panel.log_panel_open
+                    && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+                {
+                    self.set_log_panel_open(false, window, cx);
+                } else {
+                    self.set_log_panel_open(true, window, cx);
+                    self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+                }
+            }
+            "terminal.new_session" => {
+                self.set_log_panel_open(true, window, cx);
+                self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+                self.add_terminal_session(window, cx);
+            }
+            "pet.toggle_visible" => {
+                let next = if self.settings_form.settings.pet.species.is_visible() {
+                    githunk_pet::PetSpecies::None
+                } else {
+                    githunk_pet::PetSpecies::Cat
+                };
+                self.set_pet_species(next, cx);
+            }
+            "pet.toggle_quiet" => {
+                let next = !self.settings_form.settings.pet.quiet_mode;
+                self.set_pet_quiet_mode(next, cx);
+            }
+            "pet.toggle_habitat" => {
+                let next = match self.settings_form.settings.pet.habitat {
+                    githunk_pet::PetHabitatMode::Docked => githunk_pet::PetHabitatMode::FreeRoam,
+                    githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::PetHabitatMode::Docked,
+                };
+                self.set_pet_habitat(next, cx);
+            }
+            _ => {}
+        }
     }
 
     /// Broadcasts a read-only [`crate::plugin::WorkbenchEvent`] to all active
