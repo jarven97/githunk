@@ -1,0 +1,250 @@
+use super::*;
+
+#[test]
+fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
+    let plugin = ForgePlugin::new();
+    let gh_host = ["github", "com"].join(".");
+    let gl_host = ["gitlab", "com"].join(".");
+    let gh_origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+        &ForgeRepoRef {
+            provider_id: "github".into(),
+            host: gh_host.clone(),
+            namespace: "jarven97".into(),
+            name: "githunk".into(),
+        },
+        None,
+    );
+    let gl_origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+        &ForgeRepoRef {
+            provider_id: "gitlab".into(),
+            host: gl_host.clone(),
+            namespace: "org/team".into(),
+            name: "service".into(),
+        },
+        None,
+    );
+
+    assert_eq!(
+        plugin.origin_tab_icon(&gh_origin),
+        Some((
+            GITHUB_ICON_PATH.to_owned(),
+            Some(format!("GitHub ({gh_host})"))
+        ))
+    );
+    assert_eq!(
+        plugin.origin_tab_icon(&gl_origin),
+        Some((
+            GITLAB_ICON_PATH.to_owned(),
+            Some(format!("GitLab ({gl_host})"))
+        ))
+    );
+    let settings = PluginSettingsStore::default();
+    assert_eq!(
+        plugin.origin_default_workspace(&gh_origin, &settings),
+        Some(("GitHub".to_owned(), WorkspaceColor::Purple))
+    );
+    assert_eq!(
+        plugin.origin_default_workspace(&gl_origin, &settings),
+        Some(("GitLab".to_owned(), WorkspaceColor::Orange))
+    );
+    assert!(
+        plugin
+            .origin_tab_icon(&githunk_core::RepoOrigin::Local)
+            .is_none()
+    );
+    assert!(
+        plugin
+            .origin_default_workspace(&githunk_core::RepoOrigin::Local, &settings)
+            .is_none()
+    );
+
+    // With multiple GitHub accounts, workspace name includes the bound/resolved account login.
+    let mut cfg = ForgePluginConfig::default();
+    let acc1 = ForgeAccountRecord::make_id("github", &gh_host, "personal");
+    let acc2 = ForgeAccountRecord::make_id("github", &gh_host, "work");
+    cfg.upsert_account(ForgeAccountRecord {
+        id: acc1.clone(),
+        provider: "github".into(),
+        host: gh_host.clone(),
+        login: "personal".into(),
+        display_name: None,
+        emails: Vec::new(),
+        orgs: Vec::new(),
+        ssh_hosts: Vec::new(),
+        is_default: true,
+    });
+    cfg.upsert_account(ForgeAccountRecord {
+        id: acc2.clone(),
+        provider: "github".into(),
+        host: gh_host.clone(),
+        login: "work".into(),
+        display_name: None,
+        emails: Vec::new(),
+        orgs: Vec::new(),
+        ssh_hosts: Vec::new(),
+        is_default: false,
+    });
+    cfg.bind_repo(format!("github:{gh_host}/jarven97/githunk"), &acc2);
+    save_forge_config(&settings, &cfg);
+    assert_eq!(
+        plugin.origin_default_workspace(&gh_origin, &settings),
+        Some(("GitHub · @work".to_owned(), WorkspaceColor::Purple))
+    );
+
+    // RepoToolbar emits Clone to Local for Forge VFS repos on desktop hosts.
+    let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+    );
+    let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+    let settings_rc = Rc::new(settings);
+    let vfs_plugin = ForgePlugin::new().with_provider(Rc::new(DummyForgeProvider::new()));
+    let vfs_ctx = PluginReadContext {
+        active_repo: Some(ActiveRepoInfo {
+            origin: gh_origin,
+            worktree_path: PathBuf::from(format!("/{gh_host}/jarven97/githunk")),
+            remotes: Vec::new(),
+            head_branch: Some("main".into()),
+        }),
+        host: &host,
+        router: &router,
+        services: &services,
+        settings: &settings_rc,
+    };
+    let toolbar_items = vfs_plugin.ui_items(UiSlot::RepoToolbar, &vfs_ctx);
+    assert_eq!(toolbar_items.len(), 1);
+    assert_eq!(toolbar_items[0].id, ForgePlugin::CMD_CLONE_TO_LOCAL);
+}
+
+#[test]
+fn filter_user_repositories_matches_name_url_and_description() {
+    let gh_host = ["github", "com"].join(".");
+    let repos = vec![
+        ForgeRepositorySummary {
+            repo: ForgeRepoRef {
+                provider_id: "github".into(),
+                host: gh_host.clone(),
+                namespace: "jarven97".into(),
+                name: "githunk".into(),
+            },
+            private: false,
+            default_branch: "main".into(),
+            description: Some("Fast Rust Git GUI".into()),
+            clone_url: format!("{gh_host}/jarven97/githunk.git"),
+            ssh_url: None,
+            web_url: format!("{gh_host}/jarven97/githunk"),
+            updated_at: "2026-12-20T00:00:00Z".into(),
+        },
+        ForgeRepositorySummary {
+            repo: ForgeRepoRef {
+                provider_id: "github".into(),
+                host: gh_host.clone(),
+                namespace: "acme".into(),
+                name: "secret-core".into(),
+            },
+            private: true,
+            default_branch: "main".into(),
+            description: Some("Internal billing engine".into()),
+            clone_url: format!("{gh_host}/acme/secret-core.git"),
+            ssh_url: None,
+            web_url: format!("{gh_host}/acme/secret-core"),
+            updated_at: "2026-12-20T00:00:00Z".into(),
+        },
+    ];
+
+    assert_eq!(filter_user_repositories(&repos, "").len(), 2);
+    let by_name = filter_user_repositories(&repos, "githunk");
+    assert_eq!(by_name.len(), 1);
+    assert!(!by_name[0].private);
+
+    let by_desc = filter_user_repositories(&repos, "billing");
+    assert_eq!(by_desc.len(), 1);
+    assert!(by_desc[0].private);
+}
+
+#[test]
+fn parse_remote_repo_input_supports_slugs_nested_groups_and_urls() {
+    let mut registry = ForgeRegistry::new();
+    registry.register(Rc::new(DummyForgeProvider::new()));
+    let ssh_aliases = BTreeMap::new();
+
+    // Standard owner/repo slug with custom host override
+    let (prov, repo, alias) = parse_remote_repo_input(
+        &registry,
+        "acme/widget",
+        "dummy",
+        Some("self.example"),
+        &ssh_aliases,
+    )
+    .expect("parse slug");
+    assert_eq!(prov.id(), "dummy");
+    assert_eq!(repo.host, "self.example");
+    assert_eq!(repo.namespace, "acme");
+    assert_eq!(repo.name, "widget");
+    assert!(alias.is_none());
+
+    // Nested GitLab-style group/subgroup/repo
+    let (_, nested, _) = parse_remote_repo_input(
+        &registry,
+        "corp/platform/core-service.git",
+        "dummy",
+        Some("git.internal.example"),
+        &ssh_aliases,
+    )
+    .expect("parse nested group");
+    assert_eq!(nested.namespace, "corp/platform");
+    assert_eq!(nested.name, "core-service");
+
+    // Matched remote URL
+    let (_, from_remote, _) = parse_remote_repo_input(
+        &registry,
+        "git@dummy.example:repo.git",
+        "dummy",
+        None,
+        &ssh_aliases,
+    )
+    .expect("parse ssh remote");
+    assert_eq!(from_remote.host, "dummy.example");
+    assert_eq!(from_remote.name, "repo");
+
+    // Invalid input rejected
+    assert!(parse_remote_repo_input(&registry, "not-a-repo", "dummy", None, &ssh_aliases).is_err());
+    assert!(parse_remote_repo_input(&registry, "", "dummy", None, &ssh_aliases).is_err());
+}
+
+#[test]
+fn origin_display_path_returns_https_url_for_forge_virtual_repos() {
+    let plugin = ForgePlugin::new();
+    let gh_host = ["github", "com"].join(".");
+    let gh_origin = githunk_plugin_forge_vfs::forge_virtual_origin(
+        &ForgeRepoRef {
+            provider_id: "github".into(),
+            host: gh_host.clone(),
+            namespace: "jarven97".into(),
+            name: "githunk".into(),
+        },
+        None,
+    );
+    let scheme = "https";
+    assert_eq!(
+        plugin.origin_display_path(&gh_origin),
+        Some(format!("{scheme}://{gh_host}/jarven97/githunk"))
+    );
+    assert!(
+        plugin
+            .origin_display_path(&githunk_core::RepoOrigin::Local)
+            .is_none()
+    );
+}
+
+#[test]
+fn merge_paginated_items_by_number_deduplicates_overlapping_pages() {
+    let mut items = vec![(10u64, "a"), (9, "b")];
+    let added = sidebar::merge_paginated_items_by_number(
+        &mut items,
+        vec![(9, "b-dup"), (8, "c"), (7, "d")],
+        |item| item.0,
+    );
+    assert_eq!(added, 2);
+    assert_eq!(items, vec![(10, "a"), (9, "b"), (8, "c"), (7, "d")]);
+}

@@ -1,0 +1,97 @@
+use super::*;
+use std::sync::Arc;
+
+struct TestHost;
+
+impl githunk_platform::AppHost for TestHost {
+    fn capabilities(&self) -> githunk_platform::HostCapabilities {
+        githunk_platform::HostCapabilities::desktop()
+    }
+}
+
+#[test]
+fn ssh_plugin_exposes_metadata_commands_and_hub_action() {
+    rust_i18n::set_locale("en");
+    let plugin = SshRemotePlugin::new(None);
+    assert_eq!(plugin.id(), SshRemotePlugin::ID);
+    assert!(!plugin.display_name().trim().is_empty());
+    let backend = plugin.origin_backend().expect("origin backend registered");
+    assert!(backend.supports(&githunk_core::RepoOrigin::RemoteWeb {
+        endpoint: format!("{}://localhost:7878/ws", "ws"),
+    }));
+
+    let host: Arc<dyn githunk_platform::AppHost> = Arc::new(TestHost);
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+    );
+    let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+    let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
+    let ctx = PluginReadContext {
+        active_repo: None,
+        host: &host,
+        router: &router,
+        services: &services,
+        settings: &settings,
+    };
+    let cmds = plugin.commands(&ctx);
+    assert_eq!(cmds.len(), 1);
+    assert_eq!(cmds[0].id, SshRemotePlugin::CMD_CONNECT);
+    assert_eq!(cmds[0].category, "Repo");
+    assert!(cmds[0].keywords.iter().any(|k| k == "ssh"));
+    assert!(cmds[0].keywords.iter().any(|k| k == "wss"));
+
+    rust_i18n::set_locale("zh-CN");
+    assert_eq!(plugin.display_name(), "远程 SSH");
+    assert_eq!(plugin.commands(&ctx)[0].category, "仓库");
+    rust_i18n::set_locale("en");
+
+    let hub_items = plugin.ui_items(UiSlot::HubOpenRepoDropdown, &ctx);
+    assert_eq!(hub_items.len(), 1);
+    assert_eq!(hub_items[0].id, SshRemotePlugin::CMD_CONNECT);
+
+    assert!(services.get::<RemoteSessionKey>().is_none());
+    services.provide::<RemoteSessionKey>(plugin.session_service());
+    let session_svc = services
+        .get::<RemoteSessionKey>()
+        .expect("RemoteSessionKey should resolve once registered");
+    assert_eq!(
+        session_svc.transport_names(),
+        vec!["Remote SSH".to_owned(), "HTTPS / WSS".to_owned()]
+    );
+}
+
+#[test]
+fn empty_remote_plugin_has_no_backend_and_ignores_other_slots() {
+    let plugin = SshRemotePlugin::empty();
+    assert!(plugin.origin_backend().is_none());
+    assert!(plugin.session_service().transport_names().is_empty());
+
+    let host: Arc<dyn githunk_platform::AppHost> = Arc::new(TestHost);
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+    );
+    let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+    let settings = Rc::new(githunk_plugin_api::PluginSettingsStore::default());
+    let ctx = PluginReadContext {
+        active_repo: None,
+        host: &host,
+        router: &router,
+        services: &services,
+        settings: &settings,
+    };
+    assert!(plugin.ui_items(UiSlot::RepoToolbar, &ctx).is_empty());
+    assert!(plugin.ui_items(UiSlot::StatusBarLeft, &ctx).is_empty());
+    assert!(plugin.ui_items(UiSlot::HubHeader, &ctx).is_empty());
+}
+
+#[gpui_kit::test]
+fn remote_plugin_mounts_and_provides_session_service(cx: &mut gpui_kit::TestAppContext) {
+    let mut host = githunk_plugin_api::PluginHost::new();
+    host.register(Rc::new(SshRemotePlugin::new(None)));
+    cx.update(|cx| {
+        host.mount_all(cx).expect("mount remote plugin");
+    });
+    assert!(host.services().has::<RemoteSessionKey>());
+    let svc = host.services().get::<RemoteSessionKey>().unwrap();
+    assert!(!svc.transport_names().is_empty());
+}
