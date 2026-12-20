@@ -35,6 +35,7 @@ use crate::auth_dialog::open_forge_auth_dialog;
 use crate::provider_icon_path;
 
 const PAGE_SIZE: u32 = 30;
+const MAX_SIDEBAR_CACHE_ENTRIES: usize = 32;
 
 type SidebarCacheKey = (String, Option<String>, ForgeStateFilter);
 
@@ -43,6 +44,44 @@ struct SidebarListCacheEntry<T> {
     items: Vec<T>,
     page: u32,
     has_more: bool,
+}
+
+/// Bounded LRU cache for Forge sidebar PR/Issue lists so switching between
+/// repository tabs and filters returns cached results instantaneously without
+/// unbounded memory growth.
+struct BoundedSidebarCache<T> {
+    capacity: usize,
+    entries: Vec<(SidebarCacheKey, SidebarListCacheEntry<T>)>,
+}
+
+impl<T: Clone> BoundedSidebarCache<T> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            entries: Vec::new(),
+        }
+    }
+
+    fn get(&mut self, key: &SidebarCacheKey) -> Option<SidebarListCacheEntry<T>> {
+        let idx = self.entries.iter().position(|(k, _)| k == key)?;
+        let entry = self.entries.remove(idx);
+        let cloned = entry.1.clone();
+        self.entries.push(entry);
+        Some(cloned)
+    }
+
+    fn insert(&mut self, key: SidebarCacheKey, value: SidebarListCacheEntry<T>) {
+        if let Some(idx) = self.entries.iter().position(|(k, _)| k == &key) {
+            self.entries.remove(idx);
+        } else if self.entries.len() >= self.capacity {
+            self.entries.remove(0);
+        }
+        self.entries.push((key, value));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 /// Appends paginated items into `existing`, skipping duplicates by item number.
@@ -144,8 +183,8 @@ pub(crate) struct ForgeSidebarPanelView {
     error_needs_auth: bool,
     error_is_access_denied: bool,
     load_gen: u64,
-    pr_cache: HashMap<SidebarCacheKey, SidebarListCacheEntry<PullRequestSummary>>,
-    issue_cache: HashMap<SidebarCacheKey, SidebarListCacheEntry<IssueSummary>>,
+    pr_cache: BoundedSidebarCache<PullRequestSummary>,
+    issue_cache: BoundedSidebarCache<IssueSummary>,
     list_scroll: ScrollHandle,
     title_input: Entity<InputState>,
     source_input: Entity<InputState>,
@@ -254,8 +293,8 @@ impl ForgeSidebarPanelView {
             error_needs_auth: false,
             error_is_access_denied: false,
             load_gen: 0,
-            pr_cache: HashMap::new(),
-            issue_cache: HashMap::new(),
+            pr_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
+            issue_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             list_scroll: ScrollHandle::new(),
             title_input,
             source_input,
@@ -505,7 +544,7 @@ impl ForgeSidebarPanelView {
         if !force_refresh && let Some(cache_key) = self.current_cache_key() {
             match self.mode {
                 ForgeSidebarMode::PullRequests => {
-                    if let Some(entry) = self.pr_cache.get(&cache_key).cloned() {
+                    if let Some(entry) = self.pr_cache.get(&cache_key) {
                         self.load_gen = self.load_gen.wrapping_add(1);
                         self.prs = entry.items;
                         self.page = entry.page;
@@ -521,7 +560,7 @@ impl ForgeSidebarPanelView {
                     }
                 }
                 ForgeSidebarMode::Issues => {
-                    if let Some(entry) = self.issue_cache.get(&cache_key).cloned() {
+                    if let Some(entry) = self.issue_cache.get(&cache_key) {
                         self.load_gen = self.load_gen.wrapping_add(1);
                         self.issues = entry.items;
                         self.page = entry.page;
@@ -1714,5 +1753,36 @@ impl Render for ForgeSidebarPanelView {
                     )
                 })
             })
+    }
+}
+
+#[cfg(test)]
+mod sidebar_cache_tests {
+    use super::{BoundedSidebarCache, SidebarListCacheEntry};
+    use githunk_plugin_forge_api::ForgeStateFilter;
+
+    fn entry(items: Vec<u32>) -> SidebarListCacheEntry<u32> {
+        SidebarListCacheEntry {
+            items,
+            page: 1,
+            has_more: false,
+        }
+    }
+
+    #[test]
+    fn lru_evicts_oldest_and_promotes_on_get() {
+        let mut cache = BoundedSidebarCache::new(2);
+        let k1 = ("repo-a".to_owned(), None, ForgeStateFilter::Open);
+        let k2 = ("repo-b".to_owned(), None, ForgeStateFilter::Open);
+        let k3 = ("repo-c".to_owned(), None, ForgeStateFilter::Open);
+        cache.insert(k1.clone(), entry(vec![1]));
+        cache.insert(k2.clone(), entry(vec![2]));
+        assert_eq!(cache.get(&k1).map(|e| e.items), Some(vec![1]));
+        cache.insert(k3.clone(), entry(vec![3]));
+        assert!(cache.get(&k2).is_none());
+        assert_eq!(cache.get(&k1).map(|e| e.items), Some(vec![1]));
+        assert_eq!(cache.get(&k3).map(|e| e.items), Some(vec![3]));
+        cache.clear();
+        assert!(cache.get(&k1).is_none());
     }
 }

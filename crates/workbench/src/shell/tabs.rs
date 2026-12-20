@@ -1861,10 +1861,13 @@ impl AppShell {
             let switching_to_other_repo = self.active_tab().is_some_and(|next| next != prev);
             let left_prev = self.active_tab().as_ref() != Some(&prev);
             if left_prev {
+                let keep_warm = self
+                    .capabilities_for_origin(&prev.read(cx).origin)
+                    .prefers_warm_cache;
                 let now = Instant::now();
                 prev.update(cx, |tab, _| {
                     tab.last_active_at = now;
-                    if switching_to_other_repo {
+                    if switching_to_other_repo && !keep_warm {
                         tab.trim_inactive();
                     }
                 });
@@ -2110,33 +2113,35 @@ impl AppShell {
         true
     }
 
-    /// Enforces the MRU warm inactive repository budget by parking the oldest
-    /// idle inactive tabs beyond `warm_inactive_repo_budget`.
+    /// Enforces the MRU warm inactive repository budgets independently for
+    /// local repositories (`warm_inactive_repo_budget`) and remote repositories
+    /// that advertise `prefers_warm_cache` (`warm_inactive_remote_repo_budget`).
     pub fn enforce_warm_repository_budget(&mut self, cx: &mut Context<Self>) {
         let active_repo_id = self.active_tab().map(|tab| tab.read(cx).id);
-        let budget = self.tab_state.warm_inactive_repo_budget;
-        let mut inactive_warm: Vec<(u64, u64)> = self
+        let local_budget = self.tab_state.warm_inactive_repo_budget;
+        let remote_budget = self.tab_state.warm_inactive_remote_repo_budget;
+        let inactive_warm: Vec<(u64, u64, bool)> = self
             .repository_tabs()
             .filter_map(|tab| {
                 let state = tab.read(cx);
                 if Some(state.id) == active_repo_id || state.snapshot.is_none() {
                     return None;
                 }
-                Some((state.id, state.last_active_seq))
+                let prefers_warm = self
+                    .capabilities_for_origin(&state.origin)
+                    .prefers_warm_cache;
+                Some((state.id, state.last_active_seq, prefers_warm))
             })
             .collect();
-        if inactive_warm.len() <= budget {
-            return;
-        }
-        // Most recently active first; keep the top `budget` warm and park older idle ones.
-        inactive_warm.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
-        for (tab_id, _) in inactive_warm.into_iter().skip(budget) {
+        for tab_id in select_tabs_to_park(&inactive_warm, local_budget, remote_budget) {
             self.park_repository_tab(tab_id, cx);
         }
     }
 
-    /// Parks warm inactive repository tabs that have been untouched for at
-    /// least `WARM_INACTIVE_REPO_IDLE_TTL`, returning how many were parked.
+    /// Parks warm inactive repository tabs that have been untouched beyond
+    /// their idle TTL (`WARM_INACTIVE_REMOTE_REPO_IDLE_TTL` for remote
+    /// `prefers_warm_cache` backends, `WARM_INACTIVE_REPO_IDLE_TTL` otherwise),
+    /// returning how many were parked.
     pub fn park_idle_inactive_repositories(
         &mut self,
         now: Instant,
@@ -2150,8 +2155,15 @@ impl AppShell {
                 if Some(state.id) == active_repo_id || state.snapshot.is_none() {
                     return None;
                 }
-                (now.saturating_duration_since(state.last_active_at) >= WARM_INACTIVE_REPO_IDLE_TTL)
-                    .then_some(state.id)
+                let ttl = if self
+                    .capabilities_for_origin(&state.origin)
+                    .prefers_warm_cache
+                {
+                    WARM_INACTIVE_REMOTE_REPO_IDLE_TTL
+                } else {
+                    WARM_INACTIVE_REPO_IDLE_TTL
+                };
+                (now.saturating_duration_since(state.last_active_at) >= ttl).then_some(state.id)
             })
             .collect();
         let mut parked = 0;
@@ -4171,6 +4183,60 @@ pub fn auto_scroll_horizontal_tab_bar(
         true
     } else {
         false
+    }
+}
+
+/// Partitions inactive warm repository tabs into local (`!prefers_warm_cache`)
+/// and remote (`prefers_warm_cache`) buckets, keeping up to `local_budget` and
+/// `remote_budget` most-recently-used tabs in each bucket respectively, and
+/// returns the tab IDs that should be parked.
+pub(crate) fn select_tabs_to_park(
+    inactive_warm: &[(u64, u64, bool)],
+    local_budget: usize,
+    remote_budget: usize,
+) -> Vec<u64> {
+    let mut local: Vec<(u64, u64)> = Vec::new();
+    let mut remote: Vec<(u64, u64)> = Vec::new();
+    for &(tab_id, seq, prefers_warm) in inactive_warm {
+        if prefers_warm {
+            remote.push((tab_id, seq));
+        } else {
+            local.push((tab_id, seq));
+        }
+    }
+    let mut to_park = Vec::new();
+    if local.len() > local_budget {
+        local.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        to_park.extend(local.into_iter().skip(local_budget).map(|(id, _)| id));
+    }
+    if remote.len() > remote_budget {
+        remote.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        to_park.extend(remote.into_iter().skip(remote_budget).map(|(id, _)| id));
+    }
+    to_park
+}
+
+#[cfg(test)]
+mod warm_budget_tests {
+    use super::select_tabs_to_park;
+
+    #[test]
+    fn remote_tabs_use_independent_warm_budget_while_local_budget_remains_zero() {
+        let inactive = vec![
+            (1, 10, false), // local
+            (2, 20, true),  // remote
+            (3, 30, true),  // remote
+            (4, 15, true),  // remote (oldest)
+        ];
+        // Local budget 0 parks local tab 1; remote budget 2 keeps tabs 3 & 2 and parks tab 4.
+        let parked = select_tabs_to_park(&inactive, 0, 2);
+        assert_eq!(parked, vec![1, 4]);
+    }
+
+    #[test]
+    fn keeps_all_remote_tabs_within_budget() {
+        let inactive = vec![(10, 1, true), (11, 2, true), (12, 3, true)];
+        assert!(select_tabs_to_park(&inactive, 0, 6).is_empty());
     }
 }
 

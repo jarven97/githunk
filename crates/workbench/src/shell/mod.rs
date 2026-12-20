@@ -85,9 +85,19 @@ pub use types::*;
 /// in memory.
 pub const WARM_INACTIVE_REPO_BUDGET: usize = 0;
 
+/// Default number of inactive remote repository tabs (backends advertising
+/// `prefers_warm_cache = true`, such as SSH, Remote Web, and Forge VFS) kept
+/// warm in memory so switching tabs and returning avoids re-fetching over the
+/// network.
+pub const WARM_INACTIVE_REMOTE_REPO_BUDGET: usize = 6;
+
 /// Inactive warm repository tabs untouched for this duration are parked
 /// automatically to reclaim snapshots, histories, and `gix` packfile handles.
 pub const WARM_INACTIVE_REPO_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// Inactive warm remote repository tabs untouched for this duration are parked
+/// automatically.
+pub const WARM_INACTIVE_REMOTE_REPO_IDLE_TTL: Duration = Duration::from_secs(60 * 60);
 
 /// Hidden Activity views untouched for this duration are evicted automatically
 /// to reclaim cached commit headers, aggregations, and monthly reports.
@@ -134,8 +144,11 @@ pub struct TabState {
     /// Monotonic sequence stamped on repository tabs when activated so MRU
     /// parking evicts the least-recently-used inactive repositories first.
     pub tab_activation_seq: u64,
-    /// Maximum number of inactive repositories kept warm in memory.
+    /// Maximum number of inactive local repositories kept warm in memory.
     pub warm_inactive_repo_budget: usize,
+    /// Maximum number of inactive remote repositories (`prefers_warm_cache`)
+    /// kept warm in memory.
+    pub warm_inactive_remote_repo_budget: usize,
     /// Cooperative cancellation token per repository tab, cancelled whenever
     /// the tab is closed, parked, switched to another worktree, or refreshed.
     pub tab_cancel_tokens: HashMap<u64, githunk_executor::CancellationToken>,
@@ -195,6 +208,7 @@ impl TabState {
             deferred_working_tree: HashMap::new(),
             tab_activation_seq: 0,
             warm_inactive_repo_budget: WARM_INACTIVE_REPO_BUDGET,
+            warm_inactive_remote_repo_budget: WARM_INACTIVE_REMOTE_REPO_BUDGET,
             tab_cancel_tokens: HashMap::new(),
             hub_origin_filter: ui::HubOriginFilter::All,
             hub_repo_statuses: HashMap::new(),
