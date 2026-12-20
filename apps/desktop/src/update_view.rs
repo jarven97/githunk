@@ -361,7 +361,12 @@ impl UpdateView {
                     Button::new("update-release-page")
                         .link()
                         .label(crate::t!("update.open_release_page").to_string())
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                        .on_click(move |_, _, cx| {
+                            if let Ok(safe_url) = crate::platform_host::validate_external_url(&url)
+                            {
+                                cx.open_url(safe_url);
+                            }
+                        }),
                 )
             })
             .into_any_element();

@@ -84,12 +84,20 @@ pub(super) fn api_source(repo: &str) -> Result<Source> {
             source.manifest_url
         );
     }
+    if !is_trusted_release_page_url(&source.page_url) {
+        bail!("untrusted release page URL host: {}", source.page_url);
+    }
     Ok(source)
 }
 
-fn is_trusted_release_asset_url(url: &str) -> bool {
+pub(super) fn is_trusted_release_asset_url(url: &str) -> bool {
     url.starts_with("https://github.com/")
         || url.starts_with("https://objects.githubusercontent.com/")
+}
+
+pub(super) fn is_trusted_release_page_url(url: &str) -> bool {
+    url.starts_with("https://github.com/")
+        && !url.chars().any(|ch| ch.is_control() || ch.is_whitespace())
 }
 
 pub(super) fn web_source(repo: &str) -> Result<Source> {
@@ -160,10 +168,9 @@ pub(super) fn newest_release(entries: &[ReleaseEntry]) -> Option<Source> {
                 .assets
                 .iter()
                 .find(|asset| asset.name == "latest.json")?;
-            asset
-                .browser_download_url
-                .starts_with("https://")
-                .then_some((entry, &asset.browser_download_url))
+            (asset.browser_download_url.starts_with("https://")
+                && is_trusted_release_page_url(&entry.html_url))
+            .then_some((entry, &asset.browser_download_url))
         })
         .max_by(|(left, _), (right, _)| {
             Version::parse(&left.tag_name).cmp(&Version::parse(&right.tag_name))

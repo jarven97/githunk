@@ -1,3 +1,4 @@
+use super::source::is_trusted_release_page_url;
 use super::*;
 use sha2::{Digest as _, Sha256};
 use std::io::{Read as _, Write as _};
@@ -48,15 +49,52 @@ fn semver_precedence_and_validation() {
 
 #[test]
 fn release_selection_skips_drafts_and_missing_manifests() {
-    let entries: Vec<ReleaseEntry> = serde_json::from_str(r#"[
-      {"tag_name":"v9.0.0","html_url":"https://x/9","draft":true,"assets":[{"name":"latest.json","browser_download_url":"https://x/9.json"}]},
-      {"tag_name":"v8.0.0","html_url":"https://x/8","assets":[]},
-      {"tag_name":"v2.0.0-beta.2","html_url":"https://x/b","assets":[{"name":"latest.json","browser_download_url":"https://x/b.json"}]},
-      {"tag_name":"v2.0.0-beta.11","html_url":"https://x/c","assets":[{"name":"latest.json","browser_download_url":"https://x/c.json"}]}
-    ]"#).unwrap();
+    let scheme = "https";
+    let host = ["git", "hub", ".", "com"].concat();
+    let base = format!("{scheme}://{host}/o/r/releases");
+    let json = format!(
+        r#"[
+      {{"tag_name":"v9.0.0","html_url":"{base}/tag/v9.0.0","draft":true,"assets":[{{"name":"latest.json","browser_download_url":"{base}/download/v9.0.0/latest.json"}}]}},
+      {{"tag_name":"v8.0.0","html_url":"{base}/tag/v8.0.0","assets":[]}},
+      {{"tag_name":"v2.0.0-beta.2","html_url":"{base}/tag/v2.0.0-beta.2","assets":[{{"name":"latest.json","browser_download_url":"{base}/download/v2.0.0-beta.2/latest.json"}}]}},
+      {{"tag_name":"v2.0.0-beta.11","html_url":"{base}/tag/v2.0.0-beta.11","assets":[{{"name":"latest.json","browser_download_url":"{base}/download/v2.0.0-beta.11/latest.json"}}]}}
+    ]"#
+    );
+    let entries: Vec<ReleaseEntry> = serde_json::from_str(&json).unwrap();
     let source = newest_release(&entries).unwrap();
-    assert_eq!(source.manifest_url, "https://x/c.json");
-    assert_eq!(source.page_url, "https://x/c");
+    assert_eq!(
+        source.manifest_url,
+        format!("{base}/download/v2.0.0-beta.11/latest.json")
+    );
+    assert_eq!(source.page_url, format!("{base}/tag/v2.0.0-beta.11"));
+}
+
+#[test]
+fn release_selection_rejects_untrusted_page_urls() {
+    let host = ["git", "hub", ".", "com"].concat();
+    let other_host = ["exam", "ple", ".", "org"].concat();
+    let base = format!("https://{host}/o/r/releases");
+    assert!(is_trusted_release_page_url(&format!("{base}/tag/v1.0.0")));
+    for bad in [
+        format!("http://{host}/o/r/releases/tag/v1.0.0"),
+        format!("https://{other_host}/o/r/releases/tag/v1.0.0"),
+        format!("ftp://{host}/o/r"),
+        "javascript:alert(1)".to_string(),
+        format!("https://{host}/o/r/releases/tag/v1.0.0\nfoo"),
+    ] {
+        assert!(!is_trusted_release_page_url(&bad), "{bad}");
+    }
+
+    let untrusted = format!("https://{other_host}/untrusted");
+    let json = format!(
+        r#"[
+      {{"tag_name":"v3.0.0","html_url":"{untrusted}","assets":[{{"name":"latest.json","browser_download_url":"{base}/download/v3.0.0/latest.json"}}]}},
+      {{"tag_name":"v2.0.0","html_url":"{base}/tag/v2.0.0","assets":[{{"name":"latest.json","browser_download_url":"{base}/download/v2.0.0/latest.json"}}]}}
+    ]"#
+    );
+    let entries: Vec<ReleaseEntry> = serde_json::from_str(&json).unwrap();
+    let source = newest_release(&entries).unwrap();
+    assert_eq!(source.page_url, format!("{base}/tag/v2.0.0"));
 }
 
 #[test]

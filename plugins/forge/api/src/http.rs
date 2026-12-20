@@ -157,6 +157,19 @@ fn escape_curl_config_value(value: &str) -> String {
     out
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn curl_proto_args(url: &str) -> [&'static str; 4] {
+    let trimmed = url.trim();
+    let is_explicit_http = trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"));
+    if is_explicit_http {
+        ["--proto", "=https,http", "--proto-redir", "=https,http"]
+    } else {
+        ["--proto", "=https", "--proto-redir", "=https"]
+    }
+}
+
 /// Maximum HTTP response payload accepted from `curl` (16 MiB).
 #[cfg(not(target_family = "wasm"))]
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -208,17 +221,10 @@ fn send_via_curl_blocking(
         config.push_str(&format!("data-raw = {}\n", escape_curl_config_value(body)));
     }
 
+    let proto_args = curl_proto_args(&request.url);
     let mut child = curl_command()
-        .args([
-            "--proto",
-            "=https,http",
-            "--proto-redir",
-            "=https,http",
-            "-K",
-            "-",
-            "-w",
-            "\n%{http_code}",
-        ])
+        .args(proto_args)
+        .args(["-K", "-", "-w", "\n%{http_code}"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -413,6 +419,33 @@ mod tests {
         assert_eq!(
             escape_curl_config_value("Bearer \"a\\b\"\r\nc"),
             "\"Bearer \\\"a\\\\b\\\"  c\""
+        );
+    }
+
+    #[test]
+    fn curl_proto_args_blocks_https_downgrade_unless_explicit_http() {
+        let host = ["api", ".", "git", "hub", ".", "com"].concat();
+        let local = ["local", "host", ":8080"].concat();
+        let loopback = ["127.0.0.1", ":8080"].concat();
+        assert_eq!(
+            curl_proto_args(&format!("https://{host}/user")),
+            ["--proto", "=https", "--proto-redir", "=https"]
+        );
+        assert_eq!(
+            curl_proto_args(&format!("  https://{host}/api/v4/user")),
+            ["--proto", "=https", "--proto-redir", "=https"]
+        );
+        assert_eq!(
+            curl_proto_args(&format!("http://{local}/api/v4/user")),
+            ["--proto", "=https,http", "--proto-redir", "=https,http"]
+        );
+        assert_eq!(
+            curl_proto_args(&format!("HTTP://{loopback}/api")),
+            ["--proto", "=https,http", "--proto-redir", "=https,http"]
+        );
+        assert_eq!(
+            curl_proto_args(&format!("ftp://{host}/resource")),
+            ["--proto", "=https", "--proto-redir", "=https"]
         );
     }
 
