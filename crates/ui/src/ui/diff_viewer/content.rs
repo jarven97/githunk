@@ -25,6 +25,7 @@ use super::types::{DiffViewerCallbacks, DiffViewerProps, SplitEmptySide, split_e
 use super::viewport::{
     DIFF_BOTTOM_SPACER_ID, bottom_spacer_annotation, new_bottom_spacer_bounds,
     render_bottom_spacer, render_bottom_spacer_border_mask,
+    split_bottom_spacer_empty_opposite_side,
 };
 
 pub(super) fn render_diff_content(
@@ -136,10 +137,11 @@ pub(super) fn render_diff_content(
         let on_text_hover = callbacks.on_text_hover.clone();
         let on_line_click = callbacks.on_line_click.clone();
         let pointer = callbacks.pointer.clone();
-        let overview_strip = overview_patch
+        let active_patch = overview_patch
             .as_deref()
             .or(patch.as_deref())
-            .map(String::as_str)
+            .map(String::as_str);
+        let overview_strip = active_patch
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
         let split_has_center_divider = mode == DiffMode::Split
             && diff_state.read(cx).files().last().is_some_and(|file| {
@@ -150,6 +152,16 @@ pub(super) fn render_diff_content(
             });
         let empty_side = (!show_file_headers)
             .then(|| split_empty_side(mode, diff_state.read(cx).files()))
+            .flatten();
+        let bottom_spacer_opposite_empty_side = empty_side
+            .is_none()
+            .then(|| {
+                split_bottom_spacer_empty_opposite_side(
+                    mode,
+                    diff_state.read(cx).files(),
+                    active_patch,
+                )
+            })
             .flatten();
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
@@ -314,6 +326,7 @@ pub(super) fn render_diff_content(
                 colors.background,
                 split_has_center_divider.then_some((split_ratio, colors.border)),
                 !show_file_headers && split_has_center_divider,
+                bottom_spacer_opposite_empty_side,
                 callbacks.on_request_redraw.clone(),
             ))
             .children(overview_strip)

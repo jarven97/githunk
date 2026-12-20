@@ -806,3 +806,212 @@ fn split_divider_seam_x_aligns_with_left_pane_right_border() {
     );
     assert_eq!(super::split_divider_seam_x(px(0.0), px(1.0), 0.5), None);
 }
+
+#[test]
+fn bottom_spacer_opposite_pane_x_range_excludes_seam_and_scrollbar() {
+    use gpui_kit::px;
+    let sb = px(12.0);
+    assert_eq!(
+        super::bottom_spacer_opposite_pane_x_range(
+            super::SplitEmptySide::Left,
+            px(409.0),
+            px(10.0),
+            px(810.0),
+            sb,
+        ),
+        Some((px(10.0), px(409.0)))
+    );
+    assert_eq!(
+        super::bottom_spacer_opposite_pane_x_range(
+            super::SplitEmptySide::Right,
+            px(409.0),
+            px(10.0),
+            px(810.0),
+            sb,
+        ),
+        Some((px(410.0), px(798.0)))
+    );
+    assert_eq!(
+        super::bottom_spacer_opposite_pane_x_range(
+            super::SplitEmptySide::Left,
+            px(10.0),
+            px(10.0),
+            px(810.0),
+            sb,
+        ),
+        None
+    );
+    assert_eq!(
+        super::bottom_spacer_opposite_pane_x_range(
+            super::SplitEmptySide::Right,
+            px(798.0),
+            px(10.0),
+            px(810.0),
+            sb,
+        ),
+        None
+    );
+}
+
+#[test]
+fn split_bottom_spacer_empty_opposite_side_detects_unpaired_trailing_lines() {
+    // Trailing pure additions (D=0, A=3): left cell stretches gray.
+    let trailing_add_patch = concat!(
+        "diff --git a/.cargo/config.toml b/.cargo/config.toml\n",
+        "--- a/.cargo/config.toml\n",
+        "+++ b/.cargo/config.toml\n",
+        "@@ -7,3 +7,6 @@\n",
+        " \n",
+        " [target.wasm32-unknown-unknown]\n",
+        " rustflags = []\n",
+        "+\n",
+        "+[env]\n",
+        "+MACOSX_DEPLOYMENT_TARGET = \"13.0\"\n",
+    );
+    let files = DiffFile::parse(trailing_add_patch).unwrap();
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Split,
+            &files,
+            Some(trailing_add_patch),
+        ),
+        Some(super::SplitEmptySide::Left)
+    );
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Unified,
+            &files,
+            Some(trailing_add_patch),
+        ),
+        None
+    );
+
+    // Trailing mixed change run with A > D (D=1, A=3): last addition is unpaired on left.
+    let more_adds_patch = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,2 +1,4 @@\n",
+        " ctx\n",
+        "-old\n",
+        "+new1\n",
+        "+new2\n",
+        "+new3\n",
+    );
+    let files = DiffFile::parse(more_adds_patch).unwrap();
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Split,
+            &files,
+            Some(more_adds_patch),
+        ),
+        Some(super::SplitEmptySide::Left)
+    );
+
+    // Trailing pure deletions (D=2, A=0): right cell stretches gray.
+    let trailing_del_patch = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,3 +1,1 @@\n",
+        " ctx\n",
+        "-old1\n",
+        "-old2\n",
+    );
+    let files = DiffFile::parse(trailing_del_patch).unwrap();
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Split,
+            &files,
+            Some(trailing_del_patch),
+        ),
+        Some(super::SplitEmptySide::Right)
+    );
+
+    // Trailing mixed change run with D >= A > 0: last source line is paired with a deletion.
+    for patch in [
+        concat!(
+            "diff --git a/a.rs b/a.rs\n",
+            "--- a/a.rs\n",
+            "+++ b/a.rs\n",
+            "@@ -1,3 +1,2 @@\n",
+            " ctx\n",
+            "-old1\n",
+            "-old2\n",
+            "+new1\n",
+        ),
+        concat!(
+            "diff --git a/a.rs b/a.rs\n",
+            "--- a/a.rs\n",
+            "+++ b/a.rs\n",
+            "@@ -1,3 +1,3 @@\n",
+            " ctx\n",
+            "-old1\n",
+            "-old2\n",
+            "+new1\n",
+            "+new2\n",
+        ),
+    ] {
+        let files = DiffFile::parse(patch).unwrap();
+        assert_eq!(
+            super::split_bottom_spacer_empty_opposite_side(
+                DiffMode::Split,
+                &files,
+                Some(patch),
+            ),
+            None
+        );
+    }
+
+    // Trailing context line is paired on both sides.
+    let trailing_ctx_patch = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,2 +1,3 @@\n",
+        "+added\n",
+        " ctx1\n",
+        " ctx2\n",
+    );
+    let files = DiffFile::parse(trailing_ctx_patch).unwrap();
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Split,
+            &files,
+            Some(trailing_ctx_patch),
+        ),
+        None
+    );
+
+    // Trailing no-newline marker does not hide the unpaired change run.
+    let no_newline_patch = concat!(
+        "diff --git a/a.rs b/a.rs\n",
+        "--- a/a.rs\n",
+        "+++ b/a.rs\n",
+        "@@ -1,1 +1,2 @@\n",
+        " ctx\n",
+        "+added\n",
+        "\\ No newline at end of file\n",
+    );
+    let files = DiffFile::parse(no_newline_patch).unwrap();
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Split,
+            &files,
+            Some(no_newline_patch),
+        ),
+        Some(super::SplitEmptySide::Left)
+    );
+
+    // Multi-file patch inspects only the last file's trailing hunk.
+    let multi_file_patch = format!("{trailing_add_patch}{trailing_del_patch}");
+    let files = DiffFile::parse(&multi_file_patch).unwrap();
+    assert_eq!(
+        super::split_bottom_spacer_empty_opposite_side(
+            DiffMode::Split,
+            &files,
+            Some(&multi_file_patch),
+        ),
+        Some(super::SplitEmptySide::Right)
+    );
+}

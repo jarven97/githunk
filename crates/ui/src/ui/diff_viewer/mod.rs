@@ -72,9 +72,10 @@ pub use self::types::{
 pub use self::viewport::{
     BottomSpacerBounds, DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, DIFF_BOTTOM_SPACER_ID,
     bottom_spacer_annotation, bottom_spacer_border_mask_x_range, bottom_spacer_height_for,
-    bottom_spacer_rows_for, compute_bottom_spacer_height, compute_bottom_spacer_rows,
-    diff_row_height, new_bottom_spacer_bounds, render_bottom_spacer,
-    render_bottom_spacer_border_mask, render_viewport_height_observer, split_divider_seam_x,
+    bottom_spacer_opposite_pane_x_range, bottom_spacer_rows_for, compute_bottom_spacer_height,
+    compute_bottom_spacer_rows, diff_row_height, new_bottom_spacer_bounds, render_bottom_spacer,
+    render_bottom_spacer_border_mask, render_viewport_height_observer,
+    split_bottom_spacer_empty_opposite_side, split_divider_seam_x,
 };
 
 pub(super) struct DiffViewFlags {

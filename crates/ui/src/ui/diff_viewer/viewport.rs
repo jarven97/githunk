@@ -3,9 +3,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffAnnotation, DiffFile};
+use gpui_kit::component::diff::{DiffAnnotation, DiffFile, DiffFileStatus, DiffMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Pixels, Window, div, point, px, size};
+
+use super::types::SplitEmptySide;
 
 pub const DIFF_BOTTOM_SPACER_ID: &str = "diff-bottom-spacer";
 pub const DIFF_BOTTOM_SCROLL_SPACE_FALLBACK: f32 = 320.0;
@@ -208,9 +210,10 @@ pub fn split_divider_seam_x(
 }
 
 /// Covers the 1px top and bottom borders painted by `gpui-component`'s
-/// `DiffAnnotation` wrapper after its children, extends the split-view center
-/// divider edge-to-edge during macOS rubber-band overscroll (or on short
-/// files), and measures the viewport height for VS Code-style
+/// `DiffAnnotation` wrapper after its children, masks any stretched empty
+/// opposite pane beside the bottom spacer in split mode, extends the
+/// split-view center divider edge-to-edge during macOS rubber-band overscroll
+/// (or on short files), and measures the viewport height for VS Code-style
 /// `viewport_height - row_height` scroll space.
 pub fn render_bottom_spacer_border_mask(
     surface_key: &'static str,
@@ -218,6 +221,7 @@ pub fn render_bottom_spacer_border_mask(
     background: gpui_kit::Hsla,
     split_divider: Option<(f32, gpui_kit::Hsla)>,
     full_height_split_divider: bool,
+    opposite_empty_side: Option<SplitEmptySide>,
     on_change: Option<super::super::RedrawCallback>,
 ) -> AnyElement {
     gpui_kit::canvas(
@@ -233,8 +237,8 @@ pub fn render_bottom_spacer_border_mask(
                 cx,
             );
             let spacer = bounds_slot.get();
+            let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
             if let Some(spacer) = spacer {
-                let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
                 if let Some((left, right)) = bottom_spacer_border_mask_x_range(
                     spacer.left(),
                     spacer.right(),
@@ -260,6 +264,27 @@ pub fn render_bottom_spacer_border_mask(
                 && let Some(seam_x) =
                     split_divider_seam_x(clip_bounds.left(), clip_bounds.size.width, split_ratio)
             {
+                if let (Some(spacer), Some(side)) = (spacer, opposite_empty_side)
+                    && let Some((opp_left, opp_right)) = bottom_spacer_opposite_pane_x_range(
+                        side,
+                        seam_x,
+                        clip_bounds.left(),
+                        clip_bounds.right(),
+                        scrollbar_width,
+                    )
+                {
+                    let top = spacer.top().max(clip_bounds.top());
+                    let bottom = spacer.bottom().min(clip_bounds.bottom());
+                    if bottom > top {
+                        window.paint_quad(gpui_kit::fill(
+                            Bounds::new(
+                                point(opp_left, top),
+                                size(opp_right - opp_left, bottom - top),
+                            ),
+                            background,
+                        ));
+                    }
+                }
                 let paint_seam = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
                     let top = y_start.max(clip_bounds.top());
                     let bottom = y_end.min(clip_bounds.bottom());
@@ -285,4 +310,84 @@ pub fn render_bottom_spacer_border_mask(
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+/// Horizontal bounds of the empty opposite pane beside the split bottom spacer,
+/// excluding the 1px center divider seam and the right vertical scrollbar.
+pub fn bottom_spacer_opposite_pane_x_range(
+    side: SplitEmptySide,
+    seam_x: Pixels,
+    clip_left: Pixels,
+    clip_right: Pixels,
+    scrollbar_width: Pixels,
+) -> Option<(Pixels, Pixels)> {
+    let (left, right) = match side {
+        SplitEmptySide::Left => (clip_left, seam_x),
+        SplitEmptySide::Right => (seam_x + px(1.0), clip_right - scrollbar_width),
+    };
+    (right > left).then_some((left, right))
+}
+
+/// Determines whether the last source line (which hosts the bottom spacer
+/// annotation) is paired with an empty opposite cell in split mode, causing
+/// `gpui-component`'s stretched row to paint the opposite pane muted gray over
+/// the entire bottom spacer height.
+pub fn split_bottom_spacer_empty_opposite_side(
+    mode: DiffMode,
+    files: &[DiffFile],
+    patch: Option<&str>,
+) -> Option<SplitEmptySide> {
+    if mode != DiffMode::Split {
+        return None;
+    }
+    let last_file = files.last()?;
+    if matches!(
+        last_file.status(),
+        DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
+    ) || last_file.source_lines().next().is_none()
+    {
+        return None;
+    }
+    if let Some(patch) = patch {
+        let last_section = patch.rsplit("diff --git ").next().unwrap_or(patch);
+        let mut last_hunk_lines = None;
+        let mut lines = last_section.lines();
+        while let Some(line) = lines.next() {
+            if line.starts_with("@@ ") {
+                last_hunk_lines = Some(lines.clone());
+            }
+        }
+        if let Some(hunk_lines) = last_hunk_lines {
+            let mut deletions = 0usize;
+            let mut additions = 0usize;
+            for line in hunk_lines {
+                if line.starts_with('\\') {
+                    continue;
+                } else if line.starts_with('-') {
+                    if additions > 0 {
+                        deletions = 0;
+                        additions = 0;
+                    }
+                    deletions += 1;
+                } else if line.starts_with('+') {
+                    additions += 1;
+                } else if line.starts_with(' ') {
+                    deletions = 0;
+                    additions = 0;
+                }
+            }
+            if additions > deletions {
+                return Some(SplitEmptySide::Left);
+            }
+            if deletions > 0 && additions == 0 {
+                return Some(SplitEmptySide::Right);
+            }
+            return None;
+        }
+    }
+    match last_file.status() {
+        DiffFileStatus::Added => Some(SplitEmptySide::Left),
+        DiffFileStatus::Deleted => Some(SplitEmptySide::Right),
+        _ => None,
+    }
 }
