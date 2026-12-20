@@ -1,11 +1,15 @@
+#[cfg(not(target_family = "wasm"))]
 use std::collections::VecDeque;
+#[cfg(not(target_family = "wasm"))]
 use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
 use std::process::ExitStatus;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::Ordering;
 #[cfg(not(target_family = "wasm"))]
 use web_time::Instant;
 
+#[cfg(not(target_family = "wasm"))]
 use super::disk::{
     display, escape_single_line, exit_status_reason, format_captured_output,
     format_captured_output_with_total, is_enabled, lock, now, write_with_timestamp,

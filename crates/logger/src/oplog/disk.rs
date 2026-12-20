@@ -1,12 +1,16 @@
 #[cfg(not(target_family = "wasm"))]
 use std::fs::{File, OpenOptions};
+#[cfg(not(target_family = "wasm"))]
 use std::io;
 #[cfg(not(target_family = "wasm"))]
 use std::io::{BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_family = "wasm"))]
+use std::path::PathBuf;
 #[cfg(not(target_family = "wasm"))]
 use std::process::ExitStatus;
 use std::sync::Mutex;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::Ordering;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc::{self, Sender};

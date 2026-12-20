@@ -17,16 +17,24 @@ mod disk;
 #[cfg(test)]
 mod tests;
 
+pub use self::command::cancel_command;
+#[cfg(not(target_family = "wasm"))]
 pub use self::command::{
-    append_command_output, begin_command, cancel_command, clear_command_pid, command,
-    finish_command, finish_command_with_stdout_len, set_command_pid, set_command_process,
+    append_command_output, begin_command, clear_command_pid, command, finish_command,
+    finish_command_with_stdout_len, set_command_pid, set_command_process,
 };
+#[cfg(not(target_family = "wasm"))]
+pub use self::disk::prune_directory;
+pub use self::disk::release_disk_cache;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::disk::sorted_log_files;
+pub(crate) use self::disk::stream_app_entries_from_disk;
+#[cfg(not(target_family = "wasm"))]
 use self::disk::{
-    display, escape_single_line, flush_sink, flush_tx, is_enabled, lock, now, open,
-    spawn_writer_thread, stream_entries_from_disk, today, write_with_timestamp,
+    display, flush_sink, flush_tx, is_enabled, open, spawn_writer_thread, stream_entries_from_disk,
+    today, write_with_timestamp,
 };
-pub use self::disk::{prune_directory, release_disk_cache};
-pub(crate) use self::disk::{sorted_log_files, stream_app_entries_from_disk};
+use self::disk::{escape_single_line, lock, now};
 
 #[cfg(not(target_family = "wasm"))]
 use std::borrow::Cow;

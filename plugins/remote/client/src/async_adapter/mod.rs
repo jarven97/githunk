@@ -10,6 +10,8 @@ mod demo_service;
 pub use demo_service::DemoAsyncGitService;
 #[cfg(target_family = "wasm")]
 mod wasm_async;
+#[cfg(target_family = "wasm")]
+pub use wasm_async::*;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};

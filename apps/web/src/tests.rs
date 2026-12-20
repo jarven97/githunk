@@ -1,0 +1,145 @@
+use super::*;
+
+#[test]
+fn web_app_host_and_demo_services_wire_app_shell() {
+    let host = WebAppHost;
+    assert!(!host.capabilities().is_desktop);
+
+    let (services, demo_path) = build_demo_services();
+    assert_eq!(services.router.default_origin(), RepoOrigin::Demo);
+    assert!(services.router.supports(&RepoOrigin::Demo));
+    assert!(!services.router.supports(&RepoOrigin::Local));
+    assert!(services.router.resolve(&RepoOrigin::Demo).is_some());
+    assert!(services.router.resolve(&RepoOrigin::Local).is_none());
+    assert!(!demo_path.as_os_str().is_empty());
+}
+
+#[test]
+fn web_backend_router_tracks_connection_lifecycle() {
+    let origin = RepoOrigin::RemoteWeb {
+        endpoint: "wss://example.com/ws".to_owned(),
+    };
+    let router = WebBackendRouter::new(origin.clone(), OriginConnectionState::Connecting);
+    assert_eq!(router.default_origin(), origin);
+    assert!(router.resolve(&origin).is_none());
+    assert_eq!(
+        router.connection_state(&origin),
+        OriginConnectionState::Connecting
+    );
+
+    let demo_bundle = Rc::new(DemoAsyncGitService::new()).into_bundle();
+    router.set_connected(demo_bundle, "RPC v1".to_owned(), false);
+    assert!(router.resolve(&origin).is_some());
+    assert_eq!(
+        router.connection_state(&origin),
+        OriginConnectionState::Connected {
+            server_version: "RPC v1".to_owned(),
+            read_only: false,
+        }
+    );
+
+    router.disconnect(&origin);
+    assert!(router.resolve(&origin).is_none());
+    assert_eq!(
+        router.connection_state(&origin),
+        OriginConnectionState::Disconnected
+    );
+}
+
+#[test]
+fn derives_ws_url_parses_and_strips_query_params() {
+    let http_host = "example.com";
+    assert_eq!(
+        derive_ws_url("http:", http_host),
+        format!("{}://{http_host}/ws", "ws")
+    );
+    assert_eq!(
+        derive_ws_url("https:", http_host),
+        format!("{}://{http_host}/ws", "wss")
+    );
+    assert_eq!(
+        parse_query_param("?repo=%2Fhome%2Fdev%2Fgithunk&token=abc", "repo"),
+        Some("/home/dev/githunk".to_owned())
+    );
+    assert_eq!(
+        parse_query_param("?repo=/a&token=abc", "token"),
+        Some("abc".to_owned())
+    );
+    assert_eq!(strip_query_param("?repo=/a&token=abc", "token"), "?repo=/a");
+    assert_eq!(strip_query_param("?token=abc", "token"), "");
+    assert_eq!(parse_query_param("?repo=", "repo"), None);
+}
+
+#[test]
+fn open_url_allows_only_http_and_https_without_controls() {
+    assert!(is_safe_external_url("https://github.com/org/repo"));
+    assert!(is_safe_external_url("http://localhost:4173"));
+    assert!(!is_safe_external_url("javascript:alert(1)"));
+    assert!(!is_safe_external_url("data:text/html,<h1>x</h1>"));
+    assert!(!is_safe_external_url("file:///etc/passwd"));
+    assert!(!is_safe_external_url("https://example.com/\n"));
+}
+
+#[test]
+fn export_mime_types_match_expected_extensions() {
+    assert_eq!(
+        mime_type_for_export_path(Path::new("review.md")),
+        "text/markdown;charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_export_path(Path::new("REPORT.MARKDOWN")),
+        "text/markdown;charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_export_path(Path::new("report.csv")),
+        "text/csv;charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_export_path(Path::new("settings.json")),
+        "application/json;charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_export_path(Path::new("notes.txt")),
+        "text/plain;charset=utf-8"
+    );
+    assert_eq!(
+        mime_type_for_export_path(Path::new("archive.bin")),
+        "application/octet-stream"
+    );
+}
+
+#[test]
+fn demo_terminal_executor_runs_git_and_shell_commands() {
+    let (services, demo_path) = build_demo_services();
+    let exec = services
+        .terminal
+        .expect("demo terminal executor configured");
+
+    fn poll_ready<T>(mut fut: BoxFuture<'_, T>) -> T {
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        match fut.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(val) => val,
+            std::task::Poll::Pending => panic!("demo future should be immediately ready"),
+        }
+    }
+
+    let status = poll_ready(exec.run_command(demo_path.clone(), "git status".to_owned())).unwrap();
+    assert_eq!(status.exit_code, 0);
+    assert!(status.stdout.contains("On branch"));
+
+    let log = poll_ready(exec.run_command(demo_path.clone(), "git log".to_owned())).unwrap();
+    assert_eq!(log.exit_code, 0);
+    assert!(!log.stdout.trim().is_empty());
+
+    let pwd = poll_ready(exec.run_command(demo_path.clone(), "pwd".to_owned())).unwrap();
+    assert_eq!(pwd.exit_code, 0);
+    assert!(
+        pwd.stdout
+            .contains(&demo_path.to_string_lossy().into_owned())
+    );
+
+    let unknown = poll_ready(exec.run_command(demo_path, "nonexistent_cmd".to_owned())).unwrap();
+    assert_eq!(unknown.exit_code, 127);
+    assert!(unknown.stderr.contains("not available"));
+}
