@@ -17,5 +17,8 @@ githunk-backend.workspace = true
 githunk-git-types.workspace = true
 githunk-platform.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

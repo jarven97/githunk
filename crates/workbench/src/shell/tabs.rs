@@ -2626,12 +2626,18 @@ impl AppShell {
             cx.notify();
             return Task::ready(Err(err));
         };
-        self.tab_state.open_busy = Some(
-            t!(
-                "repo_dialog.cloning_status",
-                target = destination.display().to_string()
-            )
-            .to_string(),
+        let clone_label = t!(
+            "repo_dialog.cloning_status",
+            target = destination.display().to_string()
+        )
+        .to_string();
+        self.tab_state.open_busy = Some(clone_label.clone());
+        self.emit_plugin_event(
+            crate::plugin::WorkbenchEvent::BusyStateChanged {
+                busy: true,
+                label: Some(clone_label),
+            },
+            cx,
         );
         app_log::info(
             "repo",
@@ -2648,6 +2654,13 @@ impl AppShell {
                 .await;
             app.update(cx, |app, cx| {
                 app.tab_state.open_busy = None;
+                app.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::BusyStateChanged {
+                        busy: false,
+                        label: None,
+                    },
+                    cx,
+                );
                 match result {
                     Ok(()) => {
                         app_log::info("repo", "clone-complete", destination.display().to_string());
@@ -2706,12 +2719,18 @@ impl AppShell {
             cx.notify();
             return;
         };
-        self.tab_state.open_busy = Some(
-            t!(
-                "repo_dialog.initializing_status",
-                target = path.display().to_string()
-            )
-            .to_string(),
+        let init_label = t!(
+            "repo_dialog.initializing_status",
+            target = path.display().to_string()
+        )
+        .to_string();
+        self.tab_state.open_busy = Some(init_label.clone());
+        self.emit_plugin_event(
+            crate::plugin::WorkbenchEvent::BusyStateChanged {
+                busy: true,
+                label: Some(init_label),
+            },
+            cx,
         );
         app_log::info("repo", "init", path.display().to_string());
         cx.notify();
@@ -2724,6 +2743,13 @@ impl AppShell {
                 .await;
             app.update(cx, |app, cx| {
                 app.tab_state.open_busy = None;
+                app.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::BusyStateChanged {
+                        busy: false,
+                        label: None,
+                    },
+                    cx,
+                );
                 match result {
                     Ok(()) => {
                         app_log::info("repo", "init-complete", path.display().to_string());

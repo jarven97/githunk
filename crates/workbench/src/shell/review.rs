@@ -572,6 +572,13 @@ impl AppShell {
 
     pub fn toggle_bookmark_advance(&mut self, cx: &mut Context<Self>) {
         self.review.bookmark_advance = !self.review.bookmark_advance;
+        self.plugins.settings_store().set(
+            "review",
+            "auto_update_bookmark",
+            serde_json::Value::Bool(self.review.bookmark_advance),
+        );
+        self.settings_form.settings.plugins = self.plugins.settings_store().snapshot();
+        self.save_settings();
         cx.notify();
     }
 
@@ -587,6 +594,13 @@ impl AppShell {
 
     pub fn toggle_annotations_visible(&mut self, cx: &mut Context<Self>) {
         self.review.annotations_visible = !self.review.annotations_visible;
+        self.plugins.settings_store().set(
+            "review",
+            "show_gutter_annotations",
+            serde_json::Value::Bool(self.review.annotations_visible),
+        );
+        self.settings_form.settings.plugins = self.plugins.settings_store().snapshot();
+        self.save_settings();
         cx.notify();
     }
 
@@ -2053,6 +2067,25 @@ impl AppShell {
             ReviewVerdict::Commented => githunk_pet::PetReviewVerdict::Commented,
         };
         self.pet_git_event(githunk_pet::PetGitEvent::ReviewSubmitted(pet_verdict), cx);
+        if let Some(repo) = self.active_repo_info(cx) {
+            let verdict = match record.verdict {
+                ReviewVerdict::Approved => crate::plugin::ReviewVerdictKind::Approved,
+                ReviewVerdict::ChangesRequested => {
+                    crate::plugin::ReviewVerdictKind::ChangesRequested
+                }
+                ReviewVerdict::Commented => crate::plugin::ReviewVerdictKind::Commented,
+            };
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::ReviewSubmitted {
+                    origin: repo.origin,
+                    worktree_path: repo.worktree_path,
+                    record_id: record.id.clone(),
+                    verdict,
+                    comment_count: record.comments.len(),
+                },
+                cx,
+            );
+        }
         let display_name = self.resolve_review_repo_display_name(
             &record.repo_id,
             record.submodule_path.as_deref(),

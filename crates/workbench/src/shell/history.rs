@@ -168,6 +168,18 @@ impl AppShell {
             }
             self.load_commit_files(tab, oid, cx);
             self.sync_commit_file_tree(cx);
+            if let Some(repo) = self.active_repo_info(cx) {
+                self.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::DiffTargetChanged {
+                        origin: repo.origin,
+                        worktree_path: repo.worktree_path,
+                        target: crate::plugin::ActiveDiffTarget::Commit {
+                            oid: githunk_git_types::oid_hex(&oid),
+                        },
+                    },
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -471,6 +483,16 @@ impl AppShell {
             self.sync_file_tree(cx);
             self.load_active_diff(tab.clone(), cx);
             self.maybe_shrink_history_window(tab, cx);
+            if let Some(repo) = self.active_repo_info(cx) {
+                self.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::DiffTargetChanged {
+                        origin: repo.origin,
+                        worktree_path: repo.worktree_path,
+                        target: crate::plugin::ActiveDiffTarget::WorkingTree,
+                    },
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -544,6 +566,18 @@ impl AppShell {
             self.sync_commit_file_tree(cx);
             self.load_comparison_files(tab.clone(), target, cx);
             self.load_comparison_diff(tab, cx);
+            if let Some(repo) = self.active_repo_info(cx) {
+                self.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::DiffTargetChanged {
+                        origin: repo.origin,
+                        worktree_path: repo.worktree_path,
+                        target: crate::plugin::ActiveDiffTarget::Commit {
+                            oid: githunk_git_types::oid_hex(&oid),
+                        },
+                    },
+                    cx,
+                );
+            }
             cx.notify();
             return;
         }
@@ -559,6 +593,20 @@ impl AppShell {
             }
             self.load_comparison_files(tab.clone(), pair.into(), cx);
             self.load_comparison_diff(tab, cx);
+            if let Some(repo) = self.active_repo_info(cx) {
+                self.emit_plugin_event(
+                    crate::plugin::WorkbenchEvent::DiffTargetChanged {
+                        origin: repo.origin,
+                        worktree_path: repo.worktree_path,
+                        target: crate::plugin::ActiveDiffTarget::CommitRange {
+                            base_oid: githunk_git_types::oid_hex(&pair.base),
+                            target_oid: githunk_git_types::oid_hex(&pair.target),
+                            branch_name: None,
+                        },
+                    },
+                    cx,
+                );
+            }
         } else if let Some(oid) = tab.read(cx).selected_commit() {
             if let Some((index, _, _)) = self.commit_row_position(oid, cx) {
                 self.reveal_commit_lane(index, cx);

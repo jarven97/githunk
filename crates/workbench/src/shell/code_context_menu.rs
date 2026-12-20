@@ -159,6 +159,7 @@ pub struct ConflictContextMenuSnapshot {
     pub hunk_index: Option<usize>,
     pub busy: bool,
     pub has_unresolved: bool,
+    pub plugin_items: Vec<crate::plugin::UiItemContribution>,
 }
 
 impl AppShell {
@@ -983,6 +984,8 @@ impl AppShell {
             .conflict_model
             .as_ref()
             .is_some_and(|m| m.resolved_conflicts() < m.total_conflicts());
+        let plugin_items =
+            self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
         Some(ConflictContextMenuSnapshot {
             path: path.clone(),
             line_no: target.line_no,
@@ -991,6 +994,7 @@ impl AppShell {
             hunk_index: target.hunk_index,
             busy,
             has_unresolved,
+            plugin_items,
         })
     }
 
@@ -1086,13 +1090,29 @@ impl AppShell {
         }
         {
             menu = AppShell::append_open_with_menu_for_path(
-                app_weak,
+                app_weak.clone(),
                 menu,
                 PathBuf::from(&snap.path),
                 true,
                 window,
                 cx,
             );
+        }
+        if !snap.plugin_items.is_empty() {
+            menu = menu.separator();
+            for item in &snap.plugin_items {
+                let app = app_weak.clone();
+                let command_id = item.id.clone();
+                menu = menu.item(PopupMenuItem::new(item.label.clone()).on_click(
+                    move |_, window, cx| {
+                        let cmd = command_id.clone();
+                        app.update(cx, |app, cx| {
+                            app.execute_plugin_command(&cmd, window, cx);
+                        })
+                        .ok();
+                    },
+                ));
+            }
         }
 
         menu

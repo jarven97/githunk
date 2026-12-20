@@ -1212,7 +1212,8 @@ mod tests {
         let notified_for_obs = Rc::clone(&notified);
 
         cx.update(|cx| {
-            let titlebar = cx.new(|_| super::TitlebarView::new(gpui_kit::WeakEntity::new_invalid()));
+            let titlebar =
+                cx.new(|_| super::TitlebarView::new(gpui_kit::WeakEntity::new_invalid()));
             let _sub = cx.observe(&titlebar, move |_, _| {
                 notified_for_obs.set(notified_for_obs.get() + 1);
             });

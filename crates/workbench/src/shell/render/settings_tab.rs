@@ -151,6 +151,8 @@ impl AppShell {
                 }),
                 keymap: &self.settings_form.keymap,
                 recording_keymap_action: self.settings_form.recording_keymap_action.as_deref(),
+                plugin_settings_sections: self.plugin_settings_sections(),
+                plugin_settings_values: &self.settings_form.settings.plugins,
             },
             ui::SettingsCallbacks {
                 on_set_theme: std::rc::Rc::new({
@@ -432,6 +434,15 @@ impl AppShell {
                         app.update(cx, |app, cx| app.reset_all_keymaps(cx)).ok();
                     }
                 }),
+                on_set_plugin_setting: Some(std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |plugin_id, key, value, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_plugin_setting(&plugin_id, &key, value, cx)
+                        })
+                        .ok();
+                    }
+                })),
                 on_reset_defaults: std::rc::Rc::new(move |window, cx| {
                     app_entity
                         .update(cx, |app, cx| app.reset_settings_to_defaults(window, cx))

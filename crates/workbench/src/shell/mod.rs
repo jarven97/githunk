@@ -1291,6 +1291,7 @@ pub struct AppShell {
     pub sidebar_panel_overrides: HashMap<(u64, PathBuf), settings::SidebarPanel>,
     pub focus_handle: FocusHandle,
     pub _appearance_subscription: Subscription,
+    pub _activation_subscription: Subscription,
     pub inspector_collapsed: bool,
     pub commit_box_collapsed: bool,
     pub review_panel_collapsed: bool,
@@ -1640,6 +1641,13 @@ impl AppShell {
                 }
             }
         });
+        let _activation_subscription = cx.observe_window_activation(window, |app, window, cx| {
+            let focused = window.is_window_active();
+            app.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::AppFocusChanged { focused },
+                cx,
+            );
+        });
         let sidebar_view = cx.new(ui::sidebar::SidebarView::new);
         let rem_size = window.rem_size();
         let dock_settings = settings_form.settings.dock.clone();
@@ -1821,6 +1829,7 @@ impl AppShell {
             sidebar_panel_overrides: HashMap::new(),
             focus_handle,
             _appearance_subscription,
+            _activation_subscription,
             inspector_collapsed: dock_settings.right_collapsed,
             commit_box_collapsed: false,
             review_panel_collapsed: false,
@@ -1922,6 +1931,7 @@ impl AppShell {
         self.plugins
             .settings_store()
             .replace_all(self.settings_form.settings.plugins.clone());
+        self.sync_review_settings_from_plugin_store();
         match self.plugins.mount_all(cx) {
             Ok(extra_backends) => {
                 for provider in extra_backends {
@@ -1953,6 +1963,50 @@ impl AppShell {
                 cx,
             );
         }
+    }
+
+    fn sync_review_settings_from_plugin_store(&mut self) {
+        let store = self.plugins.settings_store();
+        if let Some(visible) = store
+            .get("review", "show_gutter_annotations")
+            .and_then(|v| v.as_bool())
+        {
+            self.review.annotations_visible = visible;
+        }
+        if let Some(advance) = store
+            .get("review", "auto_update_bookmark")
+            .and_then(|v| v.as_bool())
+        {
+            self.review.bookmark_advance = advance;
+        }
+    }
+
+    pub fn set_plugin_setting(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        self.plugins
+            .settings_store()
+            .set(plugin_id, key, value.clone());
+        self.settings_form.settings.plugins = self.plugins.settings_store().snapshot();
+        match (plugin_id, key) {
+            ("review", "show_gutter_annotations") => {
+                if let Some(visible) = value.as_bool() {
+                    self.review.annotations_visible = visible;
+                }
+            }
+            ("review", "auto_update_bookmark") => {
+                if let Some(advance) = value.as_bool() {
+                    self.review.bookmark_advance = advance;
+                }
+            }
+            _ => {}
+        }
+        self.save_settings();
+        cx.notify();
     }
 
     /// Unmounts all mounted plugins in reverse registration order.
@@ -2149,6 +2203,41 @@ impl AppShell {
                 };
                 self.set_pet_habitat(next, cx);
             }
+            "review.add_comment" => {
+                if let Some(path) = self.active_code_file_path(cx) {
+                    self.begin_review_comment(
+                        review::CommentSelection {
+                            path,
+                            side: None,
+                            start_line: None,
+                            end_line: None,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            }
+            "review.start_branch_incremental" => {
+                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
+                    self.start_branch_review(branch, review::BranchReviewMode::Incremental, cx);
+                }
+            }
+            "review.start_branch_base" => {
+                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
+                    self.start_branch_review(branch, review::BranchReviewMode::Base, cx);
+                }
+            }
+            "review.clear_bookmark" => {
+                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
+                    self.clear_branch_bookmark(branch, cx);
+                }
+            }
+            "review.export_multi_repo" => {
+                self.open_multi_repo_review_export_dialog(None, window, cx);
+            }
+            "review.toggle_annotations" => {
+                self.toggle_annotations_visible(cx);
+            }
             _ => {}
         }
     }
@@ -2200,6 +2289,13 @@ impl AppShell {
         let rel = path.to_string_lossy();
         self.plugins
             .collect_diff_annotations(rel.as_ref(), &self.plugin_read_context(cx))
+    }
+
+    /// Collects read-only [`crate::plugin::TextDecoration`] items (e.g. `#123`
+    /// or `!45` autolinks) from active plugins for the given text.
+    pub fn decorate_text(&self, text: &str, cx: &App) -> Vec<crate::plugin::TextDecoration> {
+        self.plugins
+            .decorate_text(text, &self.plugin_read_context(cx))
     }
 
     pub fn ui_zoom(&self) -> f32 {

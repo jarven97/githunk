@@ -325,8 +325,17 @@ impl AppShell {
         .into_any_element()
     }
 
-    fn commit_detail_callbacks(&self, _cx: &Context<Self>) -> ui::CommitDetailCallbacks {
-        self.host_adapter.commit_detail_callbacks()
+    fn commit_detail_callbacks(&self, cx: &Context<Self>) -> ui::CommitDetailCallbacks {
+        let mut callbacks = self.host_adapter.commit_detail_callbacks();
+        let app_for_open = cx.weak_entity();
+        callbacks.on_open_url = Some(std::rc::Rc::new(move |url, cx| {
+            if let Some(app) = app_for_open.upgrade()
+                && let Err(err) = app.read(cx).host.open_url(&url)
+            {
+                log::warn!("failed to open autolink url {url}: {err}");
+            }
+        }));
+        callbacks
     }
 
     pub fn render_commit_detail_files_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -350,7 +359,50 @@ impl AppShell {
         };
         let files_view = self.file_tree_diff.commit_detail_files_view.clone();
         let files_body = div().size_full().child(files_view).into_any_element();
-        let callbacks = self.commit_detail_callbacks(cx);
+        let mut callbacks = self.commit_detail_callbacks(cx);
+        // Pre-compute autolink decorations for visible commit subjects/bodies
+        // using `&self` directly so we never re-entrantly read `AppShell`
+        // while GPUI holds a mutable borrow during `render`.
+        let mut decorated_lines: HashMap<String, Vec<crate::plugin::TextDecoration>> =
+            HashMap::new();
+        {
+            let tab_ref = tab.read(cx);
+            let mut oids: Vec<[u8; 20]> = Vec::new();
+            match tab_ref.comparison_target() {
+                Some(Comparison::Commits(pair)) => {
+                    oids.push(pair.base);
+                    oids.push(pair.target);
+                }
+                Some(Comparison::Worktree { oid }) => {
+                    oids.push(oid);
+                }
+                None => {
+                    if let Some(oid) = tab_ref.selected_commit() {
+                        oids.push(oid);
+                    }
+                }
+            }
+            for oid in oids {
+                if let Some(commit) = tab_ref.commit_by_oid(oid) {
+                    let subject = commit.subject.as_ref();
+                    let decs = self.decorate_text(subject, cx);
+                    if !decs.is_empty() {
+                        decorated_lines.insert(subject.to_owned(), decs);
+                    }
+                    for line in commit.body.trim().lines() {
+                        let decs = self.decorate_text(line, cx);
+                        if !decs.is_empty() {
+                            decorated_lines.insert(line.to_owned(), decs);
+                        }
+                    }
+                }
+            }
+        }
+        if !decorated_lines.is_empty() {
+            callbacks.on_decorate_text = Some(std::rc::Rc::new(move |text, _| {
+                decorated_lines.get(text).cloned().unwrap_or_default()
+            }));
+        }
         ui::render_commit_detail(
             ui::CommitDetailProps {
                 tab,
@@ -768,7 +820,7 @@ impl AppShell {
             .map(|draft| draft.comments.clone())
             .unwrap_or_default();
         let app_weak = cx.weak_entity();
-        let annotations = comments
+        let mut annotations: Vec<ui::ReviewAnnotationData> = comments
             .iter()
             .filter_map(|comment| {
                 let line = comment.start_line? as usize;
@@ -794,6 +846,51 @@ impl AppShell {
                 })
             })
             .collect();
+        if let Some(active_path) = self.active_code_file_path(cx) {
+            for plugin_ann in self.collect_diff_gutter_annotations(Path::new(&active_path), cx) {
+                let line = plugin_ann.line.max(1) as usize;
+                let end_line = plugin_ann
+                    .end_line
+                    .map(|end| end.max(1) as usize)
+                    .unwrap_or(line)
+                    .max(line);
+                let side = match plugin_ann.side {
+                    Some(crate::plugin::DiffLineSide::Original) => DiffSide::Original,
+                    _ => DiffSide::Modified,
+                };
+                let severity = match plugin_ann.severity {
+                    crate::plugin::DiffAnnotationSeverity::Error => {
+                        githunk_plugin_review_api::ReviewSeverity::Blocker
+                    }
+                    crate::plugin::DiffAnnotationSeverity::Warning => {
+                        githunk_plugin_review_api::ReviewSeverity::Suggestion
+                    }
+                    crate::plugin::DiffAnnotationSeverity::Info
+                    | crate::plugin::DiffAnnotationSeverity::Hint => {
+                        githunk_plugin_review_api::ReviewSeverity::Note
+                    }
+                };
+                let body = if plugin_ann.badge.is_empty() {
+                    plugin_ann.tooltip.clone()
+                } else {
+                    format!("[{}] {}", plugin_ann.badge, plugin_ann.tooltip)
+                };
+                annotations.push(ui::ReviewAnnotationData {
+                    id: format!(
+                        "plugin:{}:{}:{}",
+                        plugin_ann.plugin_id, plugin_ann.file_path, line
+                    ),
+                    path: plugin_ann.file_path,
+                    side,
+                    line,
+                    end_line,
+                    severity,
+                    category: githunk_plugin_review_api::ReviewCategory::General,
+                    resolved: false,
+                    body,
+                });
+            }
+        }
         let composer = self
             .review
             .active_popover

@@ -287,7 +287,6 @@ impl AppShell {
         }
     }
 
-
     fn build_log_panel_callbacks(
         app_weak: WeakEntity<AppShell>,
         host: Arc<dyn githunk_platform::AppHost>,

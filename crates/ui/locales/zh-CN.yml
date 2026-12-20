@@ -1020,6 +1020,8 @@ settings.keymap.hint: "点击输入框录制快捷键，Esc 取消，× 清除�
 settings.keymap.reset_all: "全部重置"
 settings.keymap.record: "录制"
 settings.keymap.recording: "请按下快捷键..."
+settings.plugins.title: "插件"
+settings.plugins.description: "配置已启用插件注册的设置项。"
 settings.keymap.unbind: "解绑"
 settings.keymap.unbound: "未绑定"
 settings.keymap.reset: "重置"
