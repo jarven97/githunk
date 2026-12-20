@@ -157,6 +157,7 @@ pub struct ServerState {
     line_stats_lru: Arc<Mutex<ActivityLineStatsLru>>,
     workspaces_write_lock: Arc<Mutex<()>>,
     bg_fetch_state: Arc<Mutex<HashMap<PathBuf, BgFetchSlot>>>,
+    repo_write_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
 }
 
 impl ServerState {
@@ -178,7 +179,62 @@ impl ServerState {
             line_stats_lru: Arc::new(Mutex::new(ActivityLineStatsLru::default())),
             workspaces_write_lock: Arc::new(Mutex::new(())),
             bg_fetch_state: Arc::new(Mutex::new(HashMap::new())),
+            repo_write_locks: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Returns the per-repository write mutex keyed by canonical `common_dir`.
+    /// Mutating Git RPCs targeting the same repository (including linked
+    /// worktrees) serialize on this mutex, while read-only RPCs and writes to
+    /// unrelated repositories run concurrently.
+    pub(super) fn repo_write_lock(&self, common_dir: &Path) -> Arc<Mutex<()>> {
+        let mut map = self
+            .repo_write_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Arc::clone(
+            map.entry(common_dir.to_path_buf())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        )
+    }
+
+    /// Optimistic concurrency guard for conflict resolution: verifies the
+    /// target path still has unmerged entries in the Git index before writing
+    /// and staging, preventing a stale session from clobbering a resolution
+    /// already completed or aborted by another client.
+    pub(super) fn ensure_path_is_unmerged(
+        &self,
+        ctx: &RepoContext,
+        relative_path: &str,
+    ) -> Result<(), RpcError> {
+        let out = self
+            .cli
+            .output_unchecked(
+                &ctx.work_dir,
+                &["ls-files", "-u", "--", relative_path],
+                None,
+            )
+            .map_err(|e| RpcError::new(RpcErrorCode::GitError, e.to_string()))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(RpcError::new(
+                RpcErrorCode::GitError,
+                if stderr.is_empty() {
+                    format!("failed to verify conflict state for {relative_path}")
+                } else {
+                    stderr
+                },
+            ));
+        }
+        if out.stdout.is_empty() {
+            return Err(RpcError::new(
+                RpcErrorCode::GitError,
+                format!(
+                    "Conflict for '{relative_path}' was already resolved or aborted in another session. Refresh to view the latest state."
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Attempts to claim the per-repo background fetch single-flight slot.
@@ -257,6 +313,17 @@ impl ServerState {
             }
             _ => {}
         }
+
+        let repo_write_lock_arc = if let Some(repo_path) = mutating_repo_path(&request) {
+            self.ensure_writable()?;
+            let ctx = self.resolve_allowed_repo(repo_path)?;
+            Some(self.repo_write_lock(&ctx.common_dir))
+        } else {
+            None
+        };
+        let _repo_write_guard = repo_write_lock_arc
+            .as_ref()
+            .map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));
 
         match request {
             RpcRequest::Handshake {
@@ -711,6 +778,8 @@ impl ServerState {
                 let Some(mut guard) = self.try_acquire_bg_fetch(&ctx.common_dir) else {
                     return Ok(RpcResponse::Unit);
                 };
+                let repo_lock = self.repo_write_lock(&ctx.common_dir);
+                let _write_guard = repo_lock.lock().unwrap_or_else(|e| e.into_inner());
                 let timeout = Duration::from_secs(timeout_secs.unwrap_or(45).clamp(5, 300));
                 githunk_git_core::operations::fetch_all_background_with_timeout(
                     &self.cli,
@@ -1026,6 +1095,7 @@ impl ServerState {
                 self.ensure_writable()?;
                 validate_repo_relative_path(&relative_path).map_err(map_path_error)?;
                 let ctx = self.resolve_allowed_repo(&repo_path)?;
+                self.ensure_path_is_unmerged(&ctx, &relative_path)?;
                 githunk_git_core::operations::write_resolved_file(
                     &self.cli,
                     &ctx,
@@ -1339,6 +1409,229 @@ fn read_git_blob(cli: &GitCli, work_dir: &Path, oid: &str, relative_path: &str) 
         .output_unchecked(work_dir, &["cat-file", "blob", "--", &spec], None)
         .ok()?;
     out.status.success().then_some(out.stdout)
+}
+
+/// Returns the target repository path for any mutating Git RPC that should
+/// serialize under the server's per-repository write mutex.
+///
+/// Read-only RPCs return `None` so multiple connected clients can browse diffs,
+/// history, and blame concurrently. `FetchBackground` and `BatchPullRepository`
+/// acquire the same mutex inside their handlers so dedup/error semantics are
+/// preserved.
+fn mutating_repo_path(request: &RpcRequest) -> Option<&str> {
+    match request {
+        RpcRequest::StageFile { repo_path, .. }
+        | RpcRequest::UnstageFile { repo_path, .. }
+        | RpcRequest::DiscardFile { repo_path, .. }
+        | RpcRequest::CheckoutRef { repo_path, .. }
+        | RpcRequest::Commit { repo_path, .. }
+        | RpcRequest::Fetch { repo_path }
+        | RpcRequest::Pull { repo_path }
+        | RpcRequest::Push { repo_path }
+        | RpcRequest::StashPush { repo_path, .. }
+        | RpcRequest::StashPop { repo_path, .. }
+        | RpcRequest::CreateBranch { repo_path, .. }
+        | RpcRequest::CreateTag { repo_path, .. }
+        | RpcRequest::StageAll { repo_path }
+        | RpcRequest::UnstageAll { repo_path }
+        | RpcRequest::DiscardAll { repo_path }
+        | RpcRequest::StagePatch { repo_path, .. }
+        | RpcRequest::UnstagePatch { repo_path, .. }
+        | RpcRequest::DiscardPatch { repo_path, .. }
+        | RpcRequest::CommitWithOptions { repo_path, .. }
+        | RpcRequest::DeleteBranch { repo_path, .. }
+        | RpcRequest::RenameBranch { repo_path, .. }
+        | RpcRequest::DeleteTag { repo_path, .. }
+        | RpcRequest::StashApply { repo_path, .. }
+        | RpcRequest::StashDrop { repo_path, .. }
+        | RpcRequest::MergeBranch { repo_path, .. }
+        | RpcRequest::RebaseOnto { repo_path, .. }
+        | RpcRequest::CherryPick { repo_path, .. }
+        | RpcRequest::RevertCommit { repo_path, .. }
+        | RpcRequest::ResetCommit { repo_path, .. }
+        | RpcRequest::PullWithMode { repo_path, .. }
+        | RpcRequest::PushForce { repo_path }
+        | RpcRequest::WriteResolvedFile { repo_path, .. }
+        | RpcRequest::StageDirectory { repo_path, .. }
+        | RpcRequest::UnstageDirectory { repo_path, .. }
+        | RpcRequest::DiscardSubmoduleChanges { repo_path, .. }
+        | RpcRequest::DeleteWorktreeFile { repo_path, .. }
+        | RpcRequest::ResolveSubmoduleConflict { repo_path, .. }
+        | RpcRequest::IgnorePattern { repo_path, .. }
+        | RpcRequest::CommitSubmodule { repo_path, .. }
+        | RpcRequest::CheckoutRemoteBranch { repo_path, .. }
+        | RpcRequest::RestoreFileFromRevision { repo_path, .. }
+        | RpcRequest::CheckoutTag { repo_path, .. }
+        | RpcRequest::DeleteRemoteBranch { repo_path, .. }
+        | RpcRequest::SetUpstream { repo_path, .. }
+        | RpcRequest::ResetBranchToRemote { repo_path, .. }
+        | RpcRequest::AnnotateTag { repo_path, .. }
+        | RpcRequest::DeleteRemoteTag { repo_path, .. }
+        | RpcRequest::PushTag { repo_path, .. }
+        | RpcRequest::StashFile { repo_path, .. }
+        | RpcRequest::StashDirectory { repo_path, .. }
+        | RpcRequest::FetchRemote { repo_path, .. }
+        | RpcRequest::PullBranch { repo_path, .. }
+        | RpcRequest::PullFromRemoteBranchAndTrack { repo_path, .. }
+        | RpcRequest::PushBranch { repo_path, .. }
+        | RpcRequest::PushToRemoteBranchAndTrack { repo_path, .. }
+        | RpcRequest::AddRemote { repo_path, .. }
+        | RpcRequest::EditRemote { repo_path, .. }
+        | RpcRequest::RemoveRemote { repo_path, .. }
+        | RpcRequest::AddWorktree { repo_path, .. }
+        | RpcRequest::RemoveWorktree { repo_path, .. }
+        | RpcRequest::AddSubmodule { repo_path, .. }
+        | RpcRequest::InitSubmodule { repo_path, .. }
+        | RpcRequest::UpdateSubmodule { repo_path, .. }
+        | RpcRequest::RemoveSubmodule { repo_path, .. }
+        | RpcRequest::AbortMerge { repo_path }
+        | RpcRequest::ContinueMerge { repo_path }
+        | RpcRequest::AbortCherryPick { repo_path }
+        | RpcRequest::ContinueCherryPick { repo_path }
+        | RpcRequest::AbortRevert { repo_path }
+        | RpcRequest::ContinueRevert { repo_path }
+        | RpcRequest::ApplyPatch { repo_path, .. }
+        | RpcRequest::RewriteCommit { repo_path, .. }
+        | RpcRequest::ExecuteInteractiveRebase { repo_path, .. }
+        | RpcRequest::AbortRebase { repo_path }
+        | RpcRequest::ContinueRebase { repo_path }
+        | RpcRequest::SkipRebase { repo_path }
+        | RpcRequest::BisectStart { repo_path, .. }
+        | RpcRequest::BisectMark { repo_path, .. }
+        | RpcRequest::BisectReset { repo_path } => Some(repo_path.as_str()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod concurrency_and_conflict_tests {
+    use super::*;
+    use std::process::Command;
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn init_conflicted_repo(root: &Path) {
+        std::fs::create_dir_all(root).expect("create repo dir");
+        run_git(root, &["init", "-b", "main"]);
+        run_git(root, &["config", "user.name", "Test User"]);
+        run_git(root, &["config", "user.email", "test@example.invalid"]);
+        std::fs::write(root.join("conflict.txt"), "base\n").unwrap();
+        run_git(root, &["add", "conflict.txt"]);
+        run_git(root, &["commit", "-m", "base"]);
+
+        run_git(root, &["checkout", "-b", "feature"]);
+        std::fs::write(root.join("conflict.txt"), "feature\n").unwrap();
+        run_git(root, &["commit", "-am", "feature change"]);
+
+        run_git(root, &["checkout", "main"]);
+        std::fs::write(root.join("conflict.txt"), "main\n").unwrap();
+        run_git(root, &["commit", "-am", "main change"]);
+
+        let merge_out = Command::new("git")
+            .current_dir(root)
+            .args(["merge", "feature"])
+            .output()
+            .expect("run git merge");
+        assert!(
+            !merge_out.status.success(),
+            "merge must produce a conflict for test setup"
+        );
+    }
+
+    #[test]
+    fn repo_write_locks_share_mutex_per_repo_and_isolate_across_repos() {
+        let state = ServerState::new(ServerConfig {
+            allowed_root: Some(PathBuf::from("/tmp")),
+            read_only: false,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        });
+        let repo_a = PathBuf::from("/tmp/githunk-lock-a/.git");
+        let repo_b = PathBuf::from("/tmp/githunk-lock-b/.git");
+
+        let lock_a1 = state.repo_write_lock(&repo_a);
+        let lock_a2 = state.repo_write_lock(&repo_a);
+        let lock_b = state.repo_write_lock(&repo_b);
+
+        assert!(Arc::ptr_eq(&lock_a1, &lock_a2), "same repo must share one write mutex");
+        assert!(!Arc::ptr_eq(&lock_a1, &lock_b), "different repos must not block each other");
+
+        let _guard_a = lock_a1.lock().unwrap();
+        assert!(lock_a2.try_lock().is_err(), "second writer on same repo must serialize");
+        assert!(lock_b.try_lock().is_ok(), "writer on another repo must proceed concurrently");
+    }
+
+    #[test]
+    fn write_resolved_file_rejects_already_resolved_conflict_from_stale_session() {
+        let base = std::env::temp_dir().join(format!(
+            "githunk-conflict-guard-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let repo = base.join("repo");
+        init_conflicted_repo(&repo);
+
+        let state = ServerState::new(ServerConfig {
+            allowed_root: Some(base.clone()),
+            read_only: false,
+            auth_token: None,
+            trust_repo_hooks: false,
+            allow_terminal: false,
+        });
+        let session_a = state.new_session();
+        let session_b = state.new_session();
+        let repo_str = repo.to_string_lossy().into_owned();
+
+        // Session A resolves and stages the conflict cleanly.
+        state
+            .dispatch(
+                &session_a,
+                RpcRequest::WriteResolvedFile {
+                    repo_path: repo_str.clone(),
+                    relative_path: "conflict.txt".into(),
+                    content: "resolved by A\n".into(),
+                },
+            )
+            .expect("first session should resolve active conflict");
+
+        // Stale Session B tries to overwrite with its own resolution -> rejected.
+        let err = state
+            .dispatch(
+                &session_b,
+                RpcRequest::WriteResolvedFile {
+                    repo_path: repo_str,
+                    relative_path: "conflict.txt".into(),
+                    content: "stale overwrite by B\n".into(),
+                },
+            )
+            .expect_err("second session must be rejected after conflict was already resolved");
+        assert_eq!(err.code, RpcErrorCode::GitError);
+        assert!(
+            err.message.contains("already resolved or aborted"),
+            "unexpected error message: {}",
+            err.message
+        );
+
+        // File content must still match Session A's resolution.
+        let content = std::fs::read_to_string(repo.join("conflict.txt")).unwrap();
+        assert_eq!(content, "resolved by A\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 #[cfg(test)]

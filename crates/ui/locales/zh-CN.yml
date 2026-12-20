@@ -1113,6 +1113,7 @@ conflict.revert_completed: 还原已完成
 conflict.submodule_banner: "子模块冲突 — 请选择要暂存的提交"
 conflict.submodule_use_worktree: 使用当前工作区
 conflict.submodule_resolved: "已解决子模块 %{path} 的冲突"
+conflict.ended_externally: "合并或变基冲突已在其他会话中结束，已刷新为最新状态。"
 hub.clone: 克隆仓库
 hub.init: 初始化仓库
 repo_dialog.browse: 浏览…

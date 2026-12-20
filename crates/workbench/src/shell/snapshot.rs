@@ -1566,6 +1566,7 @@ impl AppShell {
                 let mut refreshed_common_dir = None;
                 let mut had_conflicts = false;
                 let mut had_merge = false;
+                let mut had_in_progress_op = false;
                 let mut should_notify = show_progress;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation {
@@ -1577,6 +1578,8 @@ impl AppShell {
                     had_merge = tab.merge_head().is_some()
                         || tab.cherry_pick_head().is_some()
                         || tab.revert_head().is_some();
+                    had_in_progress_op = had_merge
+                        || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress);
                     if remaining_spin.is_none() {
                         tab.refreshing = false;
                         tab.manual_refreshing = false;
@@ -1680,12 +1683,39 @@ impl AppShell {
                     app.file_tree_diff.file_tree_revision = None;
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
-                    let first_conflict = current
-                        .read(cx)
-                        .changes()
-                        .iter()
-                        .find(|c| c.is_conflict())
-                        .map(|c| c.path.clone());
+                    let (first_conflict, has_in_progress_op_now) = {
+                        let tab_ref = current.read(cx);
+                        let first = tab_ref
+                            .changes()
+                            .iter()
+                            .find(|c| c.is_conflict())
+                            .map(|c| c.path.clone());
+                        let in_progress = tab_ref.merge_head().is_some()
+                            || tab_ref.cherry_pick_head().is_some()
+                            || tab_ref.revert_head().is_some()
+                            || tab_ref
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.rebase_in_progress);
+                        (first, in_progress)
+                    };
+                    let external_conflict_exit = detect_external_conflict_exit(
+                        !show_progress && !app.file_tree_diff.conflict_advance_after_resolve,
+                        had_conflicts,
+                        had_in_progress_op,
+                        first_conflict.is_some(),
+                        has_in_progress_op_now,
+                    );
+                    if external_conflict_exit {
+                        app.clear_conflict_editor_state();
+                        ui::clear_conflict_editor_caches();
+                        current.update(cx, |tab, cx| {
+                            if tab.notice.is_none() {
+                                tab.notice = Some(t!("conflict.ended_externally").to_string());
+                                cx.notify();
+                            }
+                        });
+                    }
                     if app.file_tree_diff.conflict_advance_after_resolve {
                         app.file_tree_diff.conflict_advance_after_resolve = false;
                         if let Some(next_path) = first_conflict {
@@ -2005,9 +2035,25 @@ fn format_merge_commit_message(
     ui::join_commit_message(&summary, &description)
 }
 
+/// Returns `true` when an active merge/rebase/cherry-pick/revert conflict
+/// session ended externally (e.g. completed or aborted in another client or
+/// terminal) during a background/watcher refresh.
+fn detect_external_conflict_exit(
+    is_external_refresh: bool,
+    had_conflicts: bool,
+    had_in_progress_op: bool,
+    has_conflicts_now: bool,
+    has_in_progress_op_now: bool,
+) -> bool {
+    is_external_refresh
+        && (had_conflicts || had_in_progress_op)
+        && !has_conflicts_now
+        && !has_in_progress_op_now
+}
+
 #[cfg(test)]
 mod tests {
-    use super::format_merge_commit_message;
+    use super::{detect_external_conflict_exit, format_merge_commit_message};
 
     #[test]
     fn format_merge_commit_message_skips_comments_and_lists_conflicts() {
@@ -2032,5 +2078,17 @@ mod tests {
             format_merge_commit_message(None, &[], "Revert commit"),
             "Revert commit"
         );
+    }
+
+    #[test]
+    fn detect_external_conflict_exit_triggers_only_on_external_completion_or_abort() {
+        assert!(detect_external_conflict_exit(true, true, true, false, false));
+        assert!(detect_external_conflict_exit(true, false, true, false, false));
+        // Still in merge/rebase (e.g. user resolved last file, waiting for Complete Merge).
+        assert!(!detect_external_conflict_exit(true, true, true, false, true));
+        // Local user-initiated refresh (not external).
+        assert!(!detect_external_conflict_exit(false, true, true, false, false));
+        // No prior conflict or merge/rebase operation.
+        assert!(!detect_external_conflict_exit(true, false, false, false, false));
     }
 }

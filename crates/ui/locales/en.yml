@@ -1113,6 +1113,7 @@ conflict.revert_completed: Revert completed
 conflict.submodule_banner: "Submodule conflict — choose which commit to stage"
 conflict.submodule_use_worktree: Stage Working Tree
 conflict.submodule_resolved: "Resolved submodule conflict for %{path}"
+conflict.ended_externally: "Merge or rebase conflict ended in another session; view updated."
 hub.clone: Clone repository
 hub.init: Initialize repository
 repo_dialog.browse: Browse…

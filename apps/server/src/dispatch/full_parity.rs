@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use githunk_git_core::RepoContextExt;
 use githunk_git_types::{
     BatchPullStrategy, BisectMark, CommitPair, CommitPatchKind, FileChange, RebasePlanItem,
     RepoContext, RepoSnapshot, Rewrite, SubmoduleConflictResolution, WatchScope,
@@ -574,6 +575,7 @@ impl ServerState {
                 let resolution: SubmoduleConflictResolution =
                     decode_bytes(&resolution_bytes, "SubmoduleConflictResolution")?;
                 let ctx = self.resolve_allowed_repo(&repo_path)?;
+                self.ensure_path_is_unmerged(&ctx, &relative_path)?;
                 githunk_git_core::resolve_submodule_conflict(
                     &self.cli,
                     &ctx,
@@ -830,6 +832,12 @@ impl ServerState {
                 let canonical = self.validate_and_canonicalize_dir(&path)?;
                 let strategy: BatchPullStrategy =
                     decode_bytes(&strategy_bytes, "BatchPullStrategy")?;
+                let repo_lock = RepoContext::open(&canonical)
+                    .ok()
+                    .map(|ctx| self.repo_write_lock(&ctx.common_dir));
+                let _write_guard = repo_lock
+                    .as_ref()
+                    .map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));
                 let outcome =
                     githunk_git_core::batch_pull_repository(&self.cli, &canonical, strategy);
                 encode_bytes(&outcome)
