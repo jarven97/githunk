@@ -22,6 +22,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 pub mod accounts;
 mod auth_dialog;
 pub mod remote_repo_dialog;
+mod review_dialog;
 mod sidebar;
 #[cfg(test)]
 mod tests;

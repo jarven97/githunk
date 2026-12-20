@@ -8,7 +8,7 @@ use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsStore}
 use githunk_plugin_forge_api::{
     AccountMatchReason, CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeItemState,
     ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeStateFilter, IssueSummary, ListIssueQuery,
-    ListPrQuery, PullRequestSummary, ResolvedForgeRemote, ReviewDecision, branch_name_for_issue,
+    ListPrQuery, PullRequestSummary, ResolvedForgeRemote, branch_name_for_issue,
     read_git_user_email, resolve_account_for_repo,
 };
 use gpui_kit::assets::IconName as AssetIconName;
@@ -26,13 +26,13 @@ use gpui_kit::{
 };
 
 use crate::accounts::{
-    build_submit_review_request_from_comments, ci_badge_label, is_access_denied_error,
-    is_auth_recoverable_error, load_forge_config, match_reason_label, repo_binding_key,
-    restore_account_token_from_host, save_forge_config, state_badge_label,
-    sync_custom_hosts_from_config,
+    ci_badge_label, is_access_denied_error, is_auth_recoverable_error, load_forge_config,
+    match_reason_label, repo_binding_key, restore_account_token_from_host, save_forge_config,
+    state_badge_label, sync_custom_hosts_from_config,
 };
 use crate::auth_dialog::open_forge_auth_dialog;
 use crate::provider_icon_path;
+use crate::review_dialog::{decision_label_zh, open_push_review_dialog};
 
 const PAGE_SIZE: u32 = 30;
 const MAX_SIDEBAR_CACHE_ENTRIES: usize = 32;
@@ -1457,12 +1457,6 @@ impl Render for ForgeSidebarPanelView {
 
             match self.mode {
                 ForgeSidebarMode::PullRequests => {
-                    let review_req = Rc::new(build_submit_review_request_from_comments(
-                        "Submitted from GitHunk Review Ledger".into(),
-                        ReviewDecision::Comment,
-                        None,
-                        &[],
-                    ));
                     for pr in &self.prs {
                         let number = pr.number;
                         let url = pr.url.clone();
@@ -1472,7 +1466,7 @@ impl Render for ForgeSidebarPanelView {
                         let ci_label = ci_badge_label(pr.ci_state);
                         let prov_rev = Rc::clone(&provider);
                         let repo_rev = repo.clone();
-                        let rev_req = Rc::clone(&review_req);
+                        let pr_for_review = pr.clone();
                         let host_open = host_api.clone();
 
                         list = list.child(
@@ -1543,32 +1537,44 @@ impl Render for ForgeSidebarPanelView {
                                             .ghost()
                                             .xsmall()
                                             .label("Push Review")
-                                            .on_click(cx.listener(move |_view, _, _, cx| {
-                                                let prov = Rc::clone(&prov_rev);
-                                                let repo = repo_rev.clone();
-                                                let req = (*rev_req).clone();
-                                                cx.spawn(async move |this, cx| {
-                                                    let res =
-                                                        prov.submit_review(&repo, number, req).await;
-                                                    let _ = this.update(cx, |view, cx| {
-                                                        match res {
-                                                            Ok(()) => {
-                                                                view.status = Some(format!(
-                                                                    "已提交评审到 #{number}"
-                                                                ));
-                                                                view.error = None;
-                                                                view.error_needs_auth = false;
-                                                            }
-                                                            Err(err) => {
-                                                                view.error_needs_auth =
-                                                                    is_auth_recoverable_error(&err);
-                                                                view.error = Some(err.to_string());
-                                                            }
-                                                        }
+                                            .tooltip("向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）")
+                                            .on_click(cx.listener(move |view, _, window, cx| {
+                                                let this_auth = cx.weak_entity();
+                                                let on_open_auth:
+                                                    Rc<dyn Fn(&mut Window, &mut App)> =
+                                                    Rc::new(move |window, cx| {
+                                                        let _ = this_auth.update(cx, |v, cx| {
+                                                            v.open_auth(window, cx);
+                                                        });
+                                                    });
+                                                let this_done = cx.weak_entity();
+                                                let on_submitted: Rc<
+                                                    dyn Fn(
+                                                        u64,
+                                                        githunk_plugin_forge_api::ReviewDecision,
+                                                        &mut App,
+                                                    ),
+                                                > = Rc::new(move |pr_num, decision, cx| {
+                                                    let _ = this_done.update(cx, |v, cx| {
+                                                        v.status = Some(format!(
+                                                            "已向 #{pr_num} 提交评审（{}）",
+                                                            decision_label_zh(decision)
+                                                        ));
+                                                        v.error = None;
+                                                        v.error_needs_auth = false;
                                                         cx.notify();
                                                     });
-                                                })
-                                                .detach();
+                                                });
+                                                open_push_review_dialog(
+                                                    Rc::clone(&prov_rev),
+                                                    repo_rev.clone(),
+                                                    pr_for_review.clone(),
+                                                    view.authenticated,
+                                                    on_open_auth,
+                                                    on_submitted,
+                                                    window,
+                                                    cx,
+                                                );
                                             })),
                                         )
                                         .child(
