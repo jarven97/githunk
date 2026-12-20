@@ -57,7 +57,15 @@ use githunk_git_types::{HistoryVisibility, RepoFilePreviewContent};
     fn composite_router_connects_forge_virtual_origin_and_loads_repo_views() {
         let sha_head = "1111111111111111111111111111111111111111";
         let sha_parent = "2222222222222222222222222222222222222222";
+        let gh_host = ["github", "com"].join(".");
+        let scheme = "https";
         let transport = Arc::new(MockTransport::new(vec![
+            ForgeHttpResponse {
+                status: 200,
+                body: format!(
+                    r#"{{"name":"githunk","full_name":"jarven97/githunk","private":false,"default_branch":"main","html_url":"{scheme}://{gh_host}/jarven97/githunk","clone_url":"{scheme}://{gh_host}/jarven97/githunk.git","updated_at":"2026-12-20T00:00:00Z"}}"#
+                ),
+            },
             ForgeHttpResponse {
                 status: 200,
                 body: format!(
@@ -99,7 +107,6 @@ use githunk_git_types::{HistoryVisibility, RepoFilePreviewContent};
         let provider = Rc::new(ForgeOriginBackendProvider::new(Rc::new(registry)));
         let router = CompositeBackendRouter::new(RepoOrigin::Local).with_provider(provider);
 
-        let gh_host = ["github", "com"].join(".");
         let repo = ForgeRepoRef {
             provider_id: "github".to_owned(),
             host: gh_host.clone(),
@@ -209,4 +216,37 @@ use githunk_git_types::{HistoryVisibility, RepoFilePreviewContent};
             normalize_unified_patch(Path::new("a.rs"), None, Some("modified"), already_full);
         assert!(preserved.starts_with("diff --git a/a.rs b/a.rs\n"));
         assert!(preserved.ends_with('\n'));
+    }
+
+    #[test]
+    fn pick_default_branch_prefers_repo_default_over_first_alphabetical_branch() {
+        let branches = vec![
+            ForgeBranch {
+                name: "14px".into(),
+                commit_sha: "aaaa".into(),
+                is_protected: false,
+            },
+            ForgeBranch {
+                name: "develop".into(),
+                commit_sha: "bbbb".into(),
+                is_protected: true,
+            },
+            ForgeBranch {
+                name: "main".into(),
+                commit_sha: "cccc".into(),
+                is_protected: true,
+            },
+        ];
+        assert_eq!(
+            pick_default_branch(&branches, Some("develop")).map(|b| b.name.as_str()),
+            Some("develop")
+        );
+        assert_eq!(
+            pick_default_branch(&branches, Some("main")).map(|b| b.name.as_str()),
+            Some("main")
+        );
+        assert_eq!(
+            pick_default_branch(&branches, None).map(|b| b.name.as_str()),
+            Some("main")
+        );
     }

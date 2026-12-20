@@ -44,11 +44,14 @@ impl GitHubForgeProvider {
     }
 
 
-    pub(crate) fn list_branches_impl(&self, repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeBranch>> {
+    pub(crate) fn get_repository_impl(
+        &self,
+        repo: &ForgeRepoRef,
+    ) -> ForgeFuture<ForgeRepositorySummary> {
         let http_req = ForgeHttpRequest {
             method: HttpMethod::Get,
             url: format!(
-                "{}/repos/{}/{}/branches?per_page=100",
+                "{}/repos/{}/{}",
                 Self::api_base_url(&repo.host),
                 repo.namespace,
                 repo.name
@@ -60,42 +63,81 @@ impl GitHubForgeProvider {
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
             let response = transport.send(http_req).await?;
-            let items: Vec<GhBranch> = Self::parse_json(&host, &response)?;
-            Ok(items
-                .into_iter()
-                .map(|b| ForgeBranch {
+            let item: GhRepo = Self::parse_json(&host, &response)?;
+            Ok(item.into_summary(&host))
+        })
+    }
+
+    pub(crate) fn list_branches_impl(&self, repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeBranch>> {
+        const PER_PAGE: usize = 100;
+        const MAX_PAGES: u32 = 10;
+        let base_url = format!(
+            "{}/repos/{}/{}/branches",
+            Self::api_base_url(&repo.host),
+            repo.namespace,
+            repo.name
+        );
+        let headers = self.build_headers(&repo.host, false);
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let mut all = Vec::new();
+            for page in 1..=MAX_PAGES {
+                let http_req = ForgeHttpRequest {
+                    method: HttpMethod::Get,
+                    url: format!("{base_url}?per_page={PER_PAGE}&page={page}"),
+                    headers: headers.clone(),
+                    body: None,
+                };
+                let response = transport.send(http_req).await?;
+                let items: Vec<GhBranch> = Self::parse_json(&host, &response)?;
+                let count = items.len();
+                all.extend(items.into_iter().map(|b| ForgeBranch {
                     name: b.name,
                     commit_sha: b.commit.sha,
                     is_protected: b.protected,
-                })
-                .collect())
+                }));
+                if count < PER_PAGE {
+                    break;
+                }
+            }
+            Ok(all)
         })
     }
 
     pub(crate) fn list_tags_impl(&self, repo: &ForgeRepoRef) -> ForgeFuture<Vec<ForgeTag>> {
-        let http_req = ForgeHttpRequest {
-            method: HttpMethod::Get,
-            url: format!(
-                "{}/repos/{}/{}/tags?per_page=100",
-                Self::api_base_url(&repo.host),
-                repo.namespace,
-                repo.name
-            ),
-            headers: self.build_headers(&repo.host, false),
-            body: None,
-        };
+        const PER_PAGE: usize = 100;
+        const MAX_PAGES: u32 = 10;
+        let base_url = format!(
+            "{}/repos/{}/{}/tags",
+            Self::api_base_url(&repo.host),
+            repo.namespace,
+            repo.name
+        );
+        let headers = self.build_headers(&repo.host, false);
         let host = repo.host.clone();
         let transport = Arc::clone(&self.transport);
         Box::pin(async move {
-            let response = transport.send(http_req).await?;
-            let items: Vec<GhTag> = Self::parse_json(&host, &response)?;
-            Ok(items
-                .into_iter()
-                .map(|t| ForgeTag {
+            let mut all = Vec::new();
+            for page in 1..=MAX_PAGES {
+                let http_req = ForgeHttpRequest {
+                    method: HttpMethod::Get,
+                    url: format!("{base_url}?per_page={PER_PAGE}&page={page}"),
+                    headers: headers.clone(),
+                    body: None,
+                };
+                let response = transport.send(http_req).await?;
+                let items: Vec<GhTag> = Self::parse_json(&host, &response)?;
+                let count = items.len();
+                all.extend(items.into_iter().map(|t| ForgeTag {
                     name: t.name,
                     commit_sha: t.commit.sha,
-                })
-                .collect())
+                }));
+                if count < PER_PAGE {
+                    break;
+                }
+            }
+            Ok(all)
         })
     }
 

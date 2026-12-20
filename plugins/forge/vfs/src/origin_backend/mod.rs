@@ -165,14 +165,43 @@ impl OriginBackendProvider for ForgeOriginBackendProvider {
                 ))
             })?;
 
-            let branches = provider
+            let repo_meta = provider.get_repository(&repo).await.ok();
+            let preferred_default = repo_meta
+                .as_ref()
+                .and_then(|meta| meta.default_branch.as_deref())
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+
+            let mut branches = provider
                 .list_branches(&repo)
                 .await
                 .map_err(map_forge_err)?;
-            let default_branch = pick_default_branch(&branches);
+            if let Some(default_name) = preferred_default
+                && !branches.iter().any(|b| b.name == default_name)
+            {
+                let head_sha = provider
+                    .list_commits(&repo, default_name, 1, 1)
+                    .await
+                    .ok()
+                    .and_then(|commits| commits.into_iter().next())
+                    .map(|c| c.sha)
+                    .unwrap_or_default();
+                branches.insert(
+                    0,
+                    ForgeBranch {
+                        name: default_name.to_owned(),
+                        commit_sha: head_sha,
+                        is_protected: false,
+                    },
+                );
+            }
+            let default_branch = pick_default_branch(&branches, preferred_default);
             let (branch_name, head_sha) = match default_branch {
                 Some(branch) => (branch.name.clone(), branch.commit_sha.clone()),
-                None => ("main".to_owned(), String::new()),
+                None => (
+                    preferred_default.unwrap_or("main").to_owned(),
+                    String::new(),
+                ),
             };
 
             let read_only = !provider.has_token(&repo.host);
@@ -225,7 +254,15 @@ impl OriginBackendProvider for ForgeOriginBackendProvider {
     }
 }
 
-fn pick_default_branch(branches: &[ForgeBranch]) -> Option<&ForgeBranch> {
+pub(super) fn pick_default_branch<'a>(
+    branches: &'a [ForgeBranch],
+    preferred_default: Option<&str>,
+) -> Option<&'a ForgeBranch> {
+    if let Some(preferred) = preferred_default.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(found) = branches.iter().find(|b| b.name == preferred)
+    {
+        return Some(found);
+    }
     branches
         .iter()
         .find(|b| b.name == "main")

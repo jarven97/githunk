@@ -120,9 +120,27 @@ pub fn open_clone_repository_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_clone_repository_dialog_with_url(host, None, on_clone, window, cx);
+}
+
+pub fn open_clone_repository_dialog_with_url(
+    host: Arc<dyn AppHost>,
+    initial_url: Option<String>,
+    on_clone: CloneRepositoryCallback,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let prefilled_url = initial_url
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let has_prefilled_url = prefilled_url.is_some();
     let url_input = cx.new(|cx| {
-        InputState::new(window, cx)
-            .placeholder(crate::t!("repo_dialog.clone_url_placeholder").to_string())
+        let mut input = InputState::new(window, cx)
+            .placeholder(crate::t!("repo_dialog.clone_url_placeholder").to_string());
+        if let Some(url) = prefilled_url {
+            input.set_value(url, window, cx);
+        }
+        input
     });
     let dir_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx)
@@ -314,7 +332,11 @@ pub fn open_clone_repository_dialog(
     };
 
     window.defer(cx, move |window, cx| {
-        let focus_target = url_input.clone();
+        let focus_target = if has_prefilled_url {
+            dir_input.clone()
+        } else {
+            url_input.clone()
+        };
         window.defer(cx, move |window, cx| {
             focus_target.read(cx).focus_handle(cx).focus(window, cx);
         });

@@ -2569,9 +2569,19 @@ impl AppShell {
     }
 
     pub fn open_clone_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_clone_dialog_with_url(None, window, cx);
+    }
+
+    pub fn open_clone_dialog_with_url(
+        &mut self,
+        initial_url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let app_weak = cx.weak_entity();
-        ui::open_clone_repository_dialog(
+        ui::open_clone_repository_dialog_with_url(
             Arc::clone(&self.host),
+            initial_url,
             std::rc::Rc::new(move |url, destination, options, cx| {
                 match app_weak.update(cx, |app, cx| {
                     app.start_clone_repository(url, destination, options, cx)

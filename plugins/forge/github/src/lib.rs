@@ -265,6 +265,10 @@ impl ForgeProvider for GitHubForgeProvider {
         self.create_issue_impl(repo, request)
     }
 
+    fn get_repository(&self, repo: &ForgeRepoRef) -> ForgeFuture<ForgeRepositorySummary> {
+        self.get_repository_impl(repo)
+    }
+
     fn list_user_repositories(
         &self,
         host: &str,

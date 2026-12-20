@@ -165,6 +165,15 @@ pub trait ForgeProvider: 'static {
 
     // ---- Account Repositories & CI ----
 
+    fn get_repository(&self, repo: &ForgeRepoRef) -> ForgeFuture<ForgeRepositorySummary> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "get_repository not supported for {host}"
+            )))
+        })
+    }
+
     fn list_user_repositories(
         &self,
         host: &str,

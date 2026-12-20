@@ -98,6 +98,11 @@ impl CommandMarker for ForgeIssuesCommand {
     const ID: &'static str = "forge.issues";
 }
 
+pub struct ForgeCloneToLocalCommand;
+impl CommandMarker for ForgeCloneToLocalCommand {
+    const ID: &'static str = "forge.clone_to_local";
+}
+
 impl ForgePlugin {
     pub const ID: &'static str = "githunk.forge";
     pub const CMD_AUTH: &'static str = ForgeAuthCommand::ID;
@@ -105,6 +110,7 @@ impl ForgePlugin {
     pub const CMD_OPEN_GITLAB_REPO: &'static str = ForgeOpenGitLabRepoCommand::ID;
     pub const CMD_PULL_REQUESTS: &'static str = ForgePullRequestsCommand::ID;
     pub const CMD_ISSUES: &'static str = ForgeIssuesCommand::ID;
+    pub const CMD_CLONE_TO_LOCAL: &'static str = ForgeCloneToLocalCommand::ID;
     pub const VIEW_PULL_REQUESTS: &'static str = "forge.sidebar.pull_requests";
     pub const VIEW_ISSUES: &'static str = "forge.sidebar.issues";
 
@@ -321,6 +327,7 @@ impl WorkbenchPlugin for ForgePlugin {
     fn origin_default_workspace(
         &self,
         origin: &githunk_git_types::RepoOrigin,
+        settings: &PluginSettingsStore,
     ) -> Option<(String, WorkspaceColor)> {
         let githunk_git_types::RepoOrigin::Virtual {
             provider_id,
@@ -334,11 +341,33 @@ impl WorkbenchPlugin for ForgePlugin {
             return None;
         }
         let repo = githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
-        match repo.provider_id.as_str() {
-            "github" => Some(("GitHub".to_owned(), WorkspaceColor::Purple)),
-            "gitlab" => Some(("GitLab".to_owned(), WorkspaceColor::Orange)),
-            _ => None,
+        let (base_label, color) = match repo.provider_id.as_str() {
+            "github" => ("GitHub", WorkspaceColor::Purple),
+            "gitlab" => ("GitLab", WorkspaceColor::Orange),
+            _ => return None,
+        };
+        let config = load_forge_config(settings);
+        let provider_account_count = config
+            .accounts
+            .iter()
+            .filter(|acc| acc.provider == repo.provider_id)
+            .count();
+        if provider_account_count > 1 {
+            let binding_key = accounts::repo_binding_key(&repo);
+            if let Some(resolved) = githunk_plugin_forge_api::resolve_account_for_repo(
+                &config,
+                &repo,
+                &[binding_key.as_str()],
+                None,
+                None,
+            ) {
+                let login = resolved.account.login.trim();
+                if !login.is_empty() {
+                    return Some((format!("{base_label} · @{login}"), color));
+                }
+            }
         }
+        Some((base_label.to_owned(), color))
     }
 
     fn origin_display_path(&self, origin: &githunk_git_types::RepoOrigin) -> Option<String> {
@@ -399,7 +428,28 @@ impl WorkbenchPlugin for ForgePlugin {
                 accounts.tooltip = Some(t!("forge.hub.accounts_tooltip").to_string());
                 vec![accounts]
             }
-            UiSlot::RepoToolbar => Vec::new(),
+            UiSlot::RepoToolbar => {
+                if !ctx.host.capabilities().can_open_in_external_app {
+                    return Vec::new();
+                }
+                let is_forge_vfs = ctx.active_repo.as_ref().is_some_and(|repo| {
+                    matches!(
+                        &repo.origin,
+                        githunk_git_types::RepoOrigin::Virtual { provider_id, .. }
+                            if provider_id == githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID
+                    )
+                });
+                if !is_forge_vfs {
+                    return Vec::new();
+                }
+                let mut clone_btn = UiItemContribution::new(
+                    Self::CMD_CLONE_TO_LOCAL,
+                    t!("forge.toolbar.clone_to_local").to_string(),
+                    AssetIconName::Download,
+                );
+                clone_btn.tooltip = Some(t!("forge.toolbar.clone_to_local_tooltip").to_string());
+                vec![clone_btn]
+            }
             _ => Vec::new(),
         }
     }
@@ -605,6 +655,31 @@ impl WorkbenchPlugin for ForgePlugin {
             }
             Self::CMD_ISSUES => {
                 (ctx.open_sidebar_view)(Self::VIEW_ISSUES, window, cx);
+                true
+            }
+            Self::CMD_CLONE_TO_LOCAL => {
+                let clone_url = ctx.active_repo.as_ref().and_then(|repo| {
+                    let githunk_git_types::RepoOrigin::Virtual {
+                        provider_id,
+                        locator,
+                        ..
+                    } = &repo.origin
+                    else {
+                        return None;
+                    };
+                    if provider_id != githunk_plugin_forge_vfs::FORGE_VIRTUAL_PROVIDER_ID {
+                        return None;
+                    }
+                    let forge_repo =
+                        githunk_plugin_forge_vfs::parse_forge_virtual_locator(locator)?;
+                    let scheme = "https";
+                    Some(format!(
+                        "{scheme}://{}/{}.git",
+                        forge_repo.host,
+                        forge_repo.full_name()
+                    ))
+                });
+                (ctx.open_clone_dialog)(clone_url, window, cx);
                 true
             }
             _ => false,

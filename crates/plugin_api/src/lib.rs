@@ -134,6 +134,7 @@ pub struct PluginContext {
     pub refresh_active_tab: Rc<dyn Fn(&mut App)>,
     pub notify: Rc<dyn Fn(&mut App)>,
     pub open_sidebar_view: Rc<dyn Fn(&str, &mut Window, &mut App)>,
+    pub open_clone_dialog: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
 }
 
 impl PluginContext {
@@ -284,6 +285,7 @@ pub trait WorkbenchPlugin: 'static {
     fn origin_default_workspace(
         &self,
         _origin: &githunk_git_types::RepoOrigin,
+        _settings: &PluginSettingsStore,
     ) -> Option<(String, githunk_git_types::workspace::WorkspaceColor)> {
         None
     }
@@ -763,7 +765,10 @@ impl PluginHost {
             if matches!(entry.status, PluginStatus::Failed(_) | PluginStatus::Unmounted) {
                 continue;
             }
-            if let Some(ws) = entry.plugin.origin_default_workspace(origin) {
+            if let Some(ws) = entry
+                .plugin
+                .origin_default_workspace(origin, &self.settings_store)
+            {
                 return Some(ws);
             }
         }
@@ -1177,6 +1182,7 @@ mod tests {
             refresh_active_tab: Rc::new(|_| {}),
             notify: Rc::new(|_| {}),
             open_sidebar_view: Rc::new(|_, _, _| {}),
+            open_clone_dialog: Rc::new(|_, _, _| {}),
         }
     }
 

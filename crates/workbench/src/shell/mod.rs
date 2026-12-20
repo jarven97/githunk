@@ -1998,6 +1998,7 @@ impl AppShell {
         let app_refresh = cx.weak_entity();
         let app_notify = cx.weak_entity();
         let app_open_sidebar = cx.weak_entity();
+        let app_open_clone = cx.weak_entity();
         crate::plugin::PluginContext {
             active_repo: self.active_repo_info(cx),
             host: Arc::clone(&self.host),
@@ -2040,6 +2041,13 @@ impl AppShell {
                 app_open_sidebar
                     .update(cx, |app, cx| {
                         app.open_plugin_sidebar_view(&view_id, window, cx);
+                    })
+                    .ok();
+            }),
+            open_clone_dialog: Rc::new(move |initial_url, window, cx| {
+                app_open_clone
+                    .update(cx, |app, cx| {
+                        app.open_clone_dialog_with_url(initial_url, window, cx);
                     })
                     .ok();
             }),

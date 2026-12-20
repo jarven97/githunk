@@ -1133,16 +1133,77 @@ use std::sync::{Arc, Mutex};
             plugin.origin_tab_icon(&gl_origin),
             Some((GITLAB_ICON_PATH.to_owned(), Some(format!("GitLab ({gl_host})"))))
         );
+        let settings = PluginSettingsStore::default();
         assert_eq!(
-            plugin.origin_default_workspace(&gh_origin),
+            plugin.origin_default_workspace(&gh_origin, &settings),
             Some(("GitHub".to_owned(), WorkspaceColor::Purple))
         );
         assert_eq!(
-            plugin.origin_default_workspace(&gl_origin),
+            plugin.origin_default_workspace(&gl_origin, &settings),
             Some(("GitLab".to_owned(), WorkspaceColor::Orange))
         );
         assert!(plugin.origin_tab_icon(&githunk_git_types::RepoOrigin::Local).is_none());
-        assert!(plugin.origin_default_workspace(&githunk_git_types::RepoOrigin::Local).is_none());
+        assert!(
+            plugin
+                .origin_default_workspace(&githunk_git_types::RepoOrigin::Local, &settings)
+                .is_none()
+        );
+
+        // With multiple GitHub accounts, workspace name includes the bound/resolved account login.
+        let mut cfg = ForgePluginConfig::default();
+        let acc1 = ForgeAccountRecord::make_id("github", &gh_host, "personal");
+        let acc2 = ForgeAccountRecord::make_id("github", &gh_host, "work");
+        cfg.upsert_account(ForgeAccountRecord {
+            id: acc1.clone(),
+            provider: "github".into(),
+            host: gh_host.clone(),
+            login: "personal".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            ssh_hosts: Vec::new(),
+            is_default: true,
+        });
+        cfg.upsert_account(ForgeAccountRecord {
+            id: acc2.clone(),
+            provider: "github".into(),
+            host: gh_host.clone(),
+            login: "work".into(),
+            display_name: None,
+            emails: Vec::new(),
+            orgs: Vec::new(),
+            ssh_hosts: Vec::new(),
+            is_default: false,
+        });
+        cfg.bind_repo(format!("github:{gh_host}/jarven97/githunk"), &acc2);
+        save_forge_config(&settings, &cfg);
+        assert_eq!(
+            plugin.origin_default_workspace(&gh_origin, &settings),
+            Some(("GitHub · @work".to_owned(), WorkspaceColor::Purple))
+        );
+
+        // RepoToolbar emits Clone to Local for Forge VFS repos on desktop hosts.
+        let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+        let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+            githunk_backend::CompositeBackendRouter::new(githunk_git_types::RepoOrigin::Local),
+        );
+        let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+        let vfs_plugin = ForgePlugin::new().with_provider(Rc::new(DummyForgeProvider::new()));
+        let vfs_ctx = PluginReadContext {
+            active_repo: Some(ActiveRepoInfo {
+                origin: gh_origin,
+                worktree_path: PathBuf::from(format!("/{gh_host}/jarven97/githunk")),
+                remotes: Vec::new(),
+                head_branch: Some("main".into()),
+            }),
+            host: &host,
+            router: &router,
+            services: &services,
+            settings: &settings,
+        };
+        let toolbar_items = vfs_plugin.ui_items(UiSlot::RepoToolbar, &vfs_ctx);
+        assert_eq!(toolbar_items.len(), 1);
+        assert_eq!(toolbar_items[0].id, ForgePlugin::CMD_CLONE_TO_LOCAL);
     }
 
     #[test]
