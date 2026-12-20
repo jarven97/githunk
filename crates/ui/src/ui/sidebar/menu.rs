@@ -694,5 +694,19 @@ pub(super) fn build_sidebar_context_menu(
 }
 
 pub(super) fn default_submodule_commit_message(relative: &Path) -> String {
-    format!("update submodule {}", relative.display())
+    format!("Update submodule {}", relative.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_submodule_commit_message;
+    use std::path::Path;
+
+    #[test]
+    fn default_submodule_commit_message_capitalizes_update() {
+        assert_eq!(
+            default_submodule_commit_message(Path::new("vendor/foo")),
+            "Update submodule vendor/foo"
+        );
+    }
 }
