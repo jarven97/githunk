@@ -19,6 +19,14 @@ use rust_i18n::t;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+pub(crate) fn is_zh_locale() -> bool {
+    rust_i18n::locale().to_ascii_lowercase().starts_with("zh")
+}
+
+pub(crate) fn tr(zh: &'static str, en: &'static str) -> &'static str {
+    if is_zh_locale() { zh } else { en }
+}
+
 pub mod accounts;
 mod auth_dialog;
 pub mod remote_repo_dialog;

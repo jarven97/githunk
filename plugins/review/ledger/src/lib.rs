@@ -14,8 +14,10 @@ pub use local_async_store::LocalAsyncReviewStore;
 #[cfg(not(target_family = "wasm"))]
 pub use local_store::{LocalReviewStore, default_reviews_dir};
 pub use markdown::{
-    ReviewMarkdownInput, format_multi_repo_review_markdown, format_review_markdown,
-    format_single_comment_markdown, suggested_multi_repo_review_markdown_filename,
+    MarkdownLocale, ReviewMarkdownInput, format_multi_repo_review_markdown,
+    format_multi_repo_review_markdown_with_locale, format_review_markdown,
+    format_review_markdown_with_locale, format_single_comment_markdown,
+    format_single_comment_markdown_with_locale, suggested_multi_repo_review_markdown_filename,
     suggested_review_markdown_filename,
 };
 pub use model::{
@@ -438,5 +440,37 @@ mod tests {
             None,
         );
         assert!(single_md.contains("fn charge(amount: u64)"));
+    }
+
+    #[test]
+    fn english_markdown_export_uses_english_labels() {
+        let record = sample_record("r-en", "GitHunk", 1_700_000_000);
+        let empty = HashMap::new();
+        let md = format_review_markdown_with_locale(&record, "GitHunk", &empty, MarkdownLocale::En);
+        assert!(md.contains("### Code Review Feedback — `GitHunk`"));
+        assert!(md.contains(
+            "- Verdict: **Changes Requested** (Blocker 1 · Major 0 · Suggestion 0 · Note 1)"
+        ));
+        assert!(md.contains("- Reviewer: Jarven"));
+        assert!(md.contains("- Author: Alice"));
+        assert!(md.contains("**[Blocker][Bug] L42–L48**"));
+
+        let multi = format_multi_repo_review_markdown_with_locale(
+            &[ReviewMarkdownInput {
+                record: &record,
+                repo_display_name: "GitHunk",
+                excerpts: &empty,
+            }],
+            None,
+            MarkdownLocale::En,
+        );
+        assert!(multi.contains("# Multi-Repo Code Review Summary"));
+        assert!(
+            multi.contains(
+                "| Repository | Target | Verdict | Blocker | Major | Suggestion | Note |"
+            )
+        );
+        assert_eq!(MarkdownLocale::from_locale("en-US"), MarkdownLocale::En);
+        assert_eq!(MarkdownLocale::from_locale("zh-CN"), MarkdownLocale::ZhCn);
     }
 }

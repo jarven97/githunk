@@ -33,7 +33,8 @@ use crate::accounts::{
 };
 use crate::auth_dialog::open_forge_auth_dialog;
 use crate::provider_icon_path;
-use crate::review_dialog::{decision_label_zh, open_push_review_dialog};
+use crate::review_dialog::{decision_label, open_push_review_dialog};
+use crate::{is_zh_locale, tr};
 
 const PAGE_SIZE: u32 = 30;
 const MAX_SIDEBAR_CACHE_ENTRIES: usize = 32;
@@ -253,19 +254,21 @@ impl ForgeSidebarPanelView {
         cx: &mut Context<Self>,
     ) -> Self {
         let title_placeholder = match mode {
-            ForgeSidebarMode::PullRequests => "PR / MR 标题",
-            ForgeSidebarMode::Issues => "Issue 标题",
+            ForgeSidebarMode::PullRequests => tr("PR / MR 标题", "PR / MR title"),
+            ForgeSidebarMode::Issues => tr("Issue 标题", "Issue title"),
         };
         let title_input = cx.new(|cx| InputState::new(window, cx).placeholder(title_placeholder));
-        let source_input = cx.new(|cx| InputState::new(window, cx).placeholder("源分支"));
+        let source_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("源分支", "Source branch")));
         let target_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("目标分支");
+            let mut input =
+                InputState::new(window, cx).placeholder(tr("目标分支", "Target branch"));
             input.set_value("main", window, cx);
             input
         });
         let body_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("描述...")
+                .placeholder(tr("描述...", "Description..."))
                 .soft_wrap(true)
         });
         let initial_rev = auth_revision.get();
@@ -399,7 +402,11 @@ impl ForgeSidebarPanelView {
         let next_rev = self.auth_revision.get().wrapping_add(1);
         self.auth_revision.set(next_rev);
         self.last_auth_revision = next_rev;
-        self.status = Some(format!("已切换到账号 @{login} 并绑定当前仓库"));
+        self.status = Some(if is_zh_locale() {
+            format!("已切换到账号 @{login} 并绑定当前仓库")
+        } else {
+            format!("Switched to @{login} and bound to this repository")
+        });
         self.error = None;
         self.error_needs_auth = false;
         self.error_is_access_denied = false;
@@ -935,7 +942,7 @@ impl ForgeSidebarPanelView {
         let title = self.title_input.read(cx).value().trim().to_owned();
         let body = self.body_input.read(cx).value().to_string();
         if title.is_empty() {
-            self.error = Some("标题不能为空".to_owned());
+            self.error = Some(tr("标题不能为空", "Title cannot be empty").to_owned());
             self.error_needs_auth = false;
             cx.notify();
             return;
@@ -945,7 +952,13 @@ impl ForgeSidebarPanelView {
                 let source = self.source_input.read(cx).value().trim().to_owned();
                 let target = self.target_input.read(cx).value().trim().to_owned();
                 if source.is_empty() || target.is_empty() {
-                    self.error = Some("源分支和目标分支不能为空".to_owned());
+                    self.error = Some(
+                        tr(
+                            "源分支和目标分支不能为空",
+                            "Source and target branches cannot be empty",
+                        )
+                        .to_owned(),
+                    );
                     self.error_needs_auth = false;
                     cx.notify();
                     return;
@@ -976,7 +989,11 @@ impl ForgeSidebarPanelView {
                         match res {
                             Ok(pr) => {
                                 view.creating = false;
-                                view.status = Some(format!("已创建 PR #{}", pr.number));
+                                view.status = Some(if is_zh_locale() {
+                                    format!("已创建 PR #{}", pr.number)
+                                } else {
+                                    format!("Created PR #{}", pr.number)
+                                });
                                 view.error = None;
                                 view.error_needs_auth = false;
                                 view.pr_cache.clear();
@@ -1018,7 +1035,11 @@ impl ForgeSidebarPanelView {
                         match res {
                             Ok(issue) => {
                                 view.creating = false;
-                                view.status = Some(format!("已创建 Issue #{}", issue.number));
+                                view.status = Some(if is_zh_locale() {
+                                    format!("已创建 Issue #{}", issue.number)
+                                } else {
+                                    format!("Created Issue #{}", issue.number)
+                                });
                                 view.error = None;
                                 view.error_needs_auth = false;
                                 view.issue_cache.clear();
@@ -1131,10 +1152,17 @@ impl Render for ForgeSidebarPanelView {
                             let ci_url = ci.target_url.clone();
                             let badge = ci_badge_label(ci.state).unwrap_or("CI");
                             let ci_label = format!("{badge} {branch}");
-                            let ci_tip = format!(
-                                "分支 {branch} CI: {badge} ({}/{} 通过)",
-                                ci.passed_count, ci.total_count
-                            );
+                            let ci_tip = if is_zh_locale() {
+                                format!(
+                                    "分支 {branch} CI: {badge} ({}/{} 通过)",
+                                    ci.passed_count, ci.total_count
+                                )
+                            } else {
+                                format!(
+                                    "Branch {branch} CI: {badge} ({}/{} passed)",
+                                    ci.passed_count, ci.total_count
+                                )
+                            };
                             let ci_color = match ci.state {
                                 CiState::Success => colors.success,
                                 CiState::Failure => colors.danger,
@@ -1175,9 +1203,17 @@ impl Render for ForgeSidebarPanelView {
                                     .xsmall()
                                     .p_0p5()
                                     .tooltip(if self.authenticated {
-                                        format!("账号管理（已连接 {provider_name}）")
+                                        if is_zh_locale() {
+                                            format!("账号管理（已连接 {provider_name}）")
+                                        } else {
+                                            format!("Accounts ({provider_name} connected)")
+                                        }
                                     } else {
-                                        "账号管理（未连接，点击登录或添加账号）".to_owned()
+                                        tr(
+                                            "账号管理（未连接，点击登录或添加账号）",
+                                            "Accounts (not connected, click to sign in)",
+                                        )
+                                        .to_owned()
                                     })
                                     .text_color(if self.authenticated {
                                         colors.foreground
@@ -1217,9 +1253,9 @@ impl Render for ForgeSidebarPanelView {
                                     .xsmall()
                                     .p_0p5()
                                     .tooltip(if self.creating {
-                                        "返回列表"
+                                        tr("返回列表", "Back")
                                     } else {
-                                        "新建"
+                                        tr("新建", "New")
                                     })
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.creating = !view.creating;
@@ -1294,7 +1330,7 @@ impl Render for ForgeSidebarPanelView {
                                     .xsmall()
                                     .p_0p5()
                                     .disabled(self.loading)
-                                    .tooltip("刷新")
+                                    .tooltip(tr("刷新", "Refresh"))
                                     .on_click(cx.listener(|view, _, _, cx| {
                                         view.restore_from_cache_or_load(true, cx);
                                     })),
@@ -1320,14 +1356,17 @@ impl Render for ForgeSidebarPanelView {
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("当前仓库未检测到 GitHub / GitLab 远程地址。"),
+                                .child(tr(
+                                    "当前仓库未检测到 GitHub / GitLab 远程地址。",
+                                    "No GitHub or GitLab remote detected for this repository.",
+                                )),
                         )
                         .child(
                             Button::new(SharedString::from(format!("{prefix}-connect-empty")))
                                 .secondary()
                                 .small()
                                 .icon(Icon::new(AssetIconName::Globe).size_3p5())
-                                .label("账号管理")
+                                .label(tr("账号管理", "Accounts"))
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.open_auth(window, cx);
                                 })),
@@ -1378,7 +1417,11 @@ impl Render for ForgeSidebarPanelView {
                         .bg(colors.muted.opacity(0.45))
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(format!("未支持: {names}")),
+                        .child(if is_zh_locale() {
+                            format!("未支持: {names}")
+                        } else {
+                            format!("Unsupported: {names}")
+                        }),
                 );
             }
             Some(
@@ -1525,7 +1568,11 @@ impl Render for ForgeSidebarPanelView {
                     Button::new(SharedString::from(format!("{prefix}-quick-switch-{idx}")))
                         .primary()
                         .xsmall()
-                        .label(format!("切换到 @{}", acc.login))
+                        .label(if is_zh_locale() {
+                            format!("切换到 @{}", acc.login)
+                        } else {
+                            format!("Switch to @{}", acc.login)
+                        })
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.switch_account(&acc_id, cx);
                         }))
@@ -1549,13 +1596,13 @@ impl Render for ForgeSidebarPanelView {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.foreground)
-                            .child("当前账号无权访问此仓库"),
+                            .child(tr("当前账号无权访问此仓库", "Current account does not have access to this repository")),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(colors.muted_foreground)
-                            .child("检测到该主机存在其他已连接账号，点击一键切换并绑定当前仓库："),
+                            .child(tr("检测到该主机存在其他已连接账号，点击一键切换并绑定当前仓库：", "Other connected accounts exist for this host. Click to switch and bind this repository:")),
                     )
                     .when_some(self.error.clone(), |box_el, detail| {
                         box_el.child(div().text_xs().text_color(colors.danger).child(detail))
@@ -1581,10 +1628,10 @@ impl Render for ForgeSidebarPanelView {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.foreground)
-                            .child(format!("{provider_name} API 请求受限")),
+                            .child(if is_zh_locale() { format!("{provider_name} API 请求受限") } else { format!("{provider_name} API rate limit reached") }),
                     )
                     .child(div().text_xs().text_color(colors.muted_foreground).child(
-                        "未登录请求受限于公共 IP 速率配额，登录账号后可提升额度并访问私有仓库。",
+                        tr("未登录请求受限于公共 IP 速率配额，登录账号后可提升额度并访问私有仓库。", "Unauthenticated requests are limited by public IP quota. Sign in to raise limits and access private repos."),
                     ))
                     .when_some(self.error.clone(), |box_el, detail| {
                         box_el.child(div().text_xs().text_color(colors.danger).child(detail))
@@ -1594,7 +1641,7 @@ impl Render for ForgeSidebarPanelView {
                             .primary()
                             .xsmall()
                             .icon(Icon::new(AssetIconName::Globe).size_3())
-                            .label("立即登录账号")
+                            .label(tr("立即登录账号", "Sign In Now"))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.open_auth(window, cx);
                             })),
@@ -1631,8 +1678,10 @@ impl Render for ForgeSidebarPanelView {
                                 .small()
                                 .disabled(self.loading)
                                 .label(match self.mode {
-                                    ForgeSidebarMode::PullRequests => "创建 PR / MR",
-                                    ForgeSidebarMode::Issues => "创建 Issue",
+                                    ForgeSidebarMode::PullRequests => {
+                                        tr("创建 PR / MR", "Create PR / MR")
+                                    }
+                                    ForgeSidebarMode::Issues => tr("创建 Issue", "Create Issue"),
                                 })
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.submit_create(cx);
@@ -1642,7 +1691,7 @@ impl Render for ForgeSidebarPanelView {
                             Button::new(SharedString::from(format!("{prefix}-cancel-create")))
                                 .ghost()
                                 .small()
-                                .label("取消")
+                                .label(tr("取消", "Cancel"))
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.creating = false;
                                     view.error = None;
@@ -1666,8 +1715,10 @@ impl Render for ForgeSidebarPanelView {
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(match self.mode {
-                    ForgeSidebarMode::PullRequests => "正在加载 Pull Requests...",
-                    ForgeSidebarMode::Issues => "正在加载 Issues...",
+                    ForgeSidebarMode::PullRequests => {
+                        tr("正在加载 Pull Requests...", "Loading Pull Requests...")
+                    }
+                    ForgeSidebarMode::Issues => tr("正在加载 Issues...", "Loading Issues..."),
                 })
                 .into_any_element()
         } else if item_count == 0 {
@@ -1680,8 +1731,8 @@ impl Render for ForgeSidebarPanelView {
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(match self.mode {
-                    ForgeSidebarMode::PullRequests => "暂无 Pull Request",
-                    ForgeSidebarMode::Issues => "暂无 Issue",
+                    ForgeSidebarMode::PullRequests => tr("暂无 Pull Request", "No Pull Requests"),
+                    ForgeSidebarMode::Issues => tr("暂无 Issue", "No Issues"),
                 })
                 .into_any_element()
         } else {
@@ -1776,7 +1827,7 @@ impl Render for ForgeSidebarPanelView {
                                                     fetch_cmd.clone(),
                                                 ));
                                                 view.status =
-                                                    Some(format!("已复制 #{number} 拉取命令"));
+                                                    Some(if is_zh_locale() { format!("已复制 #{number} 拉取命令") } else { format!("Copied fetch command for #{number}") });
                                                 cx.notify();
                                             })),
                                         )
@@ -1787,7 +1838,7 @@ impl Render for ForgeSidebarPanelView {
                                             .ghost()
                                             .xsmall()
                                             .label("Push Review")
-                                            .tooltip("向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）")
+                                            .tooltip(tr("向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）", "Submit a review (Comment / Approve / Request Changes) to this PR / MR"))
                                             .on_click(cx.listener(move |view, _, window, cx| {
                                                 let this_auth = cx.weak_entity();
                                                 #[allow(clippy::type_complexity)]
@@ -1808,10 +1859,17 @@ let on_submitted: Rc<
                                                     ),
                                                 > = Rc::new(move |pr_num, decision, cx| {
                                                     let _ = this_done.update(cx, |v, cx| {
-                                                        v.status = Some(format!(
-                                                            "已向 #{pr_num} 提交评审（{}）",
-                                                            decision_label_zh(decision)
-                                                        ));
+                                                        v.status = Some(if is_zh_locale() {
+                                                            format!(
+                                                                "已向 #{pr_num} 提交评审（{}）",
+                                                                decision_label(decision)
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "Submitted review to #{pr_num} ({})",
+                                                                decision_label(decision)
+                                                            )
+                                                        });
                                                         v.error = None;
                                                         v.error_needs_auth = false;
                                                         cx.notify();
@@ -1835,7 +1893,7 @@ let on_submitted: Rc<
                                             )))
                                             .ghost()
                                             .xsmall()
-                                            .label("详情")
+                                            .label(tr("详情", "Details"))
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 view.open_pr_detail(number, cx);
                                             })),
@@ -1846,7 +1904,7 @@ let on_submitted: Rc<
                                             )))
                                             .secondary()
                                             .xsmall()
-                                            .label("打开")
+                                            .label(tr("打开", "Open"))
                                             .on_click(move |_, _, _| {
                                                 if let Some(host) = host_open.as_ref() {
                                                     let _ = host.open_url(&url);
@@ -1911,8 +1969,11 @@ let on_submitted: Rc<
                                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                                     branch_cmd.clone(),
                                                 ));
-                                                view.status =
-                                                    Some(format!("已复制 #{number} 分支命令"));
+                                                view.status = Some(if is_zh_locale() {
+                                                    format!("已复制 #{number} 分支命令")
+                                                } else {
+                                                    format!("Copied branch command for #{number}")
+                                                });
                                                 cx.notify();
                                             })),
                                         )
@@ -1922,7 +1983,7 @@ let on_submitted: Rc<
                                             )))
                                             .ghost()
                                             .xsmall()
-                                            .label("详情")
+                                            .label(tr("详情", "Details"))
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 view.open_issue_detail(number, cx);
                                             })),
@@ -1933,7 +1994,7 @@ let on_submitted: Rc<
                                             )))
                                             .secondary()
                                             .xsmall()
-                                            .label("打开")
+                                            .label(tr("打开", "Open"))
                                             .on_click(move |_, _, _| {
                                                 if let Some(host) = host_open.as_ref() {
                                                     let _ = host.open_url(&url);
@@ -1955,7 +2016,7 @@ let on_submitted: Rc<
                         .justify_center()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child("正在加载更多..."),
+                        .child(tr("正在加载更多...", "Loading more...")),
                 );
             } else if self.has_more {
                 list = list.child(
@@ -1963,7 +2024,7 @@ let on_submitted: Rc<
                         Button::new(SharedString::from(format!("{prefix}-load-more")))
                             .ghost()
                             .xsmall()
-                            .label("加载更多")
+                            .label(tr("加载更多", "Load More"))
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.load_more(cx);
                             })),
@@ -1978,7 +2039,11 @@ let on_submitted: Rc<
                         .justify_center()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(format!("已加载全部 ({item_count})")),
+                        .child(if is_zh_locale() {
+                            format!("已加载全部 ({item_count})")
+                        } else {
+                            format!("All loaded ({item_count})")
+                        }),
                 );
             }
 
@@ -2046,7 +2111,7 @@ impl ForgeSidebarPanelView {
         let back_btn = Button::new(SharedString::from(format!("{prefix}-detail-back")))
             .ghost()
             .xsmall()
-            .label("← 返回列表")
+            .label(tr("← 返回列表", "← Back"))
             .on_click(cx.listener(|view, _, _, cx| {
                 view.close_detail(cx);
             }));
@@ -2063,7 +2128,7 @@ impl ForgeSidebarPanelView {
                     div()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child("正在加载详情..."),
+                        .child(tr("正在加载详情...", "Loading details...")),
                 )
                 .into_any_element();
         }
@@ -2091,7 +2156,7 @@ impl ForgeSidebarPanelView {
                     Button::new(SharedString::from(format!("{prefix}-detail-open-pr")))
                         .secondary()
                         .xsmall()
-                        .label("在浏览器打开")
+                        .label(tr("在浏览器打开", "Open in Browser"))
                         .on_click(move |_, _, _| {
                             if let Some(host) = host_api.as_ref() {
                                 let _ = host.open_url(&url);
@@ -2130,9 +2195,9 @@ impl ForgeSidebarPanelView {
                         ))
                         .when_some(detail.mergeable, |row, mergeable| {
                             row.child(if mergeable {
-                                "可合并"
+                                tr("可合并", "Mergeable")
                             } else {
-                                "存在冲突"
+                                tr("存在冲突", "Conflicts")
                             })
                         }),
                 )
@@ -2147,7 +2212,7 @@ impl ForgeSidebarPanelView {
                         .text_color(colors.foreground)
                         .whitespace_normal()
                         .child(if detail.body.trim().is_empty() {
-                            "（无描述）".to_owned()
+                            tr("（无描述）", "(No description)").to_owned()
                         } else {
                             detail.body.clone()
                         }),
@@ -2158,7 +2223,11 @@ impl ForgeSidebarPanelView {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.muted_foreground)
-                        .child(format!("评论 ({})", detail.comments.len())),
+                        .child(if is_zh_locale() {
+                            format!("评论 ({})", detail.comments.len())
+                        } else {
+                            format!("Comments ({})", detail.comments.len())
+                        }),
                 );
                 for comment in &detail.comments {
                     content = content.child(
@@ -2199,7 +2268,7 @@ impl ForgeSidebarPanelView {
                     Button::new(SharedString::from(format!("{prefix}-detail-open-issue")))
                         .secondary()
                         .xsmall()
-                        .label("在浏览器打开")
+                        .label(tr("在浏览器打开", "Open in Browser"))
                         .on_click(move |_, _, _| {
                             if let Some(host) = host_api.as_ref() {
                                 let _ = host.open_url(&url);
@@ -2240,7 +2309,7 @@ impl ForgeSidebarPanelView {
                         .text_color(colors.foreground)
                         .whitespace_normal()
                         .child(if detail.body.trim().is_empty() {
-                            "（无描述）".to_owned()
+                            tr("（无描述）", "(No description)").to_owned()
                         } else {
                             detail.body.clone()
                         }),
@@ -2251,7 +2320,11 @@ impl ForgeSidebarPanelView {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(colors.muted_foreground)
-                        .child(format!("评论 ({})", detail.comments.len())),
+                        .child(if is_zh_locale() {
+                            format!("评论 ({})", detail.comments.len())
+                        } else {
+                            format!("Comments ({})", detail.comments.len())
+                        }),
                 );
                 for comment in &detail.comments {
                     content = content.child(

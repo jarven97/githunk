@@ -16,12 +16,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, FontWeight, SharedString, Window, div, px};
 
 use crate::accounts::{build_submit_review_request_from_comments, is_auth_recoverable_error};
+use crate::{is_zh_locale, tr};
 
-pub(crate) const fn decision_label_zh(decision: ReviewDecision) -> &'static str {
+pub(crate) fn decision_label(decision: ReviewDecision) -> &'static str {
     match decision {
-        ReviewDecision::Comment => "评论",
-        ReviewDecision::Approve => "批准",
-        ReviewDecision::RequestChanges => "请求修改",
+        ReviewDecision::Comment => tr("评论", "Comment"),
+        ReviewDecision::Approve => tr("批准", "Approve"),
+        ReviewDecision::RequestChanges => tr("请求修改", "Request Changes"),
     }
 }
 
@@ -36,7 +37,10 @@ pub(crate) fn validate_and_build_push_review(
 ) -> Result<SubmitReviewRequest, &'static str> {
     let trimmed = raw_body.trim();
     if trimmed.is_empty() && !matches!(decision, ReviewDecision::Approve) {
-        return Err("提交评论或请求修改时，评审说明不能为空。");
+        return Err(tr(
+            "提交评论或请求修改时，评审说明不能为空。",
+            "Review comment cannot be empty for Comment or Request Changes.",
+        ));
     }
     Ok(build_submit_review_request_from_comments(
         trimmed.to_owned(),
@@ -79,7 +83,10 @@ pub(crate) fn open_push_review_dialog(
 ) {
     let body_input = cx.new(|cx| {
         TextareaState::new(window, cx)
-            .placeholder("输入评审总结或修改建议（选择「批准」时可留空）...")
+            .placeholder(tr(
+                "输入评审总结或修改建议（选择「批准」时可留空）...",
+                "Enter review summary or feedback (optional when approving)...",
+            ))
             .soft_wrap(true)
     });
     let state = cx.new(|_| PushReviewDialogState::default());
@@ -91,9 +98,12 @@ pub(crate) fn open_push_review_dialog(
             let pr_number = pr.number;
 
             let decision_buttons: Vec<_> = [
-                (ReviewDecision::Comment, "评论 (Comment)"),
-                (ReviewDecision::Approve, "批准 (Approve)"),
-                (ReviewDecision::RequestChanges, "请求修改 (Request Changes)"),
+                (ReviewDecision::Comment, tr("评论 (Comment)", "Comment")),
+                (ReviewDecision::Approve, tr("批准 (Approve)", "Approve")),
+                (
+                    ReviewDecision::RequestChanges,
+                    tr("请求修改 (Request Changes)", "Request Changes"),
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -169,14 +179,17 @@ pub(crate) fn open_push_review_dialog(
                                 .flex_1()
                                 .text_xs()
                                 .text_color(colors.foreground)
-                                .child("当前未登录账号，提交评审需要先连接对应平台账号。"),
+                                .child(tr(
+                                    "当前未登录账号，提交评审需要先连接对应平台账号。",
+                                    "Not signed in. Connect an account for this host to submit a review.",
+                                )),
                         )
                         .child(
                             Button::new("forge-review-open-auth")
                                 .primary()
                                 .xsmall()
                                 .icon(Icon::new(AssetIconName::Globe).size_3())
-                                .label("账号管理")
+                                .label(tr("账号管理", "Accounts"))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     (on_open_auth_banner)(window, cx);
@@ -195,7 +208,7 @@ pub(crate) fn open_push_review_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("评审结论"),
+                                .child(tr("评审结论", "Verdict")),
                         )
                         .child(
                             div()
@@ -215,7 +228,7 @@ pub(crate) fn open_push_review_dialog(
                             div()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("评审说明"),
+                                .child(tr("评审说明", "Review Summary")),
                         )
                         .child(div().h(px(140.0)).child(Textarea::new(&body_input))),
                 );
@@ -239,7 +252,7 @@ pub(crate) fn open_push_review_dialog(
                                     .secondary()
                                     .xsmall()
                                     .icon(Icon::new(AssetIconName::Globe).size_3())
-                                    .label("前往登录账号")
+                                    .label(tr("前往登录账号", "Sign In"))
                                     .on_click(move |_, window, cx| {
                                         window.close_dialog(cx);
                                         (on_open_auth_err)(window, cx);
@@ -257,19 +270,26 @@ pub(crate) fn open_push_review_dialog(
             let decision_to_submit = st.decision;
 
             let submit_label = if st.submitting {
-                "提交中..."
+                tr("提交中...", "Submitting...")
             } else {
-                "提交评审"
+                tr("提交评审", "Submit Review")
+            };
+
+            let title = if is_zh_locale() {
+                format!("提交评审 (Push Review) · #{pr_number}")
+            } else {
+                format!("Push Review · #{pr_number}")
             };
 
             dialog
                 .width(px(520.0))
-                .title(format!("提交评审 (Push Review) · #{pr_number}"))
+                .title(title)
                 .child(body)
                 .footer(
                     DialogFooter::new()
                         .child(
-                            DialogClose::new().trigger(|b| b.label("取消").disabled(st.submitting)),
+                            DialogClose::new()
+                                .trigger(|b| b.label(tr("取消", "Cancel")).disabled(st.submitting)),
                         )
                         .child(
                             Button::new("forge-review-submit")
@@ -364,5 +384,22 @@ mod tests {
         .expect("non-empty body should succeed");
         assert_eq!(req.decision, ReviewDecision::RequestChanges);
         assert_eq!(req.body, "Please add unit tests for pagination.");
+    }
+
+    #[test]
+    fn decision_label_and_validation_error_follow_locale() {
+        rust_i18n::set_locale("en");
+        assert_eq!(decision_label(ReviewDecision::Approve), "Approve");
+        assert_eq!(
+            decision_label(ReviewDecision::RequestChanges),
+            "Request Changes"
+        );
+        let en_err = validate_and_build_push_review(ReviewDecision::Comment, " ").unwrap_err();
+        assert!(en_err.contains("cannot be empty"));
+
+        rust_i18n::set_locale("zh-CN");
+        assert_eq!(decision_label(ReviewDecision::Approve), "批准");
+        let zh_err = validate_and_build_push_review(ReviewDecision::Comment, " ").unwrap_err();
+        assert!(zh_err.contains("不能为空"));
     }
 }

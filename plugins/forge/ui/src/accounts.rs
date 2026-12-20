@@ -56,7 +56,7 @@ pub(crate) fn repo_binding_key(repo: &ForgeRepoRef) -> String {
 }
 
 pub(crate) fn match_reason_label(reason: AccountMatchReason) -> &'static str {
-    reason.label_zh()
+    reason.label(crate::is_zh_locale())
 }
 
 pub(crate) fn parse_ssh_aliases_input(raw: &str) -> Vec<String> {

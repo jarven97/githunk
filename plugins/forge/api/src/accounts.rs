@@ -217,6 +217,24 @@ impl AccountMatchReason {
             Self::HostDefault => "默认账号",
         }
     }
+
+    pub const fn label_en(self) -> &'static str {
+        match self {
+            Self::ExplicitRepoBinding => "Repo Binding",
+            Self::SshHostAlias => "SSH Alias",
+            Self::OwnerOrOrg => "Owner/Org Match",
+            Self::LocalGitEmail => "Git Email Match",
+            Self::HostDefault => "Default Account",
+        }
+    }
+
+    pub const fn label(self, is_zh: bool) -> &'static str {
+        if is_zh {
+            self.label_zh()
+        } else {
+            self.label_en()
+        }
+    }
 }
 
 /// Result of resolving which Forge account should authenticate requests for a repo.

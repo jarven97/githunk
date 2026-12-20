@@ -7,6 +7,27 @@ use crate::model::{
     ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarkdownLocale {
+    #[default]
+    ZhCn,
+    En,
+}
+
+impl MarkdownLocale {
+    pub fn from_locale(locale: &str) -> Self {
+        if locale.trim().to_ascii_lowercase().starts_with("zh") {
+            Self::ZhCn
+        } else {
+            Self::En
+        }
+    }
+
+    fn is_zh(self) -> bool {
+        matches!(self, Self::ZhCn)
+    }
+}
+
 pub struct ReviewMarkdownInput<'a> {
     pub record: &'a ReviewRecord,
     pub repo_display_name: &'a str,
@@ -17,6 +38,15 @@ pub fn format_review_markdown(
     record: &ReviewRecord,
     repo_display_name: &str,
     excerpts: &HashMap<String, String>,
+) -> String {
+    format_review_markdown_with_locale(record, repo_display_name, excerpts, MarkdownLocale::ZhCn)
+}
+
+pub fn format_review_markdown_with_locale(
+    record: &ReviewRecord,
+    repo_display_name: &str,
+    excerpts: &HashMap<String, String>,
+    locale: MarkdownLocale,
 ) -> String {
     let mut out = String::new();
     let target_label = match &record.target {
@@ -36,24 +66,39 @@ pub fn format_review_markdown(
         ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
     };
 
-    let _ = writeln!(
-        out,
-        "### Code Review 意见 — `{repo_display_name}` ({target_label})"
-    );
+    if locale.is_zh() {
+        let _ = writeln!(
+            out,
+            "### Code Review 意见 — `{repo_display_name}` ({target_label})"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "### Code Review Feedback — `{repo_display_name}` ({target_label})"
+        );
+    }
 
     let counts = record.issue_counts();
-    let verdict_label = match record.verdict {
-        ReviewVerdict::Approved => "通过",
-        ReviewVerdict::Commented => "有意见通过",
-        ReviewVerdict::ChangesRequested => "需修改",
-    };
-    let _ = writeln!(
-        out,
-        "- 结论：**{verdict_label}**（阻断 {} · 一般 {} · 建议 {} · 备注 {}）",
-        counts.blockers, counts.majors, counts.suggestions, counts.notes
-    );
+    let verdict_label = verdict_label(record.verdict, locale);
+    if locale.is_zh() {
+        let _ = writeln!(
+            out,
+            "- 结论：**{verdict_label}**（阻断 {} · 一般 {} · 建议 {} · 备注 {}）",
+            counts.blockers, counts.majors, counts.suggestions, counts.notes
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "- Verdict: **{verdict_label}** (Blocker {} · Major {} · Suggestion {} · Note {})",
+            counts.blockers, counts.majors, counts.suggestions, counts.notes
+        );
+    }
     if !record.reviewer.name.trim().is_empty() {
-        let _ = writeln!(out, "- 评审人：{}", record.reviewer.name.trim());
+        if locale.is_zh() {
+            let _ = writeln!(out, "- 评审人：{}", record.reviewer.name.trim());
+        } else {
+            let _ = writeln!(out, "- Reviewer: {}", record.reviewer.name.trim());
+        }
     }
     let reviewees: Vec<&str> = record
         .reviewees
@@ -62,27 +107,50 @@ pub fn format_review_markdown(
         .filter(|name| !name.is_empty())
         .collect();
     if !reviewees.is_empty() {
-        let _ = writeln!(out, "- 作者：{}", reviewees.join(", "));
+        if locale.is_zh() {
+            let _ = writeln!(out, "- 作者：{}", reviewees.join(", "));
+        } else {
+            let _ = writeln!(out, "- Author: {}", reviewees.join(", "));
+        }
     }
     if let Some(time_label) = format_timestamp(record.updated_at.max(record.created_at)) {
-        let _ = writeln!(out, "- 时间：{time_label}");
+        if locale.is_zh() {
+            let _ = writeln!(out, "- 时间：{time_label}");
+        } else {
+            let _ = writeln!(out, "- Time: {time_label}");
+        }
     }
     if record.total_files > 0
         || record.covered_commits > 0
         || record.covered_insertions > 0
         || record.covered_deletions > 0
     {
-        let _ = writeln!(
-            out,
-            "- 覆盖范围：{} 文件 · {} commits（+{} / -{}）",
-            record.total_files,
-            record.covered_commits,
-            record.covered_insertions,
-            record.covered_deletions
-        );
+        if locale.is_zh() {
+            let _ = writeln!(
+                out,
+                "- 覆盖范围：{} 文件 · {} commits（+{} / -{}）",
+                record.total_files,
+                record.covered_commits,
+                record.covered_insertions,
+                record.covered_deletions
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "- Coverage: {} files · {} commits (+{} / -{})",
+                record.total_files,
+                record.covered_commits,
+                record.covered_insertions,
+                record.covered_deletions
+            );
+        }
     }
     if !record.summary.trim().is_empty() {
-        let _ = writeln!(out, "- 总结：{}", record.summary.trim());
+        if locale.is_zh() {
+            let _ = writeln!(out, "- 总结：{}", record.summary.trim());
+        } else {
+            let _ = writeln!(out, "- Summary: {}", record.summary.trim());
+        }
     }
 
     if record.comments.is_empty() {
@@ -108,9 +176,17 @@ pub fn format_review_markdown(
         let _ = writeln!(out, "#### `{path}`");
         for (ix, comment) in comments.iter().enumerate() {
             let line_label = format_line_range(comment.start_line, comment.end_line);
-            let sev = severity_label(comment.severity);
+            let sev = severity_label(comment.severity, locale);
             let cat = category_label(comment.category);
-            let resolved_suffix = if comment.resolved { " [已解决]" } else { "" };
+            let resolved_suffix = if comment.resolved {
+                if locale.is_zh() {
+                    " [已解决]"
+                } else {
+                    " [Resolved]"
+                }
+            } else {
+                ""
+            };
             if line_label.is_empty() {
                 let _ = writeln!(out, "{}. **[{sev}][{cat}]**{resolved_suffix}", ix + 1);
             } else {
@@ -157,6 +233,22 @@ pub fn format_single_comment_markdown(
     comment: &ReviewComment,
     code_excerpt: Option<&str>,
 ) -> String {
+    format_single_comment_markdown_with_locale(
+        repo_display_name,
+        target,
+        comment,
+        code_excerpt,
+        MarkdownLocale::ZhCn,
+    )
+}
+
+pub fn format_single_comment_markdown_with_locale(
+    repo_display_name: &str,
+    target: &ReviewTarget,
+    comment: &ReviewComment,
+    code_excerpt: Option<&str>,
+    locale: MarkdownLocale,
+) -> String {
     let mut out = String::new();
     let target_label = match target {
         ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
@@ -188,9 +280,17 @@ pub fn format_single_comment_markdown(
         (_, true) => "File level".to_owned(),
     };
 
-    let sev = severity_label(comment.severity);
+    let sev = severity_label(comment.severity, locale);
     let cat = category_label(comment.category);
-    let resolved_suffix = if comment.resolved { " [已解决]" } else { "" };
+    let resolved_suffix = if comment.resolved {
+        if locale.is_zh() {
+            " [已解决]"
+        } else {
+            " [Resolved]"
+        }
+    } else {
+        ""
+    };
 
     let _ = writeln!(out, "- File: `{}`", comment.path);
     let _ = writeln!(out, "- Context: `{repo_display_name}` · {target_label}");
@@ -257,11 +357,24 @@ pub fn format_multi_repo_review_markdown(
     items: &[ReviewMarkdownInput<'_>],
     title: Option<&str>,
 ) -> String {
+    format_multi_repo_review_markdown_with_locale(items, title, MarkdownLocale::ZhCn)
+}
+
+pub fn format_multi_repo_review_markdown_with_locale(
+    items: &[ReviewMarkdownInput<'_>],
+    title: Option<&str>,
+    locale: MarkdownLocale,
+) -> String {
     let mut out = String::new();
+    let default_heading = if locale.is_zh() {
+        "多仓库 Code Review 汇总"
+    } else {
+        "Multi-Repo Code Review Summary"
+    };
     let heading = title
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("多仓库 Code Review 汇总");
+        .unwrap_or(default_heading);
     let _ = writeln!(out, "# {heading}");
     let _ = writeln!(out);
 
@@ -277,21 +390,40 @@ pub fn format_multi_repo_review_markdown(
         total_notes += counts.notes;
     }
 
-    let _ = writeln!(
-        out,
-        "- 涉及仓库：**{} 个** · 总计：阻断 {} · 一般 {} · 建议 {} · 备注 {}",
-        items.len(),
-        total_blockers,
-        total_majors,
-        total_suggestions,
-        total_notes
-    );
-    if !items.is_empty() {
-        let _ = writeln!(out);
+    if locale.is_zh() {
         let _ = writeln!(
             out,
-            "| 仓库 | 评审目标 | 结论 | 阻断 | 一般 | 建议 | 备注 |"
+            "- 涉及仓库：**{} 个** · 总计：阻断 {} · 一般 {} · 建议 {} · 备注 {}",
+            items.len(),
+            total_blockers,
+            total_majors,
+            total_suggestions,
+            total_notes
         );
+    } else {
+        let _ = writeln!(
+            out,
+            "- Repositories: **{}** · Total: Blocker {} · Major {} · Suggestion {} · Note {}",
+            items.len(),
+            total_blockers,
+            total_majors,
+            total_suggestions,
+            total_notes
+        );
+    }
+    if !items.is_empty() {
+        let _ = writeln!(out);
+        if locale.is_zh() {
+            let _ = writeln!(
+                out,
+                "| 仓库 | 评审目标 | 结论 | 阻断 | 一般 | 建议 | 备注 |"
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "| Repository | Target | Verdict | Blocker | Major | Suggestion | Note |"
+            );
+        }
         let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: |");
         for item in items {
             let record = item.record;
@@ -312,17 +444,13 @@ pub fn format_multi_repo_review_markdown(
                 },
                 ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
             };
-            let verdict_label = match record.verdict {
-                ReviewVerdict::Approved => "通过",
-                ReviewVerdict::Commented => "有意见通过",
-                ReviewVerdict::ChangesRequested => "需修改",
-            };
+            let verdict = verdict_label(record.verdict, locale);
             let _ = writeln!(
                 out,
                 "| `{}` | {} | {} | {} | {} | {} | {} |",
                 escape_markdown_table_cell(item.repo_display_name),
                 escape_markdown_table_cell(&target_label),
-                escape_markdown_table_cell(verdict_label),
+                escape_markdown_table_cell(verdict),
                 counts.blockers,
                 counts.majors,
                 counts.suggestions,
@@ -336,7 +464,13 @@ pub fn format_multi_repo_review_markdown(
         let _ = writeln!(out, "---");
         let _ = writeln!(out);
         out.push_str(
-            format_review_markdown(item.record, item.repo_display_name, item.excerpts).trim_end(),
+            format_review_markdown_with_locale(
+                item.record,
+                item.repo_display_name,
+                item.excerpts,
+                locale,
+            )
+            .trim_end(),
         );
         out.push('\n');
     }
@@ -424,12 +558,37 @@ fn format_line_range(start: Option<u32>, end: Option<u32>) -> String {
     }
 }
 
-fn severity_label(severity: ReviewSeverity) -> &'static str {
-    match severity {
-        ReviewSeverity::Blocker => "阻断",
-        ReviewSeverity::Major => "一般",
-        ReviewSeverity::Suggestion => "建议",
-        ReviewSeverity::Note => "备注",
+fn verdict_label(verdict: ReviewVerdict, locale: MarkdownLocale) -> &'static str {
+    if locale.is_zh() {
+        match verdict {
+            ReviewVerdict::Approved => "通过",
+            ReviewVerdict::Commented => "有意见通过",
+            ReviewVerdict::ChangesRequested => "需修改",
+        }
+    } else {
+        match verdict {
+            ReviewVerdict::Approved => "Approved",
+            ReviewVerdict::Commented => "Commented",
+            ReviewVerdict::ChangesRequested => "Changes Requested",
+        }
+    }
+}
+
+fn severity_label(severity: ReviewSeverity, locale: MarkdownLocale) -> &'static str {
+    if locale.is_zh() {
+        match severity {
+            ReviewSeverity::Blocker => "阻断",
+            ReviewSeverity::Major => "一般",
+            ReviewSeverity::Suggestion => "建议",
+            ReviewSeverity::Note => "备注",
+        }
+    } else {
+        match severity {
+            ReviewSeverity::Blocker => "Blocker",
+            ReviewSeverity::Major => "Major",
+            ReviewSeverity::Suggestion => "Suggestion",
+            ReviewSeverity::Note => "Note",
+        }
     }
 }
 
