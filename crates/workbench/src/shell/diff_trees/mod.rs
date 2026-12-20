@@ -3,6 +3,7 @@ mod tree_sync;
 use super::*;
 
 mod blame_and_history;
+mod code_cursor;
 mod code_search;
 mod conflict_and_preview;
 mod helpers;
