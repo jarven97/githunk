@@ -270,6 +270,7 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let active_diff = self
             .active_tab()
             .and_then(|tab| tab.read(cx).active_diff_target());

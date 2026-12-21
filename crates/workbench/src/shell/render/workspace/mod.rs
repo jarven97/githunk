@@ -8,6 +8,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let center_view = self
             .active_tab()
             .map(|tab| tab.read(cx).center_view())
@@ -128,7 +129,11 @@ impl AppShell {
                     is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
-                let review_comment = self.review.comment_input.clone();
+                let review_comment = self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .and_then(|svc| svc.comment_input_entity(cx));
                 let tab_id = tab.read(cx).id;
                 let view = self.file_tree_diff.diff_center_view.clone();
                 view.update(cx, |view, cx| {
@@ -421,7 +426,11 @@ impl AppShell {
                 all_expanded: self.file_tree_diff.commit_files_all_expanded,
                 commits_collapsed: self.file_tree_diff.cd_commits_collapsed,
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
-                review_collapsed: self.review_panel_collapsed,
+                review_collapsed: self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .is_some_and(|svc| svc.is_panel_collapsed(cx)),
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
                 review_pane,
                 files_body_override: Some(files_body),
@@ -437,6 +446,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };

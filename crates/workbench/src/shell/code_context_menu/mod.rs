@@ -177,6 +177,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<DiffContextMenuSnapshot> {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let tab = self.active_tab()?;
         let target_kind = tab.read(cx).active_diff_target()?;
         let path_buf = target_kind.path().to_path_buf();
@@ -336,24 +337,25 @@ impl AppShell {
                 .as_ref()
                 .is_some_and(|s| self.host.path_exists(&s.context.work_dir.join(&path_buf)));
 
-        let review_ctx = self.review_context(cx);
-        let can_review_ctx = review_ctx.is_some() && !change_is_conflict;
-        let can_append_ctx = can_review_ctx
-            && (self.review.appending_snippet_target.is_some()
-                || self.review.editing_comment_id.is_some()
-                || self.review.pending.is_some()
-                || review_ctx
-                    .as_ref()
-                    .and_then(|c| self.review.drafts.get(&c.key))
-                    .is_some_and(|d| !d.comments.is_empty()));
-        self.review_bridge
-            .set_ui_snapshot(githunk_plugin_review_api::ReviewUiSnapshot {
-                can_review: can_review_ctx && normalized_range.is_some(),
-                can_append_snippet: can_append_ctx && normalized_range.is_some(),
-                range_label: range_label.clone(),
-            });
-        let plugin_items =
-            self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
+        let active_diff_target = self
+            .plugins
+            .services()
+            .get::<crate::plugin::WorkbenchDiffHostKey>()
+            .and_then(|host| host.active_diff_context(cx))
+            .map(|ctx| ctx.target);
+        let menu_context = crate::plugin::PluginMenuContext {
+            target_branch: None,
+            diff_selection_range_label: range_label.clone(),
+            diff_selection_available: normalized_range.is_some(),
+            diff_is_conflict: change_is_conflict,
+            allow_append_snippet: true,
+            active_diff_target,
+        };
+        let plugin_items = self.plugin_context_menu_items_with_context(
+            crate::plugin::MenuTarget::DiffSelection,
+            menu_context,
+            cx,
+        );
         let can_review = plugin_items
             .iter()
             .any(|item| item.id == githunk_plugin_review_api::ReviewAddCommentCommand::ID);

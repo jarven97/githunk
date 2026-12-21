@@ -2942,12 +2942,14 @@ dependencies = [
  "futures",
  "githunk-backend",
  "githunk-core",
+ "githunk-logger",
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-review-api",
  "gpui-kit",
  "rust-i18n",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

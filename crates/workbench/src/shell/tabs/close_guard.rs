@@ -34,12 +34,6 @@ pub enum CloseTarget {
     QuitApp,
 }
 
-fn draft_key_repo_id(key: &str) -> Option<&str> {
-    let rest = key
-        .strip_prefix("commit:")
-        .or_else(|| key.strip_prefix("range:"))?;
-    rest.split(':').next().filter(|s| !s.is_empty())
-}
 
 impl AppShell {
     pub(crate) fn review_repo_id_for_tab(&self, tab: &Entity<RepoTab>, cx: &App) -> String {
@@ -118,60 +112,40 @@ impl AppShell {
         (closing_tab_ids, closing_repo_ids, remaining_repo_ids)
     }
 
+    fn close_guard_scope_for_tabs(
+        &self,
+        closing_indices: &[usize],
+        closing_all: bool,
+        cx: &App,
+    ) -> crate::plugin::PluginCloseGuardScope {
+        let (_, closing_repo_ids, remaining_repo_ids) =
+            self.collect_tab_ids_and_repo_ids(closing_indices, cx);
+        let exclusive_closing: Vec<String> = closing_repo_ids
+            .into_iter()
+            .filter(|id| !remaining_repo_ids.contains(id))
+            .collect();
+        let closing_active_tab = closing_all
+            || self
+                .tab_state
+                .active_tab
+                .is_some_and(|active| closing_indices.contains(&active));
+        crate::plugin::PluginCloseGuardScope {
+            closing_all,
+            closing_repo_ids: exclusive_closing,
+            closing_active_tab,
+        }
+    }
+
     pub fn unsaved_review_counts_for_tabs(
         &self,
         closing_indices: &[usize],
         check_all_drafts: bool,
         cx: &App,
     ) -> (usize, usize) {
-        let (_, closing_repo_ids, remaining_repo_ids) =
-            self.collect_tab_ids_and_repo_ids(closing_indices, cx);
-
-        let mut unsaved_comments = 0usize;
-        let mut unsaved_drafts = 0usize;
-        let mut matched_active_key = false;
-        let active_review_key = self.review_context(cx).map(|c| c.key);
-
-        for (key, draft) in &self.review.drafts {
-            let has_content = !draft.comments.is_empty() || !draft.summary.trim().is_empty();
-            if !has_content {
-                continue;
-            }
-            let affected = if check_all_drafts {
-                true
-            } else {
-                draft_key_repo_id(key).is_some_and(|repo_id| {
-                    closing_repo_ids.contains(repo_id) && !remaining_repo_ids.contains(repo_id)
-                })
-            };
-            if affected {
-                unsaved_comments += draft.comments.len();
-                unsaved_drafts += 1;
-                if active_review_key.as_deref() == Some(key.as_str()) {
-                    matched_active_key = true;
-                }
-            }
-        }
-
-        // Also check an in-progress new comment typed in the popover that hasn't been committed to a draft yet.
-        let active_tab_closing = check_all_drafts
-            || self
-                .tab_state
-                .active_tab
-                .is_some_and(|active| closing_indices.contains(&active));
-        if active_tab_closing
-            && self.review.pending.is_some()
-            && self.review.editing_comment_id.is_none()
-            && let Some(input) = self.review.comment_input.as_ref()
-            && !input.read(cx).value().trim().is_empty()
-        {
-            unsaved_comments += 1;
-            if !matched_active_key {
-                unsaved_drafts += 1;
-            }
-        }
-
-        (unsaved_comments, unsaved_drafts)
+        let _diff_host_lease = self.lease_diff_host(cx);
+        let scope = self.close_guard_scope_for_tabs(closing_indices, check_all_drafts, cx);
+        let report = self.plugins.check_close_guard(&scope, cx);
+        (report.unsaved_item_count, report.unsaved_draft_count)
     }
 
     pub fn running_terminal_commands_for_tabs(
@@ -470,35 +444,11 @@ impl AppShell {
         &mut self,
         closing_indices: &[usize],
         discard_all: bool,
-        cx: &App,
+        cx: &mut App,
     ) {
-        if discard_all {
-            self.review.drafts.clear();
-            self.review.pending = None;
-            self.review.pending_extra_snippets.clear();
-            self.review.appending_snippet_target = None;
-            self.review.active_popover = None;
-            self.review.editing_comment_id = None;
-            return;
-        }
-        let (_, closing_repo_ids, remaining_repo_ids) =
-            self.collect_tab_ids_and_repo_ids(closing_indices, cx);
-        self.review.drafts.retain(|key, _| {
-            !draft_key_repo_id(key).is_some_and(|repo_id| {
-                closing_repo_ids.contains(repo_id) && !remaining_repo_ids.contains(repo_id)
-            })
-        });
-        if self
-            .tab_state
-            .active_tab
-            .is_some_and(|active| closing_indices.contains(&active))
-        {
-            self.review.pending = None;
-            self.review.pending_extra_snippets.clear();
-            self.review.appending_snippet_target = None;
-            self.review.active_popover = None;
-            self.review.editing_comment_id = None;
-        }
+        let _diff_host_lease = self.lease_diff_host(cx);
+        let scope = self.close_guard_scope_for_tabs(closing_indices, discard_all, cx);
+        self.plugins.notify_close_guard_discarded(&scope, cx);
     }
 
     fn execute_close_target(

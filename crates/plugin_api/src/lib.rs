@@ -1,4 +1,5 @@
 mod host;
+mod host_hooks;
 #[cfg(test)]
 mod tests;
 
@@ -6,6 +7,7 @@ pub use self::host::PluginHost;
 
 pub mod cli;
 pub mod commands;
+pub mod diff_host;
 pub mod events;
 pub mod file_icon;
 pub mod services;
@@ -28,6 +30,9 @@ pub use cli::{
 pub use commands::{
     CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
     PluginShortcutSpec, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
+};
+pub use diff_host::{
+    ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
 };
 pub use events::{
     ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
@@ -125,6 +130,41 @@ pub struct ActiveRepoInfo {
     pub head_branch: Option<String>,
 }
 
+/// Context-menu metadata supplied to [`WorkbenchPlugin::ui_items`] and
+/// [`WorkbenchPlugin::execute_command`] without requiring plugin-specific host
+/// bridges.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginMenuContext {
+    /// Target branch name when invoking a `MenuTarget::BranchItem` command.
+    pub target_branch: Option<String>,
+    /// Human-readable line range label (e.g. `"L12"` or `"L12-L18"`) for a diff/blame context menu.
+    pub diff_selection_range_label: Option<String>,
+    /// Whether a concrete line/range selection is available for the active code context menu.
+    pub diff_selection_available: bool,
+    /// Whether the active code view is a merge conflict editor (suppressing normal diff review).
+    pub diff_is_conflict: bool,
+    /// Whether appending a snippet to an existing review comment is allowed in this surface (false in blame).
+    pub allow_append_snippet: bool,
+    /// Active diff target when opening a diff/blame context menu.
+    pub active_diff_target: Option<ActiveDiffTarget>,
+}
+
+/// Scope describing which repository tabs are about to be closed when querying
+/// plugins for unsaved draft guards.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginCloseGuardScope {
+    pub closing_all: bool,
+    pub closing_repo_ids: Vec<String>,
+    pub closing_active_tab: bool,
+}
+
+/// Unsaved-work counts reported by a plugin during close-guard inspection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PluginCloseGuardReport {
+    pub unsaved_draft_count: usize,
+    pub unsaved_item_count: usize,
+}
+
 /// Read-only context supplied to plugins during render/snapshot collection.
 ///
 /// Strictly immutable and side-effect-free to prevent GPUI re-entrant borrow
@@ -135,6 +175,7 @@ pub struct PluginReadContext<'a> {
     pub router: &'a Rc<dyn BackendRouter>,
     pub services: &'a Rc<ServiceRegistry>,
     pub settings: PluginSettingsView,
+    pub menu_context: PluginMenuContext,
 }
 
 impl<'a> PluginReadContext<'a> {
@@ -145,6 +186,7 @@ impl<'a> PluginReadContext<'a> {
             router: self.router,
             services: self.services,
             settings,
+            menu_context: self.menu_context.clone(),
         }
     }
 
@@ -174,6 +216,7 @@ pub struct PluginContext {
     pub open_sidebar_view: Rc<dyn Fn(&str, &mut Window, &mut App)>,
     pub open_clone_dialog: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
     pub nav: Rc<dyn ShellNavigator>,
+    pub menu_context: PluginMenuContext,
 }
 
 impl PluginContext {
@@ -190,6 +233,7 @@ impl PluginContext {
             router: &self.router,
             services: &self.services,
             settings: self.settings.read_only(),
+            menu_context: self.menu_context.clone(),
         }
     }
 
@@ -546,4 +590,34 @@ pub trait WorkbenchPlugin: 'static {
     ) -> bool {
         false
     }
+
+    /// Synchronizes any window-bound UI inputs or pending overlay jumps once
+    /// per workbench render frame (only invoked while active).
+    fn sync_render_frame(&self, _window: &mut Window, _cx: &mut App) {}
+
+    /// Returns `true` when this plugin currently displays a modal/inline code
+    /// overlay that should suspend keyboard line-cursor navigation.
+    fn blocks_code_cursor_navigation(&self, _cx: &App) -> bool {
+        false
+    }
+
+    /// Dismisses any active inline overlay owned by this plugin (e.g. on Escape).
+    /// Returns `true` if an overlay was dismissed and the key should be consumed.
+    fn dismiss_overlay(&self, _cx: &mut App) -> bool {
+        false
+    }
+
+    /// Reports unsaved draft/item counts owned by this plugin for the given
+    /// tab-close scope so the workbench can prompt before closing.
+    fn check_close_guard(
+        &self,
+        _scope: &PluginCloseGuardScope,
+        _cx: &App,
+    ) -> PluginCloseGuardReport {
+        PluginCloseGuardReport::default()
+    }
+
+    /// Discards unsaved drafts/items owned by this plugin after the user
+    /// confirms closing the tabs in `scope`.
+    fn on_close_guard_discarded(&self, _scope: &PluginCloseGuardScope, _cx: &mut App) {}
 }

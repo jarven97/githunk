@@ -213,6 +213,7 @@ impl Render for TitlebarView {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _diff_host_lease = self.lease_diff_host(cx);
         if let Some(pending) = self.pending_push_rejected.take() {
             self.open_push_rejected_dialog(pending, window, cx);
         }
@@ -238,8 +239,7 @@ impl Render for AppShell {
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
-        self.sync_review_summary(window, cx);
-        self.sync_pending_review_popover(window, cx);
+        self.plugins.sync_render_frame(window, cx);
         let sidebar_host = self.sidebar_host.clone();
         ui::sidebar::sync(
             &self.sidebar_view,
@@ -429,8 +429,7 @@ impl Render for AppShell {
                 if dismissed {
                     return;
                 }
-                if app.review.active_popover.is_some() || app.review.pending.is_some() {
-                    app.close_review_popover(cx);
+                if app.plugins.dismiss_plugin_overlay(cx) {
                     return;
                 }
                 if app.is_showing_text_diff(cx) {

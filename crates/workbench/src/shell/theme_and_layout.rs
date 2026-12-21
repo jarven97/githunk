@@ -393,15 +393,16 @@ impl AppShell {
                     plugins_and_nav::AppShellNavigator::new(cx.weak_entity()),
                 )),
             ));
-        let review_bridge = Rc::new(plugins_and_nav::WorkbenchReviewBridge::new(
+        let diff_host = Rc::new(plugins_and_nav::WorkbenchDiffHostImpl::new(
             cx.weak_entity(),
+            Arc::clone(&host),
+            Rc::clone(&services.router),
         ));
         plugins
             .services()
-            .provide::<githunk_plugin_review_api::ReviewWorkbenchBridgeKey>(Rc::clone(
-                &review_bridge,
-            )
-                as Rc<dyn githunk_plugin_review_api::ReviewWorkbenchBridge>);
+            .provide::<githunk_plugin_api::WorkbenchDiffHostKey>(
+                Rc::clone(&diff_host) as Rc<dyn githunk_plugin_api::WorkbenchDiffHost>
+            );
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
             review_store: None,
@@ -428,7 +429,7 @@ impl AppShell {
             host,
             platform_callbacks,
             plugins,
-            review_bridge,
+            diff_host,
             titlebar_view,
             sidebar_view,
             host_adapter,
@@ -444,12 +445,10 @@ impl AppShell {
             _activation_subscription,
             inspector_collapsed: dock_settings.right_collapsed,
             commit_box_collapsed: false,
-            review_panel_collapsed: false,
             activity_view: None,
             activity_host_state,
             activity_view_last_active_at: None,
             activity_cache_dir,
-            review: review::ReviewWorkspace::new(),
             reviews_dir,
             remote_connection_badge: None,
             command_palette_open: false,

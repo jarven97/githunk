@@ -50,7 +50,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             );
             with_app(cx, |cx| {
                 let shell = app.read(cx);
-                assert!(shell.is_review_plugin_active());
+                assert!(shell.plugins.services().has::<ReviewRuntimeServiceKey>());
                 assert!(
                     shell
                         .plugin_views_for_slot(ViewSlot::InspectorSection)
@@ -98,14 +98,14 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             );
 
             // Toggle annotations command works while active.
-            let before_visible = with_app(cx, |cx| app.read(cx).review.annotations_visible);
+            let before_visible = with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
                     app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
                 });
             });
             cx.run_until_parked();
-            let after_toggle = with_app(cx, |cx| app.read(cx).review.annotations_visible);
+            let after_toggle = with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
             assert_eq!(after_toggle, !before_visible);
 
             // 2. Disable the review plugin.
@@ -126,10 +126,13 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             );
             with_app(cx, |cx| {
                 let shell = app.read(cx);
-                assert!(!shell.is_review_plugin_active());
-                assert!(shell.review.pending.is_none());
-                assert!(shell.review.active_popover.is_none());
-                assert!(shell.review_context(cx).is_none());
+                assert!(!shell.plugins.services().has::<ReviewRuntimeServiceKey>());
+                assert!(
+                    !shell
+                        .plugins
+                        .services()
+                        .has::<githunk_plugin_review_api::ReviewStoreServiceKey>()
+                );
                 assert!(
                     !shell
                         .plugin_views_for_slot(ViewSlot::InspectorSection)
@@ -201,18 +204,21 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             cx.update(|window, cx| window.render_frame(cx));
 
             // review.* command is a no-op while disabled.
-            let disabled_visible = with_app(cx, |cx| app.read(cx).review.annotations_visible);
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
                     app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
                 });
             });
             cx.run_until_parked();
-            assert_eq!(
-                with_app(cx, |cx| app.read(cx).review.annotations_visible),
-                disabled_visible,
-                "review.* commands must be no-op while ReviewPlugin is disabled"
-            );
+            with_app(cx, |cx| {
+                assert!(
+                    !app.read(cx)
+                        .plugins
+                        .services()
+                        .has::<ReviewRuntimeServiceKey>(),
+                    "review.* commands must be no-op while ReviewPlugin is disabled"
+                );
+            });
 
             // 3. Re-enable the review plugin and verify all surfaces restore cleanly.
             app.update(cx, |app, cx| {
@@ -258,6 +264,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .any(|i| i.id == ReviewStartBranchIncrementalCommand::ID)
                 );
             });
+            let restored_visible = with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx));
             cx.update(|window, cx| {
                 app.update(cx, |app, cx| {
                     app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
@@ -265,8 +272,8 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
             });
             cx.run_until_parked();
             assert_eq!(
-                with_app(cx, |cx| app.read(cx).review.annotations_visible),
-                !disabled_visible,
+                with_app(cx, |cx| review_runtime(&app, cx).annotations_visible(cx)),
+                !restored_visible,
                 "review.* commands should work again after re-enabling"
             );
         },

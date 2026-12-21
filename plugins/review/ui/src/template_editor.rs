@@ -1,7 +1,8 @@
+use githunk_plugin_api::{PluginReadContext, PluginSettingsScope, ShellNavigatorKey};
 use githunk_plugin_review_api::{
     COMMENT_TEMPLATE_VARS, DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE,
     MarkdownExportOptions, MarkdownLocale, MarkdownTemplatePreset, NamedMarkdownTemplate,
-    REPORT_TEMPLATE_VARS, REVIEW_PLUGIN_ID, SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID,
+    REPORT_TEMPLATE_VARS, SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID,
     SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE, SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE,
     SETTING_EXPORT_CUSTOM_TEMPLATES, SETTING_EXPORT_INCLUDE_CODE_EXCERPTS,
     SETTING_EXPORT_INCLUDE_RESOLVED, SETTING_EXPORT_TEMPLATE_PRESET,
@@ -16,12 +17,10 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
-
-use crate::shell::AppShell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplateEditorTab {
@@ -325,7 +324,6 @@ impl Render for ReviewTemplateEditorView {
         };
         let can_delete = self.templates.len() > 1;
 
-        // Template chips bar
         let mut tpl_chips = div().flex().flex_row().flex_wrap().items_center().gap_1();
         for tpl in &self.templates {
             let tpl_id = tpl.id.clone();
@@ -344,7 +342,6 @@ impl Render for ReviewTemplateEditorView {
             })));
         }
 
-        // Variable insertion pills
         let mut var_pills = div().flex().flex_row().flex_wrap().items_center().gap_1();
         for (label, insert_token) in vars {
             let token = (*insert_token).to_owned();
@@ -370,7 +367,6 @@ impl Render for ReviewTemplateEditorView {
             );
         }
 
-        // Validation status strip
         let validation_bar = if diagnostics.is_empty() {
             div()
                 .flex()
@@ -654,161 +650,211 @@ impl Render for ReviewTemplateEditorView {
     }
 }
 
-impl AppShell {
-    pub fn open_review_template_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let locale_str = githunk_ui::i18n::current();
-        let locale = MarkdownLocale::from_locale(&locale_str);
-        let is_zh = matches!(locale, MarkdownLocale::ZhCn);
+pub fn open_review_template_editor(
+    settings: PluginSettingsScope,
+    nav: Option<std::rc::Rc<dyn githunk_plugin_api::ShellNavigator>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let locale_str = rust_i18n::locale().to_string();
+    let locale = MarkdownLocale::from_locale(&locale_str);
+    let is_zh = matches!(locale, MarkdownLocale::ZhCn);
 
-        let store = self.plugins.settings_store();
-        let view = store.read_view(REVIEW_PLUGIN_ID);
-        let templates =
-            parse_named_templates(view.get(SETTING_EXPORT_CUSTOM_TEMPLATES).as_ref());
-        let active_id = view
-            .get(SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID)
-            .and_then(|v| v.as_str().map(str::to_owned));
-        let fallback_report = view
-            .get(SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| DEFAULT_CUSTOM_REPORT_TEMPLATE.to_owned());
-        let fallback_comment = view
-            .get(SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| DEFAULT_CUSTOM_COMMENT_TEMPLATE.to_owned());
-        let include_resolved = view
-            .get(SETTING_EXPORT_INCLUDE_RESOLVED)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let include_code_excerpts = view
-            .get(SETTING_EXPORT_INCLUDE_CODE_EXCERPTS)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
+    let templates = parse_named_templates(settings.get(SETTING_EXPORT_CUSTOM_TEMPLATES).as_ref());
+    let active_id = settings
+        .get(SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID)
+        .and_then(|v| v.as_str().map(str::to_owned));
+    let fallback_report = settings
+        .get(SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| DEFAULT_CUSTOM_REPORT_TEMPLATE.to_owned());
+    let fallback_comment = settings
+        .get(SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| DEFAULT_CUSTOM_COMMENT_TEMPLATE.to_owned());
+    let include_resolved = settings
+        .get(SETTING_EXPORT_INCLUDE_RESOLVED)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let include_code_excerpts = settings
+        .get(SETTING_EXPORT_INCLUDE_CODE_EXCERPTS)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
 
-        let editor_view = cx.new(|cx| {
-            ReviewTemplateEditorView::new(
-                templates,
-                active_id,
-                fallback_report,
-                fallback_comment,
-                include_resolved,
-                include_code_excerpts,
-                locale,
-                window,
-                cx,
-            )
-        });
+    let editor_view = cx.new(|cx| {
+        ReviewTemplateEditorView::new(
+            templates,
+            active_id,
+            fallback_report,
+            fallback_comment,
+            include_resolved,
+            include_code_excerpts,
+            locale,
+            window,
+            cx,
+        )
+    });
 
-        let app_weak = cx.weak_entity();
-        let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
-        let dialog_id_for_cancel = dialog_id.clone();
-        let dialog_id_for_save = dialog_id.clone();
-        let title = if is_zh {
-            "批注导出 Markdown 模板编辑器"
-        } else {
-            "Review Export Markdown Template Editor"
-        }
-        .to_owned();
+    let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+    let dialog_id_for_cancel = dialog_id.clone();
+    let dialog_id_for_save = dialog_id.clone();
+    let title = if is_zh {
+        "批注导出 Markdown 模板编辑器"
+    } else {
+        "Review Export Markdown Template Editor"
+    }
+    .to_owned();
 
-        let opened_id = window.open_dialog(cx, move |dialog, _window, _cx| {
-            let editor_for_body = editor_view.clone();
-            let editor_for_save = editor_view.clone();
-            let app_for_save = app_weak.clone();
-            let dialog_id_cancel = dialog_id_for_cancel.clone();
-            let dialog_id_save = dialog_id_for_save.clone();
-            dialog
-                .title(title.clone())
-                .w(px(1020.0))
-                .child(editor_for_body)
-                .footer(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .w_full()
-                        .items_center()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            Button::new("review-tpl-cancel")
-                                .label(if is_zh { "取消" } else { "Cancel" })
-                                .ghost()
-                                .on_click(move |_, window, cx| {
-                                    if let Some(id) = dialog_id_cancel.get() {
-                                        window.close_dialog_by_id(id, cx);
-                                    } else {
-                                        window.close_dialog(cx);
-                                    }
-                                }),
-                        )
-                        .child(
-                            Button::new("review-tpl-save")
-                                .icon(Icon::new(AssetIconName::Check))
-                                .label(if is_zh {
-                                    "保存并应用"
+    let opened_id = window.open_dialog(cx, move |dialog, _window, _cx| {
+        let editor_for_body = editor_view.clone();
+        let editor_for_save = editor_view.clone();
+        let settings_for_save = settings.clone();
+        let nav_for_save = nav.clone();
+        let dialog_id_cancel = dialog_id_for_cancel.clone();
+        let dialog_id_save = dialog_id_for_save.clone();
+        dialog
+            .title(title.clone())
+            .w(px(1020.0))
+            .child(editor_for_body)
+            .footer(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("review-tpl-cancel")
+                            .label(if is_zh { "取消" } else { "Cancel" })
+                            .ghost()
+                            .on_click(move |_, window, cx| {
+                                if let Some(id) = dialog_id_cancel.get() {
+                                    window.close_dialog_by_id(id, cx);
                                 } else {
-                                    "Save & Apply"
-                                })
-                                .primary()
-                                .on_click(move |_, window, cx| {
-                                    let (templates, active_id, report_tpl, comment_tpl) =
-                                        editor_for_save.read(cx).snapshot(cx);
-                                    let _ = app_for_save.update(cx, |app, cx| {
-                                        app.apply_review_template_editor_result(
-                                            templates,
-                                            active_id,
-                                            report_tpl,
-                                            comment_tpl,
-                                            cx,
-                                        );
-                                    });
-                                    if let Some(id) = dialog_id_save.get() {
-                                        window.close_dialog_by_id(id, cx);
-                                    } else {
-                                        window.close_dialog(cx);
-                                    }
-                                }),
-                        ),
-                )
-        });
-        dialog_id.set(Some(opened_id));
-    }
+                                    window.close_dialog(cx);
+                                }
+                            }),
+                    )
+                    .child(
+                        Button::new("review-tpl-save")
+                            .icon(Icon::new(AssetIconName::Check))
+                            .label(if is_zh {
+                                "保存并应用"
+                            } else {
+                                "Save & Apply"
+                            })
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                let (templates, active_id, report_tpl, comment_tpl) =
+                                    editor_for_save.read(cx).snapshot(cx);
+                                settings_for_save.set(
+                                    SETTING_EXPORT_CUSTOM_TEMPLATES,
+                                    serialize_named_templates(&templates),
+                                );
+                                settings_for_save.set(
+                                    SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID,
+                                    serde_json::Value::String(active_id),
+                                );
+                                settings_for_save.set(
+                                    SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE,
+                                    serde_json::Value::String(report_tpl),
+                                );
+                                settings_for_save.set(
+                                    SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE,
+                                    serde_json::Value::String(comment_tpl),
+                                );
+                                settings_for_save.set(
+                                    SETTING_EXPORT_TEMPLATE_PRESET,
+                                    serde_json::Value::String("custom".to_owned()),
+                                );
+                                if let Some(nav) = nav_for_save.as_ref() {
+                                    nav.persist_plugin_settings(cx);
+                                }
+                                if let Some(id) = dialog_id_save.get() {
+                                    window.close_dialog_by_id(id, cx);
+                                } else {
+                                    window.close_dialog(cx);
+                                }
+                            }),
+                    ),
+            )
+    });
+    dialog_id.set(Some(opened_id));
+}
 
-    pub fn apply_review_template_editor_result(
-        &mut self,
-        templates: Vec<NamedMarkdownTemplate>,
-        active_id: String,
-        report_template: String,
-        comment_template: String,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_plugin_setting(
-            REVIEW_PLUGIN_ID,
-            SETTING_EXPORT_CUSTOM_TEMPLATES,
-            serialize_named_templates(&templates),
-            cx,
-        );
-        self.set_plugin_setting(
-            REVIEW_PLUGIN_ID,
-            SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID,
-            serde_json::Value::String(active_id),
-            cx,
-        );
-        self.set_plugin_setting(
-            REVIEW_PLUGIN_ID,
-            SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE,
-            serde_json::Value::String(report_template),
-            cx,
-        );
-        self.set_plugin_setting(
-            REVIEW_PLUGIN_ID,
-            SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE,
-            serde_json::Value::String(comment_template),
-            cx,
-        );
-        self.set_plugin_setting(
-            REVIEW_PLUGIN_ID,
-            SETTING_EXPORT_TEMPLATE_PRESET,
-            serde_json::Value::String("custom".to_owned()),
-            cx,
-        );
-    }
+/// Renders the custom header card registered in
+/// [`githunk_plugin_api::ViewSlot::SettingsPageHeader`] for the Code Review
+/// settings page.
+pub fn render_settings_page_header(
+    settings_scope: PluginSettingsScope,
+    ctx: &PluginReadContext<'_>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let named_templates =
+        parse_named_templates(ctx.settings.get(SETTING_EXPORT_CUSTOM_TEMPLATES).as_ref());
+    let active_named_id = ctx
+        .settings
+        .get(SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID)
+        .and_then(|v| v.as_str().map(str::to_owned));
+    let active_name = active_named_id
+        .as_deref()
+        .and_then(|id| named_templates.iter().find(|t| t.id == id))
+        .or_else(|| named_templates.first())
+        .map(|t| t.name.clone())
+        .filter(|name| !name.trim().is_empty());
+    let desc = match active_name {
+        Some(name) => rust_i18n::t!("runtime.template_header_desc", name = name).into_owned(),
+        None => rust_i18n::t!("runtime.template_header_desc_empty").into_owned(),
+    };
+    let nav = ctx
+        .service::<ShellNavigatorKey>()
+        .map(|shared| std::rc::Rc::clone(&shared.0));
+
+    div()
+        .w_full()
+        .rounded_lg()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.secondary.opacity(0.4))
+        .p_3p5()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .child(rust_i18n::t!("runtime.template_header_title").into_owned()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(desc),
+                ),
+        )
+        .child(
+            Button::new("review-settings-open-template-editor")
+                .icon(Icon::new(AssetIconName::FileText))
+                .label(rust_i18n::t!("runtime.template_header_button").into_owned())
+                .secondary()
+                .small()
+                .on_click(move |_, window, cx| {
+                    open_review_template_editor(settings_scope.clone(), nav.clone(), window, cx);
+                }),
+        )
+        .into_any_element()
 }

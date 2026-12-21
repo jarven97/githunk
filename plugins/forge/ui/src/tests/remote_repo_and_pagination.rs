@@ -111,6 +111,7 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         router: &router,
         services: &services,
         settings: settings_store.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
     };
     let toolbar_items = vfs_plugin.ui_items(UiSlot::RepoToolbar, &vfs_ctx);
     assert_eq!(toolbar_items.len(), 1);

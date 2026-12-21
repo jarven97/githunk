@@ -210,8 +210,7 @@ impl AppShell {
     pub fn select_comparison_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.reset_blame_view();
         self.reset_code_pointer_state();
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         self.file_tree_diff.file_history_range = None;
         self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {
@@ -515,8 +514,7 @@ impl AppShell {
     pub fn select_commit_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.reset_blame_view();
         self.reset_code_pointer_state();
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         self.file_tree_diff.file_history_range = None;
         self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {

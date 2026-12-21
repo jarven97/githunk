@@ -438,17 +438,15 @@ impl AppShell {
                     .ok();
                 })
             }),
-            on_export_workspace_reviews: if self.is_review_plugin_active() {
-                let app = app.clone();
-                Some(Rc::new(move |ws_id, window, cx| {
-                    app.update(cx, |app, cx| {
-                        app.open_multi_repo_review_export_dialog(Some(ws_id), window, cx);
-                    })
-                    .ok();
-                }))
-            } else {
-                None
-            },
+            on_export_workspace_reviews: self
+                .plugins
+                .services()
+                .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                .map(|svc| {
+                    Rc::new(move |ws_id, window: &mut Window, cx: &mut App| {
+                        svc.open_multi_repo_export_dialog(Some(ws_id), window, cx);
+                    }) as _
+                }),
             on_close_workspace_tabs: Some({
                 let app = app.clone();
                 Rc::new(move |ws_id, _, cx| {

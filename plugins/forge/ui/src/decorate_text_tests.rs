@@ -167,6 +167,7 @@ fn decorate_text_supports_custom_gitlab_host_and_custom_autolink_rules() {
         router: &router,
         services: &services,
         settings: store.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
     };
     let decs = plugin.decorate_text("Fixes #12 and !34 (JIRA-567)", &ctx);
     assert_eq!(decs.len(), 3);
@@ -211,6 +212,7 @@ fn decorate_text_applies_custom_rules_without_active_forge_repo() {
         router: &router,
         services: &services,
         settings: store.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
     };
     let decs = plugin.decorate_text("Refs #99 and ENG-101", &ctx);
     assert_eq!(decs.len(), 1);

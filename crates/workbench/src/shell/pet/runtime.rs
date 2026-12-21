@@ -37,8 +37,11 @@ impl AppShell {
             || self.pending_force_remove_worktree.is_some();
 
         let (review_viewed, review_total) = self
-            .review_context(cx)
-            .map(|ctx| (0, self.review_total_files(&ctx, cx)))
+            .plugins
+            .services()
+            .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+            .and_then(|svc| svc.active_review_total_files(cx))
+            .map(|total| (0, total))
             .unwrap_or((0, 0));
 
         let win_w_bits = win_size.0.to_bits();

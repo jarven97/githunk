@@ -133,3 +133,39 @@ popover:
   category_style: Style
   category_test: Test
   category_general: General
+
+runtime:
+  reviewer_me: Me
+  summary_placeholder: "Write an overall review summary…"
+  comment_placeholder: "Write a review comment…"
+  comment_file_level: File-level
+  saved: Review saved
+  save_failed: "Failed to save review: %{error}"
+  copied: Review Markdown copied
+  preview_title: "Markdown Preview — %{name}"
+  copy_markdown: Copy Markdown
+  export_markdown: "Export Markdown…"
+  dismiss: Dismiss
+  cancel: Cancel
+  no_base_branch: No base branch found to compare against.
+  nothing_to_review: No new commits to review.
+  branch_missing: "Branch %{branch} was not found."
+  bookmark_advance: "Advance %{branch} bookmark to %{oid}"
+  bookmark_rebased_fallback: "Branch was rebased; falling back to %{base}."
+  bookmark_cleared: Branch review bookmark cleared
+  close_guard_drafts_summary: "%{count} unsaved code review draft(s) (%{comments} comment(s))"
+  template_header_title: Custom Markdown Export Templates
+  template_header_desc: "Active custom template: %{name}. Customize report and per-comment Markdown formats with live preview."
+  template_header_desc_empty: Customize report and per-comment Markdown formats with live preview.
+  template_header_button: "Open Template Editor…"
+  multi_export_empty: No review drafts with comments or summary to export.
+  multi_export_dialog_title: Export Multi-Repo Review Markdown
+  multi_export_description: Select one or more review drafts to merge into a single Markdown report.
+  multi_export_title_label: Report title (optional)
+  multi_export_title_placeholder: "e.g. Sprint 24 Release Review"
+  multi_export_select_all: Select all
+  multi_export_clear_selection: Clear
+  multi_export_selected_summary: "%{selected} of %{total} selected"
+  multi_export_item_counts: "%{blockers}B / %{majors}M / %{suggestions}S / %{notes}N"
+  multi_export_preview_name: Multi-Repo Review
+

@@ -1,33 +1,39 @@
-use super::*;
+use std::path::PathBuf;
+use std::rc::Rc;
 
-impl AppShell {
-    pub fn restore_review_record(
+use githunk_core::oid_hex;
+use githunk_plugin_api::{ReviewVerdictKind, WorkbenchEvent};
+use githunk_plugin_review_api::{
+    BranchReviewBookmark, ReviewDraft, ReviewRecord, ReviewTarget, ReviewVerdict,
+};
+use gpui_kit::{Context, Window};
+
+use super::{
+    BranchReviewContext, BranchReviewMode, ReviewController, build_review_record_async, new_draft,
+    now_ts, parse_oid_hex, resolve_default_base,
+};
+
+impl ReviewController {
+    pub fn restore_record(
         &mut self,
         record: &ReviewRecord,
         first_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.active_tab() else {
+        let Some(host) = self.diff_host.clone() else {
             return;
         };
-        let common_dir = tab
-            .read(cx)
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.context.common_dir.clone())
+        let common_dir = host
+            .active_diff_context(cx)
+            .map(|ctx| ctx.common_dir)
             .unwrap_or_default();
-
-        tab.update(cx, |tab, cx| {
-            tab.clear_commit_selection();
-            cx.notify();
-        });
 
         let mut is_range = false;
         match &record.target {
             ReviewTarget::Commit { oid } => {
-                self.review.branch_context = None;
+                self.branch_context = None;
                 if let Some(parsed) = parse_oid_hex(oid) {
-                    self.select_commit(parsed, cx);
+                    host.open_commit_target(parsed, cx);
                 }
             }
             ReviewTarget::CommitRange {
@@ -39,22 +45,21 @@ impl AppShell {
                     (parse_oid_hex(base_oid), parse_oid_hex(target_oid))
                 {
                     is_range = true;
-                    self.review.branch_context =
-                        branch_name.as_ref().map(|branch| BranchReviewContext {
-                            common_dir: common_dir.clone(),
-                            branch_ref: format!("refs/heads/{branch}"),
-                            branch_name: branch.clone(),
-                            base_branch: None,
-                            base_oid: base,
-                            target_oid: target,
-                        });
-                    self.select_commit_pair_exact(base, target, cx);
+                    self.branch_context = branch_name.as_ref().map(|branch| BranchReviewContext {
+                        common_dir: common_dir.clone(),
+                        branch_ref: format!("refs/heads/{branch}"),
+                        branch_name: branch.clone(),
+                        base_branch: None,
+                        base_oid: base,
+                        target_oid: target,
+                    });
+                    host.open_commit_pair_target(base, target, cx);
                 }
             }
             ReviewTarget::PullRequest { head_oid, .. } => {
-                self.review.branch_context = None;
+                self.branch_context = None;
                 if let Some(parsed) = parse_oid_hex(head_oid) {
-                    self.select_commit(parsed, cx);
+                    host.open_commit_target(parsed, cx);
                 }
             }
         }
@@ -73,15 +78,13 @@ impl AppShell {
             verdict: Some(record.verdict),
             updated_at: record.updated_at,
         };
-        self.review
-            .drafts
-            .insert(context.key.clone(), restored_draft);
-        self.review.editing_record_id = Some(record.id.clone());
-        self.review.editing_record_created_at = Some(record.created_at);
-        self.review.active_summary_key = None;
-        self.review.pending = None;
-        self.review.editing_comment_id = None;
-        self.review_panel_collapsed = false;
+        self.drafts.insert(context.key.clone(), restored_draft);
+        self.editing_record_id = Some(record.id.clone());
+        self.editing_record_created_at = Some(record.created_at);
+        self.active_summary_key = None;
+        self.pending = None;
+        self.editing_comment_id = None;
+        self.panel_collapsed = false;
 
         let target_file = first_path.or_else(|| {
             record
@@ -90,11 +93,7 @@ impl AppShell {
                 .map(|comment| PathBuf::from(&comment.path))
         });
         if let Some(path) = target_file {
-            if is_range {
-                self.select_comparison_path(path, cx);
-            } else {
-                self.select_commit_path(path, cx);
-            }
+            host.select_diff_file(path, is_range, cx);
         }
 
         githunk_logger::app_log::info(
@@ -102,25 +101,24 @@ impl AppShell {
             "restore-record",
             format!("{} ({} comments)", record.id, record.comments.len()),
         );
-        cx.notify();
+        self.notify_all(cx);
     }
 
     pub fn save_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.review.saving_review {
+        if self.saving_review {
             return;
         }
         let Some(context) = self.review_context(cx) else {
             return;
         };
         let draft = self
-            .review
             .drafts
             .get(&context.key)
             .cloned()
             .unwrap_or_else(|| new_draft(&context));
-        let request = self.prepare_review_build_request(&context, &draft, cx);
-        let bookmark = if self.review.bookmark_advance
-            && let Some(branch) = self.review.branch_context.clone()
+        let request = self.prepare_build_request(&context, &draft, true);
+        let bookmark = if self.bookmark_advance
+            && let Some(branch) = self.branch_context.clone()
             && branch.common_dir == context.common_dir
             && context.pair.is_some_and(|pair| {
                 pair.target == branch.target_oid && pair.base == branch.base_oid
@@ -130,16 +128,15 @@ impl AppShell {
             None
         };
 
-        let Some(bundle) = self
-            .active_tab()
-            .and_then(|tab| self.bundle_for_tab(&tab, cx))
-            .or_else(|| self.bundle_for_origin(&self.services.router.default_origin()))
-        else {
+        let Some(bundle) = self.bundle_for_origin(&context.diff.origin) else {
             return;
         };
-        self.review.saving_review = true;
-        let review_store = self.review_store();
+        self.saving_review = true;
+        let review_store = Rc::clone(&self.store);
         let context_key = context.key;
+        let origin = context.diff.origin;
+        let work_dir = context.work_dir;
+        let display_name = context.repo_name;
         let window_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             let record = build_review_record_async(request, &bundle, &*review_store).await;
@@ -168,14 +165,22 @@ impl AppShell {
                 Err(error) => Err(error),
             };
 
-            let app_weak = this;
+            let ctrl_weak = this;
             let updated = window_handle
                 .update(cx, |_, window, cx| {
-                    let _ = app_weak.update(cx, |app, cx| {
-                        app.review.saving_review = false;
+                    let _ = ctrl_weak.update(cx, |ctrl, cx| {
+                        ctrl.saving_review = false;
                         match result {
                             Ok((key, saved)) => {
-                                app.finish_save_review(&key, &saved, window, cx);
+                                ctrl.finish_save_review(
+                                    &key,
+                                    &saved,
+                                    origin.clone(),
+                                    work_dir.clone(),
+                                    &display_name,
+                                    window,
+                                    cx,
+                                );
                             }
                             Err(error) => {
                                 githunk_logger::app_log::warn(
@@ -183,9 +188,12 @@ impl AppShell {
                                     "save-record",
                                     error.to_string(),
                                 );
-                                app.notify_review_toast(
-                                    crate::t!("review.save_failed", error = error.to_string())
-                                        .to_string(),
+                                ctrl.notify_toast(
+                                    rust_i18n::t!(
+                                        "runtime.save_failed",
+                                        error = error.to_string()
+                                    )
+                                    .into_owned(),
                                     cx,
                                 );
                             }
@@ -194,33 +202,35 @@ impl AppShell {
                 })
                 .is_ok();
             if !updated {
-                let _ = app_weak.update(cx, |app, _| {
-                    app.review.saving_review = false;
+                let _ = ctrl_weak.update(cx, |ctrl, _| {
+                    ctrl.saving_review = false;
                 });
             }
         })
         .detach();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish_save_review(
         &mut self,
         context_key: &str,
         record: &ReviewRecord,
+        origin: githunk_core::RepoOrigin,
+        worktree_path: PathBuf,
+        display_name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(repo) = self.active_repo_info(cx) {
+        if let Some(host) = self.diff_host.as_ref() {
             let verdict = match record.verdict {
-                ReviewVerdict::Approved => crate::plugin::ReviewVerdictKind::Approved,
-                ReviewVerdict::ChangesRequested => {
-                    crate::plugin::ReviewVerdictKind::ChangesRequested
-                }
-                ReviewVerdict::Commented => crate::plugin::ReviewVerdictKind::Commented,
+                ReviewVerdict::Approved => ReviewVerdictKind::Approved,
+                ReviewVerdict::ChangesRequested => ReviewVerdictKind::ChangesRequested,
+                ReviewVerdict::Commented => ReviewVerdictKind::Commented,
             };
-            self.emit_plugin_event(
-                crate::plugin::WorkbenchEvent::ReviewSubmitted {
-                    origin: repo.origin,
-                    worktree_path: repo.worktree_path,
+            host.emit_event(
+                WorkbenchEvent::ReviewSubmitted {
+                    origin,
+                    worktree_path,
                     record_id: record.id.clone(),
                     verdict,
                     comment_count: record.comments.len(),
@@ -228,11 +238,6 @@ impl AppShell {
                 cx,
             );
         }
-        let display_name = self.resolve_review_repo_display_name(
-            &record.repo_id,
-            record.submodule_path.as_deref(),
-            cx,
-        );
         githunk_logger::app_log::info(
             "review",
             "save-record",
@@ -243,35 +248,28 @@ impl AppShell {
                 record.comments.len()
             ),
         );
-        self.review.drafts.remove(context_key);
-        self.review.editing_record_id = None;
-        self.review.editing_record_created_at = None;
-        self.review.finish_popover_open = false;
-        if self.review.active_summary_key.as_deref() == Some(context_key)
-            && let Some(input) = self.review.summary_input.clone()
+        self.drafts.remove(context_key);
+        self.editing_record_id = None;
+        self.editing_record_created_at = None;
+        self.finish_popover_open = false;
+        if self.active_summary_key.as_deref() == Some(context_key)
+            && let Some(input) = self.summary_input.clone()
         {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        if let Some(view) = self.activity_view.clone() {
-            view.update(cx, |view, cx| view.notify_review_saved(cx));
-        }
-        self.notify_review_toast(crate::t!("review.saved").to_string(), cx);
-        cx.notify();
+        self.notify_toast(rust_i18n::t!("runtime.saved").into_owned(), cx);
+        self.notify_all(cx);
     }
 
-    pub(crate) fn notify_review_toast(&mut self, message: String, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_tab() {
-            tab.update(cx, |tab, cx| {
-                tab.notice = Some(message);
-                cx.notify();
-            });
+    pub(crate) fn notify_toast(&self, message: String, cx: &mut Context<Self>) {
+        if let Some(host) = self.diff_host.as_ref() {
+            host.show_tab_notice(message, cx);
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_branch_review_pair(
         &mut self,
-        tab: Entity<RepoTab>,
         common_dir: PathBuf,
         branch_ref: String,
         branch_name: String,
@@ -281,21 +279,19 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let Some((base_oid, base_branch)) = resolved else {
-            self.notify_review_toast(crate::t!("review.no_base_branch").to_string(), cx);
+            self.notify_toast(rust_i18n::t!("runtime.no_base_branch").into_owned(), cx);
             return;
         };
         if base_oid == tip {
-            self.notify_review_toast(crate::t!("review.nothing_to_review").to_string(), cx);
+            self.notify_toast(rust_i18n::t!("runtime.nothing_to_review").into_owned(), cx);
             return;
         }
 
-        tab.update(cx, |tab, cx| {
-            tab.clear_commit_selection();
-            cx.notify();
-        });
-        self.review.editing_record_id = None;
-        self.review.editing_record_created_at = None;
-        self.review.branch_context = Some(BranchReviewContext {
+        self.editing_record_id = None;
+        self.editing_record_created_at = None;
+        self.active_popover = None;
+        self.pending_jump_popover = None;
+        self.branch_context = Some(BranchReviewContext {
             common_dir,
             branch_ref,
             branch_name,
@@ -303,11 +299,13 @@ impl AppShell {
             base_oid,
             target_oid: tip,
         });
-        self.select_commit_pair_exact(base_oid, tip, cx);
-        if let Some(notice) = notice {
-            self.notify_review_toast(notice, cx);
+        if let Some(host) = self.diff_host.as_ref() {
+            host.open_commit_pair_target(base_oid, tip, cx);
         }
-        cx.notify();
+        if let Some(notice) = notice {
+            self.notify_toast(notice, cx);
+        }
+        self.notify_all(cx);
     }
 
     pub fn start_branch_review(
@@ -316,44 +314,23 @@ impl AppShell {
         mode: BranchReviewMode,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.active_tab() else {
+        let Some(host) = self.diff_host.clone() else {
             return;
         };
-        let Some((tab_id, worktree, generation, context, branches, tips, tip, branch_ref)) = ({
-            let tab_ref = tab.read(cx);
-            tab_ref.snapshot.as_ref().and_then(|snapshot| {
-                let tip = snapshot.ref_tip(&branch_name)?;
-                let branch_ref = branch_ref_for(
-                    snapshot.branches.as_slice(),
-                    &snapshot.remote_branches,
-                    &branch_name,
-                )?;
-                Some((
-                    tab_ref.id,
-                    tab_ref.active_worktree.clone(),
-                    tab_ref.generation,
-                    snapshot.context.clone(),
-                    snapshot.branches.clone(),
-                    snapshot.branch_tips.clone(),
-                    tip,
-                    branch_ref,
-                ))
-            })
-        }) else {
-            self.notify_review_toast(
-                crate::t!("review.branch_missing", branch = branch_name.clone()).to_string(),
+        let Some(info) = host.branch_ref_info(&branch_name, cx) else {
+            self.notify_toast(
+                rust_i18n::t!("runtime.branch_missing", branch = branch_name.clone()).into_owned(),
                 cx,
             );
             return;
         };
-        let default_base = resolve_default_base(&branches, &tips, &branch_name);
+        let default_base = resolve_default_base(&info.branches, &info.branch_tips, &branch_name);
         if matches!(mode, BranchReviewMode::Base) {
             self.apply_branch_review_pair(
-                tab,
-                context.common_dir,
-                branch_ref,
+                info.repo_context.common_dir,
+                info.branch_ref,
                 branch_name,
-                tip,
+                info.tip,
                 default_base,
                 None,
                 cx,
@@ -361,10 +338,20 @@ impl AppShell {
             return;
         }
 
-        let Some(bundle) = self.bundle_for_tab(&tab, cx) else {
+        let origin = host
+            .active_diff_context(cx)
+            .map(|ctx| ctx.origin)
+            .unwrap_or_else(|| host.router().default_origin());
+        let Some(bundle) = self.bundle_for_origin(&origin) else {
             return;
         };
-        let review_store = self.review_store();
+        let review_store = Rc::clone(&self.store);
+        let tab_id = info.tab_id;
+        let worktree = info.worktree;
+        let generation = info.generation;
+        let context = info.repo_context;
+        let branch_ref = info.branch_ref;
+        let tip = info.tip;
         cx.spawn(async move |this, cx| {
             let bookmark = review_store
                 .bookmark_for(context.common_dir.clone(), branch_ref.clone())
@@ -387,8 +374,11 @@ impl AppShell {
                             .clone()
                             .unwrap_or_else(|| "merge-base".to_string());
                         notice = Some(
-                            crate::t!("review.bookmark.rebased_fallback", base = fallback_base)
-                                .to_string(),
+                            rust_i18n::t!(
+                                "runtime.bookmark_rebased_fallback",
+                                base = fallback_base
+                            )
+                            .into_owned(),
                         );
                         bundle
                             .read
@@ -404,16 +394,11 @@ impl AppShell {
                 None
             };
             let resolved = from_bookmark.or(default_base);
-            let _ = this.update(cx, |app, cx| {
-                let is_current = app.repository_tab(tab_id, cx).is_some_and(|current| {
-                    let tab_ref = current.read(cx);
-                    tab_ref.active_worktree == worktree && tab_ref.generation == generation
-                });
-                if !is_current {
+            let _ = this.update(cx, |ctrl, cx| {
+                if !host.is_tab_current(tab_id, &worktree, generation, cx) {
                     return;
                 }
-                app.apply_branch_review_pair(
-                    tab,
+                ctrl.apply_branch_review_pair(
                     context.common_dir,
                     branch_ref,
                     branch_name,
@@ -427,70 +412,39 @@ impl AppShell {
         .detach();
     }
 
-    pub(crate) fn select_commit_pair_exact(
-        &mut self,
-        base: [u8; 20],
-        target: [u8; 20],
-        cx: &mut Context<Self>,
-    ) {
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        tab.update(cx, |tab, cx| {
-            tab.compare_commit_pair(base, target);
-            cx.notify();
-        });
-        if let Some((index, _, _)) = self.commit_row_position(target, cx) {
-            self.reveal_commit_lane(index, cx);
-        }
-        self.sync_commit_file_tree(cx);
-        let comparison = Comparison::Commits(CommitPair::new(base, target));
-        self.load_comparison_files(tab.clone(), comparison, cx);
-        self.load_comparison_diff(tab, cx);
-        cx.notify();
-    }
-
     pub fn clear_branch_bookmark(&mut self, branch_name: String, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
+        let Some(host) = self.diff_host.as_ref() else {
             return;
         };
-        let snapshot = tab.read(cx).snapshot.clone();
-        let Some(snapshot) = snapshot else {
-            return;
-        };
-        let common_dir = snapshot.context.common_dir.clone();
-        let Some(branch_ref) =
-            branch_ref_for(&snapshot.branches, &snapshot.remote_branches, &branch_name)
-        else {
-            self.notify_review_toast(
-                crate::t!("review.branch_missing", branch = branch_name.clone()).to_string(),
+        let Some(info) = host.branch_ref_info(&branch_name, cx) else {
+            self.notify_toast(
+                rust_i18n::t!("runtime.branch_missing", branch = branch_name.clone()).into_owned(),
                 cx,
             );
             return;
         };
-        let review_store = self.review_store();
+        let common_dir = info.repo_context.common_dir;
+        let branch_ref = info.branch_ref;
+        let review_store = Rc::clone(&self.store);
         cx.spawn(async move |this, cx| {
             match review_store
                 .remove_bookmark(common_dir, branch_ref.clone())
                 .await
             {
                 Ok(_) => {
-                    let _ = this.update(cx, |app, cx| {
-                        if app
-                            .review
+                    let _ = this.update(cx, |ctrl, cx| {
+                        if ctrl
                             .branch_context
                             .as_ref()
                             .is_some_and(|branch| branch.branch_ref == branch_ref)
                         {
-                            app.review.branch_context = None;
+                            ctrl.branch_context = None;
                         }
-                        app.notify_review_toast(
-                            crate::t!("review.bookmark.cleared").to_string(),
+                        ctrl.notify_toast(
+                            rust_i18n::t!("runtime.bookmark_cleared").into_owned(),
                             cx,
                         );
-                        cx.notify();
+                        ctrl.notify_all(cx);
                     });
                 }
                 Err(error) => {

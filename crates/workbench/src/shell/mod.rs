@@ -16,7 +16,6 @@ pub mod git_ops;
 pub mod history;
 pub mod pet;
 pub mod render;
-pub mod review;
 pub mod settings_panels;
 pub mod snapshot;
 pub mod sync_registry;
@@ -699,7 +698,7 @@ pub struct AppShell {
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub platform_callbacks: githunk_ui::ShellPlatformCallbacks,
     pub plugins: crate::plugin::PluginRegistry,
-    pub(crate) review_bridge: std::rc::Rc<plugins_and_nav::WorkbenchReviewBridge>,
+    pub(crate) diff_host: std::rc::Rc<plugins_and_nav::WorkbenchDiffHostImpl>,
     pub titlebar_view: Entity<render::TitlebarView>,
     pub sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub host_adapter: githunk_ui::WorkspaceHostAdapter,
@@ -715,14 +714,12 @@ pub struct AppShell {
     pub _activation_subscription: Subscription,
     pub inspector_collapsed: bool,
     pub commit_box_collapsed: bool,
-    pub review_panel_collapsed: bool,
     pub activity_view: Option<Entity<githunk_activity::ActivityView>>,
     pub activity_host_state: Entity<tabs::ActivityHostState>,
     pub activity_view_last_active_at: Option<Instant>,
     pub activity_cache_dir: PathBuf,
     pub reviews_dir: PathBuf,
     pub remote_connection_badge: Option<githunk_ui::ui::status_bar::RemoteConnectionBadge>,
-    pub review: review::ReviewWorkspace,
     pub command_palette_open: bool,
     pub command_palette_dialog_id: Option<gpui_kit::component::dialog::DialogId>,
     pub command_palette_view: Option<Entity<ui::CommandPaletteView>>,

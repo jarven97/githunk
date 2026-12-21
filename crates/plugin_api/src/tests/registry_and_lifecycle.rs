@@ -357,6 +357,7 @@ pub(super) fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
         open_sidebar_view: Rc::new(|_, _, _| {}),
         open_clone_dialog: Rc::new(|_, _, _| {}),
         nav: Rc::new(NoopShellNavigator),
+        menu_context: PluginMenuContext::default(),
     }
 }
 

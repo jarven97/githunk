@@ -129,8 +129,7 @@ impl AppShell {
 
     pub fn show_graph(&mut self, cx: &mut Context<Self>) {
         self.reset_blame_view();
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         ui::clear_diff_viewer_caches();
         ui::clear_conflict_editor_caches();
         ui::clear_image_viewer_cache();
@@ -159,8 +158,7 @@ impl AppShell {
         // Any selection made from the graph replaces a sidebar jump that was
         // still waiting for its row to be loaded.
         self.graph_ui.pending_reveal = None;
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.select_commit_single(oid);
@@ -469,15 +467,18 @@ impl AppShell {
             });
             if ready
                 && let Some((_, record, first_path)) = self.graph_ui.pending_review_restore.take()
+                && let Some(svc) = self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
             {
-                self.restore_review_record(&record, first_path, cx);
+                svc.restore_record(&record, first_path, cx);
             }
         }
     }
 
     pub fn select_working_tree(&mut self, cx: &mut Context<Self>) {
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.clear_commit_selection();
@@ -545,8 +546,7 @@ impl AppShell {
     }
 
     pub fn select_commit_for_comparison(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         let Some(tab) = self.active_tab() else {
             return;
         };

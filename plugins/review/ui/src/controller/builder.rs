@@ -1,4 +1,20 @@
-use super::*;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use githunk_core::{
+    ChangeKind, CommitPair, DiffRow, FileChange, LineKind, RepoContext, default_review_base_branch,
+};
+use githunk_plugin_review_api::{
+    AsyncReviewStore, ReviewAuthorRef, ReviewComment, ReviewDraft, ReviewRecord, ReviewSeverity,
+    ReviewSource, ReviewTarget, ReviewVerdict, new_ledger_id,
+};
+use gpui_kit::component::diff::DiffSide;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Window};
+
+use super::ReviewContext;
 
 pub(crate) enum ReviewTabCoverageInput {
     None,
@@ -31,7 +47,7 @@ pub(crate) struct ReviewBuildRequest {
 
 pub(crate) struct MultiRepoReviewCandidateInput {
     pub(crate) request: ReviewBuildRequest,
-    pub(crate) bundle: std::rc::Rc<githunk_backend::RepoServiceBundle>,
+    pub(crate) bundle: Rc<githunk_backend::RepoServiceBundle>,
     pub(crate) display_name: String,
     pub(crate) work_dir: Option<PathBuf>,
     pub(crate) workspace_id: Option<String>,
@@ -68,7 +84,7 @@ pub(crate) async fn resolve_configured_reviewer(
 pub(crate) async fn build_review_record_async(
     request: ReviewBuildRequest,
     bundle: &githunk_backend::RepoServiceBundle,
-    store: &dyn githunk_plugin_review_api::AsyncReviewStore,
+    store: &dyn AsyncReviewStore,
 ) -> ReviewRecord {
     build_review_record_with_cache(request, bundle, store, None).await
 }
@@ -76,7 +92,7 @@ pub(crate) async fn build_review_record_async(
 pub(crate) async fn build_review_record_with_cache(
     request: ReviewBuildRequest,
     bundle: &githunk_backend::RepoServiceBundle,
-    store: &dyn githunk_plugin_review_api::AsyncReviewStore,
+    store: &dyn AsyncReviewStore,
     reviewer_cache: Option<&mut HashMap<Option<PathBuf>, ReviewAuthorRef>>,
 ) -> ReviewRecord {
     let timestamp = if request.use_draft_timestamp {
@@ -273,9 +289,6 @@ pub fn smart_default_verdict(comments: &[ReviewComment]) -> ReviewVerdict {
 }
 
 /// Extracts code excerpts for review comments directly from Git diffs on demand.
-///
-/// Falls back gracefully to an empty map (file path + line range only in
-/// Markdown) if the repository directory, commit, or diff is unavailable.
 pub async fn extract_excerpts_async(
     bundle: &githunk_backend::RepoServiceBundle,
     work_dir: Option<&Path>,
@@ -287,8 +300,6 @@ pub async fn extract_excerpts_async(
         return excerpts;
     }
 
-    // Reuse persisted code excerpts first so exports still include snippets
-    // even if the local or remote repository has been removed.
     for comment in comments {
         if let Some(saved) = comment
             .code_excerpt
@@ -436,9 +447,6 @@ pub fn extract_code_excerpt_from_diff_files(
         Some((first?, last?))
     };
 
-    // `DiffFile::source_lines()` tags unchanged context lines as `Modified`
-    // and removed lines as `Original`. If an `Original` selection lands on
-    // unchanged lines, match by line number across `source_lines()`.
     let (first, last) = find_bounds(target_side).or_else(|| {
         (target_side == Some(DiffSide::Original))
             .then(|| find_bounds(None))
@@ -530,7 +538,7 @@ pub fn extract_code_excerpt_from_rows(
     }
 }
 
-pub(crate) fn export_file_bytes_with_host(
+pub fn export_file_bytes_with_host(
     log_scope: &'static str,
     filename: String,
     bytes: Vec<u8>,
@@ -538,8 +546,6 @@ pub(crate) fn export_file_bytes_with_host(
     cx: &mut App,
 ) {
     if !host.capabilities().can_pick_local_paths {
-        // Browser hosts trigger downloads via DOM APIs on the UI thread and do
-        // not support native save-path pickers.
         let dest = PathBuf::from(&filename);
         match host.write_exported_file(&dest, &bytes) {
             Ok(()) => {
@@ -611,8 +617,8 @@ pub fn open_markdown_preview_dialog(
     use gpui_kit::{ClipboardItem, SharedString, div, px};
 
     let md_shared: SharedString = markdown.clone().into();
-    let dialog_title = crate::t!("review.preview_title", name = title).to_string();
-    let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+    let dialog_title = rust_i18n::t!("runtime.preview_title", name = title).into_owned();
+    let dialog_id = Rc::new(std::cell::Cell::new(None));
     let dialog_id_for_close = dialog_id.clone();
     let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
         let dialog_id_for_close = dialog_id_for_close.clone();
@@ -650,7 +656,7 @@ pub fn open_markdown_preview_dialog(
                     .child(
                         Button::new("review-preview-copy")
                             .icon(Icon::new(AssetIconName::Copy))
-                            .label(crate::t!("review.copy_markdown").to_string())
+                            .label(rust_i18n::t!("runtime.copy_markdown").into_owned())
                             .ghost()
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
@@ -661,7 +667,7 @@ pub fn open_markdown_preview_dialog(
                     .child(
                         Button::new("review-preview-export")
                             .icon(Icon::new(AssetIconName::Download))
-                            .label(crate::t!("review.export_markdown").to_string())
+                            .label(rust_i18n::t!("runtime.export_markdown").into_owned())
                             .secondary()
                             .on_click(move |_, _, cx| {
                                 export_markdown_bytes_to_downloads(
@@ -674,7 +680,7 @@ pub fn open_markdown_preview_dialog(
                     )
                     .child(
                         Button::new("review-preview-close")
-                            .label(crate::t!("common.dismiss").to_string())
+                            .label(rust_i18n::t!("runtime.dismiss").into_owned())
                             .primary()
                             .on_click(move |_, window, cx| {
                                 if let Some(id) = dialog_id_for_close.get() {
@@ -707,6 +713,7 @@ pub(crate) fn resolve_default_base<S: AsRef<str>>(
     Some((oid, Some(name)))
 }
 
+#[cfg(test)]
 pub(crate) fn branch_ref_for<S: AsRef<str>>(
     branches: &[S],
     remote_branches: &[S],

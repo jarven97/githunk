@@ -1,4 +1,5 @@
 mod close_guard;
+mod export_preview;
 mod helpers;
 mod hub_fetch;
 mod lifecycle;
@@ -7,6 +8,7 @@ mod tool_tabs;
 mod workspace_nav_and_apps;
 mod workspace_ops;
 pub use close_guard::{CloseGuardFindings, CloseTarget};
+pub use export_preview::*;
 pub use helpers::*;
 #[cfg(test)]
 mod tests;
@@ -106,7 +108,7 @@ impl ActivityHostState {
             .resolve_review_root_path(repo_id)
             .map(|path| self.display_name_for_root_path(&path))
             .unwrap_or_else(|| repo_id.to_owned());
-        super::review::format_review_repo_breadcrumb(&root_name, submodule_path)
+        export_preview::format_repo_breadcrumb(&root_name, submodule_path)
     }
 
     pub(crate) fn resolve_review_work_dir(
@@ -115,7 +117,7 @@ impl ActivityHostState {
         submodule_path: Option<&str>,
     ) -> Option<PathBuf> {
         let root = self.resolve_review_root_path(repo_id)?;
-        super::review::join_safe_submodule_dir(&root, submodule_path)
+        export_preview::join_safe_submodule_dir(&root, submodule_path)
     }
 
     pub fn format_review_record_markdown(
@@ -161,7 +163,7 @@ impl ActivityHostState {
         Box::pin(async move {
             let excerpts = match bundle {
                 Some(bundle) => {
-                    super::review::extract_excerpts_async(
+                    export_preview::extract_review_excerpts_async(
                         &bundle,
                         resolved_work_dir.as_deref(),
                         &record.target,

@@ -5,17 +5,17 @@ use std::rc::Rc;
 
 use super::*;
 
-struct RegisteredPlugin {
-    plugin: Rc<dyn WorkbenchPlugin>,
-    manifest: PluginManifest,
-    status: PluginStatus,
+pub(super) struct RegisteredPlugin {
+    pub(super) plugin: Rc<dyn WorkbenchPlugin>,
+    pub(super) manifest: PluginManifest,
+    pub(super) status: PluginStatus,
 }
 
 /// Microkernel plugin host owning lifecycle ordering, fault isolation,
 /// hot activate/deactivate, command/view/icon/settings registries, event bus,
 /// and cross-plugin services.
 pub struct PluginHost {
-    entries: Vec<RegisteredPlugin>,
+    pub(super) entries: Vec<RegisteredPlugin>,
     disabled_plugins: HashSet<String>,
     command_bus: CommandBus,
     shortcuts: Vec<PluginShortcutSpec>,

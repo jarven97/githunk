@@ -205,7 +205,14 @@ impl AppShell {
     }
 
     pub fn toggle_review_panel_collapsed(&mut self, cx: &mut Context<Self>) {
-        self.review_panel_collapsed = !self.review_panel_collapsed;
+        let _diff_host_lease = self.lease_diff_host(cx);
+        if let Some(svc) = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+        {
+            svc.toggle_panel_collapsed(cx);
+        }
         cx.notify();
     }
 
@@ -255,7 +262,6 @@ impl AppShell {
         self.sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
         self.inspector_collapsed = defaults.dock.right_collapsed;
         self.commit_box_collapsed = false;
-        self.review_panel_collapsed = false;
         self.bottom_panel.log_panel_open = false;
         self.bottom_panel.log_panel_minimized = false;
         self.bottom_panel.non_repo_log_panel_open = false;

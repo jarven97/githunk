@@ -10,7 +10,20 @@ use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 
 use super::*;
 
-use crate::app::review::{ActiveReviewPopover, CommentSelection, ReviewPopoverMode};
+use githunk_plugin_review_api::{
+    ActiveReviewPopover, ReviewPopoverMode, ReviewRuntimeService, ReviewRuntimeServiceKey,
+};
+
+fn review_runtime(
+    app: &Entity<crate::shell::AppShell>,
+    cx: &gpui_kit::App,
+) -> std::rc::Rc<dyn ReviewRuntimeService> {
+    app.read(cx)
+        .plugins
+        .services()
+        .get::<ReviewRuntimeServiceKey>()
+        .expect("review runtime service")
+}
 
 use crate::ui::{
     ReviewAnnotationData, ReviewGutterMarkerKind, build_review_decorations,

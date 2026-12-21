@@ -147,6 +147,7 @@ mod tests {
             router: &router,
             services: &services,
             settings: settings.read_view(LogPanelPlugin::ID),
+            menu_context: Default::default(),
         };
         let cmds = plugin.commands(&ctx);
         assert_eq!(cmds.len(), 3);

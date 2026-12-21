@@ -38,14 +38,9 @@ pub use diff_search::{
     SideLinesCache, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
 };
 pub use diff_viewer::{
-    BeginLineCommentCallback, BlameViewLayer, CancelReviewCommentCallback, CodePointerCallbacks,
-    ConflictViewLayer, CopyAnnotationCallback, DeleteAnnotationCallback,
-    DiffCodeContextMenuCallback, DiffViewerProps, EditAnnotationCallback, FileHistoryViewLayer,
-    JumpSnippetCallback, RemoveSnippetCallback, ReviewAnnotationData, ReviewDiffLayer,
-    ReviewPopoverComposerData, ReviewSnippetChipData, SaveReviewCommentCallback,
-    SetReviewCategoryCallback, SetReviewSeverityCallback, StartAppendSnippetCallback,
-    ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback, clear_blame_render_cache,
-    clear_diff_viewer_caches, first_diff_change_position, render_diff,
+    BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
+    DiffViewerProps, FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer,
+    clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub use editor_intelligence::{
     CONFLICT_DIAGNOSTICS_DEBOUNCE, configure_editor_intelligence, sync_editor_diagnostics,

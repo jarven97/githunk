@@ -112,6 +112,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         router: &router,
         services: &services,
         settings: settings.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
     };
     assert!(plugin.origin_backend().is_some());
 
@@ -151,6 +152,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         router: &router,
         services: &services,
         settings: settings.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
     };
     let cmds_with_repo = plugin.commands(&with_repo_ctx);
     assert!(!cmds_with_repo[1].disabled);
@@ -659,6 +661,7 @@ fn forge_commands_are_localized_in_zh_cn_and_en() {
         router: &router,
         services: &services,
         settings: settings.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
     };
 
     rust_i18n::set_locale("zh-CN");

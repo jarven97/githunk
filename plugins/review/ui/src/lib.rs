@@ -1,32 +1,46 @@
 rust_i18n::i18n!("locales", fallback = "en");
 
+pub mod controller;
 mod diff_overlay;
 mod inspector;
 mod monthly_report;
+mod template_editor;
+
+pub use controller::{
+    BranchReviewMode, CommentSelection, ReviewContext, ReviewController,
+    export_file_bytes_with_host, export_markdown_bytes_to_downloads,
+    extract_code_excerpt_from_diff_files, extract_code_excerpt_from_rows, extract_excerpts_async,
+    format_review_repo_breadcrumb, join_safe_submodule_dir, open_markdown_preview_dialog,
+    smart_default_verdict, submodule_relative_path,
+};
 pub use diff_overlay::render_review_gutter_popover;
 pub use inspector::render_review_bar_pane_parts;
 pub use monthly_report::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
+pub use template_editor::{
+    ReviewTemplateEditorView, TemplateEditorTab, TemplatePreviewMode, open_review_template_editor,
+};
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, DiffAnchor,
-    KeybindingContext, LocalizedText, MenuTarget, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec,
-    SettingOption, SettingsPlacement, SettingsSectionSpec, UiItemContribution, UiSlot,
-    ViewContribution, ViewSlot, WorkbenchPlugin,
+    KeybindingContext, LocalizedText, MenuTarget, PluginCloseGuardReport, PluginCloseGuardScope,
+    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
+    PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
+    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution, UiSlot,
+    ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
     REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand, ReviewAppendCommentCommand,
     ReviewClearBookmarkCommand, ReviewDiffOverlayRendererKey, ReviewExportMultiRepoCommand,
-    ReviewInspectorRendererKey, ReviewMonthlyReportRendererKey, ReviewStartBranchBaseCommand,
-    ReviewStartBranchIncrementalCommand, ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
-    ReviewWorkbenchBridge, ReviewWorkbenchBridgeKey,
+    ReviewFacadeServiceKey, ReviewInspectorRendererKey, ReviewMonthlyReportRendererKey,
+    ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
+    ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::{App, IntoElement as _, Window, div};
+use gpui_kit::{App, AppContext as _, Entity, IntoElement as _, Window, div};
 
 /// Settings key controlling whether diff gutter review annotations are visible.
 pub const SETTING_SHOW_GUTTER_ANNOTATIONS: &str = "show_gutter_annotations";
@@ -54,14 +68,14 @@ fn localized(key: &str) -> LocalizedText {
 
 /// Built-in Code Review workbench plugin.
 ///
-/// Owns all Code Review workbench contributions: inspector section view,
-/// diff/blame and branch context menu items, command execution, shortcuts,
-/// settings pages, and deactivation cleanup. The backing [`AsyncReviewStore`]
-/// is injected by the host composition root (`apps/desktop` or `apps/web`).
+/// Owns all Code Review state (`Entity<ReviewController>`), inspector UI,
+/// diff/blame and branch context menu items, commands, shortcuts, settings
+/// pages, template editor, multi-repo export dialog, and monthly report UI.
 pub struct ReviewPlugin {
     store: Rc<dyn AsyncReviewStore>,
     active: Cell<bool>,
-    bridge: RefCell<Option<Rc<dyn ReviewWorkbenchBridge>>>,
+    can_append_flag: Rc<Cell<bool>>,
+    controller: RefCell<Option<Entity<ReviewController>>>,
     monthly_report_renderer: Rc<monthly_report::PluginMonthlyReportRenderer>,
 }
 
@@ -70,7 +84,8 @@ impl ReviewPlugin {
         Self {
             store,
             active: Cell::new(false),
-            bridge: RefCell::new(None),
+            can_append_flag: Rc::new(Cell::new(false)),
+            controller: RefCell::new(None),
             monthly_report_renderer: Rc::new(monthly_report::PluginMonthlyReportRenderer::default()),
         }
     }
@@ -81,6 +96,10 @@ impl ReviewPlugin {
 
     pub fn store(&self) -> Rc<dyn AsyncReviewStore> {
         Rc::clone(&self.store)
+    }
+
+    fn controller(&self) -> Option<Entity<ReviewController>> {
+        self.controller.borrow().clone()
     }
 }
 
@@ -111,12 +130,27 @@ impl WorkbenchPlugin for ReviewPlugin {
     fn on_activate(
         &self,
         registrar: &mut ActivePluginRegistrar<'_>,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Result<(), PluginError> {
         self.active.set(true);
-        *self.bridge.borrow_mut() = registrar.services().get::<ReviewWorkbenchBridgeKey>();
+        let diff_host = registrar.services().get::<WorkbenchDiffHostKey>();
+        let nav = registrar
+            .services()
+            .get::<ShellNavigatorKey>()
+            .map(|shared| Rc::clone(&shared.0));
+        let settings = registrar.settings();
+        let store = Rc::clone(&self.store);
+        let can_append_flag = Rc::clone(&self.can_append_flag);
+        let ctrl = cx.new(|_| ReviewController::new(store, diff_host, settings, nav, can_append_flag));
+        *self.controller.borrow_mut() = Some(ctrl.clone());
 
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
+        registrar.provide_service::<ReviewRuntimeServiceKey>(Rc::new(
+            controller::PluginReviewRuntimeService::new(ctrl),
+        ));
+        registrar.provide_service::<ReviewFacadeServiceKey>(Rc::new(
+            controller::PluginReviewFacade,
+        ));
         registrar.provide_service::<ReviewDiffOverlayRendererKey>(Rc::new(
             diff_overlay::PluginReviewDiffOverlayRenderer,
         ));
@@ -230,9 +264,90 @@ impl WorkbenchPlugin for ReviewPlugin {
 
     fn on_deactivate(&self, cx: &mut App) {
         self.active.set(false);
+        self.can_append_flag.set(false);
         self.monthly_report_renderer.reset();
-        if let Some(bridge) = self.bridge.borrow_mut().take() {
-            bridge.on_plugin_deactivated(cx);
+        if let Some(ctrl) = self.controller.borrow_mut().take() {
+            ctrl.update(cx, |ctrl, cx| ctrl.clear_overlays(cx));
+        }
+    }
+
+    fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, cx: &mut App) {
+        if !self.active.get() {
+            return;
+        }
+        let Some(ctrl) = self.controller() else {
+            return;
+        };
+        match event {
+            WorkbenchEvent::PluginSettingChanged {
+                plugin_id,
+                key,
+                value,
+            } if plugin_id == REVIEW_PLUGIN_ID => {
+                ctrl.update(cx, |ctrl, cx| ctrl.on_setting_changed(key, value, cx));
+            }
+            WorkbenchEvent::DiffViewCleared => {
+                ctrl.update(cx, |ctrl, cx| ctrl.on_diff_view_cleared(cx));
+            }
+            _ => {}
+        }
+    }
+
+    fn sync_render_frame(&self, window: &mut Window, cx: &mut App) {
+        if !self.active.get() {
+            return;
+        }
+        if let Some(ctrl) = self.controller() {
+            ctrl.update(cx, |ctrl, cx| ctrl.sync_render_frame(window, cx));
+        }
+    }
+
+    fn blocks_code_cursor_navigation(&self, cx: &App) -> bool {
+        if !self.active.get() {
+            return false;
+        }
+        self.controller()
+            .is_some_and(|ctrl| ctrl.read(cx).active_popover.is_some())
+    }
+
+    fn dismiss_overlay(&self, cx: &mut App) -> bool {
+        if !self.active.get() {
+            return false;
+        }
+        let Some(ctrl) = self.controller() else {
+            return false;
+        };
+        let has_overlay = {
+            let state = ctrl.read(cx);
+            state.active_popover.is_some() || state.pending.is_some()
+        };
+        if has_overlay {
+            ctrl.update(cx, |ctrl, cx| ctrl.close_popover(cx));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn check_close_guard(
+        &self,
+        scope: &PluginCloseGuardScope,
+        cx: &App,
+    ) -> PluginCloseGuardReport {
+        if !self.active.get() {
+            return PluginCloseGuardReport::default();
+        }
+        self.controller()
+            .map(|ctrl| ctrl.read(cx).check_close_guard(scope, cx))
+            .unwrap_or_default()
+    }
+
+    fn on_close_guard_discarded(&self, scope: &PluginCloseGuardScope, cx: &mut App) {
+        if !self.active.get() {
+            return;
+        }
+        if let Some(ctrl) = self.controller() {
+            ctrl.update(cx, |ctrl, cx| ctrl.on_close_guard_discarded(scope, cx));
         }
     }
 
@@ -242,15 +357,24 @@ impl WorkbenchPlugin for ReviewPlugin {
         }
         match slot {
             UiSlot::ContextMenu(MenuTarget::DiffSelection) => {
-                let Some(bridge) = ctx.service::<ReviewWorkbenchBridgeKey>() else {
-                    return Vec::new();
-                };
-                let snap = bridge.ui_snapshot();
-                if !snap.can_review {
+                if !ctx.menu_context.diff_selection_available || ctx.menu_context.diff_is_conflict {
                     return Vec::new();
                 }
-                let add_label = match snap.range_label.as_deref() {
-                    Some(range) => rust_i18n::t!("menu.add_comment_range", range = range).into_owned(),
+                let can_review = matches!(
+                    ctx.menu_context.active_diff_target,
+                    Some(
+                        githunk_plugin_api::ActiveDiffTarget::Commit { .. }
+                            | githunk_plugin_api::ActiveDiffTarget::CommitRange { .. }
+                    )
+                );
+                if !can_review {
+                    return Vec::new();
+                }
+                let range_label = ctx.menu_context.diff_selection_range_label.as_deref();
+                let add_label = match range_label {
+                    Some(range) => {
+                        rust_i18n::t!("menu.add_comment_range", range = range).into_owned()
+                    }
                     None => rust_i18n::t!("menu.add_comment").into_owned(),
                 };
                 let mut items = vec![UiItemContribution::new(
@@ -258,8 +382,8 @@ impl WorkbenchPlugin for ReviewPlugin {
                     add_label,
                     IconName::MessageSquare,
                 )];
-                if snap.can_append_snippet {
-                    let append_label = match snap.range_label.as_deref() {
+                if ctx.menu_context.allow_append_snippet && self.can_append_flag.get() {
+                    let append_label = match range_label {
                         Some(range) => {
                             rust_i18n::t!("menu.append_comment_range", range = range).into_owned()
                         }
@@ -299,23 +423,27 @@ impl WorkbenchPlugin for ReviewPlugin {
         action_id: &str,
         anchor: &DiffAnchor,
         _code_excerpt: Option<&str>,
-        ctx: PluginContext,
+        _ctx: PluginContext,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
         if !self.active.get() {
             return false;
         }
-        let Some(bridge) = ctx.service::<ReviewWorkbenchBridgeKey>() else {
+        let Some(ctrl) = self.controller() else {
             return false;
         };
         match action_id {
             ReviewAddCommentCommand::ID => {
-                bridge.begin_comment_for_anchor(anchor, window, cx);
+                ctrl.update(cx, |ctrl, cx| {
+                    ctrl.begin_comment_for_anchor(anchor, window, cx)
+                });
                 true
             }
             ReviewAppendCommentCommand::ID => {
-                bridge.append_snippet_for_anchor(anchor, window, cx);
+                ctrl.update(cx, |ctrl, cx| {
+                    ctrl.append_snippet_for_anchor(anchor, window, cx)
+                });
                 true
             }
             _ => false,
@@ -332,47 +460,61 @@ impl WorkbenchPlugin for ReviewPlugin {
         if !self.active.get() {
             return false;
         }
-        let Some(bridge) = ctx.service::<ReviewWorkbenchBridgeKey>() else {
+        let Some(ctrl) = self.controller() else {
             return false;
         };
         match command_id {
             ReviewAddCommentCommand::ID => {
-                bridge.begin_comment_for_active_file(window, cx);
+                ctrl.update(cx, |ctrl, cx| ctrl.begin_comment_for_active_file(window, cx));
                 true
             }
             ReviewStartBranchIncrementalCommand::ID => {
-                if let Some(branch) = bridge
-                    .take_target_branch()
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
                     .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
                 {
-                    bridge.start_branch_review(branch, false, cx);
+                    ctrl.update(cx, |ctrl, cx| {
+                        ctrl.start_branch_review(branch, BranchReviewMode::Incremental, cx);
+                    });
                 }
                 true
             }
             ReviewStartBranchBaseCommand::ID => {
-                if let Some(branch) = bridge
-                    .take_target_branch()
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
                     .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
                 {
-                    bridge.start_branch_review(branch, true, cx);
+                    ctrl.update(cx, |ctrl, cx| {
+                        ctrl.start_branch_review(branch, BranchReviewMode::Base, cx);
+                    });
                 }
                 true
             }
             ReviewClearBookmarkCommand::ID => {
-                if let Some(branch) = bridge
-                    .take_target_branch()
+                if let Some(branch) = ctx
+                    .menu_context
+                    .target_branch
                     .or_else(|| ctx.active_repo.as_ref().and_then(|r| r.head_branch.clone()))
                 {
-                    bridge.clear_branch_bookmark(branch, cx);
+                    ctrl.update(cx, |ctrl, cx| ctrl.clear_branch_bookmark(branch, cx));
                 }
                 true
             }
             ReviewExportMultiRepoCommand::ID => {
-                bridge.open_multi_repo_export_dialog(window, cx);
+                ctrl.update(cx, |ctrl, cx| {
+                    let ws_id = ctrl
+                        .diff_host
+                        .as_ref()
+                        .and_then(|host| host.active_workspace_info(cx))
+                        .map(|(id, _)| id);
+                    ctrl.open_multi_repo_export_dialog(ws_id, window, cx);
+                });
                 true
             }
             ReviewToggleAnnotationsCommand::ID => {
-                bridge.toggle_annotations_visible(cx);
+                ctrl.update(cx, |ctrl, cx| ctrl.toggle_annotations_visible(cx));
                 true
             }
             _ => false,
@@ -461,6 +603,26 @@ impl WorkbenchPlugin for ReviewPlugin {
             ],
         });
 
+        let settings_scope: PluginSettingsScope = registrar.settings();
+        registrar.register_view(ViewContribution {
+            id: "review.settings_template_header",
+            plugin_id: REVIEW_PLUGIN_ID,
+            slot: ViewSlot::SettingsPageHeader {
+                page_id: REVIEW_PLUGIN_ID,
+            },
+            title: rust_i18n::t!("runtime.template_header_title").into_owned(),
+            icon: IconName::FileText,
+            order: 0,
+            render: Rc::new(move |ctx, window, cx| {
+                template_editor::render_settings_page_header(
+                    settings_scope.clone(),
+                    ctx,
+                    window,
+                    cx,
+                )
+            }),
+        });
+
         Ok(())
     }
 }
@@ -488,6 +650,8 @@ mod tests {
 
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
+        assert!(host.services().has::<ReviewRuntimeServiceKey>());
+        assert!(host.services().has::<ReviewFacadeServiceKey>());
         assert!(host.services().has::<ReviewDiffOverlayRendererKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
@@ -546,17 +710,18 @@ mod tests {
             store.save_record(record).await.unwrap();
             assert_eq!(store.stats().await.unwrap().total_records, 1);
 
-            // Swapping the backing store is immediately visible through the service key.
             swappable.replace(Rc::new(MemoryAsyncReviewStore::default()));
             assert_eq!(store.stats().await.unwrap().total_records, 0);
         });
 
-        // Deactivating automatically reclaims inspector view, store service, commands, and shortcuts.
+        // Deactivating automatically reclaims inspector view, services, commands, and shortcuts.
         cx.update(|cx| {
             assert!(host.deactivate_plugin(REVIEW_PLUGIN_ID, cx));
         });
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Disabled));
         assert!(!host.services().has::<ReviewStoreServiceKey>());
+        assert!(!host.services().has::<ReviewRuntimeServiceKey>());
+        assert!(!host.services().has::<ReviewFacadeServiceKey>());
         assert!(!host.services().has::<ReviewDiffOverlayRendererKey>());
         assert!(!host.services().has::<ReviewInspectorRendererKey>());
         assert!(!host.services().has::<ReviewMonthlyReportRendererKey>());
@@ -575,6 +740,8 @@ mod tests {
         });
         assert_eq!(host.status(REVIEW_PLUGIN_ID), Some(&PluginStatus::Active));
         assert!(host.services().has::<ReviewStoreServiceKey>());
+        assert!(host.services().has::<ReviewRuntimeServiceKey>());
+        assert!(host.services().has::<ReviewFacadeServiceKey>());
         assert!(host.services().has::<ReviewDiffOverlayRendererKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());

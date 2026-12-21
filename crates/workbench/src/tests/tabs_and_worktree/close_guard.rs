@@ -70,27 +70,37 @@ fn close_tab_and_window_guard_blocks_on_running_terminal_or_unsaved_review() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            let range = DiffLineRange::new("src/app.rs", DiffSide::Modified, 1, 2);
+            let _range = DiffLineRange::new("src/app.rs", DiffSide::Modified, 1, 2);
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment_for_range(&range, window, cx);
-                    app.review
-                        .comment_input
-                        .as_ref()
-                        .expect("comment input")
-                        .update(cx, |input, cx| {
-                            input.set_value("Unsaved review note", window, cx);
-                        });
-                    // Even before saving the comment into the draft, the pending input must trigger the guard.
+                let svc = app
+                    .read(cx)
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .expect("review runtime");
+                svc.begin_comment(
+                    "src/app.rs".to_owned(),
+                    Some("modified".to_owned()),
+                    Some(1),
+                    Some(2),
+                    window,
+                    cx,
+                );
+                svc.comment_input_entity(cx)
+                    .expect("comment input")
+                    .update(cx, |input, cx| {
+                        input.set_value("Unsaved review note", window, cx);
+                    });
+                // Even before saving the comment into the draft, the pending input must trigger the guard.
+                let pending_findings = app.update(cx, |app, cx| {
                     let tab_index = app.tab_state.active_tab.expect("active repo tab");
-                    let pending_findings =
-                        app.inspect_close_guard_for_tabs(&[tab_index], false, cx);
-                    assert_eq!(pending_findings.unsaved_review_comments, 1);
-                    assert_eq!(pending_findings.unsaved_review_drafts, 1);
-
-                    // Save into draft (still not submitted to ledger) and also set a running terminal to test combined detection.
-                    app.save_review_comment(window, cx);
+                    app.inspect_close_guard_for_tabs(&[tab_index], false, cx)
                 });
+                assert_eq!(pending_findings.unsaved_review_comments, 1);
+                assert_eq!(pending_findings.unsaved_review_drafts, 1);
+
+                // Save into draft (still not submitted to ledger) and also set a running terminal to test combined detection.
+                svc.save_active_comment(window, cx);
             });
             cx.run_until_parked();
 

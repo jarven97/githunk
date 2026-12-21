@@ -5,7 +5,7 @@ pub use diff_overlay::*;
 pub use inspector::*;
 pub use monthly_report::*;
 
-use githunk_plugin_api::{CommandMarker, DiffAnchor, ServiceKey};
+use githunk_plugin_api::{CommandMarker, ServiceKey};
 use gpui_kit::{App, Window};
 
 pub use githunk_plugin_review_ledger::*;
@@ -86,59 +86,139 @@ pub fn markdown_export_options_from_settings(
     }
 }
 
-/// Read-only snapshot of the active diff/blame selection state passed from the
-/// workbench shell to [`ReviewWorkbenchBridge`] without triggering GPUI
-/// re-entrant entity borrows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ReviewUiSnapshot {
-    pub can_review: bool,
-    pub can_append_snippet: bool,
-    pub range_label: Option<String>,
+/// Plugin-owned runtime service registered by [`ReviewPlugin`] during
+/// `on_activate` (and automatically reclaimed on `on_deactivate`).
+///
+/// The workbench shell consumes this service strictly as an optional plugin
+/// capability without owning any review state, drafts, or host bridge.
+pub trait ReviewRuntimeService {
+    /// Builds the diff gutter/popover overlay layer for the currently active
+    /// diff target, merging any extra plugin gutter annotations.
+    fn build_diff_layer(
+        &self,
+        extra_annotations: Vec<ReviewAnnotationData>,
+        cx: &mut App,
+    ) -> Option<ReviewDiffLayer>;
+
+    /// Renders the Code Review inspector pane `(header, body)` for the active
+    /// commit/comparison target.
+    fn render_inspector_pane_parts(
+        &self,
+        cx: &mut App,
+    ) -> Option<(gpui_kit::AnyElement, gpui_kit::AnyElement)>;
+
+    /// Returns whether the Code Review inspector section is currently collapsed.
+    fn is_panel_collapsed(&self, cx: &App) -> bool;
+
+    /// Toggles the Code Review inspector section collapsed state.
+    fn toggle_panel_collapsed(&self, cx: &mut App);
+
+    /// Returns the total file count for the currently active reviewable diff, if any.
+    fn active_review_total_files(&self, cx: &App) -> Option<u32>;
+
+    /// Returns the comment textarea entity when a review composer is active so
+    /// the diff center view can observe input updates.
+    fn comment_input_entity(
+        &self,
+        cx: &App,
+    ) -> Option<gpui_kit::Entity<gpui_kit::component::input::TextareaState>>;
+
+    /// Restores a saved [`ReviewRecord`] into the active repository tab.
+    fn restore_record(
+        &self,
+        record: &ReviewRecord,
+        first_path: Option<std::path::PathBuf>,
+        cx: &mut App,
+    );
+
+    /// Returns `true` if the active tab currently has a reviewable commit or
+    /// commit-range target.
+    fn has_active_context(&self, cx: &App) -> bool;
+
+    /// Returns whether diff gutter annotations are currently visible.
+    fn annotations_visible(&self, cx: &App) -> bool;
+
+    /// Returns whether an inline review popover is currently open.
+    fn has_active_popover(&self, cx: &App) -> bool;
+
+    /// Returns whether a pending comment selection is currently open.
+    fn has_pending_comment(&self, cx: &App) -> bool;
+
+    /// Opens the inline comment composer for the given selection (used by
+    /// integration tests and programmatic triggers).
+    fn begin_comment(
+        &self,
+        path: String,
+        side: Option<String>,
+        start_line: Option<u32>,
+        end_line: Option<u32>,
+        window: &mut Window,
+        cx: &mut App,
+    );
+
+    /// Opens a review popover directly at `anchor` in `mode`.
+    fn open_popover(
+        &self,
+        anchor: gpui_kit::component::diff::DiffLinePosition,
+        mode: ReviewPopoverMode,
+        window: &mut Window,
+        cx: &mut App,
+    );
+
+    /// Closes any active review popover or composer.
+    fn close_popover(&self, cx: &mut App);
+
+    /// Sets the comment composer textarea value and saves the comment (helper
+    /// for programmatic flows and tests).
+    fn save_active_comment(&self, window: &mut Window, cx: &mut App);
+
+    /// Saves the active review draft to the ledger store.
+    fn save_review(&self, window: &mut Window, cx: &mut App);
+
+    /// Toggles the active review's verdict.
+    fn set_verdict(&self, verdict: ReviewVerdict, cx: &mut App);
+
+    /// Toggles pending comment severity.
+    fn set_pending_severity(&self, severity: ReviewSeverity, cx: &mut App);
+
+    /// Toggles pending comment category.
+    fn set_pending_category(&self, category: ReviewCategory, cx: &mut App);
+
+    /// Deletes a comment from the active draft by ID.
+    fn delete_comment(&self, id: String, cx: &mut App);
+
+    /// Toggles resolved state on a comment in the active draft by ID.
+    fn toggle_comment_resolved(&self, id: String, cx: &mut App);
+
+    /// Copies a single comment's Markdown to the clipboard.
+    fn copy_comment_markdown(&self, id: String, cx: &mut App);
+
+    /// Copies the full active review's Markdown to the clipboard.
+    fn copy_review_markdown(&self, cx: &mut App);
+
+    /// Opens the review Markdown template editor dialog.
+    fn open_template_editor(&self, window: &mut Window, cx: &mut App);
+
+    /// Opens the multi-repository review Markdown export dialog.
+    fn open_multi_repo_export_dialog(
+        &self,
+        workspace_id: Option<String>,
+        window: &mut Window,
+        cx: &mut App,
+    );
+
+    /// Returns the number of comments in the active review draft.
+    fn active_draft_comments(&self, cx: &App) -> Vec<ReviewComment>;
+
+    /// Returns the currently open active popover, if any.
+    fn active_popover(&self, cx: &App) -> Option<ActiveReviewPopover>;
 }
 
-/// Host-provided bridge registered into [`githunk_plugin_api::ServiceRegistry`]
-/// by the workbench shell so the Code Review plugin owns its UI contributions,
-/// command execution, and deactivation cleanup without circular crate
-/// dependencies.
-pub trait ReviewWorkbenchBridge {
-    /// Returns the latest borrow-safe diff/blame selection snapshot.
-    fn ui_snapshot(&self) -> ReviewUiSnapshot;
+/// Service registry key exposing the plugin-owned [`ReviewRuntimeService`].
+pub struct ReviewRuntimeServiceKey;
 
-    /// Takes any one-shot target branch override set by a branch context menu
-    /// click (falling back to the active repository's HEAD branch if `None`).
-    fn take_target_branch(&self) -> Option<String>;
-
-    /// Opens the inline review comment composer for a diff/blame range.
-    fn begin_comment_for_anchor(&self, anchor: &DiffAnchor, window: &mut Window, cx: &mut App);
-
-    /// Appends a selected diff range as a snippet to the active review comment.
-    fn append_snippet_for_anchor(&self, anchor: &DiffAnchor, window: &mut Window, cx: &mut App);
-
-    /// Opens a file-level review comment for the currently active code file.
-    fn begin_comment_for_active_file(&self, window: &mut Window, cx: &mut App);
-
-    /// Starts a branch review (`compare_base = false` for incremental, `true` for base).
-    fn start_branch_review(&self, branch: String, compare_base: bool, cx: &mut App);
-
-    /// Clears the incremental review bookmark for `branch`.
-    fn clear_branch_bookmark(&self, branch: String, cx: &mut App);
-
-    /// Opens the multi-repo review Markdown export dialog.
-    fn open_multi_repo_export_dialog(&self, window: &mut Window, cx: &mut App);
-
-    /// Toggles visibility of inline diff gutter review annotations.
-    fn toggle_annotations_visible(&self, cx: &mut App);
-
-    /// Closes any open review composer/popover overlays when the plugin is
-    /// deactivated (preserving saved review records on disk).
-    fn on_plugin_deactivated(&self, cx: &mut App);
-}
-
-/// Service registry key exposing the workbench-provided [`ReviewWorkbenchBridge`].
-pub struct ReviewWorkbenchBridgeKey;
-
-impl ServiceKey for ReviewWorkbenchBridgeKey {
-    type Service = dyn ReviewWorkbenchBridge;
+impl ServiceKey for ReviewRuntimeServiceKey {
+    type Service = dyn ReviewRuntimeService;
 }
 
 /// Service registry key exposing the active [`AsyncReviewStore`] provided by

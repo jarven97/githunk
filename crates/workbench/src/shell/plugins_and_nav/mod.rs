@@ -77,7 +77,6 @@ impl AppShell {
         self.plugins
             .set_disabled_plugins(self.settings_form.settings.disabled_plugins.iter().cloned());
         self.plugins.set_locale(&i18n::current());
-        self.sync_review_settings_from_plugin_store();
         match self.plugins.mount_all(cx) {
             Ok(extra_backends) => {
                 for provider in extra_backends {
@@ -123,22 +122,6 @@ impl AppShell {
         self.apply_plugin_keybindings_only(cx);
     }
 
-    pub(crate) fn sync_review_settings_from_plugin_store(&mut self) {
-        let store = self.plugins.settings_store();
-        if let Some(visible) = store
-            .get("review", "show_gutter_annotations")
-            .and_then(|v| v.as_bool())
-        {
-            self.review.annotations_visible = visible;
-        }
-        if let Some(advance) = store
-            .get("review", "auto_update_bookmark")
-            .and_then(|v| v.as_bool())
-        {
-            self.review.bookmark_advance = advance;
-        }
-    }
-
     pub fn set_plugin_setting(
         &mut self,
         plugin_id: &str,
@@ -150,19 +133,6 @@ impl AppShell {
             .settings_store()
             .set(plugin_id, key, value.clone());
         self.settings_form.settings.plugins = self.plugins.settings_store().snapshot();
-        match (plugin_id, key) {
-            ("review", "show_gutter_annotations") => {
-                if let Some(visible) = value.as_bool() {
-                    self.review.annotations_visible = visible;
-                }
-            }
-            ("review", "auto_update_bookmark") => {
-                if let Some(advance) = value.as_bool() {
-                    self.review.bookmark_advance = advance;
-                }
-            }
-            _ => {}
-        }
         self.save_settings();
         self.emit_plugin_event(
             crate::plugin::WorkbenchEvent::PluginSettingChanged {
@@ -178,12 +148,17 @@ impl AppShell {
     /// Enables or disables a plugin at runtime, persisting the preference,
     /// invoking `on_activate` / `on_deactivate`, updating global icon and
     /// keybinding registries, and broadcasting the transition event.
+    pub(crate) fn lease_diff_host(&self, cx: &App) -> plugins_and_nav::DiffHostLeaseGuard {
+        self.diff_host.enter_lease(self, cx)
+    }
+
     pub fn set_plugin_enabled(
         &mut self,
         plugin_id: &str,
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
+        let _diff_host_lease = self.lease_diff_host(cx);
         if enabled {
             self.settings_form.settings.disabled_plugins.remove(plugin_id);
             if let Err(err) = self.plugins.activate_plugin(plugin_id, cx) {
@@ -300,11 +275,27 @@ impl AppShell {
             router: &self.services.router,
             services: self.plugins.services(),
             settings: self.plugins.settings_store().read_view(plugin_id),
+            menu_context: Default::default(),
         }
     }
 
     pub fn plugin_read_context(&self, cx: &App) -> crate::plugin::PluginReadContext<'_> {
         self.plugin_read_context_for("", cx)
+    }
+
+    pub fn plugin_read_context_with_menu(
+        &self,
+        menu_context: crate::plugin::PluginMenuContext,
+        cx: &App,
+    ) -> crate::plugin::PluginReadContext<'_> {
+        crate::plugin::PluginReadContext {
+            active_repo: self.active_repo_info(cx),
+            host: &self.host,
+            router: &self.services.router,
+            services: self.plugins.services(),
+            settings: self.plugins.settings_store().read_view(""),
+            menu_context,
+        }
     }
 
     pub fn build_plugin_context(&self, cx: &mut Context<Self>) -> crate::plugin::PluginContext {
@@ -367,6 +358,7 @@ impl AppShell {
                     .ok();
             }),
             nav,
+            menu_context: Default::default(),
         }
     }
 
@@ -403,6 +395,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let ctx = self.build_plugin_context(cx);
         if self.plugins.dispatch_command(command_id, ctx, window, cx) {
             return;
@@ -451,9 +444,10 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.review_bridge.set_target_branch(Some(branch));
-        self.execute_plugin_command(command_id, window, cx);
-        self.review_bridge.set_target_branch(None);
+        let _diff_host_lease = self.lease_diff_host(cx);
+        let mut ctx = self.build_plugin_context(cx);
+        ctx.menu_context.target_branch = Some(branch);
+        self.plugins.dispatch_command(command_id, ctx, window, cx);
     }
 
     /// Broadcasts a read-only [`crate::plugin::WorkbenchEvent`] to all active
@@ -463,6 +457,7 @@ impl AppShell {
         event: crate::plugin::WorkbenchEvent,
         cx: &mut Context<Self>,
     ) {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let ctx = self.build_plugin_context(cx);
         self.plugins.emit_event(event, &ctx, cx);
     }
@@ -484,6 +479,18 @@ impl AppShell {
         self.plugins.collect_ui_items(
             crate::plugin::UiSlot::ContextMenu(target),
             &self.plugin_read_context(cx),
+        )
+    }
+
+    pub fn plugin_context_menu_items_with_context(
+        &self,
+        target: crate::plugin::MenuTarget,
+        menu_context: crate::plugin::PluginMenuContext,
+        cx: &App,
+    ) -> Vec<crate::plugin::UiItemContribution> {
+        self.plugins.collect_ui_items(
+            crate::plugin::UiSlot::ContextMenu(target),
+            &self.plugin_read_context_with_menu(menu_context, cx),
         )
     }
 
@@ -538,6 +545,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let _diff_host_lease = self.lease_diff_host(cx);
         let ctx = self.build_plugin_context(cx);
         self.plugins.dispatch_diff_selection_action(
             action_id,
@@ -652,9 +660,9 @@ impl AppShell {
 }
 
 
+mod diff_host;
 mod navigator;
-mod review_bridge;
+pub(crate) use diff_host::{DiffHostLeaseGuard, WorkbenchDiffHostImpl};
 pub(super) use navigator::AppShellNavigator;
 #[cfg(test)]
 pub(super) use navigator::parse_hex_oid;
-pub(crate) use review_bridge::WorkbenchReviewBridge;

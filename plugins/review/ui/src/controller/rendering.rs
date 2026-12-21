@@ -1,0 +1,449 @@
+use std::path::Path;
+use std::rc::Rc;
+
+use githunk_plugin_review_api::{
+    ReviewAnnotationData, ReviewBarCallbacks, ReviewBarProps, ReviewDiffLayer,
+    ReviewInspectorRenderer, ReviewPopoverComposerData, ReviewPopoverMode, ReviewSnippetChipData,
+};
+use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+use gpui_kit::{AnyElement, Context};
+
+use super::{CommentSelection, ReviewController};
+
+impl ReviewController {
+    pub fn build_diff_layer(
+        &self,
+        extra_annotations: Vec<ReviewAnnotationData>,
+        cx: &mut Context<Self>,
+    ) -> Option<ReviewDiffLayer> {
+        let context = self.review_context(cx)?;
+        let comments = self
+            .drafts
+            .get(&context.key)
+            .map(|draft| draft.comments.clone())
+            .unwrap_or_default();
+        let ctrl_weak = cx.weak_entity();
+        let mut annotations: Vec<ReviewAnnotationData> = comments
+            .iter()
+            .flat_map(|comment| {
+                comment.all_snippets().into_iter().filter_map(|snippet| {
+                    let line = snippet.start_line? as usize;
+                    let end_line = snippet
+                        .end_line
+                        .map(|end| end as usize)
+                        .unwrap_or(line)
+                        .max(line);
+                    let side = match snippet.side.as_deref() {
+                        Some("original") => DiffSide::Original,
+                        _ => DiffSide::Modified,
+                    };
+                    Some(ReviewAnnotationData {
+                        id: comment.id.clone(),
+                        path: snippet.path,
+                        side,
+                        line,
+                        end_line,
+                        severity: comment.severity,
+                        category: comment.category,
+                        resolved: comment.resolved,
+                        body: comment.body.clone(),
+                    })
+                })
+            })
+            .collect();
+        annotations.extend(extra_annotations);
+
+        let format_chip_label = |path: &str, start: usize, end: usize| -> String {
+            let short_file = Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path);
+            let range = if end > start {
+                format!("L{start}–L{end}")
+            } else {
+                format!("L{start}")
+            };
+            format!("{short_file}:{range}")
+        };
+        let composer = self
+            .active_popover
+            .as_ref()
+            .filter(|active| active.mode == ReviewPopoverMode::Compose)
+            .and_then(|active| {
+                let comment_input = self.comment_input.clone()?;
+                let pending = self.pending.as_ref()?;
+                let target_label = match (pending.start_line, pending.end_line) {
+                    (Some(start), Some(end)) if end > start => format!("L{start}–L{end}"),
+                    (Some(start), _) => format!("L{start}"),
+                    _ => rust_i18n::t!("runtime.comment_file_level").into_owned(),
+                };
+                let pending_range = pending.start_line.map(|start| {
+                    let side = match pending.side.as_deref() {
+                        Some("original") => DiffSide::Original,
+                        _ => DiffSide::Modified,
+                    };
+                    let end = pending.end_line.unwrap_or(start).max(start);
+                    DiffLineRange::new(
+                        pending.path.clone(),
+                        side,
+                        start.max(1) as usize,
+                        end.max(1) as usize,
+                    )
+                });
+                let editing_comment_id = self.editing_comment_id.clone();
+                let editing_comment = editing_comment_id
+                    .as_deref()
+                    .and_then(|id| comments.iter().find(|c| c.id == id));
+                let resolved = editing_comment.is_some_and(|c| c.resolved);
+                let snippets: Vec<ReviewSnippetChipData> = if let Some(existing) = editing_comment {
+                    existing
+                        .all_snippets()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, s)| {
+                            let start = s.start_line.unwrap_or(1).max(1) as usize;
+                            let end = s.end_line.unwrap_or(start as u32).max(start as u32) as usize;
+                            let side = match s.side.as_deref() {
+                                Some("original") => DiffSide::Original,
+                                _ => DiffSide::Modified,
+                            };
+                            let label = format_chip_label(&s.path, start, end);
+                            ReviewSnippetChipData {
+                                path: s.path,
+                                side,
+                                start_line: start,
+                                end_line: end,
+                                label,
+                                is_primary: ix == 0,
+                            }
+                        })
+                        .collect()
+                } else {
+                    let mut list = Vec::with_capacity(1 + self.pending_extra_snippets.len());
+                    let start = pending.start_line.unwrap_or(1).max(1) as usize;
+                    let end = pending.end_line.unwrap_or(start as u32).max(start as u32) as usize;
+                    let side = match pending.side.as_deref() {
+                        Some("original") => DiffSide::Original,
+                        _ => DiffSide::Modified,
+                    };
+                    list.push(ReviewSnippetChipData {
+                        path: pending.path.clone(),
+                        side,
+                        start_line: start,
+                        end_line: end,
+                        label: format_chip_label(&pending.path, start, end),
+                        is_primary: true,
+                    });
+                    for s in &self.pending_extra_snippets {
+                        let s_start = s.start_line.unwrap_or(1).max(1) as usize;
+                        let s_end =
+                            s.end_line.unwrap_or(s_start as u32).max(s_start as u32) as usize;
+                        let s_side = match s.side.as_deref() {
+                            Some("original") => DiffSide::Original,
+                            _ => DiffSide::Modified,
+                        };
+                        list.push(ReviewSnippetChipData {
+                            path: s.path.clone(),
+                            side: s_side,
+                            start_line: s_start,
+                            end_line: s_end,
+                            label: format_chip_label(&s.path, s_start, s_end),
+                            is_primary: false,
+                        });
+                    }
+                    list
+                };
+                let anchor = &active.anchor;
+                let mut seen_ids = std::collections::HashSet::new();
+                let sibling_comments: Vec<ReviewAnnotationData> = annotations
+                    .iter()
+                    .filter(|ann| {
+                        !ann.id.starts_with("plugin:")
+                            && ann.path == anchor.path().as_str()
+                            && ann.side == anchor.side()
+                            && anchor.line() >= ann.line.min(ann.end_line).max(1)
+                            && anchor.line() <= ann.line.max(ann.end_line).max(1)
+                            && seen_ids.insert(ann.id.clone())
+                    })
+                    .cloned()
+                    .collect();
+                Some(ReviewPopoverComposerData {
+                    target_label: format!("{} · {target_label}", pending.path),
+                    comment_input,
+                    severity: self.pending_severity,
+                    category: self.pending_category,
+                    is_editing: editing_comment_id.is_some(),
+                    editing_comment_id,
+                    resolved,
+                    sibling_comments,
+                    snippets,
+                    pending_range,
+                })
+            });
+
+        let renderer: Rc<dyn githunk_plugin_review_api::ReviewDiffOverlayRenderer> =
+            Rc::new(crate::diff_overlay::PluginReviewDiffOverlayRenderer);
+
+        Some(ReviewDiffLayer {
+            renderer,
+            annotations,
+            annotations_visible: self.annotations_visible,
+            active_popover: self.active_popover.clone(),
+            composer,
+            on_toggle_popover: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |pos, open, window, cx| {
+                    ctrl.update(cx, |this, cx| {
+                        this.toggle_gutter_popover(pos, open, window, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_begin_line_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |pos, window, cx| {
+                    let side = match pos.side() {
+                        DiffSide::Original => "original",
+                        DiffSide::Modified => "modified",
+                    };
+                    let line = pos.line() as u32;
+                    let selection = CommentSelection {
+                        path: pos.path().to_string(),
+                        side: Some(side.to_string()),
+                        start_line: Some(line),
+                        end_line: Some(line),
+                    };
+                    ctrl.update(cx, |this, cx| this.begin_comment(selection, window, cx))
+                        .ok();
+                }
+            }),
+            on_copy: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, _window, cx| {
+                    ctrl.update(cx, |this, cx| this.copy_comment_markdown(id, cx))
+                        .ok();
+                }
+            }),
+            on_edit: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, window, cx| {
+                    ctrl.update(cx, |this, cx| this.begin_edit_comment(id, window, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_resolved: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, _window, cx| {
+                    ctrl.update(cx, |this, cx| this.toggle_comment_resolved(id, cx))
+                        .ok();
+                }
+            }),
+            on_delete: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, _window, cx| {
+                    ctrl.update(cx, |this, cx| this.delete_comment(id, cx))
+                        .ok();
+                }
+            }),
+            on_set_severity: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |severity, _window, cx| {
+                    ctrl.update(cx, |this, cx| this.set_pending_severity(severity, cx))
+                        .ok();
+                }
+            }),
+            on_set_category: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |category, _window, cx| {
+                    ctrl.update(cx, |this, cx| this.set_pending_category(category, cx))
+                        .ok();
+                }
+            }),
+            on_save_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |window, cx| {
+                    ctrl.update(cx, |this, cx| this.save_comment(window, cx))
+                        .ok();
+                }
+            }),
+            on_cancel_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |_window, cx| {
+                    ctrl.update(cx, |this, cx| this.cancel_comment(cx)).ok();
+                }
+            }),
+            on_start_append_snippet: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |_window, cx| {
+                    ctrl.update(cx, |this, cx| this.start_append_snippet(cx))
+                        .ok();
+                }
+            }),
+            on_remove_snippet: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |index, _window, cx| {
+                    ctrl.update(cx, |this, cx| this.remove_snippet(index, cx))
+                        .ok();
+                }
+            }),
+            on_jump_snippet: Rc::new({
+                let ctrl = ctrl_weak;
+                move |path, side, start_line, window, cx| {
+                    ctrl.update(cx, |this, cx| {
+                        this.jump_to_snippet(path, side, start_line, window, cx);
+                    })
+                    .ok();
+                }
+            }),
+        })
+    }
+
+    pub fn render_inspector_pane_parts(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, AnyElement)> {
+        let state = self.panel_state(cx)?;
+        let ctrl_weak = cx.weak_entity();
+        let props = ReviewBarProps {
+            collapsed: self.panel_collapsed,
+            verdict: state.verdict,
+            summary_input: state.summary_input,
+            blockers: state.blockers,
+            majors: state.majors,
+            suggestions: state.suggestions,
+            notes: state.notes,
+            can_advance_bookmark: state.can_advance_bookmark,
+            bookmark_advance: state.bookmark_advance,
+            bookmark_label: state.bookmark_label,
+            context_label: state.context_label,
+            has_content: state.has_content,
+            finish_tab_active: state.finish_popover_open,
+            comment_filter: state.comment_filter,
+            annotations_visible: state.annotations_visible,
+            comments: state.comments,
+        };
+        let callbacks = ReviewBarCallbacks {
+            on_toggle_collapsed: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |cx| {
+                    ctrl.update(cx, |this, cx| this.toggle_panel_collapsed(cx))
+                        .ok();
+                }
+            }),
+            on_set_finish_tab: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |open, cx| {
+                    ctrl.update(cx, |this, cx| this.set_finish_popover_open(open, cx))
+                        .ok();
+                }
+            }),
+            on_set_filter: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |filter, cx| {
+                    ctrl.update(cx, |this, cx| this.set_comment_filter(filter, cx))
+                        .ok();
+                }
+            }),
+            on_set_verdict: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |verdict, cx| {
+                    ctrl.update(cx, |this, cx| this.set_verdict(verdict, cx))
+                        .ok();
+                }
+            }),
+            on_jump_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, window, cx| {
+                    ctrl.update(cx, |this, cx| this.jump_to_comment(id, window, cx))
+                        .ok();
+                }
+            }),
+            on_copy_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, cx| {
+                    ctrl.update(cx, |this, cx| this.copy_comment_markdown(id, cx))
+                        .ok();
+                }
+            }),
+            on_edit_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, window, cx| {
+                    ctrl.update(cx, |this, cx| this.begin_edit_comment(id, window, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_resolved: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, cx| {
+                    ctrl.update(cx, |this, cx| this.toggle_comment_resolved(id, cx))
+                        .ok();
+                }
+            }),
+            on_delete_comment: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |id, cx| {
+                    ctrl.update(cx, |this, cx| this.delete_comment(id, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_bookmark: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |cx| {
+                    ctrl.update(cx, |this, cx| this.toggle_bookmark_advance(cx))
+                        .ok();
+                }
+            }),
+            on_preview_markdown: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |window, cx| {
+                    ctrl.update(cx, |this, cx| this.preview_review_markdown(window, cx))
+                        .ok();
+                }
+            }),
+            on_copy: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |cx| {
+                    ctrl.update(cx, |this, cx| this.copy_review_markdown(cx))
+                        .ok();
+                }
+            }),
+            on_export_markdown: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |cx| {
+                    ctrl.update(cx, |this, cx| this.export_review_markdown_file(cx))
+                        .ok();
+                }
+            }),
+            on_export_multi_repo: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |window, cx| {
+                    ctrl.update(cx, |this, cx| {
+                        let ws_id = this
+                            .diff_host
+                            .as_ref()
+                            .and_then(|host| host.active_workspace_info(cx))
+                            .map(|(id, _)| id);
+                        this.open_multi_repo_export_dialog(ws_id, window, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_save: Rc::new({
+                let ctrl = ctrl_weak.clone();
+                move |window, cx| {
+                    ctrl.update(cx, |this, cx| this.save_review(window, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_annotations_visible: Rc::new({
+                let ctrl = ctrl_weak;
+                move |cx| {
+                    ctrl.update(cx, |this, cx| this.toggle_annotations_visible(cx))
+                        .ok();
+                }
+            }),
+        };
+        let renderer = crate::inspector::PluginReviewInspectorRenderer;
+        Some(renderer.render_pane_parts(props, callbacks, cx))
+    }
+}

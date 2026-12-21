@@ -10,8 +10,7 @@ impl AppShell {
     }
 
     pub fn toggle_diff_blame(&mut self, cx: &mut Context<Self>) {
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         if self.file_tree_diff.diff_blame_enabled {
             self.reset_blame_view();
         } else {

@@ -131,6 +131,7 @@ pub enum WorkbenchEvent {
         worktree_path: PathBuf,
         target: ActiveDiffTarget,
     },
+    DiffViewCleared,
     ReviewSubmitted {
         origin: RepoOrigin,
         worktree_path: PathBuf,

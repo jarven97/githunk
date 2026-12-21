@@ -83,7 +83,10 @@ impl AppShell {
             })
             .collect();
         let services = self.services.clone();
-        let review_store = self.is_review_plugin_active().then(|| self.review_store());
+        let review_store = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_review_api::ReviewStoreServiceKey>();
         let enabled_nav_dimensions = self.enabled_hub_navigation_dimensions();
         let host = Arc::clone(&self.host);
         let workspaces = self.tab_state.workspaces.clone();
@@ -284,7 +287,7 @@ impl AppShell {
                 let app = app_weak.clone();
                 let host = self.host.clone();
                 move |filename, bytes, _, cx| {
-                    super::review::export_file_bytes_with_host(
+                    export_preview::export_file_bytes_with_host(
                         "activity",
                         filename,
                         bytes,
@@ -297,7 +300,7 @@ impl AppShell {
             on_preview_markdown: std::rc::Rc::new({
                 let host = self.host.clone();
                 move |title, filename, markdown, window, cx| {
-                    super::review::open_markdown_preview_dialog(
+                    export_preview::open_markdown_preview_dialog(
                         title,
                         filename,
                         markdown,
@@ -335,6 +338,7 @@ impl AppShell {
                             router: &router,
                             services: &services,
                             settings,
+                            menu_context: Default::default(),
                         };
                         Some((render)(&read_ctx, window, cx))
                     }) as githunk_activity::ActivityExtraCardRendererFn
@@ -521,7 +525,13 @@ impl AppShell {
                 (tab.id, tab.history().is_some())
             };
             if has_history {
-                self.restore_review_record(record, first_path, cx);
+                if let Some(svc) = self
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                {
+                    svc.restore_record(record, first_path, cx);
+                }
             } else {
                 self.graph_ui.pending_review_restore = Some((tab_id, record.clone(), first_path));
             }
@@ -546,8 +556,7 @@ impl AppShell {
         let previous_repo_tab = self.active_tab();
         self.reset_blame_view();
         self.reset_code_pointer_state();
-        self.review.active_popover = None;
-        self.review.pending_jump_popover = None;
+        self.emit_plugin_event(crate::plugin::WorkbenchEvent::DiffViewCleared, cx);
         self.tab_state.active_tab = Some(index);
         if let Some(active_repo) = self.active_repo_info(cx) {
             self.emit_plugin_event(

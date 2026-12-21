@@ -1,76 +1,64 @@
-use super::*;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 
-impl AppShell {
-    pub(crate) fn prepare_review_build_request(
+use githunk_plugin_review_api::{
+    ReviewAuthorRef, ReviewDraft, ReviewMarkdownInput, ReviewRecord, ReviewTarget,
+    format_multi_repo_review_markdown_with_options, suggested_multi_repo_review_markdown_filename,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Focusable, WeakEntity, Window};
+
+use super::{
+    MultiRepoReviewCandidate, MultiRepoReviewCandidateInput, ReviewBuildRequest, ReviewContext,
+    ReviewController, ReviewTabCoverageInput, build_review_record_with_cache,
+    export_markdown_bytes_to_downloads, extract_excerpts_async,
+    finalize_multi_repo_review_candidates, now_ts, open_markdown_preview_dialog,
+};
+
+impl ReviewController {
+    pub(crate) fn prepare_build_request(
         &self,
         context: &ReviewContext,
         draft: &ReviewDraft,
-        cx: &App,
+        is_active_tab: bool,
     ) -> ReviewBuildRequest {
-        let reviewer_fallback = crate::t!("review.reviewer_me").to_string();
-        let Some(tab) = self.active_tab() else {
-            return ReviewBuildRequest {
-                repo_id: context.repo_id.clone(),
-                submodule_path: context.submodule_path.clone(),
-                work_dir: Some(context.work_dir.clone()),
-                target: context.target.clone(),
-                draft: draft.clone(),
-                editing_id: None,
-                coverage: ReviewTabCoverageInput::None,
-                reviewer_fallback,
-                use_draft_timestamp: false,
-            };
-        };
-        self.prepare_review_build_request_for_tab(&tab, context, draft, cx)
-    }
-
-    pub(crate) fn prepare_review_build_request_for_tab(
-        &self,
-        tab: &Entity<RepoTab>,
-        context: &ReviewContext,
-        draft: &ReviewDraft,
-        cx: &App,
-    ) -> ReviewBuildRequest {
-        let reviewer_fallback = crate::t!("review.reviewer_me").to_string();
-        let editing_id = if self.active_tab().is_some_and(|active| active == *tab)
-            && let Some(existing_id) = self.review.editing_record_id.clone()
+        let reviewer_fallback = rust_i18n::t!("runtime.reviewer_me").into_owned();
+        let editing_id = if is_active_tab
+            && let Some(existing_id) = self.editing_record_id.clone()
         {
             let timestamp = now_ts();
             Some((
                 existing_id,
-                self.review.editing_record_created_at.unwrap_or(timestamp),
+                self.editing_record_created_at.unwrap_or(timestamp),
             ))
         } else {
             None
         };
-        let tab_ref = tab.read(cx);
-        let coverage = if let Some(snapshot) = tab_ref.snapshot.as_ref() {
-            let repo_context = snapshot.context.clone();
+        let coverage = if let Some(repo_context) = context.diff.repo_context.clone() {
             if let Some(pair) = context.pair {
-                let total_files = tab_ref
-                    .comparison_files(Comparison::Commits(pair))
-                    .map(|files| files.len() as u32)
-                    .unwrap_or_default();
                 ReviewTabCoverageInput::Pair {
                     repo_context,
                     base: pair.base,
                     target: pair.target,
-                    total_files,
-                    use_mailmap: self.settings_form.settings.activity.use_mailmap,
+                    total_files: context.diff.total_files,
+                    use_mailmap: context.diff.use_mailmap,
                 }
             } else if let Some(oid) = context.commit_oid {
-                let total_files = tab_ref
-                    .commit_files(oid)
-                    .map(|files| files.len() as u32)
-                    .unwrap_or_default();
-                let author = tab_ref.commit_by_oid(oid).map(|commit| ReviewAuthorRef {
-                    name: commit.author_name().to_owned(),
-                    email: commit.author_email().to_owned(),
-                });
+                let author =
+                    context
+                        .diff
+                        .target_author
+                        .as_ref()
+                        .map(|(name, email)| ReviewAuthorRef {
+                            name: name.clone(),
+                            email: email.clone(),
+                        });
                 ReviewTabCoverageInput::Commit {
                     repo_context,
                     oid,
-                    total_files,
+                    total_files: context.diff.total_files,
                     author,
                 }
             } else {
@@ -92,134 +80,101 @@ impl AppShell {
         }
     }
 
-    pub(crate) fn workspace_info_for_review_repo(
-        &self,
-        repo_id: &str,
-        cx: &App,
-    ) -> (Option<String>, Option<String>) {
-        let ws = self
-            .tab_state
-            .workspaces
-            .workspace_for_repo_id(repo_id)
-            .or_else(|| {
-                self.resolve_review_root_path(repo_id, cx).and_then(|path| {
-                    let normalized = self.host.normalize_path(&path);
-                    self.tab_state.workspaces.workspace_for_repo(&normalized)
-                })
-            });
-        (ws.map(|ws| ws.id.clone()), ws.map(|ws| ws.name.clone()))
-    }
-
-    pub(crate) fn collect_multi_repo_review_candidate_inputs(
+    pub(crate) fn collect_multi_repo_candidate_inputs(
         &self,
         cx: &App,
     ) -> Vec<MultiRepoReviewCandidateInput> {
-        // Index active tab contexts by draft key so drafts matching an open
-        // tab's active target get full commit/diff coverage metadata.
-        let mut active_tab_by_key: HashMap<String, (Entity<RepoTab>, ReviewContext)> =
-            HashMap::new();
-        for tab in self.repository_tabs() {
-            if let Some(context) =
-                self.review_context_for_tab(&tab, self.review.branch_context.as_ref(), cx)
-            {
-                active_tab_by_key.insert(context.key.clone(), (tab, context));
+        let Some(host) = self.diff_host.as_ref() else {
+            return Vec::new();
+        };
+        let mut active_by_key: HashMap<String, ReviewContext> = HashMap::new();
+        for diff in host.open_diff_contexts(cx) {
+            if let Some(context) = self.review_context_from_diff(diff) {
+                active_by_key.insert(context.key.clone(), context);
             }
         }
-
-        let reviewer_fallback = crate::t!("review.reviewer_me").to_string();
+        let active_key = self.review_context(cx).map(|ctx| ctx.key);
+        let reviewer_fallback = rust_i18n::t!("runtime.reviewer_me").into_owned();
         let mut inputs = Vec::new();
 
-        // Collect all non-empty in-memory drafts (across all open/closed tabs,
-        // parent repos, submodules, and previously visited commits).
-        for draft in self.review.drafts.values() {
+        for draft in self.drafts.values() {
             let has_content = !draft.comments.is_empty()
                 || !draft.summary.trim().is_empty()
                 || draft.verdict.is_some();
             if !has_content {
                 continue;
             }
-            let (request, display_name, work_dir, bundle) = if let Some((tab, context)) =
-                active_tab_by_key.get(&draft.key)
-            {
-                let Some(bundle) = self.bundle_for_tab(tab, cx) else {
-                    continue;
+            let repo_info = host.resolve_repo_info(
+                &draft.repo_id,
+                draft.submodule_path.as_deref(),
+                cx,
+            );
+            let (request, display_name, work_dir, bundle) =
+                if let Some(context) = active_by_key.get(&draft.key) {
+                    let Some(bundle) = self.bundle_for_origin(&context.diff.origin) else {
+                        continue;
+                    };
+                    let is_active = active_key.as_deref() == Some(context.key.as_str());
+                    let request = self.prepare_build_request(context, draft, is_active);
+                    (
+                        request,
+                        context.repo_name.clone(),
+                        Some(context.work_dir.clone()),
+                        bundle,
+                    )
+                } else {
+                    let Some(bundle) = self.bundle_for_origin(&repo_info.origin) else {
+                        continue;
+                    };
+                    let request = ReviewBuildRequest {
+                        repo_id: draft.repo_id.clone(),
+                        submodule_path: draft.submodule_path.clone(),
+                        work_dir: repo_info.work_dir.clone(),
+                        target: draft.target.clone(),
+                        draft: draft.clone(),
+                        editing_id: None,
+                        coverage: ReviewTabCoverageInput::None,
+                        reviewer_fallback: reviewer_fallback.clone(),
+                        use_draft_timestamp: true,
+                    };
+                    (request, repo_info.display_name, repo_info.work_dir, bundle)
                 };
-                let request = self.prepare_review_build_request_for_tab(tab, context, draft, cx);
-                (
-                    request,
-                    context.repo_name.clone(),
-                    Some(context.work_dir.clone()),
-                    bundle,
-                )
-            } else {
-                let origin = self
-                    .tab_state
-                    .workspaces
-                    .repo_entry(&draft.repo_id)
-                    .map(|entry| entry.origin.clone())
-                    .unwrap_or_else(|| self.services.router.default_origin());
-                let Some(bundle) = self.bundle_for_origin(&origin) else {
-                    continue;
-                };
-                let work_dir = self.resolve_review_work_dir(
-                    &draft.repo_id,
-                    draft.submodule_path.as_deref(),
-                    cx,
-                );
-                let display_name = self.resolve_review_repo_display_name(
-                    &draft.repo_id,
-                    draft.submodule_path.as_deref(),
-                    cx,
-                );
-                let request = ReviewBuildRequest {
-                    repo_id: draft.repo_id.clone(),
-                    submodule_path: draft.submodule_path.clone(),
-                    work_dir: work_dir.clone(),
-                    target: draft.target.clone(),
-                    draft: draft.clone(),
-                    editing_id: None,
-                    coverage: ReviewTabCoverageInput::None,
-                    reviewer_fallback: reviewer_fallback.clone(),
-                    use_draft_timestamp: true,
-                };
-                (request, display_name, work_dir, bundle)
-            };
-            let (workspace_id, workspace_name) =
-                self.workspace_info_for_review_repo(&draft.repo_id, cx);
             inputs.push(MultiRepoReviewCandidateInput {
                 request,
                 bundle,
                 display_name,
                 work_dir,
-                workspace_id,
-                workspace_name,
+                workspace_id: repo_info.workspace_id,
+                workspace_name: repo_info.workspace_name,
             });
         }
 
         inputs
     }
 
-    pub fn open_multi_repo_review_export_dialog(
+    pub fn open_multi_repo_export_dialog(
         &mut self,
         preferred_workspace_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let inputs = self.collect_multi_repo_review_candidate_inputs(cx);
+        let Some(diff_host) = self.diff_host.as_ref() else {
+            return;
+        };
+        let inputs = self.collect_multi_repo_candidate_inputs(cx);
         if inputs.is_empty() {
-            self.notify_review_toast(crate::t!("review.multi_export.empty").to_string(), cx);
+            self.notify_toast(rust_i18n::t!("runtime.multi_export_empty").into_owned(), cx);
             return;
         }
 
         let default_title = preferred_workspace_id
             .as_deref()
-            .and_then(|id| self.tab_state.workspaces.get(id))
-            .map(|ws| ws.name.clone())
+            .and_then(|id| diff_host.workspace_name(id, cx))
             .unwrap_or_default();
-        let review_store = self.review_store();
-        let host = self.host.clone();
+        let review_store = Rc::clone(&self.store);
+        let host = diff_host.host();
         let window_handle = window.window_handle();
-        let app_weak = cx.weak_entity();
+        let ctrl_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let mut reviewer_cache: HashMap<Option<PathBuf>, ReviewAuthorRef> = HashMap::new();
             let mut raw_candidates = Vec::with_capacity(inputs.len());
@@ -252,10 +207,10 @@ impl AppShell {
                 preferred_workspace_id.as_deref(),
             );
             let _ = window_handle.update(cx, |_, window, cx| {
-                open_multi_repo_review_export_dialog_window(
+                open_multi_repo_export_dialog_window(
                     candidates,
                     default_title,
-                    app_weak,
+                    ctrl_weak,
                     host,
                     window,
                     cx,
@@ -266,10 +221,10 @@ impl AppShell {
     }
 }
 
-fn open_multi_repo_review_export_dialog_window(
+fn open_multi_repo_export_dialog_window(
     candidates: Vec<MultiRepoReviewCandidate>,
     default_title: String,
-    app_weak: gpui_kit::WeakEntity<AppShell>,
+    ctrl_weak: WeakEntity<ReviewController>,
     host: Arc<dyn githunk_platform::AppHost>,
     window: &mut Window,
     cx: &mut App,
@@ -293,30 +248,31 @@ fn open_multi_repo_review_export_dialog_window(
     let selected_indices = cx.new(|_| initial_selected);
     let title_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx)
-            .placeholder(crate::t!("review.multi_export.title_placeholder").to_string());
+            .placeholder(rust_i18n::t!("runtime.multi_export_title_placeholder").into_owned());
         if !default_title.is_empty() {
             input.set_value(default_title, window, cx);
         }
         input
     });
-    let records_rc: std::rc::Rc<Vec<MultiRepoReviewCandidate>> = std::rc::Rc::new(candidates);
-    let dialog_title = crate::t!("review.multi_export.dialog_title").to_string();
-    let subtitle = crate::t!("review.multi_export.description").to_string();
-    let title_label = crate::t!("review.multi_export.title_label").to_string();
-    let cancel_label = crate::t!("common.cancel").to_string();
-    let preview_label = crate::t!("review.preview_markdown").to_string();
-    let copy_label = crate::t!("review.copy_markdown").to_string();
-    let export_label = crate::t!("review.export_markdown").to_string();
-    let copied_toast = crate::t!("review.copied").to_string();
-    let select_all_label = crate::t!("review.multi_export.select_all").to_string();
-    let clear_selection_label = crate::t!("review.multi_export.clear_selection").to_string();
+    let records_rc: Rc<Vec<MultiRepoReviewCandidate>> = Rc::new(candidates);
+    let dialog_title = rust_i18n::t!("runtime.multi_export_dialog_title").into_owned();
+    let subtitle = rust_i18n::t!("runtime.multi_export_description").into_owned();
+    let title_label = rust_i18n::t!("runtime.multi_export_title_label").into_owned();
+    let cancel_label = rust_i18n::t!("runtime.cancel").into_owned();
+    let preview_label = rust_i18n::t!("inspector.preview_markdown").into_owned();
+    let copy_label = rust_i18n::t!("runtime.copy_markdown").into_owned();
+    let export_label = rust_i18n::t!("runtime.export_markdown").into_owned();
+    let copied_toast = rust_i18n::t!("runtime.copied").into_owned();
+    let select_all_label = rust_i18n::t!("runtime.multi_export_select_all").into_owned();
+    let clear_selection_label =
+        rust_i18n::t!("runtime.multi_export_clear_selection").into_owned();
 
     window.defer(cx, move |window, cx| {
         let focus_target = title_input.clone();
         window.defer(cx, move |window, cx| {
             focus_target.read(cx).focus_handle(cx).focus(window, cx);
         });
-        let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+        let dialog_id = Rc::new(std::cell::Cell::new(None));
         let dialog_id_for_actions = dialog_id.clone();
         let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
             let colors = cx.theme().colors;
@@ -354,14 +310,14 @@ fn open_multi_repo_review_export_dialog_window(
                     .as_deref()
                     .map(|name| format!(" · [{name}]"))
                     .unwrap_or_default();
-                let summary_counts = crate::t!(
-                    "review.multi_export.item_counts",
+                let summary_counts = rust_i18n::t!(
+                    "runtime.multi_export_item_counts",
                     blockers = counts.blockers,
                     majors = counts.majors,
                     suggestions = counts.suggestions,
                     notes = counts.notes
                 )
-                .to_string();
+                .into_owned();
                 let label = format!(
                     "{}{ws_suffix}  —  {target_text}  ({summary_counts})",
                     candidate.display_name
@@ -398,12 +354,12 @@ fn open_multi_repo_review_export_dialog_window(
                         .text_size(px(12.0))
                         .text_color(colors.muted_foreground)
                         .child(
-                            crate::t!(
-                                "review.multi_export.selected_summary",
+                            rust_i18n::t!(
+                                "runtime.multi_export_selected_summary",
                                 selected = selected_count,
                                 total = total_count
                             )
-                            .to_string(),
+                            .into_owned(),
                         ),
                 )
                 .child(
@@ -444,10 +400,10 @@ fn open_multi_repo_review_export_dialog_window(
                 );
 
             let build_combined = {
-                let records_rc = std::rc::Rc::clone(&records_rc);
+                let records_rc = Rc::clone(&records_rc);
                 let selected_indices = selected_indices.clone();
                 let title_input = title_input.clone();
-                let app_weak = app_weak.clone();
+                let ctrl_weak = ctrl_weak.clone();
                 move |cx: &App| -> (String, String) {
                     let selected = selected_indices.read(cx);
                     let chosen: Vec<&MultiRepoReviewCandidate> = records_rc
@@ -466,16 +422,15 @@ fn open_multi_repo_review_export_dialog_window(
                             excerpts: &candidate.excerpts,
                         })
                         .collect();
-                    let export_options = app_weak
+                    let export_options = ctrl_weak
                         .upgrade()
-                        .map(|app| app.read(cx).review_markdown_export_options())
+                        .map(|ctrl| ctrl.read(cx).markdown_export_options())
                         .unwrap_or_default();
-                    let md =
-                        githunk_plugin_review_api::format_multi_repo_review_markdown_with_options(
-                            &inputs,
-                            title_opt,
-                            &export_options,
-                        );
+                    let md = format_multi_repo_review_markdown_with_options(
+                        &inputs,
+                        title_opt,
+                        &export_options,
+                    );
                     let records_only: Vec<ReviewRecord> =
                         chosen.iter().map(|c| c.record.clone()).collect();
                     let filename =
@@ -490,7 +445,7 @@ fn open_multi_repo_review_export_dialog_window(
             let id_for_preview = dialog_id_for_actions.clone();
             let id_for_copy = dialog_id_for_actions.clone();
             let id_for_export = dialog_id_for_actions.clone();
-            let app_for_copy = app_weak.clone();
+            let ctrl_for_copy = ctrl_weak.clone();
             let host_for_preview = host.clone();
             let host_for_export = host.clone();
             let copied_toast = copied_toast.clone();
@@ -513,7 +468,7 @@ fn open_multi_repo_review_export_dialog_window(
                                 window.close_dialog(cx);
                             }
                             open_markdown_preview_dialog(
-                                crate::t!("review.multi_export.preview_name").to_string(),
+                                rust_i18n::t!("runtime.multi_export_preview_name").into_owned(),
                                 filename,
                                 markdown,
                                 host_for_preview.clone(),
@@ -531,8 +486,8 @@ fn open_multi_repo_review_export_dialog_window(
                             let (markdown, _) = build_for_copy(cx);
                             cx.write_to_clipboard(ClipboardItem::new_string(markdown));
                             let msg = copied_toast.clone();
-                            app_for_copy
-                                .update(cx, |app, cx| app.notify_review_toast(msg, cx))
+                            ctrl_for_copy
+                                .update(cx, |ctrl, cx| ctrl.notify_toast(msg, cx))
                                 .ok();
                             if let Some(id) = id_for_copy.get() {
                                 window.close_dialog_by_id(id, cx);

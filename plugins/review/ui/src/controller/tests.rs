@@ -86,22 +86,23 @@ fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
     .expect("diff blobs");
     let files = DiffFile::parse(&diff.full_patch).expect("parse full patch");
 
-    // Lines 5..=8 are far outside the ±3-line hunk around line 25, so
-    // `diff.rows` does not contain them, whereas the diff viewer's `DiffFile`
-    // (`source_lines()`) has the full file.
     assert_eq!(
         extract_code_excerpt_from_rows(&diff.rows, Some("modified"), Some(5), Some(8)),
         None
     );
-    let excerpt =
-        extract_code_excerpt_from_diff_files(&files, "src/demo.rs", Some("modified"), Some(5), Some(8))
-            .expect("excerpt from diff viewer source_lines");
+    let excerpt = extract_code_excerpt_from_diff_files(
+        &files,
+        "src/demo.rs",
+        Some("modified"),
+        Some(5),
+        Some(8),
+    )
+    .expect("excerpt from diff viewer source_lines");
     assert!(excerpt.contains("let line_3 = 3;"));
     assert!(excerpt.contains("let line_5 = 5;"));
     assert!(excerpt.contains("let line_8 = 8;"));
     assert!(excerpt.contains("let line_10 = 10;"));
 
-    // Removed line on the original side and unchanged lines on the original side.
     let removed = extract_code_excerpt_from_diff_files(
         &files,
         "src/demo.rs",
@@ -123,13 +124,17 @@ fn extracts_excerpt_from_diff_files_outside_three_line_hunk() {
     assert!(unchanged_orig.contains("let line_6 = 6;"));
     assert!(unchanged_orig.contains("let line_7 = 7;"));
 
-    // Non-matching path returns None.
     assert_eq!(
-        extract_code_excerpt_from_diff_files(&files, "src/other.rs", Some("modified"), Some(5), Some(8)),
+        extract_code_excerpt_from_diff_files(
+            &files,
+            "src/other.rs",
+            Some("modified"),
+            Some(5),
+            Some(8)
+        ),
         None
     );
 
-    // Caps excerpt length at 24 lines.
     let capped = extract_code_excerpt_from_diff_files(
         &files,
         "src/demo.rs",

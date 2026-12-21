@@ -293,10 +293,7 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             assert!(cx.debug_bounds("review-popover-content").is_some());
             assert!(cx.debug_bounds("review-popover-compose-target").is_some());
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let pending = app.review.pending.as_ref().expect("pending comment");
-                assert_eq!(pending.start_line, Some(2));
-                assert_eq!(pending.end_line, Some(4));
+                assert!(review_runtime(&app, cx).has_pending_comment(cx));
             });
 
             cx.update(|window, cx| window.input("Multi-line text selection comment", cx));
@@ -308,9 +305,8 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             cx.update(|window, cx| window.render_frame(cx));
 
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                let saved = &app.review.drafts[&key].comments[0];
+                let comments = review_runtime(&app, cx).active_draft_comments(cx);
+                let saved = &comments[0];
                 assert_eq!(saved.start_line, Some(2));
                 assert_eq!(saved.end_line, Some(4));
             });
@@ -326,10 +322,8 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             assert!(cx.debug_bounds("review-popover-compose-target").is_some());
             assert!(cx.debug_bounds("review-popover-input").is_some());
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
                 let pos = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
-                let comments = &app.review.drafts[&key].comments;
+                let comments = review_runtime(&app, cx).active_draft_comments(cx);
                 let ann: Vec<_> = comments
                     .iter()
                     .map(|c| {
@@ -359,41 +353,36 @@ fn review_panel_and_commit_box_collapse_independently() {
         cx.update(|window, cx| window.render_frame(cx));
 
         with_app(cx, |cx| {
-            let app = app.read(cx);
-            assert!(!app.review_panel_collapsed);
-            assert!(!app.commit_box_collapsed);
+            assert!(!review_runtime(&app, cx).is_panel_collapsed(cx));
+            assert!(!app.read(cx).commit_box_collapsed);
         });
 
         // Collapsing review panel must not collapse commit box.
         app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx));
         with_app(cx, |cx| {
-            let app = app.read(cx);
-            assert!(app.review_panel_collapsed);
-            assert!(!app.commit_box_collapsed);
+            assert!(review_runtime(&app, cx).is_panel_collapsed(cx));
+            assert!(!app.read(cx).commit_box_collapsed);
         });
 
         // Collapsing commit box must not affect review panel.
         app.update(cx, |app, cx| app.toggle_commit_box_collapsed(cx));
         with_app(cx, |cx| {
-            let app = app.read(cx);
-            assert!(app.review_panel_collapsed);
-            assert!(app.commit_box_collapsed);
+            assert!(review_runtime(&app, cx).is_panel_collapsed(cx));
+            assert!(app.read(cx).commit_box_collapsed);
         });
 
         // Expanding review panel leaves commit box collapsed.
         app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx));
         with_app(cx, |cx| {
-            let app = app.read(cx);
-            assert!(!app.review_panel_collapsed);
-            assert!(app.commit_box_collapsed);
+            assert!(!review_runtime(&app, cx).is_panel_collapsed(cx));
+            assert!(app.read(cx).commit_box_collapsed);
         });
 
         // Expanding commit box leaves review panel expanded.
         app.update(cx, |app, cx| app.toggle_commit_box_collapsed(cx));
         with_app(cx, |cx| {
-            let app = app.read(cx);
-            assert!(!app.review_panel_collapsed);
-            assert!(!app.commit_box_collapsed);
+            assert!(!review_runtime(&app, cx).is_panel_collapsed(cx));
+            assert!(!app.read(cx).commit_box_collapsed);
         });
     });
 }
@@ -423,14 +412,14 @@ fn review_disabled_in_working_tree_and_enabled_on_commit() {
             cx.update(|window, cx| window.render_frame(cx));
 
             // In Working Tree view, review context & panel state must be disabled.
-            with_app(cx, |cx| {
-                let app = app.read(cx);
+            cx.update(|_, cx| {
+                let svc = review_runtime(&app, cx);
                 assert!(
-                    app.review_context(cx).is_none(),
+                    !svc.has_active_context(cx),
                     "Working Tree must not provide a ReviewContext"
                 );
                 assert!(
-                    app.review_panel_state(cx).is_none(),
+                    svc.render_inspector_pane_parts(cx).is_none(),
                     "Working Tree must not render ReviewBar state"
                 );
             });
@@ -444,14 +433,14 @@ fn review_disabled_in_working_tree_and_enabled_on_commit() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            with_app(cx, |cx| {
-                let app = app.read(cx);
+            cx.update(|_, cx| {
+                let svc = review_runtime(&app, cx);
                 assert!(
-                    app.review_context(cx).is_some(),
+                    svc.has_active_context(cx),
                     "Commit view must provide a ReviewContext"
                 );
                 assert!(
-                    app.review_panel_state(cx).is_some(),
+                    svc.render_inspector_pane_parts(cx).is_some(),
                     "Commit view must provide ReviewBar state"
                 );
             });
@@ -478,18 +467,15 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             // Add a multi-line comment on L2..=L4.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment(
-                        CommentSelection {
-                            path: "src/app.rs".to_string(),
-                            side: Some("modified".to_string()),
-                            start_line: Some(2),
-                            end_line: Some(4),
-                        },
-                        window,
-                        cx,
-                    );
-                });
+                let svc = review_runtime(&app, cx);
+                svc.begin_comment(
+                    "src/app.rs".to_string(),
+                    Some("modified".to_string()),
+                    Some(2),
+                    Some(4),
+                    window,
+                    cx,
+                );
                 window.render_frame(cx);
             });
             cx.update(|window, cx| window.input("Check lines 2-4", cx));
@@ -504,10 +490,9 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             // First save: verdict = Approved.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.set_review_verdict(githunk_plugin_review_api::ReviewVerdict::Approved, cx);
-                    app.save_review(window, cx);
-                });
+                let svc = review_runtime(&app, cx);
+                svc.set_verdict(githunk_plugin_review_api::ReviewVerdict::Approved, cx);
+                svc.save_review(window, cx);
             });
             cx.run_until_parked();
 
@@ -562,7 +547,7 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
             let md_slot_bg = md_slot.clone();
             let repo_work_dir = repo.path.clone();
             cx.spawn(move |_| async move {
-                let excerpts = crate::app::review::extract_excerpts_async(
+                let excerpts = crate::app::tabs::extract_review_excerpts_async(
                     &bundle,
                     Some(&repo_work_dir),
                     &record.target,
@@ -589,13 +574,12 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
 
             // Second save for the same commit: verdict = ChangesRequested -> must auto-upsert in place.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.set_review_verdict(
-                        githunk_plugin_review_api::ReviewVerdict::ChangesRequested,
-                        cx,
-                    );
-                    app.save_review(window, cx);
-                });
+                let svc = review_runtime(&app, cx);
+                svc.set_verdict(
+                    githunk_plugin_review_api::ReviewVerdict::ChangesRequested,
+                    cx,
+                );
+                svc.save_review(window, cx);
             });
             cx.run_until_parked();
 
@@ -642,90 +626,91 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
             cx.update(|window, cx| window.render_frame(cx));
 
             // 1. Create an initial comment on L1..=L2.
-            let range1 =
-                gpui_kit::component::diff::DiffLineRange::new("src/app.rs", DiffSide::Modified, 1, 2);
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment_for_range(&range1, window, cx);
-                    app.review
-                        .comment_input
-                        .as_ref()
-                        .expect("comment input")
-                        .update(cx, |input, cx| {
-                            input.set_value("Merge two related blocks", window, cx);
-                        });
-                    app.save_review_comment(window, cx);
-                });
+                let svc = review_runtime(&app, cx);
+                svc.begin_comment(
+                    "src/app.rs".to_owned(),
+                    Some("modified".to_owned()),
+                    Some(1),
+                    Some(2),
+                    window,
+                    cx,
+                );
+                svc.comment_input_entity(cx)
+                    .expect("comment input")
+                    .update(cx, |input, cx| {
+                        input.set_value("Merge two related blocks", window, cx);
+                    });
+                svc.save_active_comment(window, cx);
             });
             cx.run_until_parked();
 
-            // 2. Append a second code block L4..=L5 to the saved comment.
-            let range2 = gpui_kit::component::diff::DiffLineRange::new(
-                "src/app.rs",
-                DiffSide::Modified,
-                4,
-                5,
-            );
+            // 2. Append a second code block L4..=L5 to the saved comment via the plugin action.
+            let anchor2 = githunk_plugin_api::DiffAnchor {
+                file_path: "src/app.rs".to_owned(),
+                side: githunk_plugin_api::DiffLineSide::Modified,
+                start_line: 4,
+                end_line: 5,
+            };
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    let menu_snap = app
-                        .prepare_diff_context_menu(window, cx)
-                        .expect("diff context menu snapshot");
-                    assert!(
-                        menu_snap.can_append_review_snippet,
-                        "context menu should offer appending to an existing comment"
-                    );
-                    app.append_review_snippet_for_range(&range2, window, cx);
+                use githunk_plugin_api::CommandMarker as _;
+                let menu_snap = app
+                    .update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
+                    .expect("diff context menu snapshot");
+                assert!(
+                    menu_snap.can_append_review_snippet,
+                    "context menu should offer appending to an existing comment"
+                );
+                let handled = app.update(cx, |app, cx| {
+                    app.dispatch_plugin_diff_selection_action(
+                        githunk_plugin_review_api::ReviewAppendCommentCommand::ID,
+                        &anchor2,
+                        None,
+                        window,
+                        cx,
+                    )
                 });
+                assert!(handled, "review plugin should handle append snippet action");
             });
             cx.run_until_parked();
 
-            cx.update(|_window, cx| {
-                app.update(cx, |app_ref, cx| {
-                    let key = app_ref.review_context(cx).expect("review context").key;
-                    let draft = app_ref.review.drafts.get(&key).expect("review draft");
-                    assert_eq!(draft.comments.len(), 1);
-                    let comment = &draft.comments[0];
-                    assert_eq!(comment.snippet_count(), 2);
-                    assert_eq!(comment.extra_snippets.len(), 1);
-                    assert_eq!(comment.extra_snippets[0].start_line, Some(4));
-                    assert_eq!(comment.extra_snippets[0].end_line, Some(5));
-                    assert!(comment.covers_line("src/app.rs", "modified", 1));
-                    assert!(comment.covers_line("src/app.rs", "modified", 4));
+            let remove_snippet_cb = cx.update(|_window, cx| {
+                let svc = review_runtime(&app, cx);
+                let comments = svc.active_draft_comments(cx);
+                assert_eq!(comments.len(), 1);
+                let comment = &comments[0];
+                assert_eq!(comment.snippet_count(), 2);
+                assert_eq!(comment.extra_snippets.len(), 1);
+                assert_eq!(comment.extra_snippets[0].start_line, Some(4));
+                assert_eq!(comment.extra_snippets[0].end_line, Some(5));
+                assert!(comment.covers_line("src/app.rs", "modified", 1));
+                assert!(comment.covers_line("src/app.rs", "modified", 4));
 
-                    let layer = app_ref
-                        .review_diff_layer(cx)
-                        .expect("review diff layer");
-                    assert_eq!(
-                        layer.annotations.len(),
-                        2,
-                        "both primary and extra snippet must project gutter annotations"
-                    );
-                    let composer = layer.composer.expect("composer stays open after appending");
-                    assert_eq!(composer.snippets.len(), 2);
-                    assert!(composer.snippets[0].is_primary);
-                    assert!(!composer.snippets[1].is_primary);
-                });
+                let layer = svc.build_diff_layer(Vec::new(), cx).expect("review diff layer");
+                assert_eq!(
+                    layer.annotations.len(),
+                    2,
+                    "both primary and extra snippet must project gutter annotations"
+                );
+                let composer = layer.composer.expect("composer stays open after appending");
+                assert_eq!(composer.snippets.len(), 2);
+                assert!(composer.snippets[0].is_primary);
+                assert!(!composer.snippets[1].is_primary);
+                layer.on_remove_snippet
             });
 
             // 3. Remove the extra snippet and verify only the primary snippet remains.
-            cx.update(|_window, cx| {
-                app.update(cx, |app, cx| {
-                    app.remove_review_snippet(0, cx);
-                });
+            cx.update(|window, cx| {
+                (remove_snippet_cb)(0, window, cx);
             });
             cx.run_until_parked();
 
             cx.update(|_window, cx| {
-                app.update(cx, |app_ref, cx| {
-                    let key = app_ref.review_context(cx).expect("review context").key;
-                    let draft = app_ref.review.drafts.get(&key).expect("review draft");
-                    assert_eq!(draft.comments[0].snippet_count(), 1);
-                    let layer = app_ref
-                        .review_diff_layer(cx)
-                        .expect("review diff layer");
-                    assert_eq!(layer.annotations.len(), 1);
-                });
+                let svc = review_runtime(&app, cx);
+                let comments = svc.active_draft_comments(cx);
+                assert_eq!(comments[0].snippet_count(), 1);
+                let layer = svc.build_diff_layer(Vec::new(), cx).expect("review diff layer");
+                assert_eq!(layer.annotations.len(), 1);
             });
         },
     );
@@ -742,9 +727,8 @@ fn review_template_editor_creates_previews_and_persists_named_templates() {
 
             // 1. Opening the live Markdown template editor dialog must render cleanly.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.open_review_template_editor(window, cx);
-                });
+                let svc = review_runtime(&app, cx);
+                svc.open_template_editor(window, cx);
                 window.render_frame(cx);
             });
             cx.run_until_parked();
@@ -752,7 +736,7 @@ fn review_template_editor_creates_previews_and_persists_named_templates() {
             // 2. Drive ReviewTemplateEditorView state: create, insert variable, preview, persist.
             let editor = cx.update(|window, cx| {
                 cx.new(|cx| {
-                    crate::review::ReviewTemplateEditorView::new(
+                    githunk_plugin_review_ui::ReviewTemplateEditorView::new(
                         Vec::new(),
                         None,
                         githunk_plugin_review_api::DEFAULT_CUSTOM_REPORT_TEMPLATE.to_owned(),
@@ -784,17 +768,42 @@ fn review_template_editor_creates_previews_and_persists_named_templates() {
                 "live preview should render realistic sample review:\n{preview}"
             );
 
-            // 3. Apply and verify markdown_export_options_from_settings picks up the named template.
+            // 3. Persist into plugin settings and verify markdown_export_options_from_settings picks up the named template.
             cx.update(|_window, cx| {
                 app.update(cx, |app, cx| {
-                    app.apply_review_template_editor_result(
-                        templates.clone(),
-                        active_id.clone(),
-                        report_tpl.clone(),
-                        comment_tpl.clone(),
+                    use githunk_plugin_review_api::*;
+                    app.set_plugin_setting(
+                        REVIEW_PLUGIN_ID,
+                        SETTING_EXPORT_CUSTOM_TEMPLATES,
+                        serde_json::to_value(&templates).unwrap_or_default(),
                         cx,
                     );
-                    let opts = app.review_markdown_export_options();
+                    app.set_plugin_setting(
+                        REVIEW_PLUGIN_ID,
+                        SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID,
+                        serde_json::Value::String(active_id.clone()),
+                        cx,
+                    );
+                    app.set_plugin_setting(
+                        REVIEW_PLUGIN_ID,
+                        SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE,
+                        serde_json::Value::String(report_tpl.clone()),
+                        cx,
+                    );
+                    app.set_plugin_setting(
+                        REVIEW_PLUGIN_ID,
+                        SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE,
+                        serde_json::Value::String(comment_tpl.clone()),
+                        cx,
+                    );
+                    app.set_plugin_setting(
+                        REVIEW_PLUGIN_ID,
+                        SETTING_EXPORT_TEMPLATE_PRESET,
+                        serde_json::Value::String("custom".to_owned()),
+                        cx,
+                    );
+                    let view = app.plugins.settings_store().read_view(REVIEW_PLUGIN_ID);
+                    let opts = markdown_export_options_from_settings(&view, "en");
                     assert_eq!(
                         opts.preset,
                         githunk_plugin_review_api::MarkdownTemplatePreset::Custom

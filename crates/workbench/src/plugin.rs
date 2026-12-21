@@ -10,14 +10,15 @@ pub use githunk_plugin_api::{
     DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
     FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
     JsonFileIconThemeOverrides, JsonFileIconThemeProvider, JsonIconDefinition, KeybindingContext,
-    KeybindingSpec, LocalizedText, MenuTarget, NoopShellNavigator, PluginContext, PluginError,
-    PluginHost, PluginManifest, PluginReadContext, PluginRegistrar, PluginSettingsRead,
+    KeybindingSpec, LocalizedText, MenuTarget, NoopShellNavigator, PluginCloseGuardReport,
+    PluginCloseGuardScope, PluginContext, PluginError, PluginHost, PluginManifest,
+    PluginMenuContext, PluginReadContext, PluginRegistrar, PluginSettingsRead,
     PluginSettingsScope, PluginSettingsStore, PluginSettingsView, PluginShortcutSpec, PluginStatus,
-    ResolvedFileIcon, ReviewVerdictKind, ServiceKey, ServiceRegistry,
-    SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement,
-    SettingsSectionSpec, ShellNavigator, TextDecoration, UiItemContribution, UiSlot,
-    ViewContribution, ViewRenderFn, ViewSlot, WorkbenchEvent, WorkbenchPlugin, WorkspaceSummary,
-    plugin_secret_key,
+    ResolvedFileIcon, ReviewVerdictKind, ServiceKey, ServiceRegistry, SettingFieldKind,
+    SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement, SettingsSectionSpec,
+    ShellNavigator, TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn,
+    ViewSlot, WorkbenchDiffHost, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
+    WorkspaceSummary, plugin_secret_key,
 };
 
 use githunk_ui::ui::{PluginActionItem, PluginCommandItem};

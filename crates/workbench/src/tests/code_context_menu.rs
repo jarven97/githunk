@@ -136,9 +136,14 @@ fn diff_context_menu_preserves_multiline_code_selection_and_creates_comment() {
             cx.update(|window, cx| window.render_frame(cx));
 
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                let saved = &app.review.drafts[&key].comments[0];
+                let svc = app
+                    .read(cx)
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .expect("review runtime");
+                let comments = svc.active_draft_comments(cx);
+                let saved = &comments[0];
                 assert_eq!(saved.start_line, Some(2));
                 assert_eq!(saved.end_line, Some(4));
             });
@@ -350,7 +355,15 @@ fn blame_view_context_menu_opens_review_composer_and_exits_blame() {
             assert!(cx.debug_bounds("review-popover-content").is_some());
 
             // Close composer, reopen menu, exit blame.
-            app.update(cx, |app, cx| app.cancel_review_comment(cx));
+            cx.update(|_, cx| {
+                let svc = app
+                    .read(cx)
+                    .plugins
+                    .services()
+                    .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
+                    .expect("review runtime");
+                svc.close_popover(cx);
+            });
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             right_click_point(cx, row2_pt);

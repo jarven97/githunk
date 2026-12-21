@@ -197,31 +197,24 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
 
             // Add a multi-line comment on L2..=L4 through the UI composer flow.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment(
-                        CommentSelection {
-                            path: "src/app.rs".to_string(),
-                            side: Some("modified".to_string()),
-                            start_line: Some(2),
-                            end_line: Some(4),
-                        },
-                        window,
-                        cx,
-                    );
-                });
+                let svc = review_runtime(&app, cx);
+                svc.begin_comment(
+                    "src/app.rs".to_string(),
+                    Some("modified".to_string()),
+                    Some(2),
+                    Some(4),
+                    window,
+                    cx,
+                );
                 window.render_frame(cx);
             });
 
             assert!(cx.debug_bounds("review-popover-content").is_some());
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let anchor = app
-                    .review
-                    .active_popover
-                    .as_ref()
+                let anchor = review_runtime(&app, cx)
+                    .active_popover(cx)
                     .expect("compose popover open")
-                    .anchor
-                    .clone();
+                    .anchor;
                 assert_eq!(
                     anchor.line(),
                     2,
@@ -242,9 +235,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             // Popover closes after save and every covered line L2, L3, L4 has a gutter marker.
             assert!(cx.debug_bounds("review-popover-content").is_none());
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                let comments = &app.review.drafts[&key].comments;
+                let comments = review_runtime(&app, cx).active_draft_comments(cx);
                 assert_eq!(comments.len(), 1, "comment should be saved: {comments:?}");
                 assert_eq!(comments[0].start_line, Some(2));
                 assert_eq!(comments[0].end_line, Some(4));
@@ -295,9 +286,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             );
 
             let comment_id = with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                app.review.drafts[&key].comments[0].id.clone()
+                review_runtime(&app, cx).active_draft_comments(cx)[0].id.clone()
             });
 
             // Toggle resolved directly from inside the unified Popover.
@@ -312,9 +301,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                app.review.drafts[&key].comments[0].resolved
+                review_runtime(&app, cx).active_draft_comments(cx)[0].resolved
             }));
 
             // Type directly in the unified Popover (no separate Edit button click needed).
@@ -327,9 +314,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             cx.update(|window, cx| window.render_frame(cx));
             // Live auto-sync updates the comment immediately even before clicking Done/Save.
             assert!(with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                app.review.drafts[&key].comments[0]
+                review_runtime(&app, cx).active_draft_comments(cx)[0]
                     .body
                     .contains("(edited)")
             }));
@@ -461,9 +446,8 @@ fn review_gutter_drag_preserves_selection_without_auto_popup_and_opens_via_conte
             assert!(cx.debug_bounds("review-gutter-marker-mod-2").is_some());
             assert!(cx.debug_bounds("review-gutter-marker-mod-3").is_some());
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                let saved = &app.review.drafts[&key].comments[0];
+                let comments = review_runtime(&app, cx).active_draft_comments(cx);
+                let saved = &comments[0];
                 assert_eq!(saved.start_line, Some(1));
                 assert_eq!(saved.end_line, Some(3));
             });
@@ -536,9 +520,8 @@ fn review_bar_omits_add_button_and_displays_comments_created_from_code_menu() {
             cx.update(|window, cx| window.render_frame(cx));
 
             let saved_id = with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                let saved = &app.review.drafts[&key].comments[0];
+                let comments = review_runtime(&app, cx).active_draft_comments(cx);
+                let saved = &comments[0];
                 assert_eq!(saved.start_line, Some(3));
                 assert_eq!(saved.end_line, Some(3));
                 saved.id.clone()
@@ -565,9 +548,7 @@ fn review_bar_omits_add_button_and_displays_comments_created_from_code_menu() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             with_app(cx, |cx| {
-                let app = app.read(cx);
-                let key = app.review_context(cx).expect("review context").key;
-                assert!(app.review.drafts[&key].comments.is_empty());
+                assert!(review_runtime(&app, cx).active_draft_comments(cx).is_empty());
             });
         },
     );
@@ -592,18 +573,15 @@ fn review_blame_view_shows_gutter_markers_left_of_line_numbers() {
 
             // Save a comment spanning L2..=L3 before enabling Blame view.
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment(
-                        CommentSelection {
-                            path: "src/app.rs".to_string(),
-                            side: Some("modified".to_string()),
-                            start_line: Some(2),
-                            end_line: Some(3),
-                        },
-                        window,
-                        cx,
-                    );
-                });
+                let svc = review_runtime(&app, cx);
+                svc.begin_comment(
+                    "src/app.rs".to_string(),
+                    Some("modified".to_string()),
+                    Some(2),
+                    Some(3),
+                    window,
+                    cx,
+                );
                 window.render_frame(cx);
             });
             cx.update(|window, cx| window.input("Blame view comment", cx));

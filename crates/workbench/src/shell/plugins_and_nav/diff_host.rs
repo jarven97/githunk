@@ -1,0 +1,736 @@
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use githunk_backend::BackendRouter;
+use githunk_core::{CommitPair, FileBlame, oid_hex};
+use githunk_platform::AppHost;
+use githunk_plugin_api::{
+    ActiveDiffContext, ActiveDiffTarget, BranchRefInfo, DiffLineSide, ResolvedRepoInfo,
+    WorkbenchDiffHost, WorkbenchEvent,
+};
+use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide, DiffState};
+use gpui_kit::{App, Entity, ScrollStrategy, WeakEntity};
+
+use crate::shell::diff_trees::normalize_diff_line_range;
+use crate::shell::tabs::{
+    extract_code_excerpt_from_diff_files, format_repo_breadcrumb, join_safe_submodule_dir,
+    submodule_relative_path,
+};
+use crate::shell::{AppShell, BlameCacheEntry, RepoTab};
+use githunk_ui::state::repo_tab::{ActiveDiff, Comparison};
+
+fn to_diff_side(side: DiffLineSide) -> DiffSide {
+    match side {
+        DiffLineSide::Original => DiffSide::Original,
+        DiffLineSide::Modified => DiffSide::Modified,
+    }
+}
+
+fn from_diff_side(side: DiffSide) -> DiffLineSide {
+    match side {
+        DiffSide::Original => DiffLineSide::Original,
+        DiffSide::Modified => DiffLineSide::Modified,
+    }
+}
+
+/// Snapshot captured while `AppShell` is mutably leased by GPUI (e.g. during
+/// `AppShell::render` or `app.update(cx, ...)`). Reading from this snapshot
+/// prevents GPUI double-borrow panics when a plugin calls back into
+/// [`WorkbenchDiffHost`] synchronously during a shell render or update frame.
+struct LeasedShellSnapshot {
+    active_diff_context: Option<ActiveDiffContext>,
+    active_workspace_info: Option<(String, String)>,
+    active_code_file_path: Option<String>,
+    active_diff_state: Option<Entity<DiffState>>,
+    active_blame_file: Option<Arc<FileBlame>>,
+    active_tab: Option<Entity<RepoTab>>,
+}
+
+/// RAII guard that clears [`LeasedShellSnapshot`] when the enclosing
+/// `AppShell` render/update scope exits (even on unwind).
+pub(crate) struct DiffHostLeaseGuard {
+    slot: Rc<RefCell<Option<LeasedShellSnapshot>>>,
+    active: bool,
+}
+
+impl Drop for DiffHostLeaseGuard {
+    fn drop(&mut self) {
+        if self.active {
+            *self.slot.borrow_mut() = None;
+        }
+    }
+}
+
+/// Generic workbench implementation of [`WorkbenchDiffHost`].
+///
+/// Exposes read-only diff target snapshots, code excerpt capture, branch ref
+/// lookup, and diff navigation to any diff-aware plugin (Code Review, AI
+/// Review, Coverage, Blame extensions) without holding any plugin-specific
+/// state.
+pub(crate) struct WorkbenchDiffHostImpl {
+    app: WeakEntity<AppShell>,
+    host: Arc<dyn AppHost>,
+    router: Rc<dyn BackendRouter>,
+    leased: Rc<RefCell<Option<LeasedShellSnapshot>>>,
+}
+
+impl WorkbenchDiffHostImpl {
+    pub(crate) fn new(
+        app: WeakEntity<AppShell>,
+        host: Arc<dyn AppHost>,
+        router: Rc<dyn BackendRouter>,
+    ) -> Self {
+        Self {
+            app,
+            host,
+            router,
+            leased: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    pub(crate) fn enter_lease(&self, shell: &AppShell, cx: &App) -> DiffHostLeaseGuard {
+        if self.leased.borrow().is_some() {
+            return DiffHostLeaseGuard {
+                slot: Rc::clone(&self.leased),
+                active: false,
+            };
+        }
+        let active_tab = shell.active_tab();
+        let active_diff_context = active_tab
+            .as_ref()
+            .and_then(|tab| Self::diff_context_for_tab(shell, tab, cx));
+        let active_workspace_info = active_tab.as_ref().and_then(|tab| {
+            let repo_id = tab.read(cx).session_id.clone();
+            let ws = shell.tab_state.workspaces.workspace_for_repo_id(&repo_id)?;
+            Some((ws.id.clone(), ws.name.clone()))
+        });
+        let active_code_file_path = shell.active_code_file_path(cx);
+        let active_diff_state = shell.peek_active_diff_state(cx);
+        let active_blame_file = if shell.file_tree_diff.diff_blame_enabled {
+            shell.active_blame_key(cx).and_then(|key| {
+                match shell.file_tree_diff.blame_cache.peek(&key) {
+                    Some(BlameCacheEntry::Loaded(file_blame)) => Some(Arc::clone(file_blame)),
+                    _ => None,
+                }
+            })
+        } else {
+            None
+        };
+        *self.leased.borrow_mut() = Some(LeasedShellSnapshot {
+            active_diff_context,
+            active_workspace_info,
+            active_code_file_path,
+            active_diff_state,
+            active_blame_file,
+            active_tab,
+        });
+        DiffHostLeaseGuard {
+            slot: Rc::clone(&self.leased),
+            active: true,
+        }
+    }
+
+    fn is_leased(&self) -> bool {
+        self.leased.borrow().is_some()
+    }
+
+    fn branch_ref_info_from_tab(
+        tab: &Entity<RepoTab>,
+        branch_name: &str,
+        cx: &App,
+    ) -> Option<BranchRefInfo> {
+        let tab_ref = tab.read(cx);
+        let snap = tab_ref.snapshot.as_ref()?;
+        let branch_ref = if branch_name.starts_with("refs/") {
+            branch_name.to_owned()
+        } else {
+            format!("refs/heads/{branch_name}")
+        };
+        let tip = snap
+            .branch_tips
+            .iter()
+            .find(|(name, _)| name.as_ref() == branch_name)
+            .map(|(_, oid)| *oid)?;
+        Some(BranchRefInfo {
+            tab_id: tab_ref.id,
+            worktree: tab_ref.active_worktree.clone(),
+            generation: tab_ref.generation,
+            repo_context: snap.context.clone(),
+            branches: snap.branches.iter().map(|s| s.to_string()).collect(),
+            remote_branches: snap.remote_branches.iter().map(|s| s.to_string()).collect(),
+            branch_tips: snap
+                .branch_tips
+                .iter()
+                .map(|(s, oid)| (s.to_string(), *oid))
+                .collect(),
+            tip,
+            branch_ref,
+        })
+    }
+
+    fn diff_context_for_tab(
+        shell: &AppShell,
+        tab: &Entity<RepoTab>,
+        cx: &App,
+    ) -> Option<ActiveDiffContext> {
+        let tab_ref = tab.read(cx);
+        let snap = tab_ref.snapshot.as_ref()?;
+        let root_path = AppShell::persisted_tab_path(tab_ref);
+        let repo_id = shell
+            .tab_state
+            .workspaces
+            .repo_id_for_origin_and_path_with(&tab_ref.origin, &root_path, |p| {
+                if tab_ref.origin.is_local() {
+                    shell.host.normalize_path(p)
+                } else {
+                    githunk_platform::normalize_lexical_path(p)
+                }
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| tab_ref.session_id.clone());
+        let root_name = shell
+            .tab_state
+            .workspaces
+            .display_name_for_path_with(&root_path, |p| {
+                if tab_ref.origin.is_local() {
+                    shell.host.normalize_path(p)
+                } else {
+                    githunk_platform::normalize_lexical_path(p)
+                }
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                root_path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| root_path.display().to_string())
+            });
+        let submodule_path = submodule_relative_path(
+            &root_path,
+            &snap.context.work_dir,
+            !tab_ref.parent_stack.is_empty(),
+        );
+        let repo_name = format_repo_breadcrumb(&root_name, submodule_path.as_deref());
+
+        if matches!(tab_ref.active_diff_target(), Some(ActiveDiff::Worktree { .. })) {
+            return None;
+        }
+
+        let (target, total_files, target_author) = if let Some(comparison) =
+            tab_ref.comparison_target()
+        {
+            match comparison {
+                Comparison::Worktree { .. } => return None,
+                Comparison::Commits(pair) => {
+                    let base = oid_hex(&pair.base);
+                    let tgt = oid_hex(&pair.target);
+                    let total_files = tab_ref
+                        .comparison_files(comparison)
+                        .map_or(0, |f| f.len() as u32);
+                    let author = tab_ref.history().and_then(|h| {
+                        h.commits
+                            .iter()
+                            .find(|c| c.oid == pair.target)
+                            .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
+                    });
+                    (
+                        ActiveDiffTarget::CommitRange {
+                            base_oid: base,
+                            target_oid: tgt,
+                            branch_name: None,
+                        },
+                        total_files,
+                        author,
+                    )
+                }
+            }
+        } else {
+            let oid = tab_ref.selected_commit()?;
+            let total_files = tab_ref.commit_files(oid).map_or(0, |f| f.len() as u32);
+            let author = tab_ref.history().and_then(|h| {
+                h.commits
+                    .iter()
+                    .find(|c| c.oid == oid)
+                    .map(|c| (c.author_name().to_owned(), c.author_email().to_owned()))
+            });
+            (
+                ActiveDiffTarget::Commit {
+                    oid: oid_hex(&oid),
+                },
+                total_files,
+                author,
+            )
+        };
+
+        Some(ActiveDiffContext {
+            repo_id,
+            repo_name,
+            submodule_path,
+            work_dir: snap.context.work_dir.clone(),
+            common_dir: snap.context.common_dir.clone(),
+            origin: tab_ref.origin.clone(),
+            target,
+            total_files,
+            target_author,
+            repo_context: Some(snap.context.clone()),
+            use_mailmap: shell.settings_form.settings.activity.use_mailmap,
+        })
+    }
+}
+
+impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
+    fn active_diff_context(&self, cx: &App) -> Option<ActiveDiffContext> {
+        if let Some(snap) = self.leased.borrow().as_ref() {
+            return snap.active_diff_context.clone();
+        }
+        let entity = self.app.upgrade()?;
+        let shell = entity.read(cx);
+        let tab = shell.active_tab()?;
+        Self::diff_context_for_tab(shell, &tab, cx)
+    }
+
+    fn open_diff_contexts(&self, cx: &App) -> Vec<ActiveDiffContext> {
+        if let Some(snap) = self.leased.borrow().as_ref() {
+            return snap.active_diff_context.clone().into_iter().collect();
+        }
+        let Some(entity) = self.app.upgrade() else {
+            return Vec::new();
+        };
+        let shell = entity.read(cx);
+        shell
+            .repository_tabs()
+            .filter_map(|tab| Self::diff_context_for_tab(shell, &tab, cx))
+            .collect()
+    }
+
+    fn resolve_repo_info(
+        &self,
+        repo_id: &str,
+        submodule_path: Option<&str>,
+        cx: &App,
+    ) -> ResolvedRepoInfo {
+        let default_origin = self.router.default_origin();
+        if self.is_leased() {
+            return ResolvedRepoInfo {
+                display_name: format_repo_breadcrumb(repo_id, submodule_path),
+                work_dir: None,
+                origin: default_origin,
+                workspace_id: None,
+                workspace_name: None,
+            };
+        }
+        let Some(entity) = self.app.upgrade() else {
+            return ResolvedRepoInfo {
+                display_name: format_repo_breadcrumb(repo_id, submodule_path),
+                work_dir: None,
+                origin: default_origin,
+                workspace_id: None,
+                workspace_name: None,
+            };
+        };
+        let shell = entity.read(cx);
+        let root_path = shell
+            .tab_state
+            .workspaces
+            .repo_path(repo_id)
+            .cloned()
+            .or_else(|| {
+                shell.repository_tabs().find_map(|tab| {
+                    let t = tab.read(cx);
+                    (t.session_id == repo_id).then(|| shell.persisted_tab_path_for(t))
+                })
+            });
+        let origin = shell
+            .tab_state
+            .workspaces
+            .repo_entry(repo_id)
+            .map(|e| e.origin.clone())
+            .or_else(|| {
+                shell.repository_tabs().find_map(|tab| {
+                    let t = tab.read(cx);
+                    (t.session_id == repo_id).then(|| t.origin.clone())
+                })
+            })
+            .unwrap_or(default_origin);
+        let root_name = root_path
+            .as_deref()
+            .map(|path| {
+                shell
+                    .tab_state
+                    .workspaces
+                    .display_name_for_path_with(path, |p| shell.host.normalize_path(p))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string())
+                    })
+            })
+            .unwrap_or_else(|| repo_id.to_owned());
+        let work_dir = root_path
+            .as_deref()
+            .and_then(|root| join_safe_submodule_dir(root, submodule_path));
+        let workspace_id = shell
+            .tab_state
+            .workspaces
+            .workspace_for_repo_id(repo_id)
+            .map(|ws| ws.id.clone());
+        let workspace_name = shell
+            .tab_state
+            .workspaces
+            .workspace_for_repo_id(repo_id)
+            .map(|ws| ws.name.clone());
+        ResolvedRepoInfo {
+            display_name: format_repo_breadcrumb(&root_name, submodule_path),
+            work_dir,
+            origin,
+            workspace_id,
+            workspace_name,
+        }
+    }
+
+    fn active_workspace_info(&self, cx: &App) -> Option<(String, String)> {
+        if let Some(snap) = self.leased.borrow().as_ref() {
+            return snap.active_workspace_info.clone();
+        }
+        let entity = self.app.upgrade()?;
+        let shell = entity.read(cx);
+        let tab = shell.active_tab()?;
+        let repo_id = tab.read(cx).session_id.clone();
+        let ws = shell.tab_state.workspaces.workspace_for_repo_id(&repo_id)?;
+        Some((ws.id.clone(), ws.name.clone()))
+    }
+
+    fn workspace_name(&self, workspace_id: &str, cx: &App) -> Option<String> {
+        if let Some(snap) = self.leased.borrow().as_ref() {
+            return snap
+                .active_workspace_info
+                .as_ref()
+                .filter(|(id, _)| id == workspace_id)
+                .map(|(_, name)| name.clone());
+        }
+        let entity = self.app.upgrade()?;
+        let shell = entity.read(cx);
+        shell
+            .tab_state
+            .workspaces
+            .workspaces()
+            .iter()
+            .find(|ws| ws.id == workspace_id)
+            .map(|ws| ws.name.clone())
+    }
+
+    fn active_code_file_path(&self, cx: &App) -> Option<String> {
+        if let Some(snap) = self.leased.borrow().as_ref() {
+            return snap.active_code_file_path.clone();
+        }
+        let entity = self.app.upgrade()?;
+        entity.read(cx).active_code_file_path(cx)
+    }
+
+    fn normalize_diff_range(
+        &self,
+        path: &str,
+        side: DiffLineSide,
+        start_line: usize,
+        end_line: usize,
+        cx: &App,
+    ) -> (DiffLineSide, usize, usize) {
+        let diff_state = if let Some(snap) = self.leased.borrow().as_ref() {
+            snap.active_diff_state.clone()
+        } else {
+            self.app
+                .upgrade()
+                .and_then(|entity| entity.read(cx).peek_active_diff_state(cx))
+        };
+        let files = diff_state
+            .map(|state| state.read(cx).files().to_vec())
+            .unwrap_or_default();
+        let range = DiffLineRange::new(path.to_owned(), to_diff_side(side), start_line, end_line);
+        let (norm_side, lo, hi) = normalize_diff_line_range(&range, &files);
+        (from_diff_side(norm_side), lo, hi)
+    }
+
+    fn capture_active_diff_excerpt(
+        &self,
+        path: &str,
+        side: Option<&str>,
+        start_line: Option<u32>,
+        end_line: Option<u32>,
+        cx: &App,
+    ) -> Option<String> {
+        let (blame_file, diff_state) = if let Some(snap) = self.leased.borrow().as_ref() {
+            (snap.active_blame_file.clone(), snap.active_diff_state.clone())
+        } else {
+            let entity = self.app.upgrade()?;
+            let shell = entity.read(cx);
+            let blame = if shell.file_tree_diff.diff_blame_enabled {
+                shell.active_blame_key(cx).and_then(|key| {
+                    match shell.file_tree_diff.blame_cache.peek(&key) {
+                        Some(BlameCacheEntry::Loaded(b)) => Some(Arc::clone(b)),
+                        _ => None,
+                    }
+                })
+            } else {
+                None
+            };
+            (blame, shell.peek_active_diff_state(cx))
+        };
+        if let Some(file_blame) = blame_file {
+            let start = start_line? as usize;
+            let end = end_line.map(|n| n as usize).unwrap_or(start).max(start);
+            let mut lines = Vec::new();
+            for line_no in start..=end {
+                if let Some(line) = file_blame.line(line_no) {
+                    lines.push(line.content.clone());
+                }
+            }
+            if !lines.is_empty() {
+                return Some(lines.join("\n"));
+            }
+        }
+        let state = diff_state?;
+        let files = state.read(cx).files().to_vec();
+        extract_code_excerpt_from_diff_files(&files, path, side, start_line, end_line)
+    }
+
+    fn branch_ref_info(&self, branch_name: &str, cx: &App) -> Option<BranchRefInfo> {
+        let tab = if let Some(snap) = self.leased.borrow().as_ref() {
+            snap.active_tab.clone()?
+        } else {
+            let entity = self.app.upgrade()?;
+            entity.read(cx).active_tab()?
+        };
+        Self::branch_ref_info_from_tab(&tab, branch_name, cx)
+    }
+
+    fn is_tab_current(&self, tab_id: u64, worktree: &Path, generation: u64, cx: &App) -> bool {
+        let tab = if let Some(snap) = self.leased.borrow().as_ref() {
+            snap.active_tab.clone()
+        } else {
+            self.app
+                .upgrade()
+                .and_then(|entity| entity.read(cx).active_tab())
+        };
+        tab.is_some_and(|tab| {
+            let t = tab.read(cx);
+            t.id == tab_id && t.active_worktree == worktree && t.generation == generation
+        })
+    }
+
+    fn select_diff_file(&self, path: PathBuf, is_comparison: bool, cx: &mut App) {
+        let app = self.app.clone();
+        let run = move |cx: &mut App| {
+            let _ = app.update(cx, |app, cx| {
+                if is_comparison {
+                    app.select_comparison_path(path, cx);
+                } else {
+                    app.select_commit_path(path, cx);
+                }
+            });
+        };
+        if self.is_leased() {
+            cx.defer(run);
+        } else {
+            run(cx);
+        }
+    }
+
+    fn scroll_and_focus_code_line(
+        &self,
+        path: &str,
+        side: DiffLineSide,
+        line: usize,
+        cx: &mut App,
+    ) -> bool {
+        let path_owned = path.to_owned();
+        let diff_side = to_diff_side(side);
+        if self.is_leased() {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    if let Some(diff_state) = app.active_diff_state(cx) {
+                        let pos = DiffLinePosition::new(path_owned, diff_side, line);
+                        if diff_state.read(cx).has_line(&pos) {
+                            app.set_code_cursor(pos.clone(), cx);
+                            diff_state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                            cx.notify();
+                        }
+                    }
+                });
+            });
+            return true;
+        }
+        self.app
+            .update(cx, |app, cx| {
+                if app.file_tree_diff.diff_blame_enabled {
+                    let Some(key) = app.active_blame_key(cx) else {
+                        return false;
+                    };
+                    let Some(BlameCacheEntry::Loaded(file_blame)) =
+                        app.file_tree_diff.blame_cache.peek(&key).cloned()
+                    else {
+                        return false;
+                    };
+                    if line == 0 || line > file_blame.lines.len() {
+                        return false;
+                    }
+                    let pos = DiffLinePosition::new(path_owned, DiffSide::Modified, line);
+                    app.set_code_cursor(pos.clone(), cx);
+                    app.file_tree_diff.blame_expanded_line = Some(pos);
+                    app.file_tree_diff
+                        .blame_scroll
+                        .scroll_to_item(line - 1, ScrollStrategy::Center);
+                    cx.notify();
+                    return true;
+                }
+                let Some(diff_state) = app.active_diff_state(cx) else {
+                    return false;
+                };
+                let pos = DiffLinePosition::new(path_owned, diff_side, line);
+                if !diff_state.read(cx).has_line(&pos) {
+                    return false;
+                }
+                app.set_code_cursor(pos.clone(), cx);
+                diff_state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                cx.notify();
+                true
+            })
+            .unwrap_or(false)
+    }
+
+    fn set_code_cursor(&self, path: &str, side: DiffLineSide, line: usize, cx: &mut App) {
+        let pos = DiffLinePosition::new(path.to_owned(), to_diff_side(side), line);
+        let app = self.app.clone();
+        let run = move |cx: &mut App| {
+            let _ = app.update(cx, |app, cx| app.set_code_cursor(pos, cx));
+        };
+        if self.is_leased() {
+            cx.defer(run);
+        } else {
+            run(cx);
+        }
+    }
+
+    fn clear_diff_selection(&self, cx: &mut App) {
+        if let Some(state) = self
+            .leased
+            .borrow()
+            .as_ref()
+            .and_then(|snap| snap.active_diff_state.clone())
+        {
+            state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+            return;
+        }
+        let _ = self.app.update(cx, |app, cx| {
+            if let Some(state) = app.active_diff_state(cx) {
+                state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+            }
+        });
+    }
+
+    fn open_commit_target(&self, oid: [u8; 20], cx: &mut App) {
+        let app = self.app.clone();
+        let run = move |cx: &mut App| {
+            let _ = app.update(cx, |app, cx| {
+                if let Some(tab) = app.active_tab() {
+                    tab.update(cx, |tab, _| tab.clear_commit_selection());
+                }
+                app.select_commit(oid, cx);
+            });
+        };
+        if self.is_leased() {
+            cx.defer(run);
+        } else {
+            run(cx);
+        }
+    }
+
+    fn open_commit_pair_target(&self, base: [u8; 20], target: [u8; 20], cx: &mut App) {
+        let app = self.app.clone();
+        let run = move |cx: &mut App| {
+            let _ = app.update(cx, |app, cx| {
+                let Some(tab) = app.active_tab() else {
+                    return;
+                };
+                let pair = CommitPair::new(base, target);
+                let comparison = Comparison::Commits(pair);
+                tab.update(cx, |tab, cx| {
+                    tab.compare_commit_pair(base, target);
+                    cx.notify();
+                });
+                app.sync_commit_file_tree(cx);
+                app.load_comparison_files(tab.clone(), comparison, cx);
+                app.load_comparison_diff(tab, cx);
+                cx.notify();
+            });
+        };
+        if self.is_leased() {
+            cx.defer(run);
+        } else {
+            run(cx);
+        }
+    }
+
+    fn show_tab_notice(&self, message: String, cx: &mut App) {
+        if let Some(tab) = self
+            .leased
+            .borrow()
+            .as_ref()
+            .and_then(|snap| snap.active_tab.clone())
+        {
+            tab.update(cx, |tab, cx| {
+                tab.notice = Some(message);
+                cx.notify();
+            });
+            return;
+        }
+        let _ = self.app.update(cx, |app, cx| {
+            if let Some(tab) = app.active_tab() {
+                tab.update(cx, |tab, cx| {
+                    tab.notice = Some(message);
+                    cx.notify();
+                });
+            }
+        });
+    }
+
+    fn emit_event(&self, event: WorkbenchEvent, cx: &mut App) {
+        let is_review_submitted = matches!(event, WorkbenchEvent::ReviewSubmitted { .. });
+        let app = self.app.clone();
+        let run = move |cx: &mut App| {
+            let _ = app.update(cx, |app, cx| {
+                app.emit_plugin_event(event, cx);
+                if is_review_submitted && let Some(view) = app.activity_view.clone() {
+                    view.update(cx, |view, cx| view.notify_review_saved(cx));
+                }
+            });
+        };
+        if self.is_leased() {
+            cx.defer(run);
+        } else {
+            run(cx);
+        }
+    }
+
+    fn notify_shell(&self, cx: &mut App) {
+        if self.is_leased() {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |_, cx| cx.notify());
+            });
+            return;
+        }
+        let _ = self.app.update(cx, |_, cx| cx.notify());
+    }
+
+    fn host(&self) -> Arc<dyn AppHost> {
+        Arc::clone(&self.host)
+    }
+
+    fn router(&self) -> Rc<dyn BackendRouter> {
+        Rc::clone(&self.router)
+    }
+}

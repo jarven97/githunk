@@ -472,6 +472,7 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         open_sidebar_view: Rc::new(|_, _, _| {}),
         open_clone_dialog: Rc::new(|_, _, _| {}),
         nav: Rc::new(NoopShellNavigator),
+        menu_context: PluginMenuContext::default(),
     };
 
     cx.update(|cx| {

@@ -133,3 +133,39 @@ popover:
   category_style: 风格
   category_test: 测试
   category_general: 其他
+
+runtime:
+  reviewer_me: 我
+  summary_placeholder: 填写整体审阅总结…
+  comment_placeholder: 填写审阅批注…
+  comment_file_level: 文件级
+  saved: 审阅已保存
+  save_failed: "保存审阅失败：%{error}"
+  copied: 已复制审阅 Markdown
+  preview_title: "Markdown 预览 — %{name}"
+  copy_markdown: 复制 Markdown
+  export_markdown: 导出 Markdown…
+  dismiss: 关闭
+  cancel: 取消
+  no_base_branch: 未找到可供对比的基准分支。
+  nothing_to_review: 暂无需要审阅的新提交。
+  branch_missing: "未找到分支 %{branch}。"
+  bookmark_advance: "将 %{branch} 书签推进至 %{oid}"
+  bookmark_rebased_fallback: "分支已变基，已回退到 %{base}。"
+  bookmark_cleared: 已清除分支审阅书签
+  close_guard_drafts_summary: "%{count} 份未保存的代码审查草稿（%{comments} 条批注）"
+  template_header_title: 自定义 Markdown 导出模板
+  template_header_desc: "当前自定义模板：%{name}。支持自定义报告与单条批注格式并实时预览。"
+  template_header_desc_empty: 支持自定义报告与单条批注 Markdown 格式并实时预览。
+  template_header_button: 打开模板编辑器…
+  multi_export_empty: 暂无包含批注或总结的审阅草稿可导出。
+  multi_export_dialog_title: 合并导出多仓库审阅 Markdown
+  multi_export_description: 选择一个或多个审阅草稿，合并生成单份 Markdown 报告。
+  multi_export_title_label: 报告标题（可选）
+  multi_export_title_placeholder: 例如：Sprint 24 发布代码审查
+  multi_export_select_all: 全选
+  multi_export_clear_selection: 清空
+  multi_export_selected_summary: "已选 %{selected} / %{total}"
+  multi_export_item_counts: "%{blockers}阻 / %{majors}般 / %{suggestions}建 / %{notes}注"
+  multi_export_preview_name: 多仓库审阅报告
+
