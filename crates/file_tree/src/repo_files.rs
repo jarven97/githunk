@@ -6,11 +6,15 @@ use std::sync::Arc;
 use githunk_core::{ChangeKind, FileChange, SearchOptions};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{
+    Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
+};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IconName, Selectable as _, Sizable, ThemeColor,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Hsla, Window, div};
 
@@ -235,68 +239,75 @@ pub fn render_repo_files(
                 .flex_shrink_0()
                 .px_2()
                 .py_1p5()
-                .flex()
-                .items_center()
-                .gap_1()
                 .border_b_1()
-                .border_color(if has_error {
-                    colors.danger
-                } else {
-                    colors.sidebar_border
-                })
+                .border_color(colors.sidebar_border)
                 .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&props.search_input)
-                            .cleanable(true)
-                            .prefix(Icon::new(IconName::Search).text_color(colors.muted_foreground))
-                            .aria_label(rust_i18n::t!("sidebar.repo_files_search").to_string())
-                            .w_full(),
-                    ),
-                )
-                .child(
-                    Button::new("repo-files-search-case")
-                        .label("Aa")
-                        .xsmall()
-                        .when(options.case_sensitive, |b| b.secondary())
-                        .when(!options.case_sensitive, |b| b.ghost())
-                        .toggled(options.case_sensitive)
-                        .tooltip(rust_i18n::t!("diff.search_match_case").to_string())
-                        .on_click(move |_, _, cx| {
-                            let mut next = options;
-                            next.case_sensitive = !next.case_sensitive;
-                            on_toggle_case(next, cx);
-                        }),
-                )
-                .child(
-                    Button::new("repo-files-search-word")
-                        .label("ab")
-                        .xsmall()
-                        .when(options.whole_word, |b| b.secondary())
-                        .when(!options.whole_word, |b| b.ghost())
-                        .toggled(options.whole_word)
-                        .tooltip(rust_i18n::t!("diff.search_whole_word").to_string())
-                        .on_click(move |_, _, cx| {
-                            let mut next = options;
-                            next.whole_word = !next.whole_word;
-                            on_toggle_word(next, cx);
-                        }),
-                )
-                .child(
-                    Button::new("repo-files-search-regex")
-                        .label(".*")
-                        .xsmall()
-                        .when(options.regex, |b| b.secondary())
-                        .when(!options.regex, |b| b.ghost())
-                        .toggled(options.regex)
-                        .tooltip(props.search_error.map_or_else(
-                            || rust_i18n::t!("diff.search_regex").to_string(),
-                            ToOwned::to_owned,
-                        ))
-                        .on_click(move |_, _, cx| {
-                            let mut next = options;
-                            next.regex = !next.regex;
-                            on_toggle_regex(next, cx);
-                        }),
+                    InputGroup::new("repo-files-search-group")
+                        .invalid(has_error)
+                        .addon(
+                            InputGroupAddon::new("repo-files-search-icon")
+                                .align(InputGroupAddonAlignment::InlineStart)
+                                .child(
+                                    Icon::new(IconName::Search)
+                                        .size_3p5()
+                                        .text_color(colors.muted_foreground),
+                                ),
+                        )
+                        .input(
+                            Input::new(&props.search_input)
+                                .cleanable(true)
+                                .aria_label(rust_i18n::t!("sidebar.repo_files_search").to_string()),
+                        )
+                        .addon(
+                            InputGroupAddon::new("repo-files-search-options")
+                                .align(InputGroupAddonAlignment::InlineEnd)
+                                .gap_0p5()
+                                .child(
+                                    InputGroupButton::new("repo-files-search-case")
+                                        .label("Aa")
+                                        .px_1p5()
+                                        .when(options.case_sensitive, |b| b.secondary())
+                                        .when(!options.case_sensitive, |b| b.ghost())
+                                        .selected(options.case_sensitive)
+                                        .tooltip(rust_i18n::t!("diff.search_match_case").to_string())
+                                        .on_click(move |_, _, cx| {
+                                            let mut next = options;
+                                            next.case_sensitive = !next.case_sensitive;
+                                            on_toggle_case(next, cx);
+                                        }),
+                                )
+                                .child(
+                                    InputGroupButton::new("repo-files-search-word")
+                                        .label("ab")
+                                        .px_1p5()
+                                        .when(options.whole_word, |b| b.secondary())
+                                        .when(!options.whole_word, |b| b.ghost())
+                                        .selected(options.whole_word)
+                                        .tooltip(rust_i18n::t!("diff.search_whole_word").to_string())
+                                        .on_click(move |_, _, cx| {
+                                            let mut next = options;
+                                            next.whole_word = !next.whole_word;
+                                            on_toggle_word(next, cx);
+                                        }),
+                                )
+                                .child(
+                                    InputGroupButton::new("repo-files-search-regex")
+                                        .label(".*")
+                                        .px_1p5()
+                                        .when(options.regex, |b| b.secondary())
+                                        .when(!options.regex, |b| b.ghost())
+                                        .selected(options.regex)
+                                        .tooltip(props.search_error.map_or_else(
+                                            || rust_i18n::t!("diff.search_regex").to_string(),
+                                            ToOwned::to_owned,
+                                        ))
+                                        .on_click(move |_, _, cx| {
+                                            let mut next = options;
+                                            next.regex = !next.regex;
+                                            on_toggle_regex(next, cx);
+                                        }),
+                                ),
+                        ),
                 )
         })
         .child(if total == 0 {

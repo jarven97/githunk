@@ -540,7 +540,7 @@ fn open_multi_repo_export_dialog_window(
                                 .text_color(colors.muted_foreground)
                                 .child(title_label.clone()),
                         )
-                        .child(Input::new(&title_input).small()),
+                        .child(Input::new(&title_input)),
                 )
                 .child(selection_toolbar)
                 .child(

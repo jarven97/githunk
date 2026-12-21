@@ -1,8 +1,10 @@
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffFile, DiffSide};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Disableable, Icon, Sizable, ThemeColor};
+use gpui_kit::component::input::{
+    Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
+};
+use gpui_kit::component::{Disableable, Icon, Selectable as _, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Entity, MouseButton, Window, div, px, relative};
 use regex::RegexBuilder;
@@ -312,42 +314,57 @@ pub(super) fn render_single_search_bar(
         .child(
             div()
                 .debug_selector(move || format!("diff-search-input-{suffix}"))
-                .w(px(200.0))
+                .w(px(260.0))
                 .flex_shrink_0()
-                .child(Input::new(&pane.input).w_full().cleanable(true)),
-        )
-        .child(
-            Button::new(format!("diff-search-case-{suffix}"))
-                .label("Aa")
-                .small()
-                .when(pane.options.case_sensitive, |b| b.secondary())
-                .when(!pane.options.case_sensitive, |b| b.ghost())
-                .toggled(pane.options.case_sensitive)
-                .tooltip(crate::t!("diff.search_match_case").to_string())
-                .debug_selector(move || format!("diff-search-case-{suffix}"))
-                .on_click(move |_, window, cx| on_toggle_case(side, window, cx)),
-        )
-        .child(
-            Button::new(format!("diff-search-word-{suffix}"))
-                .label("ab")
-                .small()
-                .when(pane.options.whole_word, |b| b.secondary())
-                .when(!pane.options.whole_word, |b| b.ghost())
-                .toggled(pane.options.whole_word)
-                .tooltip(crate::t!("diff.search_whole_word").to_string())
-                .debug_selector(move || format!("diff-search-word-{suffix}"))
-                .on_click(move |_, window, cx| on_toggle_word(side, window, cx)),
-        )
-        .child(
-            Button::new(format!("diff-search-regex-{suffix}"))
-                .label(".*")
-                .small()
-                .when(pane.options.regex, |b| b.secondary())
-                .when(!pane.options.regex, |b| b.ghost())
-                .toggled(pane.options.regex)
-                .tooltip(crate::t!("diff.search_regex").to_string())
-                .debug_selector(move || format!("diff-search-regex-{suffix}"))
-                .on_click(move |_, window, cx| on_toggle_regex(side, window, cx)),
+                .child(
+                    InputGroup::new(format!("diff-search-group-{suffix}"))
+                        .invalid(has_error)
+                        .input(Input::new(&pane.input).cleanable(true))
+                        .addon(
+                            InputGroupAddon::new(format!("diff-search-options-{suffix}"))
+                                .align(InputGroupAddonAlignment::InlineEnd)
+                                .gap_0p5()
+                                .child(
+                                    InputGroupButton::new(format!("diff-search-case-{suffix}"))
+                                        .label("Aa")
+                                        .px_1p5()
+                                        .when(pane.options.case_sensitive, |b| b.secondary())
+                                        .when(!pane.options.case_sensitive, |b| b.ghost())
+                                        .selected(pane.options.case_sensitive)
+                                        .tooltip(crate::t!("diff.search_match_case").to_string())
+                                        .debug_selector(move || format!("diff-search-case-{suffix}"))
+                                        .on_click(move |_, window, cx| {
+                                            on_toggle_case(side, window, cx)
+                                        }),
+                                )
+                                .child(
+                                    InputGroupButton::new(format!("diff-search-word-{suffix}"))
+                                        .label("ab")
+                                        .px_1p5()
+                                        .when(pane.options.whole_word, |b| b.secondary())
+                                        .when(!pane.options.whole_word, |b| b.ghost())
+                                        .selected(pane.options.whole_word)
+                                        .tooltip(crate::t!("diff.search_whole_word").to_string())
+                                        .debug_selector(move || format!("diff-search-word-{suffix}"))
+                                        .on_click(move |_, window, cx| {
+                                            on_toggle_word(side, window, cx)
+                                        }),
+                                )
+                                .child(
+                                    InputGroupButton::new(format!("diff-search-regex-{suffix}"))
+                                        .label(".*")
+                                        .px_1p5()
+                                        .when(pane.options.regex, |b| b.secondary())
+                                        .when(!pane.options.regex, |b| b.ghost())
+                                        .selected(pane.options.regex)
+                                        .tooltip(crate::t!("diff.search_regex").to_string())
+                                        .debug_selector(move || format!("diff-search-regex-{suffix}"))
+                                        .on_click(move |_, window, cx| {
+                                            on_toggle_regex(side, window, cx)
+                                        }),
+                                ),
+                        ),
+                ),
         )
         .child(
             div()

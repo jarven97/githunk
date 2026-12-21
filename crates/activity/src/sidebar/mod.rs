@@ -12,10 +12,12 @@ use githunk_core::{ActivityRepoEntry, CompiledSearchQuery, SearchOptions};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{ElementExt as _, HandleEdge};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{
+    Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
+};
 use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Element, ElementId, Empty, Entity, GlobalElementId,
@@ -160,12 +162,19 @@ pub fn render_sidebar(
                 ))
         } else {
             let query = props.search_query.trim().to_lowercase();
-            let panel_title = match props.dimension {
-                ActivityDimension::AllRepositories | ActivityDimension::Repository => {
-                    props.labels.nav_all_repos.clone()
-                }
-                ActivityDimension::Author => props.labels.nav_author.clone(),
-                ActivityDimension::MonthlyReport => props.labels.nav_monthly.clone(),
+            let (panel_icon, panel_title) = match props.dimension {
+                ActivityDimension::AllRepositories | ActivityDimension::Repository => (
+                    AssetIconName::FolderGit2,
+                    props.labels.nav_all_repos.clone(),
+                ),
+                ActivityDimension::Author => (
+                    AssetIconName::Users,
+                    props.labels.nav_author.clone(),
+                ),
+                ActivityDimension::MonthlyReport => (
+                    AssetIconName::FileText,
+                    props.labels.nav_monthly.clone(),
+                ),
             };
             let search_placeholder = match props.dimension {
                 ActivityDimension::Author => props.labels.search_authors.clone(),
@@ -228,16 +237,31 @@ pub fn render_sidebar(
                         .bg(colors.sidebar)
                         .border_r_1()
                         .border_color(colors.border)
-                        .py_2p5()
-                        .gap_2()
                         .child(
                             div()
-                                .px_3p5()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(colors.muted_foreground)
-                                .truncate()
-                                .child(panel_title),
+                                .h_9()
+                                .flex_shrink_0()
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .border_b_1()
+                                .border_color(colors.sidebar_border)
+                                .child(
+                                    Icon::new(panel_icon)
+                                        .size_3p5()
+                                        .flex_none()
+                                        .text_color(colors.muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(colors.foreground)
+                                        .child(panel_title),
+                                ),
                         )
                         .child({
                             let options = props.search_options;
@@ -247,69 +271,88 @@ pub fn render_sidebar(
                             let on_toggle_case = callbacks.on_set_search_options.clone();
                             let on_toggle_word = callbacks.on_set_search_options.clone();
                             let on_toggle_regex = callbacks.on_set_search_options.clone();
-                            h_flex()
-                                .px_2p5()
-                                .items_center()
-                                .gap_1()
+                            div()
+                                .flex_shrink_0()
+                                .w_full()
+                                .min_w_0()
+                                .px_2()
+                                .py_1p5()
+                                .border_b_1()
+                                .border_color(colors.sidebar_border)
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .when(has_error, |el| {
-                                            el.rounded_md().border_1().border_color(colors.danger)
-                                        })
-                                        .child(
-                                            Input::new(props.search_input)
-                                                .id("activity-sidebar-search")
-                                                .small()
-                                                .aria_label(search_placeholder)
-                                                .w_full(),
-                                        ),
-                                )
-                                .child(
-                                    Button::new("activity-sidebar-search-case")
-                                        .label("Aa")
-                                        .xsmall()
-                                        .when(options.case_sensitive, |b| b.secondary())
-                                        .when(!options.case_sensitive, |b| b.ghost())
-                                        .toggled(options.case_sensitive)
-                                        .tooltip(props.labels.search_match_case.clone())
-                                        .on_click(move |_, window, cx| {
-                                            let mut next = options;
-                                            next.case_sensitive = !next.case_sensitive;
-                                            on_toggle_case(next, window, cx);
-                                        }),
-                                )
-                                .child(
-                                    Button::new("activity-sidebar-search-word")
-                                        .label("ab")
-                                        .xsmall()
-                                        .when(options.whole_word, |b| b.secondary())
-                                        .when(!options.whole_word, |b| b.ghost())
-                                        .toggled(options.whole_word)
-                                        .tooltip(props.labels.search_whole_word.clone())
-                                        .on_click(move |_, window, cx| {
-                                            let mut next = options;
-                                            next.whole_word = !next.whole_word;
-                                            on_toggle_word(next, window, cx);
-                                        }),
-                                )
-                                .child(
-                                    Button::new("activity-sidebar-search-regex")
-                                        .label(".*")
-                                        .xsmall()
-                                        .when(options.regex, |b| b.secondary())
-                                        .when(!options.regex, |b| b.ghost())
-                                        .toggled(options.regex)
-                                        .tooltip(regex_error.unwrap_or_else(|| {
-                                            props.labels.search_regex.to_string()
-                                        }))
-                                        .on_click(move |_, window, cx| {
-                                            let mut next = options;
-                                            next.regex = !next.regex;
-                                            on_toggle_regex(next, window, cx);
-                                        }),
-                                )
+                                InputGroup::new("activity-sidebar-search-group")
+                                    .invalid(has_error)
+                                    .addon(
+                                        InputGroupAddon::new("activity-sidebar-search-icon")
+                                            .align(InputGroupAddonAlignment::InlineStart)
+                                            .child(
+                                                Icon::new(AssetIconName::Search)
+                                                    .size_3p5()
+                                                    .text_color(colors.muted_foreground),
+                                            ),
+                                    )
+                                    .input(
+                                        Input::new(props.search_input)
+                                            .id("activity-sidebar-search")
+                                            .cleanable(true)
+                                            .aria_label(search_placeholder),
+                                    )
+                                    .addon(
+                                        InputGroupAddon::new("activity-sidebar-search-options")
+                                            .align(InputGroupAddonAlignment::InlineEnd)
+                                            .gap_0p5()
+                                            .child(
+                                                InputGroupButton::new(
+                                                    "activity-sidebar-search-case",
+                                                )
+                                                .label("Aa")
+                                                .px_1p5()
+                                                .when(options.case_sensitive, |b| b.secondary())
+                                                .when(!options.case_sensitive, |b| b.ghost())
+                                                .selected(options.case_sensitive)
+                                                .tooltip(props.labels.search_match_case.clone())
+                                                .on_click(move |_, window, cx| {
+                                                    let mut next = options;
+                                                    next.case_sensitive = !next.case_sensitive;
+                                                    on_toggle_case(next, window, cx);
+                                                }),
+                                            )
+                                            .child(
+                                                InputGroupButton::new(
+                                                    "activity-sidebar-search-word",
+                                                )
+                                                .label("ab")
+                                                .px_1p5()
+                                                .when(options.whole_word, |b| b.secondary())
+                                                .when(!options.whole_word, |b| b.ghost())
+                                                .selected(options.whole_word)
+                                                .tooltip(props.labels.search_whole_word.clone())
+                                                .on_click(move |_, window, cx| {
+                                                    let mut next = options;
+                                                    next.whole_word = !next.whole_word;
+                                                    on_toggle_word(next, window, cx);
+                                                }),
+                                            )
+                                            .child(
+                                                InputGroupButton::new(
+                                                    "activity-sidebar-search-regex",
+                                                )
+                                                .label(".*")
+                                                .px_1p5()
+                                                .when(options.regex, |b| b.secondary())
+                                                .when(!options.regex, |b| b.ghost())
+                                                .selected(options.regex)
+                                                .tooltip(regex_error.unwrap_or_else(|| {
+                                                    props.labels.search_regex.to_string()
+                                                }))
+                                                .on_click(move |_, window, cx| {
+                                                    let mut next = options;
+                                                    next.regex = !next.regex;
+                                                    on_toggle_regex(next, window, cx);
+                                                }),
+                                            ),
+                                    ),
+                            )
                         })
                         .child(filter_section),
                 )
@@ -408,7 +451,6 @@ pub fn render_navigation_rail(
                     Button::new("activity-nav-hub")
                         .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
                         .ghost()
-                        .small()
                         .tooltip(labels.nav_hub.clone())
                         .accessibility_label(labels.nav_hub.clone())
                         .when(hub_active, |btn| btn.text_color(colors.primary))

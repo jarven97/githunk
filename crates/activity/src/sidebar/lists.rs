@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use super::*;
 
-pub(super) const REPO_ROW_HEIGHT_REMS: f32 = 1.75;
-pub(super) const AUTHOR_ROW_HEIGHT_REMS: f32 = 2.625;
+pub(super) const REPO_ROW_HEIGHT_REMS: f32 = 2.0;
+pub(super) const AUTHOR_ROW_HEIGHT_REMS: f32 = 2.875;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FilteredRepoRow {
@@ -169,17 +169,18 @@ pub(super) fn render_repo_multi_list(
     v_flex()
         .flex_1()
         .min_h_0()
-        .gap_1p5()
+        .pt_1p5()
+        .gap_1()
         .child(
             h_flex()
-                .pl_4()
+                .h_7()
+                .pl_3p5()
                 .pr_3p5()
                 .items_center()
                 .justify_between()
                 .gap_1()
                 .child(
                     Checkbox::new("activity-repos-toggle-all")
-                        .small()
                         .checked(all_selected)
                         .indeterminate(some_selected)
                         .disabled(ready_count == 0)
@@ -252,7 +253,6 @@ pub(super) fn render_repo_multi_list(
                                                         .gap_1p5()
                                                         .child(
                                                             Checkbox::new(cb_id)
-                                                                .small()
                                                                 .flex_shrink_0()
                                                                 .checked(checked)
                                                                 .accessibility_label(name.clone())
@@ -272,7 +272,6 @@ pub(super) fn render_repo_multi_list(
                                                                 .id(label_id)
                                                                 .flex_1()
                                                                 .min_w_0()
-                                                                .text_xs()
                                                                 .truncate()
                                                                 .cursor_pointer()
                                                                 .on_click(move |_, window, cx| {
@@ -289,7 +288,6 @@ pub(super) fn render_repo_multi_list(
                                                 .when(count > 0, |row| {
                                                     row.child(
                                                         div()
-                                                            .text_xs()
                                                             .flex_shrink_0()
                                                             .text_color(colors.muted_foreground)
                                                             .child(count.to_string()),
@@ -353,17 +351,18 @@ pub(super) fn render_author_multi_list(
     v_flex()
         .flex_1()
         .min_h_0()
-        .gap_1p5()
+        .pt_1p5()
+        .gap_1()
         .child(
             h_flex()
-                .pl_4()
+                .h_7()
+                .pl_3p5()
                 .pr_3p5()
                 .items_center()
                 .justify_between()
                 .gap_1()
                 .child(
                     Checkbox::new("activity-authors-toggle-all")
-                        .small()
                         .checked(all_authors_selected)
                         .indeterminate(some_authors_selected)
                         .disabled(total_authors == 0)
@@ -443,7 +442,6 @@ pub(super) fn render_author_multi_list(
                                                                 format!("activity-author-cb:{id}")
                                                                     .into(),
                                                             ))
-                                                            .small()
                                                             .flex_shrink_0()
                                                             .checked(checked)
                                                             .accessibility_label(
@@ -474,7 +472,6 @@ pub(super) fn render_author_multi_list(
                                                                             div()
                                                                                 .flex_1()
                                                                                 .min_w_0()
-                                                                                .text_xs()
                                                                                 .font_weight(
                                                                                     gpui_kit::FontWeight::MEDIUM,
                                                                                 )
@@ -506,7 +503,6 @@ pub(super) fn render_author_multi_list(
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_xs()
                                                         .flex_shrink_0()
                                                         .text_color(colors.muted_foreground)
                                                         .child(commit_count.to_string()),
