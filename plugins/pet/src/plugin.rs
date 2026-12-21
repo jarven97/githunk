@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use chrono::{Local, NaiveDate};
 use githunk_plugin_api::{
-    ActivationPolicy, ActivitySummarySnapshot, CommandMarker, CommandSpec, GitOperationKind,
-    LocalizedText, PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
+    ActivationPolicy, ActivePluginRegistrar, ActivitySummarySnapshot, CommandMarker, CommandSpec,
+    GitOperationKind, LocalizedText, PluginContext, PluginError, PluginManifest,
+    PluginReadContext, PluginRegistrar,
     PluginSettingsStore, ServiceKey, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
     SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, ViewContribution, ViewSlot,
     WorkbenchEvent, WorkbenchPlugin, WorkspaceAlertState,
@@ -543,25 +544,157 @@ impl WorkbenchPlugin for PetPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
-            toggleable: false,
+            toggleable: true,
         }
+    }
+
+    fn should_activate(&self, settings: &PluginSettingsStore) -> bool {
+        load_pet_settings(settings).species.is_visible()
     }
 
     fn on_mount(
         &self,
         registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        let store_for_header = Rc::clone(registrar.settings());
+        let services_for_header = Rc::clone(registrar.services());
+        registrar.register_view(ViewContribution {
+            id: "pet.settings_header",
+            plugin_id: Self::ID,
+            slot: ViewSlot::SettingsPageHeader {
+                page_id: PetPlugin::ID,
+            },
+            title: "Pet Preview".to_owned(),
+            icon: IconName::House,
+            order: 0,
+            render: Rc::new(move |ctx, _, cx| {
+                let runtime = ctx.service::<PetRuntimeServiceKey>();
+                let (current_species, stage, mood, preview_stage) = if let Some(rt) = runtime {
+                    let c = rt.controller.read(cx);
+                    (
+                        c.settings.species,
+                        c.growth.stage,
+                        c.growth.mood,
+                        Some(rt.preview_stage.clone()),
+                    )
+                } else {
+                    let saved = load_pet_settings(&store_for_header);
+                    let growth =
+                        compute_pet_growth(&PetActivitySummary::default(), &saved, Local::now().date_naive());
+                    (saved.species, growth.stage, growth.mood, None)
+                };
+                let species_button = |species: PetSpecies| {
+                    let selected = current_species == species;
+                    let id = format!("settings-pet-species-{species:?}").to_lowercase();
+                    let label = species.label().to_string();
+                    let store = Rc::clone(&store_for_header);
+                    let services = Rc::clone(&services_for_header);
+                    Button::new(id)
+                        .when(selected, |b| b.secondary())
+                        .when(!selected, |b| b.ghost())
+                        .selected(selected)
+                        .toggled(selected)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .when(species != PetSpecies::None, |row| {
+                                    row.child(
+                                        div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
+                                            render_pet_canvas(PetSpriteParams {
+                                                species,
+                                                stage,
+                                                mood,
+                                                motion: PetMotion::Idle,
+                                                facing: PetFacing::Right,
+                                                accessory: None,
+                                                frame_tick: 0,
+                                                opacity: 1.0,
+                                                ..PetSpriteParams::default()
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .child(label),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let mut next = load_pet_settings(&store);
+                            let was_none = next.species == PetSpecies::None;
+                            if next.species == species {
+                                return;
+                            }
+                            next.species = species;
+                            save_pet_settings(&store, &next);
+                            let nav = services.get::<ShellNavigatorKey>();
+                            if species == PetSpecies::None {
+                                if let Some(nav) = nav.as_ref() {
+                                    nav.0.persist_plugin_settings(cx);
+                                    nav.0.set_plugin_enabled(PetPlugin::ID, false, cx);
+                                }
+                            } else if was_none {
+                                if let Some(nav) = nav.as_ref() {
+                                    nav.0.persist_plugin_settings(cx);
+                                    nav.0.set_plugin_enabled(PetPlugin::ID, true, cx);
+                                    nav.0.refresh_activity_summary(cx);
+                                }
+                            } else {
+                                if let Some(rt) = services.get::<PetRuntimeServiceKey>() {
+                                    rt.controller.update(cx, |c, cx| c.sync_settings(next, cx));
+                                }
+                                if let Some(nav) = nav.as_ref() {
+                                    nav.0.persist_plugin_settings(cx);
+                                }
+                            }
+                        })
+                };
+                v_flex()
+                    .id("settings-desktop-pet")
+                    .w_full()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .id("settings-pet-species-options")
+                            .flex_wrap()
+                            .gap_2()
+                            .children([
+                                species_button(PetSpecies::Cat),
+                                species_button(PetSpecies::Dog),
+                                species_button(PetSpecies::Fox),
+                                species_button(PetSpecies::Shiba),
+                                species_button(PetSpecies::Dino),
+                                species_button(PetSpecies::None),
+                            ]),
+                    )
+                    .when_some(preview_stage, |col, stage_view| col.child(stage_view))
+                    .into_any_element()
+            }),
+        });
+
+        register_pet_settings_sections(registrar);
+        Ok(())
+    }
+
+    fn on_activate(
+        &self,
+        registrar: &mut ActivePluginRegistrar<'_>,
         cx: &mut App,
     ) -> Result<(), PluginError> {
         let settings_store = Rc::clone(registrar.settings());
         let services = Rc::clone(registrar.services());
-        let initial_settings = load_pet_settings(&settings_store);
+        let mut initial_settings = load_pet_settings(&settings_store);
+        if !initial_settings.species.is_visible() {
+            // Re-enabled via the Plugins manager switch -> wake default species.
+            initial_settings.species = PetSpecies::Cat;
+        }
         save_pet_settings(&settings_store, &initial_settings);
         let initial_growth = compute_pet_growth(
             &PetActivitySummary::default(),
             &initial_settings,
             Local::now().date_naive(),
         );
-        let controller = cx.new(|_| PetController::new(initial_settings.clone(), initial_growth.clone()));
+        let controller =
+            cx.new(|_| PetController::new(initial_settings.clone(), initial_growth.clone()));
         let status_bar = cx.new(|cx| PetStatusBarView::new(controller.clone(), cx));
         let roam_overlay = cx.new(|cx| PetRoamOverlayView::new(controller.clone(), cx));
         let growth_card = cx.new(|cx| PetGrowthCardView::new(controller.clone(), cx));
@@ -572,7 +705,7 @@ impl WorkbenchPlugin for PetPlugin {
             roam_overlay,
             status_bar: status_bar.clone(),
             growth_card: growth_card.clone(),
-            preview_stage: preview_stage.clone(),
+            preview_stage,
         });
         registrar.provide_service::<PetRuntimeServiceKey>(Rc::clone(&runtime));
 
@@ -644,101 +777,15 @@ impl WorkbenchPlugin for PetPlugin {
             render: Rc::new(move |_, _, _| gc.clone().into_any_element()),
         });
 
-        // 3. Custom settings page header (species picker + live animated preview stage)
-        let ctrl_for_header = controller.clone();
-        let preview_for_header = preview_stage.clone();
-        let store_for_header = Rc::clone(&settings_store);
-        let services_for_header = Rc::clone(&services);
-        registrar.register_view(ViewContribution {
-            id: "pet.settings_header",
-            plugin_id: Self::ID,
-            slot: ViewSlot::SettingsPageHeader {
-                page_id: PetPlugin::ID,
-            },
-            title: "Pet Preview".to_owned(),
-            icon: IconName::House,
-            order: 0,
-            render: Rc::new(move |_, _, cx| {
-                let (current_species, stage, mood) = {
-                    let c = ctrl_for_header.read(cx);
-                    (c.settings.species, c.growth.stage, c.growth.mood)
-                };
-                let species_button = |species: PetSpecies| {
-                    let selected = current_species == species;
-                    let id = format!("settings-pet-species-{species:?}").to_lowercase();
-                    let label = species.label().to_string();
-                    let ctrl = ctrl_for_header.clone();
-                    let store = Rc::clone(&store_for_header);
-                    let services = Rc::clone(&services_for_header);
-                    Button::new(id)
-                        .when(selected, |b| b.secondary())
-                        .when(!selected, |b| b.ghost())
-                        .selected(selected)
-                        .toggled(selected)
-                        .child(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .when(species != PetSpecies::None, |row| {
-                                    row.child(
-                                        div().w(px(20.0)).h(px(20.0)).flex_shrink_0().child(
-                                            render_pet_canvas(PetSpriteParams {
-                                                species,
-                                                stage,
-                                                mood,
-                                                motion: PetMotion::Idle,
-                                                facing: PetFacing::Right,
-                                                accessory: None,
-                                                frame_tick: 0,
-                                                opacity: 1.0,
-                                                ..PetSpriteParams::default()
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .child(label),
-                        )
-                        .on_click(move |_, _, cx| {
-                            let mut next = load_pet_settings(&store);
-                            let was_none = next.species == PetSpecies::None;
-                            if next.species != species {
-                                next.species = species;
-                                save_pet_settings(&store, &next);
-                                ctrl.update(cx, |c, cx| c.sync_settings(next, cx));
-                                if let Some(nav) = services.get::<ShellNavigatorKey>() {
-                                    nav.0.persist_plugin_settings(cx);
-                                    if was_none && species != PetSpecies::None {
-                                        nav.0.refresh_activity_summary(cx);
-                                    }
-                                }
-                            }
-                        })
-                };
-                v_flex()
-                    .id("settings-desktop-pet")
-                    .w_full()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .id("settings-pet-species-options")
-                            .flex_wrap()
-                            .gap_2()
-                            .children([
-                                species_button(PetSpecies::Cat),
-                                species_button(PetSpecies::Dog),
-                                species_button(PetSpecies::Fox),
-                                species_button(PetSpecies::Shiba),
-                                species_button(PetSpecies::Dino),
-                                species_button(PetSpecies::None),
-                            ]),
-                    )
-                    .child(preview_for_header.clone())
-                    .into_any_element()
-            }),
-        });
+        if let Some(nav) = services.get::<ShellNavigatorKey>() {
+            nav.0.refresh_activity_summary(cx);
+        }
 
-        register_pet_settings_sections(registrar);
         Ok(())
+    }
+
+    fn on_deactivate(&self, _cx: &mut App) {
+        self.mounted.borrow_mut().take();
     }
 
     fn set_locale(&self, locale: &str) {
@@ -1146,39 +1193,37 @@ impl WorkbenchPlugin for PetPlugin {
         _window: &mut gpui_kit::Window,
         cx: &mut App,
     ) -> bool {
+        if command_id == PetWakeCommand::ID {
+            let mut next = load_pet_settings(&ctx.settings);
+            next.species = PetSpecies::Cat;
+            save_pet_settings(&ctx.settings, &next);
+            ctx.nav.persist_plugin_settings(cx);
+            ctx.nav.set_plugin_enabled(PetPlugin::ID, true, cx);
+            ctx.nav.refresh_activity_summary(cx);
+            return true;
+        }
+        if command_id == PetToggleVisibleCommand::ID {
+            let mut next = load_pet_settings(&ctx.settings);
+            let was_none = !next.species.is_visible();
+            next.species = if was_none {
+                PetSpecies::Cat
+            } else {
+                PetSpecies::None
+            };
+            save_pet_settings(&ctx.settings, &next);
+            ctx.nav.persist_plugin_settings(cx);
+            ctx.nav.set_plugin_enabled(PetPlugin::ID, was_none, cx);
+            if was_none {
+                ctx.nav.refresh_activity_summary(cx);
+            }
+            return true;
+        }
         let mut mounted_guard = self.mounted.borrow_mut();
         let Some(mounted) = mounted_guard.as_mut() else {
             return false;
         };
         let controller = mounted.runtime.controller.clone();
         match command_id {
-            id if id == PetWakeCommand::ID => {
-                let mut next = load_pet_settings(&ctx.settings);
-                next.species = PetSpecies::Cat;
-                save_pet_settings(&ctx.settings, &next);
-                mounted.settings = next.clone();
-                controller.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                ctx.nav.persist_plugin_settings(cx);
-                ctx.nav.refresh_activity_summary(cx);
-                true
-            }
-            id if id == PetToggleVisibleCommand::ID => {
-                let mut next = load_pet_settings(&ctx.settings);
-                let was_none = !next.species.is_visible();
-                next.species = if was_none {
-                    PetSpecies::Cat
-                } else {
-                    PetSpecies::None
-                };
-                save_pet_settings(&ctx.settings, &next);
-                mounted.settings = next.clone();
-                controller.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                ctx.nav.persist_plugin_settings(cx);
-                if was_none {
-                    ctx.nav.refresh_activity_summary(cx);
-                }
-                true
-            }
             id if id == PetFeedTreatCommand::ID => {
                 controller.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
                 true
@@ -1266,5 +1311,51 @@ mod tests {
         assert_eq!(loaded.nickname, "Mochi");
         assert_eq!(loaded.habitat, PetHabitatMode::FreeRoam);
         assert!(loaded.quiet_mode);
+    }
+
+    #[gpui_kit::test]
+    fn pet_plugin_skips_activation_when_species_none_and_cleans_up_on_deactivate(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut host = githunk_plugin_api::PluginHost::new();
+        let store = Rc::clone(host.settings_store());
+        let mut initial = PetSettings::default();
+        initial.species = PetSpecies::None;
+        save_pet_settings(&store, &initial);
+
+        host.register(Rc::new(PetPlugin::new()));
+        cx.update(|cx| {
+            host.mount_all(cx).unwrap();
+        });
+        assert_eq!(
+            host.status(PetPlugin::ID),
+            Some(&githunk_plugin_api::PluginStatus::Disabled)
+        );
+        assert!(!host.services().has::<PetRuntimeServiceKey>());
+        assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
+        assert_eq!(host.settings_page_header_views().len(), 1);
+
+        cx.update(|cx| {
+            assert!(host.activate_plugin(PetPlugin::ID, cx).unwrap());
+        });
+        assert_eq!(
+            host.status(PetPlugin::ID),
+            Some(&githunk_plugin_api::PluginStatus::Active)
+        );
+        assert!(host.services().has::<PetRuntimeServiceKey>());
+        assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
+        assert_eq!(host.views_for_slot(ViewSlot::ActivityExtraCard).len(), 1);
+
+        cx.update(|cx| {
+            assert!(host.deactivate_plugin(PetPlugin::ID, cx));
+        });
+        assert_eq!(
+            host.status(PetPlugin::ID),
+            Some(&githunk_plugin_api::PluginStatus::Disabled)
+        );
+        assert!(!host.services().has::<PetRuntimeServiceKey>());
+        assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
+        assert!(host.views_for_slot(ViewSlot::ActivityExtraCard).is_empty());
+        assert_eq!(host.settings_page_header_views().len(), 1);
     }
 }
