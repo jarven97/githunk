@@ -77,6 +77,7 @@ pub(crate) fn render_entry<V: Render>(
     let switch_worktree_path = entry.switch_worktree_action();
     let checkout_owner = owner.clone();
     let worktree_owner = owner.clone();
+    let row_tooltip = entry_hover_tooltip(entry.tooltip.clone(), base_label.into());
     let button = Button::new(element_id.clone())
         .ghost()
         .focus_ring(false)
@@ -101,10 +102,6 @@ pub(crate) fn render_entry<V: Render>(
         )
         .accessibility_label(accessibility_label)
         .when_some(folder.clone(), |this, _| this.aria_expanded(expanded))
-        .when_some(
-            entry_hover_tooltip(entry.tooltip.clone(), base_label.into()),
-            |this, tooltip| this.tooltip(tooltip),
-        )
         .on_click(move |event, window, cx| {
             if event.click_count() == 2
                 && let Some(action) = checkout_action.clone()
@@ -346,8 +343,21 @@ pub(crate) fn render_entry<V: Render>(
                     )
                 })
         });
+    let wrap_with_tooltip = |el: gpui_kit::AnyElement| -> gpui_kit::AnyElement {
+        let Some(tooltip) = row_tooltip.clone() else {
+            return el;
+        };
+        div()
+            .id(namespaced_id(&element_id, "sidebar-entry-tooltip"))
+            .w_full()
+            .hoverable_tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+            })
+            .child(el)
+            .into_any_element()
+    };
     let Some(target) = entry.target.clone() else {
-        return button.into_any_element();
+        return wrap_with_tooltip(button.into_any_element());
     };
     let entry_id = entry.id.clone();
     let ui_state = window.use_keyed_state(
@@ -487,21 +497,23 @@ pub(crate) fn render_entry<V: Render>(
         // The menu is drawn as a deferred layer anchored in window space, so
         // the list's clipping and scrolling cannot cut it off, and a press
         // anywhere else reaches the menu's own dismiss handling.
-        return button
-            .child(
-                deferred(
-                    anchored()
-                        .position(menu_at)
-                        .offset(point(px(2.), px(2.)))
-                        .snap_to_window_with_margin(px(8.))
-                        .anchor(Anchor::TopLeft)
-                        .child(menu),
+        return wrap_with_tooltip(
+            button
+                .child(
+                    deferred(
+                        anchored()
+                            .position(menu_at)
+                            .offset(point(px(2.), px(2.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .anchor(Anchor::TopLeft)
+                            .child(menu),
+                    )
+                    .with_priority(gpui_kit::base::POPUP_PRIORITY),
                 )
-                .with_priority(gpui_kit::base::POPUP_PRIORITY),
-            )
-            .into_any_element();
+                .into_any_element(),
+        );
     }
-    button.into_any_element()
+    wrap_with_tooltip(button.into_any_element())
 }
 
 pub(crate) struct SidebarEntryFocus(pub(crate) FocusHandle);

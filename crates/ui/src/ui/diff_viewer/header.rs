@@ -75,7 +75,7 @@ pub(super) fn render_diff_header(
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .tooltip(move |window, cx| {
+                    .hoverable_tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(full_rename.clone())
                             .build(window, cx)
                     })

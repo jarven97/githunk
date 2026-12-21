@@ -693,7 +693,7 @@ fn render_repo_row(
                     .text_size(px(10.0))
                     .line_height(px(14.0))
                     .font_medium()
-                    .tooltip(move |window, cx| {
+                    .hoverable_tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(status_tooltip.clone())
                             .build(window, cx)
                     })
@@ -731,7 +731,7 @@ fn render_repo_row(
                                     .flex_shrink_0()
                                     .rounded_full()
                                     .bg(colors.warning)
-                                    .tooltip(move |window, cx| {
+                                    .hoverable_tooltip(move |window, cx| {
                                         gpui_kit::component::tooltip::Tooltip::new(err_tip.clone())
                                             .build(window, cx)
                                     }),
@@ -745,7 +745,7 @@ fn render_repo_row(
                                     .flex_shrink_0()
                                     .text_size(px(10.0))
                                     .text_color(colors.muted_foreground.opacity(0.85))
-                                    .tooltip(move |window, cx| {
+                                    .hoverable_tooltip(move |window, cx| {
                                         gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                             .build(window, cx)
                                     })

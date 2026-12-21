@@ -675,7 +675,7 @@ pub(super) fn build_tab_groups(
                                 on_activate_icon(index, window, cx);
                             })
                             .when_some(tooltip_text, |el, tip| {
-                                el.tooltip(move |window, cx| {
+                                el.hoverable_tooltip(move |window, cx| {
                                     gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                         .build(window, cx)
                                 })

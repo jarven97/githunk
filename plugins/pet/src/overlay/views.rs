@@ -337,7 +337,7 @@ impl Render for PetFloatingWindowView {
             .w(px(geom.pet_w))
             .h(px(geom.pet_h))
             .when_some(tooltip_text, |el, tip| {
-                el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                el.hoverable_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             })
             .on_mouse_down(MouseButton::Left, {
                 let c = controller_weak.clone();
@@ -716,7 +716,7 @@ pub(super) fn render_pet_roam_overlay_for_controller(
         .w(px(pet_w))
         .h(px(pet_h))
         .when_some(tooltip_text, |el, tip| {
-            el.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            el.hoverable_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let rem_scale = f32::from(window.rem_size()) / 16.0;

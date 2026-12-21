@@ -653,7 +653,7 @@ pub fn render_idea_blame_view(
                                                         .border_color(colors.border.opacity(0.5))
                                                 })
                                                 .cursor_pointer()
-                                                .tooltip(move |window, cx| {
+                                                .hoverable_tooltip(move |window, cx| {
                                                     gpui_kit::component::tooltip::Tooltip::new(
                                                         tooltip.clone(),
                                                     )

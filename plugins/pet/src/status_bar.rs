@@ -285,7 +285,7 @@ fn render_status_bar_pet_slot_for_controller(
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .hoverable_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 .child(
                     div()
                         .w(px((12.0 * rem_scale).round()))
@@ -402,7 +402,7 @@ fn render_status_bar_pet_slot_for_controller(
             .items_center()
             .when(!wide_track, |el| el.justify_center())
             .when(wide_track, |el| el.justify_start())
-            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+            .hoverable_tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
             .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                 let raw_pos = event.position;
                 let click_count = event.click_count;

@@ -179,7 +179,7 @@ pub(super) fn render_app_log_view(
                                         .min_w_0()
                                         .truncate()
                                         .text_color(colors.foreground)
-                                        .tooltip(move |window, cx| {
+                                        .hoverable_tooltip(move |window, cx| {
                                             gpui_kit::component::tooltip::Tooltip::new(
                                                 tooltip_summary.clone(),
                                             )

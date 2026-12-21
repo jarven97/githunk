@@ -296,7 +296,7 @@ fn render_review_view_popover_body(
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .tooltip(move |window, cx| {
+                        .hoverable_tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(header_range_tooltip.clone())
                                 .build(window, cx)
                         })
@@ -541,7 +541,7 @@ fn render_review_compose_popover_body(
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .tooltip(move |window, cx| {
+                        .hoverable_tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(target_label_tooltip.clone())
                                 .build(window, cx)
                         })

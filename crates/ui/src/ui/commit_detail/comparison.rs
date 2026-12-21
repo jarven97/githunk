@@ -362,15 +362,21 @@ fn render_decorated_line(
 ) -> AnyElement {
     div()
         .flex()
-        .flex_wrap()
+        .flex_nowrap()
         .items_center()
         .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
         .children(
             segments
                 .into_iter()
                 .enumerate()
                 .map(|(idx, seg)| match seg {
-                    DecoratedSegment::Plain(plain) => div().child(plain).into_any_element(),
+                    DecoratedSegment::Plain(plain) => div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .child(plain)
+                        .into_any_element(),
                     DecoratedSegment::Link { text, url, tooltip } => {
                         let open_url = Rc::clone(on_open_url);
                         let click_url = url.clone();
@@ -379,11 +385,13 @@ fn render_decorated_line(
                             .id(gpui_kit::ElementId::Name(
                                 format!("{id_prefix}-link-{idx}").into(),
                             ))
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .cursor_pointer()
                             .text_color(colors.primary)
                             .underline()
                             .hover(|s| s.opacity(0.8))
-                            .tooltip(move |window, cx| {
+                            .hoverable_tooltip(move |window, cx| {
                                 Tooltip::new(tip_text.clone()).build(window, cx)
                             })
                             .on_click(move |_, _, cx| open_url(click_url.clone(), cx))
@@ -433,7 +441,6 @@ pub(super) fn commit_card(
         None
     };
     let raw_body = on_demand_body.as_deref().unwrap_or(commit.body.as_ref());
-    let trimmed_body = raw_body.trim().to_owned();
     let full_message = format_commit_full_message(&commit.subject, Some(raw_body));
     let button_copy_message = full_message.clone();
     let copy_message_label = crate::t!("commit_detail.copy_message").to_string();
@@ -512,7 +519,7 @@ pub(super) fn commit_card(
             .text_size(gpui_kit::rems(11.0 / 16.0))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(fg_color)
-            .tooltip(move |window, cx| make_refs_tooltip(primary_tooltip.clone(), window, cx))
+            .hoverable_tooltip(move |window, cx| make_refs_tooltip(primary_tooltip.clone(), window, cx))
             .when_some(leading_icon, |row, icon| {
                 row.child(
                     Icon::new(icon)
@@ -576,7 +583,7 @@ pub(super) fn commit_card(
                     .text_size(gpui_kit::rems(11.0 / 16.0))
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(fg_color)
-                    .tooltip(move |window, cx| {
+                    .hoverable_tooltip(move |window, cx| {
                         make_refs_tooltip(overflow_tooltip.clone(), window, cx)
                     })
                     .child(format!("+{extra_count}")),
@@ -691,11 +698,17 @@ pub(super) fn commit_card(
                         .cursor_text()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .tooltip(move |window, cx| {
+                        .hoverable_tooltip(move |window, cx| {
                             let message = full_message.clone();
                             Tooltip::element(move |_, _| {
-                                let container =
-                                    div().max_w(gpui_kit::rems(30.0)).whitespace_normal();
+                                let container = div()
+                                    .id(gpui_kit::ElementId::Name(
+                                        format!("{selector}-full-msg-tip-{oid_key}").into(),
+                                    ))
+                                    .max_w(gpui_kit::rems(30.0))
+                                    .max_h(gpui_kit::rems(20.0))
+                                    .overflow_y_scroll()
+                                    .whitespace_normal();
                                 if message.contains('\n') {
                                     container.flex().flex_col().gap_0p5().children(
                                         message
@@ -753,66 +766,6 @@ pub(super) fn commit_card(
                         ),
                 ),
         )
-        .when(!trimmed_body.is_empty(), |card| {
-            let body_decorated = callbacks
-                .on_decorate_text
-                .as_ref()
-                .zip(callbacks.on_open_url.as_ref())
-                .and_then(|(decorate, open_url)| {
-                    let lines: Vec<(&str, Vec<DecoratedSegment>)> = trimmed_body
-                        .lines()
-                        .map(|line| {
-                            let decs = decorate(line, cx);
-                            (line, segment_decorated_text(line, &decs))
-                        })
-                        .collect();
-                    if lines.iter().any(|(_, segs)| !segs.is_empty()) {
-                        Some(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .children(lines.into_iter().enumerate().map(
-                                    |(line_idx, (line, segs))| {
-                                        if segs.is_empty() {
-                                            div().child(line.to_owned()).into_any_element()
-                                        } else {
-                                            render_decorated_line(
-                                                &format!("{selector}-body-{oid_key}-l{line_idx}"),
-                                                segs,
-                                                open_url,
-                                                colors,
-                                            )
-                                        }
-                                    },
-                                ))
-                                .into_any_element(),
-                        )
-                    } else {
-                        None
-                    }
-                });
-            card.child(
-                div()
-                    .id(gpui_kit::ElementId::Name(
-                        format!("{selector}-body-scroll-{oid_key}").into(),
-                    ))
-                    .debug_selector(|| "commit-card-body".into())
-                    .max_h(gpui_kit::rems(4.5))
-                    .overflow_y_scroll()
-                    .cursor_text()
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .whitespace_normal()
-                    .child(body_decorated.unwrap_or_else(|| {
-                        SelectableText::new(
-                            gpui_kit::ElementId::Name(format!("{selector}-body-{oid_key}").into()),
-                            trimmed_body,
-                        )
-                        .into_any_element()
-                    })),
-            )
-        })
         .child(
             div()
                 .flex()

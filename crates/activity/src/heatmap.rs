@@ -455,7 +455,7 @@ pub fn render_heatmap_legend(
                 .when(level == HeatmapLevel::Zero, |d| {
                     d.border_1().border_color(palette.empty_border)
                 })
-                .tooltip(move |window, cx| {
+                .hoverable_tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
         }))

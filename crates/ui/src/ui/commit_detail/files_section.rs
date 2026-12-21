@@ -238,6 +238,9 @@ pub(super) fn file_tree_section_body(
                         .into_any_element()
                 };
                 let mut contents = div()
+                    .id(gpui_kit::SharedString::from(format!(
+                        "commit-file-row-content:{id}"
+                    )))
                     .flex()
                     .flex_row()
                     .w_full()
@@ -252,6 +255,11 @@ pub(super) fn file_tree_section_body(
                         .get(path)
                         .map(|old| format!("{} → {}", old.display(), path.display()))
                 });
+                if let Some(tip) = rename_tooltip {
+                    contents = contents.hoverable_tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    });
+                }
                 if let Some(path) = path
                     && let Some(kind) = statuses.get(&path)
                 {
@@ -271,12 +279,6 @@ pub(super) fn file_tree_section_body(
                     .pl(gpui_kit::rems(0.5 * (entry.depth() + 1) as f32)
                         .to_pixels(window.rem_size()))
                     .pr_2()
-                    .when_some(rename_tooltip, |item, tip| {
-                        item.tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tip.clone())
-                                .build(window, cx)
-                        })
-                    })
                     .when(preview_path.is_some(), |item| {
                         item.on_click(move |_, window, cx| {
                             cx.stop_propagation();

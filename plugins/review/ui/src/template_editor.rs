@@ -466,7 +466,7 @@ impl Render for ReviewTemplateEditorView {
                             .text_color(colors.muted_foreground)
                             .child(if is_zh { "名称" } else { "Name" }),
                     )
-                    .child(div().flex_1().child(Input::new(&self.name_input).small())),
+                    .child(div().flex_1().child(Input::new(&self.name_input))),
             )
             .child(
                 div()

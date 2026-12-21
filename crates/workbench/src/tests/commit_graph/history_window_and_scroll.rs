@@ -605,8 +605,8 @@ fn commit_card_message_copy_includes_subject_and_body() {
             "expected selected commit subject substring, got `{copied_msg}`"
         );
         assert!(
-            cx.debug_bounds("commit-card-body").is_some(),
-            "commit with body should render selectable commit-card-body"
+            cx.debug_bounds("commit-card-body").is_none(),
+            "commit card should only render single-line subject without inline body block"
         );
 
         app.update(cx, |app, cx| app.select_commit(subject_only_oid, cx));

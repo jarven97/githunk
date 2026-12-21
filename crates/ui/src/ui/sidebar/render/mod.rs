@@ -5,6 +5,10 @@ mod entry;
 pub(super) use entry::SidebarEntryUiState;
 use entry::*;
 
+use gpui_kit::component::input::{
+    InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton,
+};
+
 use super::*;
 
 /// Placeholder rows for the sidebar while the repository is being opened.
@@ -401,20 +405,13 @@ pub(super) fn render_sidebar<V: Render>(
             div()
                 .flex_shrink_0()
                 .min_w_0()
-                .flex()
-                .items_center()
-                .gap_1()
                 .py_1p5()
                 .px_2()
                 .border_b_1()
-                .border_color(if has_error {
-                    colors.danger
-                } else {
-                    colors.sidebar_border
-                })
+                .border_color(colors.sidebar_border)
                 .child(
                     div()
-                        .flex_1()
+                        .w_full()
                         .min_w_0()
                         .debug_selector(|| "sidebar-search-control".into())
                         .key_context("SidebarSearch")
@@ -440,75 +437,107 @@ pub(super) fn render_sidebar<V: Render>(
                                 }
                             };
                             this.child(
-                                Input::new(search_input)
-                                    .id("sidebar-search-input")
-                                    .aria_label(aria_label)
-                                    .prefix(
-                                        Icon::new(AssetIconName::Search)
-                                            .size_3p5()
-                                            .text_color(colors.muted_foreground),
+                                InputGroup::new("sidebar-search-group")
+                                    .invalid(has_error)
+                                    .addon(
+                                        InputGroupAddon::new("sidebar-search-icon")
+                                            .align(InputGroupAddonAlignment::InlineStart)
+                                            .child(
+                                                Icon::new(AssetIconName::Search)
+                                                    .size_3p5()
+                                                    .text_color(colors.muted_foreground),
+                                            ),
                                     )
-                                    .cleanable(true)
-                                    .w_full()
-                                    .when(search_active, |input| {
-                                        input.suffix(
-                                            div()
-                                                .debug_selector(|| "sidebar-search-count".into())
-                                                .text_color(if has_error {
-                                                    colors.danger
-                                                } else {
-                                                    colors.muted_foreground
-                                                })
-                                                .whitespace_nowrap()
-                                                .child(match_count.to_string()),
-                                        )
-                                    }),
+                                    .input(
+                                        Input::new(search_input)
+                                            .id("sidebar-search-input")
+                                            .aria_label(aria_label)
+                                            .cleanable(true),
+                                    )
+                                    .addon(
+                                        InputGroupAddon::new("sidebar-search-options")
+                                            .align(InputGroupAddonAlignment::InlineEnd)
+                                            .gap_0p5()
+                                            .when(search_active, |addon| {
+                                                addon.child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            "sidebar-search-count".into()
+                                                        })
+                                                        .px_1()
+                                                        .text_xs()
+                                                        .text_color(if has_error {
+                                                            colors.danger
+                                                        } else {
+                                                            colors.muted_foreground
+                                                        })
+                                                        .whitespace_nowrap()
+                                                        .child(match_count.to_string()),
+                                                )
+                                            })
+                                            .child(
+                                                InputGroupButton::new("sidebar-search-case")
+                                                    .label("Aa")
+                                                    .px_1p5()
+                                                    .when(search_options.case_sensitive, |b| {
+                                                        b.secondary()
+                                                    })
+                                                    .when(!search_options.case_sensitive, |b| {
+                                                        b.ghost()
+                                                    })
+                                                    .selected(search_options.case_sensitive)
+                                                    .tooltip(
+                                                        crate::t!("diff.search_match_case")
+                                                            .to_string(),
+                                                    )
+                                                    .debug_selector(|| "sidebar-search-case".into())
+                                                    .on_click(move |_, _, cx| {
+                                                        let mut next = search_options;
+                                                        next.case_sensitive = !next.case_sensitive;
+                                                        on_toggle_case(next, cx);
+                                                    }),
+                                            )
+                                            .child(
+                                                InputGroupButton::new("sidebar-search-word")
+                                                    .label("ab")
+                                                    .px_1p5()
+                                                    .when(search_options.whole_word, |b| {
+                                                        b.secondary()
+                                                    })
+                                                    .when(!search_options.whole_word, |b| {
+                                                        b.ghost()
+                                                    })
+                                                    .selected(search_options.whole_word)
+                                                    .tooltip(
+                                                        crate::t!("diff.search_whole_word")
+                                                            .to_string(),
+                                                    )
+                                                    .debug_selector(|| "sidebar-search-word".into())
+                                                    .on_click(move |_, _, cx| {
+                                                        let mut next = search_options;
+                                                        next.whole_word = !next.whole_word;
+                                                        on_toggle_word(next, cx);
+                                                    }),
+                                            )
+                                            .child(
+                                                InputGroupButton::new("sidebar-search-regex")
+                                                    .label(".*")
+                                                    .px_1p5()
+                                                    .when(search_options.regex, |b| b.secondary())
+                                                    .when(!search_options.regex, |b| b.ghost())
+                                                    .selected(search_options.regex)
+                                                    .tooltip(regex_tooltip)
+                                                    .debug_selector(|| {
+                                                        "sidebar-search-regex".into()
+                                                    })
+                                                    .on_click(move |_, _, cx| {
+                                                        let mut next = search_options;
+                                                        next.regex = !next.regex;
+                                                        on_toggle_regex(next, cx);
+                                                    }),
+                                            ),
+                                    ),
                             )
-                        }),
-                )
-                .child(
-                    Button::new("sidebar-search-case")
-                        .label("Aa")
-                        .xsmall()
-                        .when(search_options.case_sensitive, |b| b.secondary())
-                        .when(!search_options.case_sensitive, |b| b.ghost())
-                        .toggled(search_options.case_sensitive)
-                        .tooltip(crate::t!("diff.search_match_case").to_string())
-                        .debug_selector(|| "sidebar-search-case".into())
-                        .on_click(move |_, _, cx| {
-                            let mut next = search_options;
-                            next.case_sensitive = !next.case_sensitive;
-                            on_toggle_case(next, cx);
-                        }),
-                )
-                .child(
-                    Button::new("sidebar-search-word")
-                        .label("ab")
-                        .xsmall()
-                        .when(search_options.whole_word, |b| b.secondary())
-                        .when(!search_options.whole_word, |b| b.ghost())
-                        .toggled(search_options.whole_word)
-                        .tooltip(crate::t!("diff.search_whole_word").to_string())
-                        .debug_selector(|| "sidebar-search-word".into())
-                        .on_click(move |_, _, cx| {
-                            let mut next = search_options;
-                            next.whole_word = !next.whole_word;
-                            on_toggle_word(next, cx);
-                        }),
-                )
-                .child(
-                    Button::new("sidebar-search-regex")
-                        .label(".*")
-                        .xsmall()
-                        .when(search_options.regex, |b| b.secondary())
-                        .when(!search_options.regex, |b| b.ghost())
-                        .toggled(search_options.regex)
-                        .tooltip(regex_tooltip)
-                        .debug_selector(|| "sidebar-search-regex".into())
-                        .on_click(move |_, _, cx| {
-                            let mut next = search_options;
-                            next.regex = !next.regex;
-                            on_toggle_regex(next, cx);
                         }),
                 )
         })
