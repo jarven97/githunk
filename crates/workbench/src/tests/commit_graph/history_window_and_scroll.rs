@@ -265,17 +265,6 @@ fn branch_and_commit_right_click_menus_match() {
             !menu_has_label(cx, &crate::t!("commit_menu.move_up")),
             "HEAD ref pill omits Move commit up"
         );
-        hover_label(cx, crate::t!("commit_menu.submenu_compare_review").as_ref());
-        for label in [
-            crate::t!("review.menu.incremental").to_string(),
-            crate::t!("review.menu.compare_base").to_string(),
-            crate::t!("review.menu.clear_bookmark").to_string(),
-        ] {
-            assert!(
-                menu_has_label(cx, &label),
-                "dev compare/review submenu missing `{label}`"
-            );
-        }
         hover_label(cx, crate::t!("commit_menu.submenu_copy_patch").as_ref());
         for label in [
             crate::t!("commit_menu.copy_branch").to_string(),

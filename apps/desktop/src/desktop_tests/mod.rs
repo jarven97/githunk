@@ -111,4 +111,6 @@ fn desktop_app_opens_and_renders_repository_with_configured_plugins() {
 
 #[cfg(feature = "plugin-remote")]
 mod mixed_local_and_ssh;
+#[cfg(feature = "plugin-review")]
+mod review_annotations;
 mod window_and_pet;

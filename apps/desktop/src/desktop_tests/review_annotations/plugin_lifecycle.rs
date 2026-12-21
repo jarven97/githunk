@@ -1,29 +1,13 @@
-use std::path::PathBuf;
-
+#[cfg(feature = "plugin-activity")]
 use githunk_activity::ActivityDimension;
 use githunk_plugin_review_api::{
     REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand,
     ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
     ReviewToggleAnnotationsCommand,
 };
-
-use crate::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
+use githunk_workbench::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
 
 use super::*;
-
-fn right_click_point(cx: &mut gpui_kit::VisualTestContext, pt: gpui_kit::Point<gpui_kit::Pixels>) {
-    cx.simulate_mouse_move(pt, None, gpui_kit::Modifiers::default());
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.pointer_down(pt, gpui_kit::MouseButton::Right, cx);
-        window.pointer_up(pt, gpui_kit::MouseButton::Right, cx);
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-}
 
 #[test]
 fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabling_restores_them() {
@@ -63,6 +47,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .iter()
                         .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
                 );
+                #[cfg(feature = "plugin-activity")]
                 assert!(
                     shell
                         .enabled_hub_navigation_dimensions()
@@ -145,6 +130,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .iter()
                         .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
                 );
+                #[cfg(feature = "plugin-activity")]
                 assert!(
                     !shell
                         .enabled_hub_navigation_dimensions()
@@ -252,6 +238,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                         .iter()
                         .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
                 );
+                #[cfg(feature = "plugin-activity")]
                 assert!(
                     shell
                         .enabled_hub_navigation_dimensions()
@@ -280,6 +267,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
     );
 }
 
+#[cfg(feature = "plugin-activity")]
 #[test]
 fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_restores_it() {
     with_test_context(
@@ -361,6 +349,50 @@ fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_res
                         .contains(&ActivityDimension::MonthlyReport)
                 );
             });
+        },
+    );
+}
+
+#[test]
+fn settings_hides_plugins_page_and_manages_feature_toggles_per_page() {
+    with_test_context(
+        "settings_hides_plugins_page_and_manages_feature_toggles_per_page",
+        |cx| {
+            let repo = review_commit_repo();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            app.update(cx, |app, cx| {
+                let page_count = app.plugin_settings_page_count();
+                assert!(page_count > 0, "expected injected feature settings pages");
+                assert_eq!(
+                    app.settings_section_page_index(githunk_ui::SettingsSection::Shortcuts),
+                    3 + page_count,
+                    "shortcuts page should immediately follow General(0), Repository(1), Activity(2), and feature pages"
+                );
+                let review_ix = app
+                    .plugin_settings_page_index("review")
+                    .expect("review settings page should be registered");
+                assert!(
+                    review_ix >= 3 && review_ix < 3 + page_count,
+                    "review settings page index {review_ix} should be in feature page range 3..{}",
+                    3 + page_count
+                );
+                app.open_plugin_settings_page("review", cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(
+                cx.update(|window, _| window
+                    .try_find("settings-feature-toggle-review")
+                    .is_some()),
+                "toggleable feature page should render its own enable/disable switch"
+            );
+            assert!(
+                cx.update(|window, _| window
+                    .try_find("settings-plugin-toggle-review")
+                    .is_none()),
+                "legacy plugins manager toggle should no longer exist"
+            );
         },
     );
 }

@@ -385,7 +385,7 @@ impl AppShell {
         }
     }
 
-    pub(crate) fn plugin_settings_page_count(&self) -> usize {
+    pub fn plugin_settings_page_count(&self) -> usize {
         let mut seen: Vec<&str> = Vec::new();
         for section in self.plugins.settings_sections() {
             if let crate::plugin::SettingsPlacement::Page { id, .. } = &section.placement

@@ -53,11 +53,6 @@ pub(super) fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::Te
         cx,
         crate::t!("commit_menu.create_tag").as_ref()
     ));
-    hover_label(cx, crate::t!("commit_menu.submenu_compare_review").as_ref());
-    assert!(menu_has_label(
-        cx,
-        crate::t!("review.menu.incremental").as_ref()
-    ));
 }
 
 pub(super) fn run_sidebar_right_click_keeps_the_open_menu(cx: &mut gpui_kit::TestAppContext) {

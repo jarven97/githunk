@@ -11,7 +11,7 @@ impl AppShell {
         })
     }
 
-    pub(crate) fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
+    pub fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
         let _diff_host_lease = self.lease_diff_host(cx);
         let runtime = self
             .plugins

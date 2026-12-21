@@ -95,8 +95,6 @@ pub(crate) fn new_desktop_app(
     let settings_store_path = paths.activity_cache_dir.with_file_name("settings.json");
     let keymap_store_path = paths.activity_cache_dir.with_file_name("keymap.json");
     let workspaces_store_path = settings_store_path.with_file_name("workspaces.json");
-    let review_ledger_store =
-        githunk_plugin_review_ledger::LocalReviewStore::new(paths.reviews_dir.clone());
 
     let bg = cx.background_executor().clone();
     let runner: AsyncDeliveryRunner = Arc::new(move |deliver| {
@@ -109,12 +107,6 @@ pub(crate) fn new_desktop_app(
         GitCli::default(),
         Arc::clone(&runner),
     ));
-    let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> = Rc::new(
-        githunk_plugin_review_ledger::LocalAsyncReviewStore::with_runner(
-            review_ledger_store,
-            Arc::clone(&runner),
-        ),
-    );
     let persistence_store: Rc<dyn AsyncPersistenceStore> = Rc::new(
         githunk_backend::local_stores::LocalFileAsyncPersistenceStore::with_runner(
             settings_store_path,
@@ -143,10 +135,7 @@ pub(crate) fn new_desktop_app(
         platform_callbacks,
         window,
         cx,
-    )
-    .with_plugin(Rc::new(githunk_plugin_review_ui::ReviewPlugin::new(
-        review_store,
-    )));
+    );
     app.mount_plugins(cx);
     app
 }

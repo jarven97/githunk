@@ -3074,8 +3074,6 @@ dependencies = [
  "githunk-platform",
  "githunk-plugin-api",
  "githunk-plugin-review-api",
- "githunk-plugin-review-ledger",
- "githunk-plugin-review-ui",
  "githunk-terminal",
  "githunk-ui",
  "gpui-kit",
