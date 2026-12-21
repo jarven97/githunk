@@ -730,3 +730,82 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
         },
     );
 }
+
+#[test]
+fn review_template_editor_creates_previews_and_persists_named_templates() {
+    with_test_context(
+        "review_template_editor_creates_previews_and_persists_named_templates",
+        |cx| {
+            let repo = review_commit_repo();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // 1. Opening the live Markdown template editor dialog must render cleanly.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.open_review_template_editor(window, cx);
+                });
+                window.render_frame(cx);
+            });
+            cx.run_until_parked();
+
+            // 2. Drive ReviewTemplateEditorView state: create, insert variable, preview, persist.
+            let editor = cx.update(|window, cx| {
+                cx.new(|cx| {
+                    crate::review::ReviewTemplateEditorView::new(
+                        Vec::new(),
+                        None,
+                        githunk_plugin_review_api::DEFAULT_CUSTOM_REPORT_TEMPLATE.to_owned(),
+                        "{{index}}. {{locations}}\n{{body}}".to_owned(),
+                        true,
+                        true,
+                        githunk_plugin_review_api::MarkdownLocale::En,
+                        window,
+                        cx,
+                    )
+                })
+            });
+
+            let (templates, active_id, report_tpl, comment_tpl, preview) = cx.update(|window, cx| {
+                editor.update(cx, |ed, cx| {
+                    ed.create_new_template(window, cx);
+                    ed.insert_variable("{{repo}}", window, cx);
+                    ed.duplicate_active_template(window, cx);
+                    ed.delete_active_template(window, cx);
+                });
+                let preview = editor.read(cx).live_preview_markdown(cx);
+                let (templates, active_id, report_tpl, comment_tpl) = editor.read(cx).snapshot(cx);
+                (templates, active_id, report_tpl, comment_tpl, preview)
+            });
+
+            assert_eq!(templates.len(), 2);
+            assert!(
+                preview.contains("GitHunk") && preview.contains("src/checkout.rs"),
+                "live preview should render realistic sample review:\n{preview}"
+            );
+
+            // 3. Apply and verify markdown_export_options_from_settings picks up the named template.
+            cx.update(|_window, cx| {
+                app.update(cx, |app, cx| {
+                    app.apply_review_template_editor_result(
+                        templates.clone(),
+                        active_id.clone(),
+                        report_tpl.clone(),
+                        comment_tpl.clone(),
+                        cx,
+                    );
+                    let opts = app.review_markdown_export_options();
+                    assert_eq!(
+                        opts.preset,
+                        githunk_plugin_review_api::MarkdownTemplatePreset::Custom
+                    );
+                    assert_eq!(opts.custom_report_template.as_deref(), Some(report_tpl.as_str()));
+                    assert_eq!(
+                        opts.custom_comment_template.as_deref(),
+                        Some(comment_tpl.as_str())
+                    );
+                });
+            });
+        },
+    );
+}

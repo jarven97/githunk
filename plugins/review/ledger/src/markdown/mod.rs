@@ -828,6 +828,7 @@ pub(super) fn format_comment_location(comment: &ReviewComment) -> String {
 
 mod export;
 mod helpers;
+mod template_editor;
 
 use helpers::*;
 pub use export::{
@@ -835,4 +836,9 @@ pub use export::{
     format_multi_repo_review_markdown_with_options, format_single_comment_markdown,
     format_single_comment_markdown_with_locale, format_single_comment_markdown_with_options,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
+};
+pub use template_editor::{
+    COMMENT_TEMPLATE_VARS, NamedMarkdownTemplate, REPORT_TEMPLATE_VARS, TemplateDiagnostic,
+    TemplateDiagnosticKind, parse_named_templates, sample_preview_review_record,
+    serialize_named_templates, validate_template,
 };

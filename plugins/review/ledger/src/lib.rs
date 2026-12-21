@@ -14,14 +14,17 @@ pub use local_async_store::LocalAsyncReviewStore;
 #[cfg(not(target_family = "wasm"))]
 pub use local_store::{LocalReviewStore, default_reviews_dir};
 pub use markdown::{
-    DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE, MarkdownExportOptions,
-    MarkdownLocale, MarkdownTemplatePreset, ReviewMarkdownInput,
+    COMMENT_TEMPLATE_VARS, DEFAULT_CUSTOM_COMMENT_TEMPLATE, DEFAULT_CUSTOM_REPORT_TEMPLATE,
+    MarkdownExportOptions, MarkdownLocale, MarkdownTemplatePreset, NamedMarkdownTemplate,
+    REPORT_TEMPLATE_VARS, ReviewMarkdownInput, TemplateDiagnostic, TemplateDiagnosticKind,
     format_multi_repo_review_markdown, format_multi_repo_review_markdown_with_locale,
     format_multi_repo_review_markdown_with_options, format_review_markdown,
     format_review_markdown_with_locale, format_review_markdown_with_options,
     format_single_comment_markdown, format_single_comment_markdown_with_locale,
-    format_single_comment_markdown_with_options, render_template,
+    format_single_comment_markdown_with_options, parse_named_templates, render_template,
+    sample_preview_review_record, serialize_named_templates,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
+    validate_template,
 };
 pub use model::{
     BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet,

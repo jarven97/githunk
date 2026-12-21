@@ -15,6 +15,10 @@ pub const SETTING_EXPORT_INCLUDE_CODE_EXCERPTS: &str = "export_include_code_exce
 pub const SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE: &str = "export_custom_report_template";
 /// Settings key for the custom per-comment Markdown template.
 pub const SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE: &str = "export_custom_comment_template";
+/// Settings key storing named custom Markdown template pairs (JSON array of [`NamedMarkdownTemplate`]).
+pub const SETTING_EXPORT_CUSTOM_TEMPLATES: &str = "export_custom_templates";
+/// Settings key storing the active named custom template id.
+pub const SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID: &str = "export_active_custom_template_id";
 
 /// Builds [`MarkdownExportOptions`] from the review plugin's persisted
 /// scoped settings entries.
@@ -34,12 +38,28 @@ pub fn markdown_export_options_from_settings(
         .get(SETTING_EXPORT_INCLUDE_CODE_EXCERPTS)
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let custom_report_template = store
-        .get(SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
+    let named_templates =
+        parse_named_templates(store.get(SETTING_EXPORT_CUSTOM_TEMPLATES).as_ref());
+    let active_named_id = store
+        .get(SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID)
         .and_then(|v| v.as_str().map(str::to_owned));
-    let custom_comment_template = store
-        .get(SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
-        .and_then(|v| v.as_str().map(str::to_owned));
+    let active_named = active_named_id
+        .as_deref()
+        .and_then(|id| named_templates.iter().find(|t| t.id == id));
+    let custom_report_template = active_named
+        .map(|t| t.report_template.clone())
+        .or_else(|| {
+            store
+                .get(SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
+                .and_then(|v| v.as_str().map(str::to_owned))
+        });
+    let custom_comment_template = active_named
+        .map(|t| t.comment_template.clone())
+        .or_else(|| {
+            store
+                .get(SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
+                .and_then(|v| v.as_str().map(str::to_owned))
+        });
     MarkdownExportOptions {
         locale: MarkdownLocale::from_locale(locale),
         preset,

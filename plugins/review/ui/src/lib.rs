@@ -22,7 +22,8 @@ pub const SETTING_SHOW_GUTTER_ANNOTATIONS: &str = "show_gutter_annotations";
 pub const SETTING_AUTO_UPDATE_BOOKMARK: &str = "auto_update_bookmark";
 
 pub use githunk_plugin_review_api::{
-    SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE, SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE,
+    SETTING_EXPORT_ACTIVE_CUSTOM_TEMPLATE_ID, SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE,
+    SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE, SETTING_EXPORT_CUSTOM_TEMPLATES,
     SETTING_EXPORT_INCLUDE_CODE_EXCERPTS, SETTING_EXPORT_INCLUDE_RESOLVED,
     SETTING_EXPORT_TEMPLATE_PRESET, markdown_export_options_from_settings,
 };
@@ -252,28 +253,6 @@ impl WorkbenchPlugin for ReviewPlugin {
                     label: localized("export.include_code_excerpts"),
                     description: Some(localized("export.include_code_excerpts_desc")),
                     kind: SettingFieldKind::Bool { default: true },
-                },
-                SettingFieldSpec {
-                    key: SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE.to_owned(),
-                    label: localized("export.custom_report_template"),
-                    description: Some(localized("export.custom_report_template_desc")),
-                    kind: SettingFieldKind::TextArea {
-                        default: githunk_plugin_review_api::DEFAULT_CUSTOM_REPORT_TEMPLATE
-                            .to_owned(),
-                        placeholder: None,
-                        rows: 8,
-                    },
-                },
-                SettingFieldSpec {
-                    key: SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE.to_owned(),
-                    label: localized("export.custom_comment_template"),
-                    description: Some(localized("export.custom_comment_template_desc")),
-                    kind: SettingFieldKind::TextArea {
-                        default: githunk_plugin_review_api::DEFAULT_CUSTOM_COMMENT_TEMPLATE
-                            .to_owned(),
-                        placeholder: None,
-                        rows: 6,
-                    },
                 },
             ],
         });

@@ -2,11 +2,15 @@ mod branch_review;
 mod builder;
 mod comments;
 mod multi_repo_export;
+mod template_editor_dialog;
 pub(crate) use builder::*;
 pub use builder::{
     BranchReviewMode, export_markdown_bytes_to_downloads, extract_code_excerpt_from_diff_files,
     extract_code_excerpt_from_rows, extract_excerpts_async, open_markdown_preview_dialog,
     smart_default_verdict,
+};
+pub use template_editor_dialog::{
+    ReviewTemplateEditorView, TemplateEditorTab, TemplatePreviewMode,
 };
 #[cfg(test)]
 mod tests;
