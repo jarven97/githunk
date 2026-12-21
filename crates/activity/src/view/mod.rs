@@ -362,7 +362,7 @@ impl ActivityView {
         self.refresh(true, cx);
     }
 
-    pub fn notify_review_saved(&mut self, cx: &mut Context<Self>) {
+    pub fn notify_data_invalidated(&mut self, cx: &mut Context<Self>) {
         self.monthly_reviews_loaded_for = None;
         if self.dimension == ActivityDimension::MonthlyReport {
             self.load_monthly_reviews_async(cx);

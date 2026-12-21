@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_core::oid_hex;
-use githunk_plugin_api::{ReviewVerdictKind, WorkbenchEvent};
+use githunk_plugin_api::{ActionNotification, NotificationLevel, WorkbenchEvent};
 use githunk_plugin_review_api::{
     BranchReviewBookmark, ReviewDraft, ReviewRecord, ReviewTarget, ReviewVerdict,
 };
@@ -215,25 +215,39 @@ impl ReviewController {
         &mut self,
         context_key: &str,
         record: &ReviewRecord,
-        origin: githunk_core::RepoOrigin,
-        worktree_path: PathBuf,
+        _origin: githunk_core::RepoOrigin,
+        _worktree_path: PathBuf,
         display_name: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(host) = self.diff_host.as_ref() {
-            let verdict = match record.verdict {
-                ReviewVerdict::Approved => ReviewVerdictKind::Approved,
-                ReviewVerdict::ChangesRequested => ReviewVerdictKind::ChangesRequested,
-                ReviewVerdict::Commented => ReviewVerdictKind::Commented,
+            let (level, verdict_label) = match record.verdict {
+                ReviewVerdict::Approved => (NotificationLevel::Success, "Approved"),
+                ReviewVerdict::ChangesRequested => {
+                    (NotificationLevel::Warning, "Changes requested")
+                }
+                ReviewVerdict::Commented => (NotificationLevel::Info, "Commented"),
             };
+            let message = format!(
+                "{verdict_label}: {} ({} comments)",
+                display_name,
+                record.comments.len()
+            );
             host.emit_event(
-                WorkbenchEvent::ReviewSubmitted {
-                    origin,
-                    worktree_path,
-                    record_id: record.id.clone(),
-                    verdict,
-                    comment_count: record.comments.len(),
+                WorkbenchEvent::ActionNotified {
+                    notification: ActionNotification {
+                        level,
+                        message,
+                        category: Some("review".to_owned()),
+                        silent: true,
+                    },
+                },
+                cx,
+            );
+            host.emit_event(
+                WorkbenchEvent::ActivityDataInvalidated {
+                    scope: Some("review".to_owned()),
                 },
                 cx,
             );

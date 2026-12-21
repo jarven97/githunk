@@ -36,14 +36,6 @@ impl AppShell {
             || self.pending_missing_git_lfs.is_some()
             || self.pending_force_remove_worktree.is_some();
 
-        let (review_viewed, review_total) = self
-            .plugins
-            .services()
-            .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()
-            .and_then(|svc| svc.active_review_total_files(cx))
-            .map(|total| (0, total))
-            .unwrap_or((0, 0));
-
         let win_w_bits = win_size.0.to_bits();
         let win_h_bits = win_size.1.to_bits();
         let rem_scale_bits = rem_scale.to_bits();
@@ -64,8 +56,6 @@ impl AppShell {
                 rem_scale_bits,
                 is_busy,
                 modal_open,
-                review_viewed,
-                review_total,
                 active_tab_id: Some(repo.id),
                 active_tab_generation: repo.generation,
                 changes_ptr: changes.as_ptr() as usize,
@@ -86,8 +76,6 @@ impl AppShell {
                 rem_scale_bits,
                 is_busy: raw_busy_ref.is_some(),
                 modal_open,
-                review_viewed,
-                review_total,
                 active_tab_id: None,
                 active_tab_generation: 0,
                 changes_ptr: 0,
@@ -142,8 +130,6 @@ impl AppShell {
                     alert_state,
                     conflict_count,
                     dirty_count,
-                    review_viewed,
-                    review_total,
                 },
             )
         } else {
@@ -191,8 +177,6 @@ impl AppShell {
                 alert_state: workspace.alert_state,
                 conflict_count: workspace.conflict_count,
                 dirty_count: workspace.dirty_count,
-                review_viewed: workspace.review_viewed,
-                review_total: workspace.review_total,
             },
             cx,
         );
@@ -275,15 +259,5 @@ impl AppShell {
                 cx,
             );
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn notify_file_reviewed(&mut self, cx: &mut Context<Self>) {
-        self.emit_plugin_event(
-            WorkbenchEvent::GitOperationCompleted {
-                kind: GitOperationKind::FileReviewed,
-            },
-            cx,
-        );
     }
 }

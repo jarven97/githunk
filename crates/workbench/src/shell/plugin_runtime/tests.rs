@@ -130,8 +130,6 @@ fn plugin_runtime_fast_key_detects_state_changes() {
         rem_scale_bits: 1.0_f32.to_bits(),
         is_busy: false,
         modal_open: false,
-        review_viewed: 0,
-        review_total: 3,
         active_tab_id: Some(1),
         active_tab_generation: 4,
         changes_ptr: 0x1000,

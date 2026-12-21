@@ -14,7 +14,7 @@ pub use githunk_plugin_api::{
     PluginCloseGuardScope, PluginContext, PluginError, PluginHost, PluginManifest,
     PluginMenuContext, PluginReadContext, PluginRegistrar, PluginSettingsRead,
     PluginSettingsScope, PluginSettingsStore, PluginSettingsView, PluginShortcutSpec, PluginStatus,
-    ResolvedFileIcon, ReviewVerdictKind, ServiceKey, ServiceRegistry, SettingFieldKind,
+    ResolvedFileIcon, ServiceKey, ServiceRegistry, SettingFieldKind,
     SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement, SettingsSectionSpec,
     ShellNavigator, TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn,
     ViewSlot, WorkbenchDiffHost, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,

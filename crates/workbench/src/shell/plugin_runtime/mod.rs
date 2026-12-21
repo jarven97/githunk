@@ -19,8 +19,6 @@ pub(crate) struct PluginRuntimeFastKey {
     rem_scale_bits: u32,
     pub(crate) is_busy: bool,
     modal_open: bool,
-    review_viewed: u32,
-    review_total: u32,
     active_tab_id: Option<u64>,
     active_tab_generation: u64,
     changes_ptr: usize,
@@ -36,8 +34,6 @@ struct RuntimeWorkspaceSnapshot {
     alert_state: WorkspaceAlertState,
     conflict_count: usize,
     dirty_count: usize,
-    review_viewed: u32,
-    review_total: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

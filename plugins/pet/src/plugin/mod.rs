@@ -477,64 +477,67 @@ impl WorkbenchPlugin for PetPlugin {
                     ctrl.trigger_git_event(ev, cx);
                 });
             }
-            WorkbenchEvent::ReviewSubmitted { verdict, .. } => {
-                let pet_verdict = match verdict {
-                    githunk_plugin_api::ReviewVerdictKind::Approved => {
-                        crate::PetReviewVerdict::Approved
-                    }
-                    githunk_plugin_api::ReviewVerdictKind::ChangesRequested => {
-                        crate::PetReviewVerdict::ChangesRequested
-                    }
-                    githunk_plugin_api::ReviewVerdictKind::Commented => {
-                        crate::PetReviewVerdict::Commented
+            WorkbenchEvent::ActionNotified { notification } => {
+                if notification.category.as_deref() == Some("review") {
+                    let pet_verdict = match notification.level {
+                        githunk_plugin_api::NotificationLevel::Success => {
+                            crate::PetReviewVerdict::Approved
+                        }
+                        githunk_plugin_api::NotificationLevel::Warning
+                        | githunk_plugin_api::NotificationLevel::Error => {
+                            crate::PetReviewVerdict::ChangesRequested
+                        }
+                        githunk_plugin_api::NotificationLevel::Info => {
+                            crate::PetReviewVerdict::Commented
+                        }
+                    };
+                    controller.update(cx, |ctrl, cx| {
+                        ctrl.trigger_git_event(PetGitEvent::ReviewSubmitted(pet_verdict), cx);
+                    });
+                }
+            }
+            WorkbenchEvent::ProgressUpdated { progress } => {
+                let completed = progress.completed;
+                let total = progress.total;
+                cx.defer(move |cx| {
+                    controller.update(cx, |ctrl, cx| {
+                        let mut workspace = ctrl.runtime.workspace.clone();
+                        workspace.review_viewed = completed;
+                        workspace.review_total = total;
+                        ctrl.sync_workspace_context(workspace, cx);
+                    });
+                });
+            }
+            WorkbenchEvent::GitOperationCompleted { kind } => {
+                let git_ev = match kind {
+                    GitOperationKind::RepoOpened => PetGitEvent::RepoOpened,
+                    GitOperationKind::PushSuccess => PetGitEvent::PushSuccess,
+                    GitOperationKind::PullUpdated => PetGitEvent::PullUpdated,
+                    GitOperationKind::BranchSwitched => PetGitEvent::BranchSwitched,
+                    GitOperationKind::WorktreeSwitched => PetGitEvent::WorktreeSwitched,
+                    GitOperationKind::SubmoduleEntered => PetGitEvent::SubmoduleEntered,
+                    GitOperationKind::StashSaved => PetGitEvent::StashSaved,
+                    GitOperationKind::StashPopped => PetGitEvent::StashPopped,
+                    GitOperationKind::TagCreated => PetGitEvent::TagCreated,
+                    GitOperationKind::HardResetCompleted => PetGitEvent::HardResetCompleted,
+                    GitOperationKind::MergeSuccess => PetGitEvent::MergeSuccess,
+                    GitOperationKind::MergeConflict => PetGitEvent::MergeConflict,
+                    GitOperationKind::ConflictResolved => PetGitEvent::ConflictResolved,
+                    GitOperationKind::RebaseSuccess => PetGitEvent::RebaseSuccess,
+                    GitOperationKind::CherryPickSuccess => PetGitEvent::CherryPickSuccess,
+                    GitOperationKind::RevertSuccess => PetGitEvent::RevertSuccess,
+                    GitOperationKind::BisectMarked => PetGitEvent::BisectMarked,
+                    GitOperationKind::BisectFound => PetGitEvent::BisectFound,
+                    GitOperationKind::OperationAborted => PetGitEvent::OperationAborted,
+                    GitOperationKind::OperationFailed => PetGitEvent::OperationFailed,
+                    GitOperationKind::TerminalCommandFinished => {
+                        PetGitEvent::TerminalCommandFinished
                     }
                 };
                 controller.update(cx, |ctrl, cx| {
-                    ctrl.trigger_git_event(PetGitEvent::ReviewSubmitted(pet_verdict), cx);
+                    ctrl.trigger_git_event(git_ev, cx);
                 });
             }
-            WorkbenchEvent::GitOperationCompleted { kind } => match kind {
-                GitOperationKind::FileReviewed => {
-                    let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
-                    let mut next = load_pet_settings(&ctx.settings);
-                    next.journal.record_file_reviewed(&today_str);
-                    save_pet_settings(&ctx.settings, &next);
-                    mounted.settings = next.clone();
-                    controller.update(cx, |ctrl, cx| ctrl.sync_settings(next, cx));
-                    ctx.nav.persist_plugin_settings(cx);
-                }
-                other => {
-                    let git_ev = match other {
-                        GitOperationKind::RepoOpened => PetGitEvent::RepoOpened,
-                        GitOperationKind::PushSuccess => PetGitEvent::PushSuccess,
-                        GitOperationKind::PullUpdated => PetGitEvent::PullUpdated,
-                        GitOperationKind::BranchSwitched => PetGitEvent::BranchSwitched,
-                        GitOperationKind::WorktreeSwitched => PetGitEvent::WorktreeSwitched,
-                        GitOperationKind::SubmoduleEntered => PetGitEvent::SubmoduleEntered,
-                        GitOperationKind::StashSaved => PetGitEvent::StashSaved,
-                        GitOperationKind::StashPopped => PetGitEvent::StashPopped,
-                        GitOperationKind::TagCreated => PetGitEvent::TagCreated,
-                        GitOperationKind::HardResetCompleted => PetGitEvent::HardResetCompleted,
-                        GitOperationKind::MergeSuccess => PetGitEvent::MergeSuccess,
-                        GitOperationKind::MergeConflict => PetGitEvent::MergeConflict,
-                        GitOperationKind::ConflictResolved => PetGitEvent::ConflictResolved,
-                        GitOperationKind::RebaseSuccess => PetGitEvent::RebaseSuccess,
-                        GitOperationKind::CherryPickSuccess => PetGitEvent::CherryPickSuccess,
-                        GitOperationKind::RevertSuccess => PetGitEvent::RevertSuccess,
-                        GitOperationKind::BisectMarked => PetGitEvent::BisectMarked,
-                        GitOperationKind::BisectFound => PetGitEvent::BisectFound,
-                        GitOperationKind::OperationAborted => PetGitEvent::OperationAborted,
-                        GitOperationKind::OperationFailed => PetGitEvent::OperationFailed,
-                        GitOperationKind::TerminalCommandFinished => {
-                            PetGitEvent::TerminalCommandFinished
-                        }
-                        GitOperationKind::FileReviewed => unreachable!(),
-                    };
-                    controller.update(cx, |ctrl, cx| {
-                        ctrl.trigger_git_event(git_ev, cx);
-                    });
-                }
-            },
             WorkbenchEvent::TypingPulse => {
                 controller.update(cx, |ctrl, cx| {
                     ctrl.notify_typing_pulse(cx);
@@ -579,8 +582,6 @@ impl WorkbenchPlugin for PetPlugin {
                 alert_state,
                 conflict_count,
                 dirty_count,
-                review_viewed,
-                review_total,
             } => {
                 let win_size = (
                     f32::from_bits(*window_width_bits),
@@ -598,8 +599,8 @@ impl WorkbenchPlugin for PetPlugin {
                     alert_state: pet_alert,
                     conflict_count: *conflict_count,
                     dirty_count: *dirty_count,
-                    review_viewed: *review_viewed,
-                    review_total: *review_total,
+                    review_viewed: controller.read(cx).runtime.workspace.review_viewed,
+                    review_total: controller.read(cx).runtime.workspace.review_total,
                 };
                 let label = busy_label.clone();
                 let is_busy = *is_busy;

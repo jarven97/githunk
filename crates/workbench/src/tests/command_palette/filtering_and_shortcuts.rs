@@ -420,7 +420,17 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
             app.update(cx, |app, cx| {
                 app.notify_typing_pulse(cx);
                 app.notify_commit_success("fix(pet): preserve editor focus", cx);
-                app.notify_file_reviewed(cx);
+                app.emit_plugin_event(
+                    githunk_plugin_api::WorkbenchEvent::ActionNotified {
+                        notification: githunk_plugin_api::ActionNotification {
+                            level: githunk_plugin_api::NotificationLevel::Success,
+                            message: "Reviewed".into(),
+                            category: Some("review".into()),
+                            silent: true,
+                        },
+                    },
+                    cx,
+                );
                 app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
             });
         });

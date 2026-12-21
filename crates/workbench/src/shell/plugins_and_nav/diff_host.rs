@@ -698,13 +698,14 @@ impl WorkbenchDiffHost for WorkbenchDiffHostImpl {
     }
 
     fn emit_event(&self, event: WorkbenchEvent, cx: &mut App) {
-        let is_review_submitted = matches!(event, WorkbenchEvent::ReviewSubmitted { .. });
+        let is_activity_invalidated =
+            matches!(event, WorkbenchEvent::ActivityDataInvalidated { .. });
         let app = self.app.clone();
         let run = move |cx: &mut App| {
             let _ = app.update(cx, |app, cx| {
                 app.emit_plugin_event(event, cx);
-                if is_review_submitted && let Some(view) = app.activity_view.clone() {
-                    view.update(cx, |view, cx| view.notify_review_saved(cx));
+                if is_activity_invalidated && let Some(view) = app.activity_view.clone() {
+                    view.update(cx, |view, cx| view.notify_data_invalidated(cx));
                 }
             });
         };

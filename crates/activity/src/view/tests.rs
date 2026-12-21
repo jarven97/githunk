@@ -432,7 +432,7 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
                     cx,
                 );
                 view.update_preferences(ActivityPreferences::default(), cx);
-                view.notify_review_saved(cx);
+                view.notify_data_invalidated(cx);
                 view.refresh_if_needed(cx);
             });
         })
