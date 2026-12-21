@@ -961,3 +961,43 @@ fn should_activate_false_skips_activation_on_mount(cx: &mut gpui_kit::TestAppCon
     assert_eq!(*log.borrow(), vec!["mount"]);
     assert!(!host.services().has::<ToggleServiceKey>());
 }
+
+#[gpui_kit::test]
+fn lazy_view_and_cli_activation_invoke_on_activate(cx: &mut gpui_kit::TestAppContext) {
+    struct LazySpy {
+        id: &'static str,
+        activation: ActivationPolicy,
+        cli: &'static [CliCommandSpec],
+        hits: Rc<Cell<usize>>,
+    }
+    impl WorkbenchPlugin for LazySpy {
+        fn id(&self) -> &'static str { self.id }
+        fn display_name(&self) -> String { self.id.to_owned() }
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest {
+                id: self.id, display_name: self.id, version: "0.1.0",
+                dependencies: &[], activation: self.activation, toggleable: false,
+            }
+        }
+        fn cli_commands(&self) -> &'static [CliCommandSpec] { self.cli }
+        fn on_activate(&self, _: &mut ActivePluginRegistrar<'_>, _: &mut App) -> Result<(), PluginError> {
+            self.hits.set(self.hits.get() + 1);
+            Ok(())
+        }
+    }
+    let (v_hits, c_hits) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let mut host = PluginHost::new();
+    host.register(Rc::new(LazySpy { id: "p.lv", activation: ActivationPolicy::OnViewOpen("lazy.panel"), cli: &[], hits: Rc::clone(&v_hits) }));
+    host.register(Rc::new(LazySpy { id: "p.lc", activation: ActivationPolicy::OnCliCommand("echo"), cli: ECHO_SPECS, hits: Rc::clone(&c_hits) }));
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+        assert_eq!((v_hits.get(), c_hits.get()), (0, 0));
+        host.notify_view_opened_with_cx("lazy.panel", cx);
+        assert_eq!((host.status("p.lv"), v_hits.get()), (Some(&PluginStatus::Active), 1));
+        let inv = CliInvocation { command: "ec".into(), args: vec!["hi".into()], cwd: PathBuf::from("/tmp") };
+        let (canonical, plugins) = host.prepare_cli_dispatch(&inv, cx);
+        assert_eq!(canonical.command, "echo");
+        assert!(plugins.iter().any(|p| p.id() == "p.lc"));
+        assert_eq!((host.status("p.lc"), c_hits.get()), (Some(&PluginStatus::Active), 1));
+    });
+}

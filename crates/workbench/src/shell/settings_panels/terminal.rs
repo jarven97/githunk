@@ -64,7 +64,7 @@ impl AppShell {
             && !self.bottom_panel.log_panel_minimized
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal;
         if terminal_visible {
-            self.notify_plugin_view_opened("terminal");
+            self.notify_plugin_view_opened("terminal", cx);
         }
         let visible_id = if terminal_visible {
             let (scope, _) = self.active_terminal_scope(cx);

@@ -238,9 +238,10 @@ impl AppShell {
         self.plugins.unmount_all(cx);
     }
 
-    /// Notifies the plugin host that a lazy view (such as `"terminal"`) opened.
-    pub fn notify_plugin_view_opened(&mut self, view_id: &str) {
-        self.plugins.notify_view_opened(view_id);
+    /// Notifies the plugin host that a lazy view (such as `"terminal"`) opened,
+    /// running `on_activate` for any matching `OnViewOpen` plugin.
+    pub fn notify_plugin_view_opened(&mut self, view_id: &str, cx: &mut App) {
+        self.plugins.notify_view_opened_with_cx(view_id, cx);
     }
 
     pub fn active_repo_info(&self, cx: &App) -> Option<crate::plugin::ActiveRepoInfo> {
@@ -362,7 +363,7 @@ impl AppShell {
         let (normalized, candidates, ctx, settings_store) = app.update(cx, |app, cx| {
             let ctx = app.build_plugin_context(cx);
             let settings_store = Rc::clone(app.plugins.settings_store());
-            let (normalized, candidates) = app.plugins.prepare_cli_dispatch(invocation);
+            let (normalized, candidates) = app.plugins.prepare_cli_dispatch(invocation, cx);
             (normalized, candidates, ctx, settings_store)
         });
         for plugin in candidates {

@@ -764,27 +764,36 @@ impl PluginHost {
     pub fn prepare_cli_dispatch(
         &mut self,
         invocation: &CliInvocation,
+        cx: &mut App,
     ) -> (CliInvocation, Vec<Rc<dyn WorkbenchPlugin>>) {
         let canonical = self
             .cli_registry
             .canonical_name(&invocation.command)
-            .unwrap_or(&invocation.command);
-        for entry in &mut self.entries {
-            if entry.status == PluginStatus::Mounted
-                && !self.disabled_plugins.contains(entry.plugin.id())
-                && matches!(
-                    entry.manifest.activation,
-                    ActivationPolicy::OnCliCommand(cmd) if cmd == canonical || cmd == invocation.command
-                )
-            {
-                entry.status = PluginStatus::Active;
+            .unwrap_or(&invocation.command)
+            .to_owned();
+        let to_activate: Vec<&'static str> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                e.status == PluginStatus::Mounted
+                    && !self.disabled_plugins.contains(e.plugin.id())
+                    && matches!(
+                        e.manifest.activation,
+                        ActivationPolicy::OnCliCommand(cmd) if cmd == canonical || cmd == invocation.command
+                    )
+            })
+            .map(|e| e.plugin.id())
+            .collect();
+        for id in to_activate {
+            if let Err(err) = self.activate_plugin_internal(id, cx) {
+                log::warn!("lazy CLI plugin '{id}' failed to activate: {err}");
             }
         }
         let normalized = if canonical == invocation.command {
             invocation.clone()
         } else {
             CliInvocation {
-                command: canonical.to_owned(),
+                command: canonical,
                 args: invocation.args.clone(),
                 cwd: invocation.cwd.clone(),
             }
@@ -808,7 +817,7 @@ impl PluginHost {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<CliOutcome> {
-        let (normalized, candidates) = self.prepare_cli_dispatch(invocation);
+        let (normalized, candidates) = self.prepare_cli_dispatch(invocation, cx);
         for plugin in candidates {
             let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
             if let Some(outcome) = plugin.execute_cli_command(&normalized, scoped_ctx, window, cx) {

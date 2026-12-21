@@ -85,7 +85,7 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.notify_plugin_view_opened(view_id);
+        self.notify_plugin_view_opened(view_id, cx);
         self.active_plugin_sidebar_view = Some(view_id.to_owned());
         self.settings_form.settings.dock.left_collapsed = false;
         self.save_settings();
@@ -111,7 +111,7 @@ impl AppShell {
         let was_collapsed = tab.read(cx).is_sidebar_collapsed();
         let same_view = self.active_plugin_sidebar_view.as_deref() == Some(view_id);
         let next_collapsed = if was_collapsed { false } else { same_view };
-        self.notify_plugin_view_opened(view_id);
+        self.notify_plugin_view_opened(view_id, cx);
         self.active_plugin_sidebar_view = Some(view_id.to_owned());
         self.settings_form.settings.dock.left_collapsed = next_collapsed;
         self.save_settings();
