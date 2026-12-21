@@ -15,8 +15,11 @@ impl AppShellNavigator {
 
 impl crate::plugin::ShellNavigator for AppShellNavigator {
     fn open_repositories(&self, paths: Vec<PathBuf>, cx: &mut App) {
-        let _ = self.app.update(cx, |app, cx| {
-            app.open_repositories(paths, cx);
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.open_repositories(paths, cx);
+            });
         });
     }
 
