@@ -282,9 +282,21 @@ pub trait WorkspaceHost: 'static {
         });
     }
 
-    fn start_branch_review(&self, _branch: String, _include_working_tree: bool, _cx: &mut App) {}
+    fn branch_context_menu_items(
+        &self,
+        _cx: &App,
+    ) -> Vec<githunk_plugin_api::UiItemContribution> {
+        Vec::new()
+    }
 
-    fn clear_branch_bookmark(&self, _branch: String, _cx: &mut App) {}
+    fn run_branch_context_menu_item(
+        &self,
+        _command_id: String,
+        _branch: String,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
 
     // --- Commit Detail Inspector ---
 

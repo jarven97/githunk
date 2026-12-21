@@ -13,14 +13,10 @@ use crate::model::{
     ActivityDateBasis, ActivityMetric, ActivityTimeRange, ActivityWeekStart, AuthorAliasGroupConfig,
 };
 
-pub const REPORT_COLUMN_COUNT: usize = 9;
-pub const DEFAULT_REPORT_COLUMN_WIDTHS: [f32; REPORT_COLUMN_COUNT] =
-    [200.0, 84.0, 116.0, 76.0, 76.0, 84.0, 92.0, 108.0, 88.0];
-pub const REPORT_COLUMN_MIN_WIDTHS: [f32; REPORT_COLUMN_COUNT] =
-    [120.0, 56.0, 76.0, 52.0, 52.0, 56.0, 60.0, 72.0, 60.0];
-pub const REPORT_COLUMN_MAX_WIDTHS: [f32; REPORT_COLUMN_COUNT] = [
-    480.0, 200.0, 240.0, 180.0, 180.0, 180.0, 180.0, 220.0, 180.0,
-];
+pub use githunk_plugin_review_api::{
+    DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
+    REPORT_COLUMN_MIN_WIDTHS,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivityPreferences {
@@ -93,6 +89,15 @@ pub type ResolveRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
 pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, String, String)>;
 pub type AsyncFormatReviewMarkdownFn =
     Rc<dyn Fn(ReviewRecord, &App) -> BoxFuture<'static, (String, String, String)>>;
+pub type EnabledNavDimensionsFn = Rc<dyn Fn(&App) -> Vec<crate::model::ActivityDimension>>;
+pub type RenderMonthlyReportFn = Rc<
+    dyn Fn(
+        githunk_plugin_review_api::MonthlyReportProps<'_>,
+        githunk_plugin_review_api::MonthlyReportCallbacks,
+        &mut Window,
+        &mut App,
+    ) -> Option<AnyElement>,
+>;
 
 #[derive(Clone)]
 pub struct ActivityHost {
@@ -118,6 +123,8 @@ pub struct ActivityHost {
     pub on_notify_toast: NotifyToastFn,
     pub extra_card_renderers: Vec<ActivityExtraCardRendererFn>,
     pub on_activity_summary: Option<ActivitySummaryFn>,
+    pub enabled_nav_dimensions: Option<EnabledNavDimensionsFn>,
+    pub render_monthly_report: Option<RenderMonthlyReportFn>,
 }
 
 #[derive(Clone)]

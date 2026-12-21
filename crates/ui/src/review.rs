@@ -1,26 +1,5 @@
 use githunk_core::{ReviewCategory, ReviewSeverity, ReviewVerdict};
-use gpui_kit::component::diff::DiffLinePosition;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ReviewCommentFilter {
-    #[default]
-    All,
-    Unresolved,
-    Blockers,
-    Majors,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReviewPopoverMode {
-    View,
-    Compose,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActiveReviewPopover {
-    pub anchor: DiffLinePosition,
-    pub mode: ReviewPopoverMode,
-}
+pub use githunk_plugin_review_api::{ActiveReviewPopover, ReviewPopoverMode};
 
 pub fn verdict_label(verdict: ReviewVerdict) -> String {
     match verdict {

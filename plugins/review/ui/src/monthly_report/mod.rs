@@ -1,30 +1,56 @@
 mod detail;
-use detail::*;
+pub mod export;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::rc::Rc;
 
+use detail::render_member_inline_detail;
+use export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
+use githunk_plugin_review_api::{
+    MonthlyColumnWidthsChangedFn, MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportRow,
+    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
+    ReviewMonthlyReportRenderer, SelectMonthlyMemberFn,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
+use gpui_kit::component::table::{
+    Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
+};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 
-use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
-use crate::model::{MonthlyReport, MonthlyReportRow, cmp_ignore_case};
-use crate::types::{
-    ActivityLabels, AsyncFormatReviewMarkdownFn, DeleteReviewRecordFn, ExportFileFn,
-    FormatReviewMarkdownFn, NotifyToastFn, OpenReviewTargetFn, PreviewMarkdownFn,
-    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
-    ResolveReviewRepoNameFn, RevealCommitFn,
-};
+pub(super) fn oid_hex(oid: &[u8; 20]) -> String {
+    let mut hex = String::with_capacity(40);
+    for b in oid {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
+}
 
-pub type SelectMonthlyMemberFn = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
-pub type SelectMonthlyDetailTabFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub(super) fn format_commits_count(count: u64) -> String {
+    rust_i18n::t!("report.commits_count", count = count).into_owned()
+}
+
+pub(super) fn format_review_counts(b: u32, m: u32, s: u32) -> String {
+    format!("{b} / {m} / {s}")
+}
+
+pub(super) fn format_files_covered(total: u32, ins: u64, del: u64) -> String {
+    rust_i18n::t!("report.files_reviewed", total = total, ins = ins, del = del).into_owned()
+}
+
+fn cmp_ignore_case(left: &str, right: &str) -> Ordering {
+    left.to_lowercase()
+        .cmp(&right.to_lowercase())
+        .then_with(|| left.cmp(right))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MonthlySortColumn {
@@ -63,18 +89,16 @@ pub struct MonthlyReportTableDelegate {
     sort_col: MonthlySortColumn,
     sort_desc: bool,
     selected_member: Option<String>,
-    labels: ActivityLabels,
 }
 
 impl MonthlyReportTableDelegate {
-    pub fn new(column_widths: [f32; REPORT_COLUMN_COUNT], labels: ActivityLabels) -> Self {
+    pub fn new(column_widths: [f32; REPORT_COLUMN_COUNT]) -> Self {
         Self {
             rows: Vec::new(),
             column_widths,
             sort_col: MonthlySortColumn::Commits,
             sort_desc: true,
             selected_member: None,
-            labels,
         }
     }
 
@@ -83,12 +107,10 @@ impl MonthlyReportTableDelegate {
         rows: Vec<MonthlyReportRow>,
         column_widths: [f32; REPORT_COLUMN_COUNT],
         selected_member: Option<&str>,
-        labels: ActivityLabels,
     ) {
         self.rows = rows;
         self.column_widths = column_widths;
         self.selected_member = selected_member.map(str::to_owned);
-        self.labels = labels;
         self.sort_rows();
     }
 
@@ -154,47 +176,47 @@ impl TableDelegate for MonthlyReportTableDelegate {
         let (key, name, sort_col) = match col_ix {
             0 => (
                 "member",
-                self.labels.monthly_col_member.clone(),
+                SharedString::from(rust_i18n::t!("report.col_member").into_owned()),
                 MonthlySortColumn::Member,
             ),
             1 => (
                 "commits",
-                self.labels.monthly_col_commits.clone(),
+                SharedString::from(rust_i18n::t!("report.col_commits").into_owned()),
                 MonthlySortColumn::Commits,
             ),
             2 => (
                 "lines",
-                self.labels.monthly_col_lines.clone(),
+                SharedString::from(rust_i18n::t!("report.col_lines").into_owned()),
                 MonthlySortColumn::Lines,
             ),
             3 => (
                 "active_days",
-                self.labels.monthly_col_active_days.clone(),
+                SharedString::from(rust_i18n::t!("report.col_active_days").into_owned()),
                 MonthlySortColumn::ActiveDays,
             ),
             4 => (
                 "large_commits",
-                self.labels.monthly_col_large_commits.clone(),
+                SharedString::from(rust_i18n::t!("report.col_large_commits").into_owned()),
                 MonthlySortColumn::LargeCommits,
             ),
             5 => (
                 "reviewed",
-                self.labels.monthly_col_reviewed.clone(),
+                SharedString::from(rust_i18n::t!("report.col_reviewed").into_owned()),
                 MonthlySortColumn::Reviewed,
             ),
             6 => (
                 "approval_rate",
-                self.labels.monthly_col_approval_rate.clone(),
+                SharedString::from(rust_i18n::t!("report.col_approval_rate").into_owned()),
                 MonthlySortColumn::ApprovalRate,
             ),
             7 => (
                 "issues",
-                self.labels.monthly_col_issues.clone(),
+                SharedString::from(rust_i18n::t!("report.col_issues").into_owned()),
                 MonthlySortColumn::Issues,
             ),
             _ => (
                 "reviews_given",
-                self.labels.monthly_col_reviews_given.clone(),
+                SharedString::from(rust_i18n::t!("report.col_reviews_given").into_owned()),
                 MonthlySortColumn::ReviewsGiven,
             ),
         };
@@ -301,7 +323,11 @@ impl TableDelegate for MonthlyReportTableDelegate {
                             .child(row.display_name.clone()),
                     )
                     .when(row.is_me, |col| {
-                        col.child(Tag::primary().small().child(self.labels.me_chip.clone()))
+                        col.child(
+                            Tag::primary()
+                                .small()
+                                .child(rust_i18n::t!("report.me_chip").into_owned()),
+                        )
                     })
                     .into_any_element()
             }
@@ -332,12 +358,8 @@ impl TableDelegate for MonthlyReportTableDelegate {
                     6 => row
                         .approval_rate
                         .map(|rate| format!("{rate:.0}%"))
-                        .unwrap_or_else(|| self.labels.kpi_none.to_string()),
-                    7 => (self.labels.format_review_counts)(
-                        row.blockers,
-                        row.majors,
-                        row.suggestions,
-                    ),
+                        .unwrap_or_else(|| rust_i18n::t!("report.kpi_none").into_owned()),
+                    7 => format_review_counts(row.blockers, row.majors, row.suggestions),
                     _ => row.reviews_given_count.to_string(),
                 };
                 div()
@@ -366,47 +388,214 @@ impl TableDelegate for MonthlyReportTableDelegate {
             .p_6()
             .text_sm()
             .text_color(cx.theme().colors.muted_foreground)
-            .child(self.labels.monthly_empty.clone())
+            .child(rust_i18n::t!("report.empty").into_owned())
             .into_any_element()
     }
 }
 
-pub struct MonthlyReportCallbacks {
-    pub on_select_member: SelectMonthlyMemberFn,
-    pub on_select_detail_tab: SelectMonthlyDetailTabFn,
-    pub on_reveal_commit: RevealCommitFn,
-    pub on_open_review_target: OpenReviewTargetFn,
-    pub on_delete_review_record: DeleteReviewRecordFn,
-    pub on_export_file: ExportFileFn,
-    pub on_preview_markdown: PreviewMarkdownFn,
-    pub on_notify_toast: NotifyToastFn,
-    pub resolve_review_repo_name: ResolveReviewRepoNameFn,
-    pub format_review_markdown: FormatReviewMarkdownFn,
-    pub format_review_markdown_async: Option<AsyncFormatReviewMarkdownFn>,
+struct CachedReportTable {
+    table: Entity<TableState<MonthlyReportTableDelegate>>,
+    _subscription: Subscription,
+    on_select_member: Rc<RefCell<SelectMonthlyMemberFn>>,
+    on_column_widths_changed: Rc<RefCell<MonthlyColumnWidthsChangedFn>>,
+    last_rows: Vec<MonthlyReportRow>,
+    last_widths: [f32; REPORT_COLUMN_COUNT],
+    last_selected_member: Option<String>,
+    last_locale: String,
 }
 
-pub struct MonthlyReportProps<'a> {
-    pub report: &'a MonthlyReport,
-    pub table_state: &'a Entity<TableState<MonthlyReportTableDelegate>>,
-    pub scope_label: &'a str,
-    pub selected_member: Option<&'a str>,
-    pub detail_tab: usize,
-    pub labels: &'a ActivityLabels,
+#[derive(Default)]
+pub(crate) struct PluginMonthlyReportRenderer {
+    table_cache: RefCell<Option<CachedReportTable>>,
 }
 
-pub fn render_monthly_report(
-    props: MonthlyReportProps<'_>,
+impl PluginMonthlyReportRenderer {
+    pub(crate) fn reset(&self) {
+        self.table_cache.borrow_mut().take();
+    }
+
+    fn ensure_table(
+        &self,
+        props: &MonthlyReportProps<'_>,
+        callbacks: &MonthlyReportCallbacks,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<TableState<MonthlyReportTableDelegate>> {
+        let current_locale = rust_i18n::locale().to_string();
+        let mut cache_guard = self.table_cache.borrow_mut();
+
+        if let Some(cache) = cache_guard.as_mut() {
+            *cache.on_select_member.borrow_mut() = Rc::clone(&callbacks.on_select_member);
+            *cache.on_column_widths_changed.borrow_mut() =
+                Rc::clone(&callbacks.on_column_widths_changed);
+
+            let rows_changed = cache.last_rows != props.report.rows;
+            let widths_changed = cache.last_widths != props.column_widths;
+            let locale_changed = cache.last_locale != current_locale;
+            let selection_changed = cache.last_selected_member.as_deref() != props.selected_member;
+
+            if rows_changed || widths_changed || locale_changed {
+                cache.last_rows = props.report.rows.clone();
+                cache.last_widths = props.column_widths;
+                cache.last_selected_member = props.selected_member.map(str::to_owned);
+                cache.last_locale = current_locale;
+
+                let rows = props.report.rows.clone();
+                let widths = props.column_widths;
+                let selected_member = props.selected_member.map(str::to_owned);
+                cache.table.update(cx, |state, cx| {
+                    state
+                        .delegate_mut()
+                        .sync(rows, widths, selected_member.as_deref());
+                    state.refresh(cx);
+                    if let Some(id) = selected_member.as_deref() {
+                        if let Some(ix) = state.delegate().row_index_of(id) {
+                            state.set_selected_row(ix, cx);
+                        } else {
+                            state.clear_selection(cx);
+                        }
+                    } else {
+                        state.clear_selection(cx);
+                    }
+                });
+            } else if selection_changed {
+                cache.last_selected_member = props.selected_member.map(str::to_owned);
+                let selected_member = props.selected_member.map(str::to_owned);
+                cache.table.update(cx, |state, cx| {
+                    state
+                        .delegate_mut()
+                        .set_selected_member(selected_member.as_deref());
+                    if let Some(id) = selected_member.as_deref() {
+                        if let Some(ix) = state.delegate().row_index_of(id) {
+                            state.set_selected_row(ix, cx);
+                        } else {
+                            state.clear_selection(cx);
+                        }
+                    } else {
+                        state.clear_selection(cx);
+                    }
+                });
+            }
+
+            return cache.table.clone();
+        }
+
+        let on_select_member = Rc::new(RefCell::new(Rc::clone(&callbacks.on_select_member)));
+        let on_column_widths_changed = Rc::new(RefCell::new(Rc::clone(
+            &callbacks.on_column_widths_changed,
+        )));
+
+        let mut delegate = MonthlyReportTableDelegate::new(props.column_widths);
+        delegate.sync(
+            props.report.rows.clone(),
+            props.column_widths,
+            props.selected_member,
+        );
+        let selected_member = props.selected_member.map(str::to_owned);
+        let table = cx.new(|cx| {
+            let mut state = TableState::new(delegate, window, cx)
+                .col_movable(false)
+                .col_selectable(false)
+                .row_selectable(true)
+                .col_resizable(true)
+                .sortable(true);
+            if let Some(id) = selected_member.as_deref()
+                && let Some(ix) = state.delegate().row_index_of(id)
+            {
+                state.set_selected_row(ix, cx);
+            }
+            state
+        });
+
+        let on_select_sub = Rc::clone(&on_select_member);
+        let on_widths_sub = Rc::clone(&on_column_widths_changed);
+        let window_handle = window.window_handle();
+        let subscription = cx.subscribe(&table, move |table, event: &TableEvent, cx| match event {
+            TableEvent::SelectRow(row_ix) => {
+                let canonical_id = table
+                    .read(cx)
+                    .delegate()
+                    .row_canonical_id(*row_ix)
+                    .map(str::to_owned);
+                table.update(cx, |state, cx| {
+                    state
+                        .delegate_mut()
+                        .set_selected_member(canonical_id.as_deref());
+                    cx.notify();
+                });
+                let cb = Rc::clone(&on_select_sub.borrow());
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        cb(canonical_id, window, cx);
+                    });
+                });
+            }
+            TableEvent::ClearSelection => {
+                table.update(cx, |state, cx| {
+                    state.delegate_mut().set_selected_member(None);
+                    cx.notify();
+                });
+                let cb = Rc::clone(&on_select_sub.borrow());
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        cb(None, window, cx);
+                    });
+                });
+            }
+            TableEvent::ColumnWidthsChanged(widths) if widths.len() == REPORT_COLUMN_COUNT => {
+                let mut next = [0.0_f32; REPORT_COLUMN_COUNT];
+                for (i, w) in widths.iter().enumerate() {
+                    next[i] = f32::from(*w)
+                        .clamp(REPORT_COLUMN_MIN_WIDTHS[i], REPORT_COLUMN_MAX_WIDTHS[i]);
+                }
+                let cb = Rc::clone(&on_widths_sub.borrow());
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        cb(next, window, cx);
+                    });
+                });
+            }
+            _ => {}
+        });
+
+        let table_clone = table.clone();
+        *cache_guard = Some(CachedReportTable {
+            table,
+            _subscription: subscription,
+            on_select_member,
+            on_column_widths_changed,
+            last_rows: props.report.rows.clone(),
+            last_widths: props.column_widths,
+            last_selected_member: props.selected_member.map(str::to_owned),
+            last_locale: current_locale,
+        });
+        table_clone
+    }
+}
+
+impl ReviewMonthlyReportRenderer for PluginMonthlyReportRenderer {
+    fn render_report(
+        &self,
+        props: MonthlyReportProps<'_>,
+        callbacks: MonthlyReportCallbacks,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let table_state = self.ensure_table(&props, &callbacks, window, cx);
+        render_monthly_report(&props, &table_state, callbacks, cx)
+    }
+}
+
+fn render_monthly_report(
+    props: &MonthlyReportProps<'_>,
+    table_state: &Entity<TableState<MonthlyReportTableDelegate>>,
     callbacks: MonthlyReportCallbacks,
     cx: &App,
 ) -> AnyElement {
-    let MonthlyReportProps {
-        report,
-        table_state,
-        scope_label,
-        selected_member,
-        detail_tab,
-        labels,
-    } = props;
+    let report = props.report;
+    let scope_label = props.scope_label;
+    let selected_member = props.selected_member;
+    let detail_tab = props.detail_tab;
     let colors = cx.theme().colors;
 
     let report_for_copy = report.clone();
@@ -414,10 +603,10 @@ pub fn render_monthly_report(
     let report_for_csv = report.clone();
     let scope_copy = scope_label.to_owned();
     let scope_md = scope_label.to_owned();
-    let copied_msg = labels.monthly_copied.to_string();
-    let copy_label = labels.monthly_copy_markdown.clone();
-    let save_md_label = labels.monthly_export_markdown.clone();
-    let save_csv_label = labels.monthly_export_csv.clone();
+    let copied_msg = rust_i18n::t!("report.copied").into_owned();
+    let copy_label: SharedString = rust_i18n::t!("report.copy_markdown").into_owned().into();
+    let save_md_label: SharedString = rust_i18n::t!("report.export_markdown").into_owned().into();
+    let save_csv_label: SharedString = rust_i18n::t!("report.export_csv").into_owned().into();
     let on_toast = callbacks.on_notify_toast.clone();
     let on_export_md = callbacks.on_export_file.clone();
     let on_export_csv = callbacks.on_export_file.clone();
@@ -428,7 +617,7 @@ pub fn render_monthly_report(
         .summary
         .overall_approval_rate
         .map(|rate| format!("{rate:.0}%"))
-        .unwrap_or_else(|| labels.kpi_none.to_string());
+        .unwrap_or_else(|| rust_i18n::t!("report.kpi_none").into_owned());
 
     let header_bar = h_flex()
         .items_center()
@@ -443,7 +632,7 @@ pub fn render_monthly_report(
                     div()
                         .text_base()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(labels.monthly_title.clone()),
+                        .child(rust_i18n::t!("report.title").into_owned()),
                 )
                 .child(
                     div()
@@ -463,7 +652,7 @@ pub fn render_monthly_report(
                 .child(
                     Tag::secondary()
                         .small()
-                        .child(labels.monthly_local_source_hint.clone()),
+                        .child(rust_i18n::t!("report.local_source_hint").into_owned()),
                 ),
         )
         .child(
@@ -471,7 +660,7 @@ pub fn render_monthly_report(
                 .outline()
                 .small()
                 .icon(Icon::new(AssetIconName::Download).size_3p5())
-                .label(labels.monthly_export.clone())
+                .label(rust_i18n::t!("report.export").into_owned())
                 .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
                     let report_copy = report_for_copy.clone();
@@ -539,15 +728,15 @@ pub fn render_monthly_report(
         .items_stretch()
         .child(kpi_card(
             "monthly-kpi-members",
-            labels.monthly_kpi_members.clone(),
+            rust_i18n::t!("report.kpi_members").into_owned().into(),
             report.summary.member_count.to_string(),
             None,
             cx,
         ))
         .child(kpi_card(
             "monthly-kpi-output",
-            labels.monthly_kpi_output.clone(),
-            (labels.format_commits_count)(report.summary.total_commits),
+            rust_i18n::t!("report.kpi_output").into_owned().into(),
+            format_commits_count(report.summary.total_commits),
             Some(format!(
                 "+{} / -{}",
                 report.summary.total_insertions, report.summary.total_deletions
@@ -556,15 +745,15 @@ pub fn render_monthly_report(
         ))
         .child(kpi_card(
             "monthly-kpi-reviews",
-            labels.monthly_kpi_reviews.clone(),
+            rust_i18n::t!("report.kpi_reviews").into_owned().into(),
             report.summary.total_reviews.to_string(),
             Some(approval_display),
             cx,
         ))
         .child(kpi_card(
             "monthly-kpi-issues",
-            labels.monthly_kpi_issues.clone(),
-            (labels.format_review_counts)(
+            rust_i18n::t!("report.kpi_issues").into_owned().into(),
+            format_review_counts(
                 report.summary.total_blockers,
                 report.summary.total_majors,
                 report.summary.total_suggestions,
@@ -586,7 +775,7 @@ pub fn render_monthly_report(
                 div()
                     .text_sm()
                     .text_color(colors.muted_foreground)
-                    .child(labels.monthly_empty.clone()),
+                    .child(rust_i18n::t!("report.empty").into_owned()),
             )
             .into_any_element()
     } else {
@@ -623,14 +812,14 @@ pub fn render_monthly_report(
                     .border_color(colors.border)
                     .overflow_hidden()
                     .child(render_member_inline_detail(
-                        row, detail_tab, labels, &callbacks, cx,
+                        row, detail_tab, &callbacks, cx,
                     )),
             )
         })
         .into_any_element()
 }
 
-fn kpi_card(
+pub(super) fn kpi_card(
     id: &'static str,
     label: SharedString,
     value: String,

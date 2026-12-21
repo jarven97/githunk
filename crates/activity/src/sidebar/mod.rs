@@ -51,6 +51,7 @@ impl Render for ActivitySidebarResizeDrag {
 
 pub struct SidebarProps<'a> {
     pub dimension: ActivityDimension,
+    pub enabled_dimensions: &'a [ActivityDimension],
     pub sidebar_collapsed: bool,
     pub sidebar_expanded_width: Pixels,
     pub drag: Rc<RefCell<ActivitySidebarDragState>>,
@@ -131,6 +132,7 @@ pub fn render_sidebar(
     let activity_bar = render_navigation_rail(
         false,
         props.dimension,
+        props.enabled_dimensions,
         sidebar_rail,
         props.labels,
         callbacks.on_open_hub.clone(),
@@ -332,9 +334,11 @@ pub fn render_sidebar(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_navigation_rail(
     hub_active: bool,
     active_dimension: ActivityDimension,
+    enabled_dimensions: &[ActivityDimension],
     collapsed: bool,
     labels: &ActivityLabels,
     on_open_hub: crate::types::WindowActionFn,
@@ -414,6 +418,9 @@ pub fn render_navigation_rail(
         );
 
     for (id, dim, icon, tooltip) in items {
+        if !enabled_dimensions.contains(&dim) {
+            continue;
+        }
         let is_active = !hub_active && !collapsed && active_dimension == dim;
         let on_select = on_select.clone();
         bar = bar.child(

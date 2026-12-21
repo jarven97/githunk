@@ -2,12 +2,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_core::{ImageDiff, ReviewCategory, ReviewSeverity, SubmoduleDiff};
+use githunk_core::{ImageDiff, SubmoduleDiff};
 use gpui_kit::component::diff::{
-    DiffDecoration, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    DiffDecoration, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode,
     DiffSpanHighlight, DiffState, DiffTextPosition,
 };
-use gpui_kit::component::input::TextareaState;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Window};
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState};
@@ -161,78 +160,13 @@ pub struct BlameViewLayer {
     pub on_row_context_menu: Option<BlameRowContextMenuCallback>,
 }
 
-/// A saved review comment projected onto a diff line or range.
-#[derive(Clone)]
-pub struct ReviewAnnotationData {
-    pub id: String,
-    pub path: String,
-    pub side: DiffSide,
-    pub line: usize,
-    pub end_line: usize,
-    pub severity: ReviewSeverity,
-    pub category: ReviewCategory,
-    pub resolved: bool,
-    pub body: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReviewSnippetChipData {
-    pub path: String,
-    pub side: DiffSide,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub label: String,
-    pub is_primary: bool,
-}
-
-#[derive(Clone)]
-pub struct ReviewPopoverComposerData {
-    pub target_label: String,
-    pub comment_input: Entity<TextareaState>,
-    pub severity: ReviewSeverity,
-    pub category: ReviewCategory,
-    pub is_editing: bool,
-    pub editing_comment_id: Option<String>,
-    pub resolved: bool,
-    pub sibling_comments: Vec<ReviewAnnotationData>,
-    pub snippets: Vec<ReviewSnippetChipData>,
-    pub pending_range: Option<DiffLineRange>,
-}
-
-pub type ToggleReviewPopoverCallback = Rc<dyn Fn(DiffLinePosition, bool, &mut Window, &mut App)>;
-pub type BeginLineCommentCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
-pub type CopyAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type EditAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type ToggleResolvedAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type SetReviewSeverityCallback = Rc<dyn Fn(ReviewSeverity, &mut Window, &mut App)>;
-pub type SetReviewCategoryCallback = Rc<dyn Fn(ReviewCategory, &mut Window, &mut App)>;
-pub type SaveReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type CancelReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type StartAppendSnippetCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type RemoveSnippetCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-pub type JumpSnippetCallback = Rc<dyn Fn(String, DiffSide, usize, &mut Window, &mut App)>;
-
-#[derive(Clone)]
-pub struct ReviewDiffLayer {
-    pub annotations: Vec<ReviewAnnotationData>,
-    pub annotations_visible: bool,
-    pub active_popover: Option<crate::app::review::ActiveReviewPopover>,
-    pub composer: Option<ReviewPopoverComposerData>,
-    pub on_toggle_popover: ToggleReviewPopoverCallback,
-    pub on_begin_line_comment: BeginLineCommentCallback,
-    pub on_copy: CopyAnnotationCallback,
-    pub on_edit: EditAnnotationCallback,
-    pub on_toggle_resolved: ToggleResolvedAnnotationCallback,
-    pub on_delete: DeleteAnnotationCallback,
-    pub on_set_severity: SetReviewSeverityCallback,
-    pub on_set_category: SetReviewCategoryCallback,
-    pub on_save_comment: SaveReviewCommentCallback,
-    pub on_cancel_comment: CancelReviewCommentCallback,
-    pub on_start_append_snippet: StartAppendSnippetCallback,
-    pub on_remove_snippet: RemoveSnippetCallback,
-    pub on_jump_snippet: JumpSnippetCallback,
-}
+pub use githunk_plugin_review_api::{
+    BeginLineCommentCallback, CancelReviewCommentCallback, CopyAnnotationCallback,
+    DeleteAnnotationCallback, EditAnnotationCallback, JumpSnippetCallback, RemoveSnippetCallback,
+    ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData, ReviewSnippetChipData,
+    SaveReviewCommentCallback, SetReviewCategoryCallback, SetReviewSeverityCallback,
+    StartAppendSnippetCallback, ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback,
+};
 
 pub type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
 pub type DiffInlineModeCallback =

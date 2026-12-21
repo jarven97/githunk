@@ -1,6 +1,5 @@
 mod comparison;
 mod files_section;
-mod review_bar;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -306,7 +305,6 @@ fn render_single_commit_panes(
 
 use comparison::*;
 use files_section::*;
-pub use review_bar::*;
 
 fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
     div()

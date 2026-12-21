@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, div, px};
 
-use super::review_popover::{build_review_gutter_markers, render_review_gutter_popover};
+use githunk_plugin_review_api::build_review_gutter_markers;
 use super::types::{BlameViewLayer, ReviewAnnotationData, ReviewDiffLayer};
 use super::viewport::{bottom_spacer_rows_for, render_viewport_height_observer};
 
@@ -755,14 +755,16 @@ pub fn render_idea_blame_view(
                                                                     group,
                                                                     |slot, group| {
                                                                         slot.child(
-                                                                            render_review_gutter_popover(
-                                                                                &pos_for_marker,
-                                                                                group,
-                                                                                review_layer,
-                                                                                row_height,
-                                                                                colors,
-                                                                                cx,
-                                                                            ),
+                                                                            review_layer
+                                                                                .renderer
+                                                                                .render_gutter_popover(
+                                                                                    &pos_for_marker,
+                                                                                    group,
+                                                                                    review_layer,
+                                                                                    row_height,
+                                                                                    colors,
+                                                                                    cx,
+                                                                                ),
                                                                         )
                                                                     },
                                                                 ),

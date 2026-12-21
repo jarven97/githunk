@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 githunk-plugin-api.workspace = true
 githunk-plugin-review-api.workspace = true
 gpui-kit.workspace = true

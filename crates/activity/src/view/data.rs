@@ -765,7 +765,6 @@ impl ActivityView {
                 if let Some(report) = monthly_report {
                     view.monthly_report = report;
                     view.monthly_report_dirty = false;
-                    view.sync_report_table(cx);
                 } else {
                     view.monthly_report_dirty = true;
                 }
@@ -791,28 +790,6 @@ impl ActivityView {
             });
         })
         .detach();
-    }
-
-    pub(super) fn sync_report_table(&mut self, cx: &mut Context<Self>) {
-        let rows = self.monthly_report.rows.clone();
-        let widths = self.report_column_widths;
-        let selected_member = self.selected_monthly_member.clone();
-        let labels = self.labels.clone();
-        self.report_table.update(cx, |state, cx| {
-            state
-                .delegate_mut()
-                .sync(rows, widths, selected_member.as_deref(), labels);
-            state.refresh(cx);
-            if let Some(id) = selected_member.as_deref() {
-                if let Some(ix) = state.delegate().row_index_of(id) {
-                    state.set_selected_row(ix, cx);
-                } else {
-                    state.clear_selection(cx);
-                }
-            } else {
-                state.clear_selection(cx);
-            }
-        });
     }
 
     pub(super) fn load_day_details_for(&mut self, date: NaiveDate, cx: &mut Context<Self>) {

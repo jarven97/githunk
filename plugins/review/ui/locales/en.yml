@@ -2,6 +2,9 @@ page:
   title: Code Review
   description: Configure local review ledger annotations, branch bookmarks, and export preferences.
 
+nav:
+  report: Reports
+
 settings:
   section_title: Annotations & Bookmarks
   section_description: Configure local review ledger annotations and branch bookmarks.
@@ -36,3 +39,97 @@ command:
   clear_bookmark: Clear Branch Review Bookmark
   export_multi_repo: Export Multi-Repo Review Markdown
   toggle_annotations: Toggle Review Gutter Annotations
+
+menu:
+  add_comment: Add comment
+  add_comment_range: "Add comment (%{range})"
+  append_comment: Append to comment
+  append_comment_range: "Append to comment (%{range})"
+  branch_incremental: "Incremental review (since last reviewed)"
+  branch_compare_base: "Review against base branch…"
+  branch_clear_bookmark: "Clear review bookmark"
+
+inspector:
+  verdict_label: Verdict
+  verdict_approved: Approved
+  verdict_commented: Commented
+  verdict_changes_requested: Changes requested
+  severity_blocker: Blocker
+  severity_major: Major
+  severity_suggestion: Suggestion
+  severity_note: Note
+  comments_tab: Comments
+  finish_tab: Finish
+  filter_all: All
+  filter_unresolved: Open
+  filter_blockers: Blocker
+  filter_majors: Major
+  comments_empty: "No comments yet. Right-click a line or selection in code to add one."
+  comment_copy: Copy comment
+  comment_resolve: Mark resolved
+  comment_unresolve: Reopen comment
+  comment_edit: Edit comment
+  comment_delete: Delete comment
+  hide_annotations: Hide annotation markers
+  show_annotations: Show annotation markers
+  summary_label: Review summary
+  bookmark_toggle: Advance bookmark
+  preview_markdown: Preview Markdown
+  copy_markdown: Copy Markdown feedback
+  export_markdown: "Export as Markdown File…"
+  multi_export_tooltip: "Merge & Export Multi-Repo Review Drafts (Markdown)…"
+  save: Save review
+
+report:
+  title: Output & Review Report
+  local_source_hint: "Source: Local Reviews (Remote sync reserved)"
+  export: Export
+  preview_markdown: Preview Markdown
+  copy_markdown: Copy Markdown
+  export_markdown: Save Markdown (.md)
+  delete_review: Delete Review Record
+  export_csv: Save CSV (.csv)
+  copied: Report Markdown copied
+  kpi_members: Active Members
+  kpi_output: Team Output
+  kpi_reviews: Completed Reviews
+  kpi_issues: Review Issues (B/M/S)
+  kpi_none: "—"
+  me_chip: Me
+  commits_count: "%{count} commits"
+  col_member: Member
+  col_commits: Commits
+  col_lines: Lines (+/-)
+  col_active_days: Days
+  col_large_commits: Large
+  col_reviewed: Reviewed
+  col_approval_rate: Pass Rate
+  col_issues: Issues
+  col_reviews_given: Reviews Given
+  detail_output: Output Breakdown
+  detail_received: Received Reviews
+  detail_given: Reviews Given
+  large_commits_title: Large Commits
+  empty: No commits or review records in this date range.
+  no_reviews: No review records.
+  no_large_commits: No large commits.
+  files_reviewed: "%{total} files · +%{ins} / -%{del}"
+  export_md_title: "Output & Code Review Report (%{start} ~ %{end})"
+  export_md_scope: "Scope: %{scope}"
+  export_md_summary: "Team summary: **%{members}** members | **%{commits}** commits | Lines **+%{ins} / -%{del}** | **%{reviews}** reviews | Issues **%{blockers} blocker / %{majors} major / %{suggestions} suggestion** | Pass rate **%{rate}**"
+  export_md_table_header: "| Member | Commits | Lines (+/-) | Active Days | Large | Reviewed | Pass Rate | Issues (B/M/S) | Reviews Given |"
+  export_md_highlights_heading: "## Blocker / Major Issue Excerpts"
+
+popover:
+  comment_add: Add comment
+  comment_update: Update
+  comment_cancel: Cancel
+  comment_label: Comment
+  append_snippet: Add snippet
+  category_bug: Bug
+  category_security: Security
+  category_performance: Performance
+  category_design: Design
+  category_style: Style
+  category_test: Test
+  category_general: General

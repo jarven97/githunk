@@ -13,6 +13,7 @@ use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffS
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{Context, Focusable as _, Window};
 
+use crate::plugin::CommandMarker as _;
 use crate::shell::diff_trees::{format_line_range_label, normalize_diff_line_range};
 use crate::shell::{AppShell, BlameCacheEntry, PartialPatchKind};
 use crate::shell_ui::{ConflictHunkChoice, ConflictSide};
@@ -147,6 +148,7 @@ pub struct BlameContextMenuSnapshot {
     pub line_ref: String,
     pub oid: Option<[u8; 20]>,
     pub prev_target: Option<(PathBuf, String)>,
+    pub plugin_items: Vec<crate::plugin::UiItemContribution>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,11 +336,9 @@ impl AppShell {
                 .as_ref()
                 .is_some_and(|s| self.host.path_exists(&s.context.work_dir.join(&path_buf)));
 
-        let plugin_items =
-            self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
         let review_ctx = self.review_context(cx);
-        let can_review = review_ctx.is_some() && !change_is_conflict;
-        let can_append_review_snippet = can_review
+        let can_review_ctx = review_ctx.is_some() && !change_is_conflict;
+        let can_append_ctx = can_review_ctx
             && (self.review.appending_snippet_target.is_some()
                 || self.review.editing_comment_id.is_some()
                 || self.review.pending.is_some()
@@ -346,6 +346,20 @@ impl AppShell {
                     .as_ref()
                     .and_then(|c| self.review.drafts.get(&c.key))
                     .is_some_and(|d| !d.comments.is_empty()));
+        self.review_bridge
+            .set_ui_snapshot(githunk_plugin_review_api::ReviewUiSnapshot {
+                can_review: can_review_ctx && normalized_range.is_some(),
+                can_append_snippet: can_append_ctx && normalized_range.is_some(),
+                range_label: range_label.clone(),
+            });
+        let plugin_items =
+            self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
+        let can_review = plugin_items
+            .iter()
+            .any(|item| item.id == githunk_plugin_review_api::ReviewAddCommentCommand::ID);
+        let can_append_review_snippet = plugin_items
+            .iter()
+            .any(|item| item.id == githunk_plugin_review_api::ReviewAppendCommentCommand::ID);
         Some(DiffContextMenuSnapshot {
             path: Some(path),
             target: normalized_range,
@@ -371,38 +385,43 @@ impl AppShell {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let mut needs_sep = false;
-        if snap.can_review
-            && let (Some(target), Some(label)) = (snap.target.clone(), snap.range_label.as_deref())
-        {
-            let app = app_weak.clone();
-            let add_target = target.clone();
-            menu = menu.item(
-                PopupMenuItem::new(
-                    crate::t!("code_menu.add_comment_range", range = label).to_string(),
-                )
-                .on_click(move |_, window, cx| {
-                    let range = add_target.clone();
-                    app.update(cx, |app, cx| {
-                        app.begin_review_comment_for_range(&range, window, cx);
-                    })
-                    .ok();
-                }),
-            );
-            if snap.can_append_review_snippet {
+        if !snap.plugin_items.is_empty() {
+            let anchor = snap.target.as_ref().map(|range| crate::plugin::DiffAnchor {
+                file_path: range.path().to_string(),
+                side: match range.side() {
+                    DiffSide::Original => crate::plugin::DiffLineSide::Original,
+                    DiffSide::Modified => crate::plugin::DiffLineSide::Modified,
+                },
+                start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
+                end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
+            });
+            for item in &snap.plugin_items {
                 let app = app_weak.clone();
-                let append_target = target;
-                menu = menu.item(
-                    PopupMenuItem::new(
-                        crate::t!("code_menu.append_comment_range", range = label).to_string(),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let range = append_target.clone();
+                let command_id = item.id.clone();
+                let anchor = anchor.clone();
+                let excerpt = snap.copy_text.clone();
+                menu = menu.item(PopupMenuItem::new(item.label.clone()).on_click(
+                    move |_, window, cx| {
+                        let cmd = command_id.clone();
+                        let anchor = anchor.clone();
+                        let excerpt = excerpt.clone();
                         app.update(cx, |app, cx| {
-                            app.append_review_snippet_for_range(&range, window, cx);
+                            let handled = anchor.as_ref().is_some_and(|a| {
+                                app.dispatch_plugin_diff_selection_action(
+                                    &cmd,
+                                    a,
+                                    excerpt.as_deref(),
+                                    window,
+                                    cx,
+                                )
+                            });
+                            if !handled {
+                                app.execute_plugin_command(&cmd, window, cx);
+                            }
                         })
                         .ok();
-                    }),
-                );
+                    },
+                ));
             }
             needs_sep = true;
         }
@@ -561,46 +580,6 @@ impl AppShell {
                     })
                     .ok();
                 }));
-            }
-        }
-
-        if !snap.plugin_items.is_empty() {
-            menu = menu.separator();
-            for item in &snap.plugin_items {
-                let app = app_weak.clone();
-                let command_id = item.id.clone();
-                let anchor = snap.target.as_ref().map(|range| crate::plugin::DiffAnchor {
-                    file_path: range.path().to_string(),
-                    side: match range.side() {
-                        DiffSide::Original => crate::plugin::DiffLineSide::Original,
-                        DiffSide::Modified => crate::plugin::DiffLineSide::Modified,
-                    },
-                    start_line: u32::try_from(range.start().min(range.end())).unwrap_or(u32::MAX),
-                    end_line: u32::try_from(range.start().max(range.end())).unwrap_or(u32::MAX),
-                });
-                let excerpt = snap.copy_text.clone();
-                menu = menu.item(PopupMenuItem::new(item.label.clone()).on_click(
-                    move |_, window, cx| {
-                        let cmd = command_id.clone();
-                        let anchor = anchor.clone();
-                        let excerpt = excerpt.clone();
-                        app.update(cx, |app, cx| {
-                            let handled = anchor.as_ref().is_some_and(|a| {
-                                app.dispatch_plugin_diff_selection_action(
-                                    &cmd,
-                                    a,
-                                    excerpt.as_deref(),
-                                    window,
-                                    cx,
-                                )
-                            });
-                            if !handled {
-                                app.execute_plugin_command(&cmd, window, cx);
-                            }
-                        })
-                        .ok();
-                    },
-                ));
             }
         }
 

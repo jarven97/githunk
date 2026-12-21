@@ -1,61 +1,37 @@
-use std::rc::Rc;
-
-use githunk_core::{ReviewComment, ReviewSeverity, ReviewVerdict};
+use githunk_plugin_review_api::{
+    ReviewBarCallbacks, ReviewBarProps, ReviewComment, ReviewCommentFilter,
+    ReviewInspectorRenderer, ReviewSeverity, ReviewVerdict,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Window, div, relative, rems};
+use gpui_kit::{AnyElement, App, ElementId, div, relative, rems};
 
-use crate::app::review::{ReviewCommentFilter, verdict_label};
+pub(crate) struct PluginReviewInspectorRenderer;
 
-pub type ReviewVerdictCallback = Rc<dyn Fn(ReviewVerdict, &mut App)>;
-pub type ReviewFilterCallback = Rc<dyn Fn(ReviewCommentFilter, &mut App)>;
-pub type ReviewBoolCallback = Rc<dyn Fn(bool, &mut App)>;
-pub type ReviewStringCallback = Rc<dyn Fn(String, &mut App)>;
-pub type ReviewStringWindowCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type ReviewActionCallback = Rc<dyn Fn(&mut App)>;
-pub type ReviewWindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-
-pub struct ReviewBarProps {
-    pub collapsed: bool,
-    pub verdict: ReviewVerdict,
-    pub summary_input: Entity<TextareaState>,
-    pub blockers: usize,
-    pub majors: usize,
-    pub suggestions: usize,
-    pub notes: usize,
-    pub can_advance_bookmark: bool,
-    pub bookmark_advance: bool,
-    pub bookmark_label: Option<String>,
-    pub context_label: Option<String>,
-    pub has_content: bool,
-    pub finish_tab_active: bool,
-    pub comment_filter: ReviewCommentFilter,
-    pub annotations_visible: bool,
-    pub comments: Vec<ReviewComment>,
+impl ReviewInspectorRenderer for PluginReviewInspectorRenderer {
+    fn render_pane_parts(
+        &self,
+        props: ReviewBarProps,
+        callbacks: ReviewBarCallbacks,
+        cx: &App,
+    ) -> (AnyElement, AnyElement) {
+        render_review_bar_pane_parts(props, callbacks, cx)
+    }
 }
 
-pub struct ReviewBarCallbacks {
-    pub on_toggle_collapsed: ReviewActionCallback,
-    pub on_set_finish_tab: ReviewBoolCallback,
-    pub on_set_filter: ReviewFilterCallback,
-    pub on_set_verdict: ReviewVerdictCallback,
-    pub on_jump_comment: ReviewStringWindowCallback,
-    pub on_copy_comment: ReviewStringCallback,
-    pub on_edit_comment: ReviewStringWindowCallback,
-    pub on_toggle_resolved: ReviewStringCallback,
-    pub on_delete_comment: ReviewStringCallback,
-    pub on_toggle_bookmark: ReviewActionCallback,
-    pub on_preview_markdown: ReviewWindowActionCallback,
-    pub on_copy: ReviewActionCallback,
-    pub on_export_markdown: ReviewActionCallback,
-    pub on_export_multi_repo: ReviewWindowActionCallback,
-    pub on_save: ReviewWindowActionCallback,
-    pub on_toggle_annotations_visible: ReviewActionCallback,
+fn verdict_label(verdict: ReviewVerdict) -> String {
+    match verdict {
+        ReviewVerdict::Approved => rust_i18n::t!("inspector.verdict_approved").into_owned(),
+        ReviewVerdict::Commented => rust_i18n::t!("inspector.verdict_commented").into_owned(),
+        ReviewVerdict::ChangesRequested => {
+            rust_i18n::t!("inspector.verdict_changes_requested").into_owned()
+        }
+    }
 }
 
 pub fn render_review_bar_pane_parts(
@@ -103,7 +79,7 @@ pub fn render_review_bar_pane_parts(
                     div()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .truncate()
-                        .child(crate::t!("review.verdict_label").to_string()),
+                        .child(rust_i18n::t!("inspector.verdict_label").into_owned()),
                 ),
         )
         .child({
@@ -130,9 +106,9 @@ pub fn render_review_bar_pane_parts(
                                 .size_3p5(),
                             )
                             .tooltip(if visible {
-                                crate::t!("review.hide_annotations").to_string()
+                                rust_i18n::t!("inspector.hide_annotations").into_owned()
                             } else {
-                                crate::t!("review.show_annotations").to_string()
+                                rust_i18n::t!("inspector.show_annotations").into_owned()
                             })
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -153,9 +129,12 @@ pub fn render_review_bar_pane_parts(
         .into_any_element();
 
     let comments_tab_label = if total_issues > 0 {
-        format!("{} ({total_issues})", crate::t!("review.comments_tab"))
+        format!(
+            "{} ({total_issues})",
+            rust_i18n::t!("inspector.comments_tab")
+        )
     } else {
-        crate::t!("review.comments_tab").to_string()
+        rust_i18n::t!("inspector.comments_tab").into_owned()
     };
     let show_finish = props.finish_tab_active;
     let on_tab = callbacks.on_set_finish_tab.clone();
@@ -172,7 +151,7 @@ pub fn render_review_bar_pane_parts(
                 .selected_index(usize::from(show_finish))
                 .on_click(move |index, _, cx| on_tab(*index == 1, cx))
                 .child(Tab::new().label(comments_tab_label))
-                .child(Tab::new().label(crate::t!("review.finish_tab").to_string())),
+                .child(Tab::new().label(rust_i18n::t!("inspector.finish_tab").into_owned())),
         )
         .when_some(props.context_label.clone(), |row, label| {
             row.child(
@@ -221,22 +200,22 @@ fn render_comments_tab(
         (
             ReviewCommentFilter::All,
             "review-filter-all",
-            crate::t!("review.filter.all").to_string(),
+            rust_i18n::t!("inspector.filter_all").into_owned(),
         ),
         (
             ReviewCommentFilter::Unresolved,
             "review-filter-open",
-            crate::t!("review.filter.unresolved").to_string(),
+            rust_i18n::t!("inspector.filter_unresolved").into_owned(),
         ),
         (
             ReviewCommentFilter::Blockers,
             "review-filter-blockers",
-            crate::t!("review.filter.blockers").to_string(),
+            rust_i18n::t!("inspector.filter_blockers").into_owned(),
         ),
         (
             ReviewCommentFilter::Majors,
             "review-filter-majors",
-            crate::t!("review.filter.majors").to_string(),
+            rust_i18n::t!("inspector.filter_majors").into_owned(),
         ),
     ];
 
@@ -275,7 +254,7 @@ fn render_comments_tab(
                 .py_3()
                 .text_xs()
                 .text_color(colors.muted_foreground)
-                .child(crate::t!("review.comments_empty").to_string())
+                .child(rust_i18n::t!("inspector.comments_empty").into_owned())
                 .into_any_element()
         } else {
             div()
@@ -310,9 +289,9 @@ fn render_comments_tab(
                     let on_resolve = callbacks.on_toggle_resolved.clone();
                     let on_delete = callbacks.on_delete_comment.clone();
                     let resolve_tip = if comment.resolved {
-                        crate::t!("review.comment_unresolve").to_string()
+                        rust_i18n::t!("inspector.comment_unresolve").into_owned()
                     } else {
-                        crate::t!("review.comment_resolve").to_string()
+                        rust_i18n::t!("inspector.comment_resolve").into_owned()
                     };
 
                     div()
@@ -379,7 +358,10 @@ fn render_comments_tab(
                                             .xsmall()
                                             .ghost()
                                             .icon(Icon::new(AssetIconName::Copy).size_3())
-                                            .tooltip(crate::t!("review.comment_copy").to_string())
+                                            .tooltip(
+                                                rust_i18n::t!("inspector.comment_copy")
+                                                    .into_owned(),
+                                            )
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 on_copy(id_for_copy.clone(), cx);
@@ -405,7 +387,10 @@ fn render_comments_tab(
                                             .xsmall()
                                             .ghost()
                                             .icon(Icon::new(AssetIconName::Pencil).size_3())
-                                            .tooltip(crate::t!("review.comment_edit").to_string())
+                                            .tooltip(
+                                                rust_i18n::t!("inspector.comment_edit")
+                                                    .into_owned(),
+                                            )
                                             .on_click(move |_, window, cx| {
                                                 cx.stop_propagation();
                                                 on_edit(id_for_edit.clone(), window, cx);
@@ -418,7 +403,10 @@ fn render_comments_tab(
                                             .xsmall()
                                             .ghost()
                                             .icon(Icon::new(AssetIconName::Trash).size_3())
-                                            .tooltip(crate::t!("review.comment_delete").to_string())
+                                            .tooltip(
+                                                rust_i18n::t!("inspector.comment_delete")
+                                                    .into_owned(),
+                                            )
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 on_delete(id_for_delete.clone(), cx);
@@ -487,22 +475,22 @@ fn render_finish_tab(
         (
             props.blockers,
             colors.danger,
-            crate::t!("review.severity.blocker").to_string(),
+            rust_i18n::t!("inspector.severity_blocker").into_owned(),
         ),
         (
             props.majors,
             colors.warning,
-            crate::t!("review.severity.major").to_string(),
+            rust_i18n::t!("inspector.severity_major").into_owned(),
         ),
         (
             props.suggestions,
             colors.info,
-            crate::t!("review.severity.suggestion").to_string(),
+            rust_i18n::t!("inspector.severity_suggestion").into_owned(),
         ),
         (
             props.notes,
             colors.muted_foreground,
-            crate::t!("review.severity.note").to_string(),
+            rust_i18n::t!("inspector.severity_note").into_owned(),
         ),
     ];
     let issues_row = (total_issues > 0).then(|| {
@@ -529,7 +517,7 @@ fn render_finish_tab(
         .w_full()
         .child(
             Textarea::new(&props.summary_input)
-                .aria_label(crate::t!("review.summary_label").to_string())
+                .aria_label(rust_i18n::t!("inspector.summary_label").into_owned())
                 .h(relative(1.))
                 .w_full(),
         );
@@ -542,7 +530,7 @@ fn render_finish_tab(
                 props
                     .bookmark_label
                     .clone()
-                    .unwrap_or_else(|| crate::t!("review.bookmark.toggle").to_string()),
+                    .unwrap_or_else(|| rust_i18n::t!("inspector.bookmark_toggle").into_owned()),
             )
             .selected(props.bookmark_advance)
             .on_click(move |_, _, cx| callback(cx))
@@ -565,8 +553,8 @@ fn render_finish_tab(
             Button::new("review-preview-md")
                 .compact()
                 .icon(Icon::new(AssetIconName::Eye).size_3())
-                .tooltip(crate::t!("review.preview_markdown").to_string())
-                .accessibility_label(crate::t!("review.preview_markdown").to_string())
+                .tooltip(rust_i18n::t!("inspector.preview_markdown").into_owned())
+                .accessibility_label(rust_i18n::t!("inspector.preview_markdown").into_owned())
                 .ghost()
                 .disabled(!props.has_content)
                 .on_click(move |_, window, cx| on_preview(window, cx)),
@@ -575,8 +563,8 @@ fn render_finish_tab(
             Button::new("review-copy")
                 .compact()
                 .icon(Icon::new(AssetIconName::Copy).size_3())
-                .tooltip(crate::t!("review.copy_markdown").to_string())
-                .accessibility_label(crate::t!("review.copy_markdown").to_string())
+                .tooltip(rust_i18n::t!("inspector.copy_markdown").into_owned())
+                .accessibility_label(rust_i18n::t!("inspector.copy_markdown").into_owned())
                 .ghost()
                 .disabled(!props.has_content)
                 .on_click(move |_, _, cx| on_copy(cx)),
@@ -585,8 +573,8 @@ fn render_finish_tab(
             Button::new("review-export-md")
                 .compact()
                 .icon(Icon::new(AssetIconName::Download).size_3())
-                .tooltip(crate::t!("review.export_markdown").to_string())
-                .accessibility_label(crate::t!("review.export_markdown").to_string())
+                .tooltip(rust_i18n::t!("inspector.export_markdown").into_owned())
+                .accessibility_label(rust_i18n::t!("inspector.export_markdown").into_owned())
                 .ghost()
                 .disabled(!props.has_content)
                 .on_click(move |_, _, cx| on_export(cx)),
@@ -595,15 +583,15 @@ fn render_finish_tab(
             Button::new("review-export-multi-repo")
                 .compact()
                 .icon(Icon::new(AssetIconName::Layers).size_3())
-                .tooltip(crate::t!("review.multi_export.button_tooltip").to_string())
-                .accessibility_label(crate::t!("review.multi_export.button_tooltip").to_string())
+                .tooltip(rust_i18n::t!("inspector.multi_export_tooltip").into_owned())
+                .accessibility_label(rust_i18n::t!("inspector.multi_export_tooltip").into_owned())
                 .ghost()
                 .on_click(move |_, window, cx| on_export_multi(window, cx)),
         )
         .child(
             Button::new("review-save")
                 .compact()
-                .label(crate::t!("review.save").to_string())
+                .label(rust_i18n::t!("inspector.save").into_owned())
                 .primary()
                 .on_click(move |_, window, cx| on_save(window, cx)),
         );

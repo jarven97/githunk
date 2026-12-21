@@ -546,20 +546,30 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
             .ok();
     }
 
-    fn start_branch_review(&self, branch: String, compare_base: bool, cx: &mut App) {
-        let mode = if compare_base {
-            crate::shell::review::BranchReviewMode::Base
-        } else {
-            crate::shell::review::BranchReviewMode::Incremental
-        };
+    fn branch_context_menu_items(
+        &self,
+        cx: &App,
+    ) -> Vec<githunk_plugin_api::UiItemContribution> {
         self.app
-            .update(cx, |app, cx| app.start_branch_review(branch, mode, cx))
-            .ok();
+            .upgrade()
+            .map(|app| {
+                app.read(cx)
+                    .plugin_context_menu_items(crate::plugin::MenuTarget::BranchItem, cx)
+            })
+            .unwrap_or_default()
     }
 
-    fn clear_branch_bookmark(&self, branch: String, cx: &mut App) {
+    fn run_branch_context_menu_item(
+        &self,
+        command_id: String,
+        branch: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         self.app
-            .update(cx, |app, cx| app.clear_branch_bookmark(branch, cx))
+            .update(cx, |app, cx| {
+                app.execute_branch_plugin_command(&command_id, branch, window, cx);
+            })
             .ok();
     }
 

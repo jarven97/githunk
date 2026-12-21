@@ -15,11 +15,8 @@ pub use commit_box::{
     split_commit_message, split_pasted_summary,
 };
 pub use commit_detail::{
-    CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,
-    ReviewBarProps, ReviewBoolCallback, ReviewFilterCallback, ReviewStringCallback,
-    ReviewStringWindowCallback, ReviewVerdictCallback, ReviewWindowActionCallback,
-    render as render_commit_detail, render_files_body as render_commit_detail_files_body,
-    render_review_bar_pane_parts,
+    CommitDetailCallbacks, CommitDetailProps, render as render_commit_detail,
+    render_files_body as render_commit_detail_files_body,
 };
 pub use commit_graph::{
     AuthorFilterComboboxState, AuthorFilterStore, CommitGraphBodyView, CommitGraphProps,

@@ -2,14 +2,18 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
     KeybindingSpec, PluginContext, PluginError, PluginManifest, PluginReadContext,
-    WorkbenchEvent, WorkbenchPlugin,
+    ViewContribution, ViewSlot, WorkbenchEvent, WorkbenchPlugin,
 };
-use gpui_kit::App;
 use gpui_kit::assets::IconName;
+use gpui_kit::{App, IntoElement as _, div};
+
+pub const ACTIVITY_ALL_REPOS_VIEW_ID: &str = "activity.all_repos";
+pub const ACTIVITY_AUTHOR_VIEW_ID: &str = "activity.author";
 
 pub struct ActivityOpenCommand;
 impl CommandMarker for ActivityOpenCommand {
@@ -69,6 +73,24 @@ impl WorkbenchPlugin for ActivityPlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
+        registrar.register_view(ViewContribution {
+            id: ACTIVITY_ALL_REPOS_VIEW_ID,
+            plugin_id: Self::ID,
+            slot: ViewSlot::NavigationPage,
+            title: rust_i18n::t!("activity.nav.all_repos").into_owned(),
+            icon: IconName::FolderGit2,
+            order: 10,
+            render: Rc::new(|_, _, _| div().into_any_element()),
+        });
+        registrar.register_view(ViewContribution {
+            id: ACTIVITY_AUTHOR_VIEW_ID,
+            plugin_id: Self::ID,
+            slot: ViewSlot::NavigationPage,
+            title: rust_i18n::t!("activity.nav.author").into_owned(),
+            icon: IconName::Users,
+            order: 20,
+            render: Rc::new(|_, _, _| div().into_any_element()),
+        });
         registrar.register_command(
             CommandSpec::for_marker::<ActivityOpenCommand>(
                 "Navigation",

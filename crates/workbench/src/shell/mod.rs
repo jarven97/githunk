@@ -699,6 +699,7 @@ pub struct AppShell {
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub platform_callbacks: githunk_ui::ShellPlatformCallbacks,
     pub plugins: crate::plugin::PluginRegistry,
+    pub(crate) review_bridge: std::rc::Rc<plugins_and_nav::WorkbenchReviewBridge>,
     pub titlebar_view: Entity<render::TitlebarView>,
     pub sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub host_adapter: githunk_ui::WorkspaceHostAdapter,

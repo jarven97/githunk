@@ -20,7 +20,6 @@ use githunk_plugin_review_api::ReviewRecord;
 use gpui_kit::component::calendar::Date as PickerDate;
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Focusable, KeyBinding, Pixels, Subscription,
@@ -36,7 +35,6 @@ use crate::model::{
     ActivityDimension, ActivityLeaderboardSort, ActivityMetric, ActivityTimeRange,
     AggregatedActivity, AuthorRankItem, MonthlyReport, RepoRankItem,
 };
-use crate::monthly_report::MonthlyReportTableDelegate;
 use crate::scanner::{LoadedDayCommitDetail, ScanPhase, ScanProgress};
 use crate::sidebar::{
     ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD, ACTIVITY_SIDEBAR_DEFAULT_WIDTH,
@@ -45,7 +43,6 @@ use crate::sidebar::{
 use crate::types::{
     ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
     ActivityRepoSnapshotInput, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
-    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
 };
 
 struct CachedLeaderboard {
@@ -101,8 +98,6 @@ pub struct ActivityView {
     monthly_report: MonthlyReport,
     monthly_report_dirty: bool,
     report_column_widths: [f32; REPORT_COLUMN_COUNT],
-    report_table: Entity<TableState<MonthlyReportTableDelegate>>,
-    _report_table_subscription: Subscription,
     sidebar_collapsed: bool,
     sidebar_expanded_width: Pixels,
     sidebar_drag: Rc<RefCell<ActivitySidebarDragState>>,
@@ -200,63 +195,6 @@ impl ActivityView {
         let report_column_widths = prefs
             .report_column_widths
             .unwrap_or(DEFAULT_REPORT_COLUMN_WIDTHS);
-        let report_table = cx.new(|cx| {
-            TableState::new(
-                MonthlyReportTableDelegate::new(report_column_widths, labels.clone()),
-                window,
-                cx,
-            )
-            .col_movable(false)
-            .col_selectable(false)
-            .row_selectable(true)
-            .col_resizable(true)
-            .sortable(true)
-        });
-        let _report_table_subscription = cx.subscribe_in(
-            &report_table,
-            window,
-            |view, table, event: &TableEvent, window, cx| match event {
-                TableEvent::SelectRow(row_ix) => {
-                    let canonical_id = table
-                        .read(cx)
-                        .delegate()
-                        .row_canonical_id(*row_ix)
-                        .map(str::to_owned);
-                    if view.selected_monthly_member != canonical_id {
-                        view.selected_monthly_member = canonical_id.clone();
-                        view.monthly_detail_tab = 0;
-                        table.update(cx, |state, cx| {
-                            state
-                                .delegate_mut()
-                                .set_selected_member(canonical_id.as_deref());
-                            cx.notify();
-                        });
-                        cx.notify();
-                    }
-                }
-                TableEvent::ClearSelection => {
-                    if view.selected_monthly_member.is_some() {
-                        view.selected_monthly_member = None;
-                        table.update(cx, |state, cx| {
-                            state.delegate_mut().set_selected_member(None);
-                            cx.notify();
-                        });
-                        cx.notify();
-                    }
-                }
-                TableEvent::ColumnWidthsChanged(widths) if widths.len() == REPORT_COLUMN_COUNT => {
-                    let mut next = view.report_column_widths;
-                    for (i, w) in widths.iter().enumerate() {
-                        next[i] = f32::from(*w)
-                            .clamp(REPORT_COLUMN_MIN_WIDTHS[i], REPORT_COLUMN_MAX_WIDTHS[i]);
-                    }
-                    view.report_column_widths = next;
-                    view.prefs.report_column_widths = Some(next);
-                    view.persist_preferences(window, cx);
-                }
-                _ => {}
-            },
-        );
         let sidebar_collapsed = prefs.sidebar_collapsed;
         let sidebar_expanded_width = prefs
             .sidebar_width
@@ -307,8 +245,6 @@ impl ActivityView {
             },
             monthly_report_dirty: true,
             report_column_widths,
-            report_table,
-            _report_table_subscription,
             sidebar_collapsed,
             sidebar_expanded_width,
             sidebar_drag: Rc::new(RefCell::new(ActivitySidebarDragState::default())),
@@ -339,16 +275,12 @@ impl ActivityView {
         self.sidebar_search_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
         });
-        self.sync_report_table(cx);
         cx.notify();
     }
 
     pub fn update_preferences(&mut self, next: ActivityPreferences, cx: &mut Context<Self>) {
         let needs_rescan = self.prefs.branch_scope != next.branch_scope
             || self.prefs.use_mailmap != next.use_mailmap;
-        let widths_changed = next
-            .report_column_widths
-            .is_some_and(|w| w != self.report_column_widths);
         if let Some(widths) = next.report_column_widths {
             self.report_column_widths = widths;
         }
@@ -358,9 +290,6 @@ impl ActivityView {
         self.sidebar_collapsed = next.sidebar_collapsed;
         self.prefs = next;
         self.recompute_aggregation(cx);
-        if widths_changed {
-            self.sync_report_table(cx);
-        }
         if needs_rescan {
             self.refresh(false, cx);
         } else {
@@ -438,6 +367,29 @@ impl ActivityView {
         if self.dimension == ActivityDimension::MonthlyReport {
             self.load_monthly_reviews_async(cx);
         }
+    }
+
+    pub fn on_review_plugin_state_changed(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.monthly_reviews_loaded_for = None;
+        if enabled {
+            if self.dimension == ActivityDimension::MonthlyReport {
+                self.load_monthly_reviews_async(cx);
+            }
+        } else {
+            self.monthly_reviews.clear();
+            self.selected_monthly_member = None;
+            if self.dimension == ActivityDimension::MonthlyReport {
+                self.dimension = ActivityDimension::AllRepositories;
+                if !self.repos.is_empty() {
+                    self.recompute_aggregation_async(false, false, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn current_dimension(&self) -> ActivityDimension {
+        self.dimension
     }
 
     pub fn select_dimension(

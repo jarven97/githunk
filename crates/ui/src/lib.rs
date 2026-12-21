@@ -78,9 +78,7 @@ pub fn format_line_range_label(start: usize, end: usize) -> String {
 
 // Internal compatibility shims for moved desktop modules that reference `crate::app::*` or `crate::workspaces::*`.
 pub(crate) mod app {
-    pub(crate) use crate::format_line_range_label;
     pub(crate) use crate::register_extra_languages;
-    pub(crate) use crate::review;
     pub(crate) use crate::types::{
         SIDEBAR_COLLAPSE_THRESHOLD, SIDEBAR_MAX_WIDTH, SIDEBAR_RAIL_WIDTH,
         current_code_diff_font_size, current_code_diff_font_size_f32, current_ui_zoom,

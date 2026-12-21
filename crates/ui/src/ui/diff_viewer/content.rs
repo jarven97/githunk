@@ -16,10 +16,9 @@ use super::interaction::{
     SplitDividerDrag, selection_auto_scroll, split_divider_overlay, split_divider_pill_appearance,
 };
 use super::markdown::render_markdown_preview;
+use githunk_plugin_review_api::{build_review_decorations, build_review_gutter_markers};
+
 use super::overview::render_diff_overview_strip;
-use super::review_popover::{
-    build_review_decorations, build_review_gutter_markers, render_review_gutter_popover,
-};
 use super::submodule::render_submodule_diff;
 use super::types::{DiffViewerCallbacks, DiffViewerProps, SplitEmptySide, split_empty_side};
 use super::viewport::{
@@ -201,7 +200,7 @@ pub(super) fn render_diff_content(
                     };
                     let row_height =
                         window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6;
-                    render_review_gutter_popover(
+                    layer_rc.renderer.render_gutter_popover(
                         pos,
                         group,
                         &layer_rc,

@@ -289,15 +289,29 @@ impl AppShell {
             )
         });
 
+        let range_label = format_line_range_label(line_no, line_no);
+        self.review_bridge
+            .set_ui_snapshot(githunk_plugin_review_api::ReviewUiSnapshot {
+                can_review: self.review_context(cx).is_some(),
+                can_append_snippet: false,
+                range_label: Some(range_label.clone()),
+            });
+        let plugin_items =
+            self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
+        let can_review = plugin_items.iter().any(|item| {
+            item.id == <githunk_plugin_review_api::ReviewAddCommentCommand as crate::plugin::CommandMarker>::ID
+        });
+
         Some(BlameContextMenuSnapshot {
             path: path.clone(),
             line_no,
-            range_label: format_line_range_label(line_no, line_no),
-            can_review: self.review_context(cx).is_some(),
+            range_label,
+            can_review,
             line_text: line.content.clone(),
             line_ref: format_line_reference(&path, line_no, line_no),
             oid: line.oid,
             prev_target,
+            plugin_items,
         })
     }
 
@@ -319,26 +333,38 @@ impl AppShell {
         mut menu: PopupMenu,
         snap: &BlameContextMenuSnapshot,
     ) -> PopupMenu {
-        if snap.can_review {
-            let range = DiffLineRange::new(
-                snap.path.clone(),
-                DiffSide::Modified,
-                snap.line_no,
-                snap.line_no,
-            );
-            let app = app_weak.clone();
-            menu = menu.item(
-                PopupMenuItem::new(
-                    crate::t!("code_menu.add_comment_range", range = &snap.range_label).to_string(),
-                )
-                .on_click(move |_, window, cx| {
-                    let range = range.clone();
-                    app.update(cx, |app, cx| {
-                        app.begin_review_comment_for_range(&range, window, cx);
-                    })
-                    .ok();
-                }),
-            );
+        if !snap.plugin_items.is_empty() {
+            for item in &snap.plugin_items {
+                let app = app_weak.clone();
+                let command_id = item.id.clone();
+                let anchor = crate::plugin::DiffAnchor {
+                    file_path: snap.path.clone(),
+                    side: crate::plugin::DiffLineSide::Modified,
+                    start_line: u32::try_from(snap.line_no).unwrap_or(u32::MAX),
+                    end_line: u32::try_from(snap.line_no).unwrap_or(u32::MAX),
+                };
+                let excerpt = Some(snap.line_text.clone());
+                menu = menu.item(PopupMenuItem::new(item.label.clone()).on_click(
+                    move |_, window, cx| {
+                        let cmd = command_id.clone();
+                        let anchor = anchor.clone();
+                        let excerpt = excerpt.clone();
+                        app.update(cx, |app, cx| {
+                            let handled = app.dispatch_plugin_diff_selection_action(
+                                &cmd,
+                                &anchor,
+                                excerpt.as_deref(),
+                                window,
+                                cx,
+                            );
+                            if !handled {
+                                app.execute_plugin_command(&cmd, window, cx);
+                            }
+                        })
+                        .ok();
+                    },
+                ));
+            }
             menu = menu.separator();
         }
 
@@ -456,6 +482,8 @@ impl AppShell {
             .conflict_model
             .as_ref()
             .is_some_and(|m| m.resolved_conflicts() < m.total_conflicts());
+        self.review_bridge
+            .set_ui_snapshot(githunk_plugin_review_api::ReviewUiSnapshot::default());
         let plugin_items =
             self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
         Some(ConflictContextMenuSnapshot {

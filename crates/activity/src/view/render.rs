@@ -28,9 +28,22 @@ impl Render for ActivityView {
         let view_notify = cx.weak_entity();
         let view_commit_sidebar = cx.weak_entity();
         let view_search_options = cx.weak_entity();
+        let enabled_dimensions = self
+            .host
+            .enabled_nav_dimensions
+            .as_ref()
+            .map(|f| f(cx))
+            .unwrap_or_else(|| {
+                vec![
+                    ActivityDimension::AllRepositories,
+                    ActivityDimension::Author,
+                    ActivityDimension::MonthlyReport,
+                ]
+            });
         let sidebar = render_sidebar(
             SidebarProps {
                 dimension: self.dimension,
+                enabled_dimensions: &enabled_dimensions,
                 sidebar_collapsed: self.sidebar_collapsed,
                 sidebar_expanded_width: self.sidebar_expanded_width,
                 drag: self.sidebar_drag.clone(),

@@ -7,7 +7,6 @@ mod hunk_bar;
 mod interaction;
 mod markdown;
 mod overview;
-mod review_popover;
 mod submodule;
 mod types;
 mod viewport;
@@ -49,7 +48,7 @@ pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{
     DIFF_OVERVIEW_MARKER_OPACITY, compute_overview_marker_fractions, first_diff_change_position,
 };
-pub use self::review_popover::{
+pub use githunk_plugin_review_api::{
     ReviewGutterMarkerKind, build_review_decorations, build_review_gutter_markers,
     classify_review_gutter_marker, review_view_popover_header_label,
 };

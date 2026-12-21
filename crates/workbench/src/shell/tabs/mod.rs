@@ -22,6 +22,7 @@ pub struct ActivityHostState {
     pub services: githunk_backend::AppServices,
     pub(super) review_store: Option<std::rc::Rc<dyn githunk_plugin_review_api::AsyncReviewStore>>,
     pub(super) plugin_settings: std::rc::Rc<crate::plugin::PluginSettingsStore>,
+    pub(super) enabled_nav_dimensions: Vec<githunk_activity::ActivityDimension>,
     pub host: Arc<dyn githunk_platform::AppHost>,
     pub open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)>,
     pub workspaces: workspaces::WorkspaceStore,

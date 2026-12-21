@@ -111,13 +111,15 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |tab, target, cx| h.toggle_hide(tab, target, cx)
             }),
-            start_branch_review: Rc::new({
+            branch_plugin_items: Rc::new({
                 let h = Rc::clone(h);
-                move |branch, include_wt, cx| h.start_branch_review(branch, include_wt, cx)
+                move |cx| h.branch_context_menu_items(cx)
             }),
-            clear_branch_bookmark: Rc::new({
+            run_branch_plugin_item: Rc::new({
                 let h = Rc::clone(h);
-                move |branch, cx| h.clear_branch_bookmark(branch, cx)
+                move |command_id, branch, window, cx| {
+                    h.run_branch_context_menu_item(command_id, branch, window, cx)
+                }
             }),
         }
     }

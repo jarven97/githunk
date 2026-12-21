@@ -92,6 +92,8 @@ fn test_host(
         on_notify_toast: Rc::new(|_, _, _| {}),
         extra_card_renderers: Vec::new(),
         on_activity_summary: None,
+        enabled_nav_dimensions: None,
+        render_monthly_report: None,
     }
 }
 

@@ -1,0 +1,359 @@
+use std::path::PathBuf;
+
+use githunk_activity::ActivityDimension;
+use githunk_plugin_review_api::{
+    REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID, REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand,
+    ReviewClearBookmarkCommand, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
+    ReviewToggleAnnotationsCommand,
+};
+
+use crate::plugin::{CommandMarker as _, MenuTarget, ViewSlot};
+
+use super::*;
+
+fn right_click_point(cx: &mut gpui_kit::VisualTestContext, pt: gpui_kit::Point<gpui_kit::Pixels>) {
+    cx.simulate_mouse_move(pt, None, gpui_kit::Modifiers::default());
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.pointer_down(pt, gpui_kit::MouseButton::Right, cx);
+        window.pointer_up(pt, gpui_kit::MouseButton::Right, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[test]
+fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabling_restores_them() {
+    with_test_context(
+        "disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabling_restores_them",
+        |cx| {
+            rust_i18n::set_locale("en");
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // 1. Active state: inspector pane, diff/branch/blame menus, gutter layer, and commands.
+            assert!(
+                cx.debug_bounds("review-bar-header").is_some(),
+                "right-side review pane should render when ReviewPlugin is active"
+            );
+            with_app(cx, |cx| {
+                let shell = app.read(cx);
+                assert!(shell.is_review_plugin_active());
+                assert!(
+                    shell
+                        .plugin_views_for_slot(ViewSlot::InspectorSection)
+                        .iter()
+                        .any(|v| v.id == REVIEW_INSPECTOR_VIEW_ID)
+                );
+                assert!(
+                    shell
+                        .plugin_views_for_slot(ViewSlot::NavigationPage)
+                        .iter()
+                        .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
+                );
+                assert!(
+                    shell
+                        .enabled_hub_navigation_dimensions()
+                        .contains(&ActivityDimension::MonthlyReport)
+                );
+                let branch_items = shell.plugin_context_menu_items(MenuTarget::BranchItem, cx);
+                let branch_ids: Vec<&str> = branch_items.iter().map(|i| i.id.as_str()).collect();
+                assert!(branch_ids.contains(&ReviewStartBranchIncrementalCommand::ID));
+                assert!(branch_ids.contains(&ReviewStartBranchBaseCommand::ID));
+                assert!(branch_ids.contains(&ReviewClearBookmarkCommand::ID));
+            });
+            assert!(
+                app.update(cx, |app, cx| app.review_diff_layer(cx).is_some()),
+                "review diff gutter layer should be present while active"
+            );
+
+            // Open composer via Diff context menu so we also verify deactivation closes it.
+            let l2_pt = cx
+                .update(|window, _| window.within(("new", 1usize)).find("source").bounds())
+                .center();
+            right_click_point(cx, l2_pt);
+            let add_label = crate::t!("code_menu.add_comment_range", range = "L2").to_string();
+            assert!(
+                cx.update(|window, _| window.try_find_by_label(&add_label).is_some()),
+                "diff context menu should show review item when active"
+            );
+            click_label(cx, &add_label);
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(
+                cx.debug_bounds("review-popover-content").is_some(),
+                "clicking plugin diff menu item should open review composer"
+            );
+
+            // Toggle annotations command works while active.
+            let before_visible = with_app(cx, |cx| app.read(cx).review.annotations_visible);
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
+                });
+            });
+            cx.run_until_parked();
+            let after_toggle = with_app(cx, |cx| app.read(cx).review.annotations_visible);
+            assert_eq!(after_toggle, !before_visible);
+
+            // 2. Disable the review plugin.
+            app.update(cx, |app, cx| {
+                app.set_plugin_enabled(REVIEW_PLUGIN_ID, false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Open composer/popover closed, right-side review pane removed, gutter layer absent.
+            assert!(
+                cx.debug_bounds("review-popover-content").is_none(),
+                "disabling review plugin should close any open review composer popover"
+            );
+            assert!(
+                cx.debug_bounds("review-bar-header").is_none(),
+                "disabling review plugin should remove the right-side review pane"
+            );
+            with_app(cx, |cx| {
+                let shell = app.read(cx);
+                assert!(!shell.is_review_plugin_active());
+                assert!(shell.review.pending.is_none());
+                assert!(shell.review.active_popover.is_none());
+                assert!(shell.review_context(cx).is_none());
+                assert!(
+                    !shell
+                        .plugin_views_for_slot(ViewSlot::InspectorSection)
+                        .iter()
+                        .any(|v| v.id == REVIEW_INSPECTOR_VIEW_ID)
+                );
+                assert!(
+                    !shell
+                        .plugin_views_for_slot(ViewSlot::NavigationPage)
+                        .iter()
+                        .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
+                );
+                assert!(
+                    !shell
+                        .enabled_hub_navigation_dimensions()
+                        .contains(&ActivityDimension::MonthlyReport)
+                );
+                assert!(
+                    shell
+                        .plugin_context_menu_items(MenuTarget::BranchItem, cx)
+                        .iter()
+                        .all(|i| !i.id.starts_with("review.")),
+                    "branch context menu should have no review items when disabled"
+                );
+            });
+            assert!(
+                app.update(cx, |app, cx| app.review_diff_layer(cx).is_none()),
+                "review diff gutter layer should be None when disabled"
+            );
+
+            // Diff context menu has no review items when disabled.
+            let diff_snap = cx
+                .update(|window, cx| {
+                    app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
+                })
+                .expect("diff context menu snapshot");
+            assert!(!diff_snap.can_review);
+            assert!(!diff_snap.can_append_review_snippet);
+            assert!(
+                diff_snap
+                    .plugin_items
+                    .iter()
+                    .all(|i| !i.id.starts_with("review."))
+            );
+            right_click_point(cx, l2_pt);
+            assert!(
+                cx.update(|window, _| window.try_find_by_label(&add_label).is_none()),
+                "diff right-click menu should not render Add comment when disabled"
+            );
+
+            // Blame context menu has no review items when disabled.
+            app.update(cx, |app, cx| app.toggle_diff_blame(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let blame_snap = cx
+                .update(|window, cx| {
+                    app.update(cx, |app, cx| app.prepare_blame_context_menu(2, window, cx))
+                })
+                .expect("blame context menu snapshot");
+            assert!(!blame_snap.can_review);
+            assert!(
+                blame_snap
+                    .plugin_items
+                    .iter()
+                    .all(|i| !i.id.starts_with("review."))
+            );
+            app.update(cx, |app, cx| app.toggle_diff_blame(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // review.* command is a no-op while disabled.
+            let disabled_visible = with_app(cx, |cx| app.read(cx).review.annotations_visible);
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
+                });
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                with_app(cx, |cx| app.read(cx).review.annotations_visible),
+                disabled_visible,
+                "review.* commands must be no-op while ReviewPlugin is disabled"
+            );
+
+            // 3. Re-enable the review plugin and verify all surfaces restore cleanly.
+            app.update(cx, |app, cx| {
+                app.set_plugin_enabled(REVIEW_PLUGIN_ID, true, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(
+                cx.debug_bounds("review-bar-header").is_some(),
+                "re-enabling review plugin should restore the right-side review pane"
+            );
+            assert!(app.update(cx, |app, cx| app.review_diff_layer(cx).is_some()));
+            let restored_diff_snap = cx
+                .update(|window, cx| {
+                    app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))
+                })
+                .expect("restored diff context menu snapshot");
+            assert!(restored_diff_snap.can_review);
+            assert!(
+                restored_diff_snap
+                    .plugin_items
+                    .iter()
+                    .any(|i| i.id == ReviewAddCommentCommand::ID)
+            );
+            with_app(cx, |cx| {
+                let shell = app.read(cx);
+                assert!(
+                    shell
+                        .plugin_views_for_slot(ViewSlot::NavigationPage)
+                        .iter()
+                        .any(|v| v.id == REVIEW_REPORT_VIEW_ID)
+                );
+                assert!(
+                    shell
+                        .enabled_hub_navigation_dimensions()
+                        .contains(&ActivityDimension::MonthlyReport)
+                );
+                let branch_items = shell.plugin_context_menu_items(MenuTarget::BranchItem, cx);
+                assert!(
+                    branch_items
+                        .iter()
+                        .any(|i| i.id == ReviewStartBranchIncrementalCommand::ID)
+                );
+            });
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.execute_plugin_command(ReviewToggleAnnotationsCommand::ID, window, cx);
+                });
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                with_app(cx, |cx| app.read(cx).review.annotations_visible),
+                !disabled_visible,
+                "review.* commands should work again after re-enabling"
+            );
+        },
+    );
+}
+
+#[test]
+fn disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_restores_it() {
+    with_test_context(
+        "disabling_review_plugin_exits_and_hides_hub_monthly_report_and_reenabling_restores_it",
+        |cx| {
+            rust_i18n::set_locale("en");
+            let repo = review_commit_repo();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Open Hub -> Activity -> MonthlyReport.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.open_hub(cx);
+                    app.open_activity(
+                        Some(githunk_activity::ActivityLaunchTarget::MonthlyReport {
+                            year: 2026,
+                            month: 12,
+                        }),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let dim_before = with_app(cx, |cx| {
+                app.read(cx)
+                    .activity_view
+                    .as_ref()
+                    .expect("activity view mounted")
+                    .read(cx)
+                    .current_dimension()
+            });
+            assert_eq!(dim_before, ActivityDimension::MonthlyReport);
+
+            // Disable ReviewPlugin: exits MonthlyReport and removes its NavigationPage entry.
+            app.update(cx, |app, cx| {
+                app.set_plugin_enabled(REVIEW_PLUGIN_ID, false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let dim_after_disable = with_app(cx, |cx| {
+                app.read(cx)
+                    .activity_view
+                    .as_ref()
+                    .expect("activity view mounted")
+                    .read(cx)
+                    .current_dimension()
+            });
+            assert_ne!(
+                dim_after_disable,
+                ActivityDimension::MonthlyReport,
+                "disabling review plugin should exit MonthlyReport dimension"
+            );
+            with_app(cx, |cx| {
+                let shell = app.read(cx);
+                assert!(
+                    !shell
+                        .enabled_hub_navigation_dimensions()
+                        .contains(&ActivityDimension::MonthlyReport)
+                );
+            });
+
+            // Re-enable ReviewPlugin: NavigationPage entry is restored.
+            app.update(cx, |app, cx| {
+                app.set_plugin_enabled(REVIEW_PLUGIN_ID, true, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            with_app(cx, |cx| {
+                let shell = app.read(cx);
+                assert!(
+                    shell
+                        .enabled_hub_navigation_dimensions()
+                        .contains(&ActivityDimension::MonthlyReport)
+                );
+            });
+        },
+    );
+}

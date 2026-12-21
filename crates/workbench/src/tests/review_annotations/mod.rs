@@ -1,4 +1,5 @@
 mod gutter_and_popover;
+mod plugin_lifecycle;
 mod selection_and_export;
 
 use githunk_plugin_review_api::{ReviewCategory, ReviewSeverity};

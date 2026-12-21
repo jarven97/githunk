@@ -438,15 +438,17 @@ impl AppShell {
                     .ok();
                 })
             }),
-            on_export_workspace_reviews: Some({
+            on_export_workspace_reviews: if self.is_review_plugin_active() {
                 let app = app.clone();
-                Rc::new(move |ws_id, window, cx| {
+                Some(Rc::new(move |ws_id, window, cx| {
                     app.update(cx, |app, cx| {
                         app.open_multi_repo_review_export_dialog(Some(ws_id), window, cx);
                     })
                     .ok();
-                })
-            }),
+                }))
+            } else {
+                None
+            },
             on_close_workspace_tabs: Some({
                 let app = app.clone();
                 Rc::new(move |ws_id, _, cx| {

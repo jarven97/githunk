@@ -1,7 +1,9 @@
-use crate::export::format_comment_line_suffix;
-use crate::model::MonthlyReportRow;
-use crate::types::ActivityLabels;
-use githunk_plugin_review_api::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
+use std::path::PathBuf;
+
+use githunk_plugin_review_api::{
+    MonthlyReportCallbacks, MonthlyReportRow, ReviewRecord, ReviewSeverity, ReviewTarget,
+    ReviewVerdict,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -10,29 +12,24 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, SharedString, div, rems};
-use std::path::PathBuf;
 
-use super::*;
+use super::export::format_comment_line_suffix;
+use super::{format_commits_count, format_files_covered, format_review_counts, oid_hex};
 
 pub(super) fn render_member_inline_detail(
     row: &MonthlyReportRow,
     detail_tab: usize,
-    labels: &ActivityLabels,
     callbacks: &MonthlyReportCallbacks,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
     let on_close = callbacks.on_select_member.clone();
     let on_tab = callbacks.on_select_detail_tab.clone();
+    let large_commits_title = rust_i18n::t!("report.large_commits_title");
     let large_commits_tab_label: SharedString = if row.large_commits.is_empty() {
-        labels.monthly_large_commits_title.clone()
+        large_commits_title.into_owned().into()
     } else {
-        format!(
-            "{} ({})",
-            labels.monthly_large_commits_title,
-            row.large_commits.len()
-        )
-        .into()
+        format!("{} ({})", large_commits_title, row.large_commits.len()).into()
     };
 
     let body: AnyElement = match detail_tab {
@@ -60,7 +57,7 @@ pub(super) fn render_member_inline_detail(
                         h_flex()
                             .gap_3()
                             .text_xs()
-                            .child((labels.format_commits_count)(repo.commit_count))
+                            .child(format_commits_count(repo.commit_count))
                             .child(
                                 div()
                                     .text_color(colors.success)
@@ -80,13 +77,13 @@ pub(super) fn render_member_inline_detail(
                     .py_4()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(labels.monthly_no_large_commits.clone())
+                    .child(rust_i18n::t!("report.no_large_commits").into_owned())
                     .into_any_element()
             } else {
                 v_flex()
                     .gap_1()
                     .children(row.large_commits.iter().map(|commit| {
-                        let hex = githunk_core::oid_hex(&commit.oid);
+                        let hex = oid_hex(&commit.oid);
                         let short = &hex[..7];
                         let work_dir = commit.repo_work_dir.clone();
                         let oid = commit.oid;
@@ -138,8 +135,8 @@ pub(super) fn render_member_inline_detail(
                     .into_any_element()
             }
         }
-        2 => render_review_list(&row.received_reviews, true, labels, callbacks, cx),
-        _ => render_review_list(&row.given_reviews, false, labels, callbacks, cx),
+        2 => render_review_list(&row.received_reviews, true, callbacks, cx),
+        _ => render_review_list(&row.given_reviews, false, callbacks, cx),
     };
 
     v_flex()
@@ -167,10 +164,20 @@ pub(super) fn render_member_inline_detail(
                                 .small()
                                 .selected_index(detail_tab.min(3))
                                 .on_click(move |index, window, cx| on_tab(*index, window, cx))
-                                .child(Tab::new().label(labels.monthly_detail_output.clone()))
+                                .child(
+                                    Tab::new()
+                                        .label(rust_i18n::t!("report.detail_output").into_owned()),
+                                )
                                 .child(Tab::new().label(large_commits_tab_label))
-                                .child(Tab::new().label(labels.monthly_detail_received.clone()))
-                                .child(Tab::new().label(labels.monthly_detail_given.clone())),
+                                .child(
+                                    Tab::new().label(
+                                        rust_i18n::t!("report.detail_received").into_owned(),
+                                    ),
+                                )
+                                .child(
+                                    Tab::new()
+                                        .label(rust_i18n::t!("report.detail_given").into_owned()),
+                                ),
                         )
                         .when(!row.emails.is_empty(), |col| {
                             col.child(
@@ -196,7 +203,6 @@ pub(super) fn render_member_inline_detail(
 pub(super) fn render_review_list(
     reviews: &[ReviewRecord],
     is_received: bool,
-    labels: &ActivityLabels,
     callbacks: &MonthlyReportCallbacks,
     cx: &App,
 ) -> AnyElement {
@@ -206,23 +212,33 @@ pub(super) fn render_review_list(
             .py_4()
             .text_xs()
             .text_color(colors.muted_foreground)
-            .child(labels.monthly_no_reviews.clone())
+            .child(rust_i18n::t!("report.no_reviews").into_owned())
             .into_any_element();
     }
+
+    let preview_tip_base: SharedString = rust_i18n::t!("report.preview_markdown").into_owned().into();
+    let copy_tip_base: SharedString = rust_i18n::t!("report.copy_markdown").into_owned().into();
+    let export_tip_base: SharedString = rust_i18n::t!("report.export_markdown").into_owned().into();
+    let delete_tip_base: SharedString = rust_i18n::t!("report.delete_review").into_owned().into();
+    let copied_msg_base = rust_i18n::t!("report.copied").into_owned();
+    let verdict_approved: SharedString = rust_i18n::t!("inspector.verdict_approved").into_owned().into();
+    let verdict_commented: SharedString = rust_i18n::t!("inspector.verdict_commented").into_owned().into();
+    let verdict_changes_requested: SharedString =
+        rust_i18n::t!("inspector.verdict_changes_requested").into_owned().into();
+    let sev_blocker: SharedString = rust_i18n::t!("inspector.severity_blocker").into_owned().into();
+    let sev_major: SharedString = rust_i18n::t!("inspector.severity_major").into_owned().into();
+    let sev_suggestion: SharedString = rust_i18n::t!("inspector.severity_suggestion").into_owned().into();
+    let sev_note: SharedString = rust_i18n::t!("inspector.severity_note").into_owned().into();
 
     v_flex()
         .gap_2()
         .children(reviews.iter().map(|record| {
             let verdict_tag = match record.verdict {
-                ReviewVerdict::Approved => Tag::success()
-                    .small()
-                    .child(labels.verdict_approved.clone()),
-                ReviewVerdict::Commented => {
-                    Tag::info().small().child(labels.verdict_commented.clone())
-                }
+                ReviewVerdict::Approved => Tag::success().small().child(verdict_approved.clone()),
+                ReviewVerdict::Commented => Tag::info().small().child(verdict_commented.clone()),
                 ReviewVerdict::ChangesRequested => Tag::warning()
                     .small()
-                    .child(labels.verdict_changes_requested.clone()),
+                    .child(verdict_changes_requested.clone()),
             };
             let target_label = match &record.target {
                 ReviewTarget::Commit { oid } => oid.chars().take(7).collect::<String>(),
@@ -269,11 +285,11 @@ pub(super) fn render_review_list(
             let format_md_copy_async = callbacks.format_review_markdown_async.clone();
             let format_md_export_async = callbacks.format_review_markdown_async.clone();
             let repo_display_name = (callbacks.resolve_review_repo_name)(record, cx);
-            let preview_tip = labels.monthly_preview_markdown.clone();
-            let copy_tip = labels.monthly_copy_markdown.clone();
-            let export_tip = labels.monthly_export_markdown.clone();
-            let delete_tip = labels.monthly_delete_review.clone();
-            let copied_msg = labels.monthly_copied.to_string();
+            let preview_tip = preview_tip_base.clone();
+            let copy_tip = copy_tip_base.clone();
+            let export_tip = export_tip_base.clone();
+            let delete_tip = delete_tip_base.clone();
+            let copied_msg = copied_msg_base.clone();
             let preview_btn_id =
                 ElementId::Name(format!("monthly-review-preview-md:{}", record.id).into());
             let copy_btn_id =
@@ -324,12 +340,12 @@ pub(super) fn render_review_list(
                                 .gap_2()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child((labels.format_files_covered)(
+                                .child(format_files_covered(
                                     record.total_files,
                                     record.covered_insertions,
                                     record.covered_deletions,
                                 ))
-                                .child((labels.format_review_counts)(
+                                .child(format_review_counts(
                                     counts.blockers as u32,
                                     counts.majors as u32,
                                     counts.suggestions as u32,
@@ -463,12 +479,10 @@ pub(super) fn render_review_list(
                             .gap_0p5()
                             .children(record.comments.iter().map(|comment| {
                                 let sev_label = match comment.severity {
-                                    ReviewSeverity::Blocker => labels.severity_blocker.clone(),
-                                    ReviewSeverity::Major => labels.severity_major.clone(),
-                                    ReviewSeverity::Suggestion => {
-                                        labels.severity_suggestion.clone()
-                                    }
-                                    ReviewSeverity::Note => labels.severity_note.clone(),
+                                    ReviewSeverity::Blocker => sev_blocker.clone(),
+                                    ReviewSeverity::Major => sev_major.clone(),
+                                    ReviewSeverity::Suggestion => sev_suggestion.clone(),
+                                    ReviewSeverity::Note => sev_note.clone(),
                                 };
                                 let line_suffix = format_comment_line_suffix(
                                     comment.start_line,

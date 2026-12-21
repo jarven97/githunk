@@ -12,6 +12,10 @@ impl AppShell {
     }
 
     pub(crate) fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
+        let renderer = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_review_api::ReviewDiffOverlayRendererKey>()?;
         let context = self.review_context(cx)?;
         let comments = self
             .review
@@ -330,6 +334,7 @@ impl AppShell {
             }
         });
         Some(ui::ReviewDiffLayer {
+            renderer,
             annotations,
             annotations_visible: self.review.annotations_visible,
             active_popover: self.review.active_popover.clone(),
@@ -354,134 +359,148 @@ impl AppShell {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<(AnyElement, AnyElement)> {
+        let renderer = self
+            .plugins
+            .services()
+            .get::<githunk_plugin_review_api::ReviewInspectorRendererKey>()?;
         let state = self.review_panel_state(cx)?;
         let app_weak = cx.weak_entity();
-        let on_set_finish_tab: ui::ReviewBoolCallback = std::rc::Rc::new({
+        let on_set_finish_tab: githunk_plugin_review_api::ReviewBoolCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |open, cx| {
                 app.update(cx, |app, cx| app.set_finish_popover_open(open, cx))
                     .ok();
             }
         });
-        let on_set_filter: ui::ReviewFilterCallback = std::rc::Rc::new({
+        let on_set_filter: githunk_plugin_review_api::ReviewFilterCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |filter, cx| {
                 app.update(cx, |app, cx| app.set_comment_filter(filter, cx))
                     .ok();
             }
         });
-        let on_set_verdict: ui::ReviewVerdictCallback = std::rc::Rc::new({
+        let on_set_verdict: githunk_plugin_review_api::ReviewVerdictCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |verdict, cx| {
                 app.update(cx, |app, cx| app.set_review_verdict(verdict, cx))
                     .ok();
             }
         });
-        let on_jump_comment: ui::ReviewStringWindowCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |id, window, cx| {
-                app.update(cx, |app, cx| app.jump_to_review_comment(id, window, cx))
-                    .ok();
-            }
-        });
-        let on_copy_comment: ui::ReviewStringCallback = std::rc::Rc::new({
+        let on_jump_comment: githunk_plugin_review_api::ReviewStringWindowCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |id, window, cx| {
+                    app.update(cx, |app, cx| app.jump_to_review_comment(id, window, cx))
+                        .ok();
+                }
+            });
+        let on_copy_comment: githunk_plugin_review_api::ReviewStringCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |id, cx| {
                 app.update(cx, |app, cx| app.copy_review_comment_markdown(id, cx))
                     .ok();
             }
         });
-        let on_edit_comment: ui::ReviewStringWindowCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |id, window, cx| {
-                app.update(cx, |app, cx| app.begin_edit_review_comment(id, window, cx))
-                    .ok();
-            }
-        });
-        let on_toggle_resolved: ui::ReviewStringCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |id, cx| {
-                app.update(cx, |app, cx| app.toggle_review_comment_resolved(id, cx))
-                    .ok();
-            }
-        });
-        let on_delete_comment: ui::ReviewStringCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |id, cx| {
-                app.update(cx, |app, cx| app.delete_review_comment(id, cx))
-                    .ok();
-            }
-        });
-        let on_toggle_bookmark: ui::ReviewActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |cx| {
-                app.update(cx, |app, cx| app.toggle_bookmark_advance(cx))
-                    .ok();
-            }
-        });
-        let on_preview_markdown: ui::ReviewWindowActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |window, cx| {
-                app.update(cx, |app, cx| app.preview_review_markdown(window, cx))
-                    .ok();
-            }
-        });
-        let on_copy: ui::ReviewActionCallback = std::rc::Rc::new({
+        let on_edit_comment: githunk_plugin_review_api::ReviewStringWindowCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |id, window, cx| {
+                    app.update(cx, |app, cx| app.begin_edit_review_comment(id, window, cx))
+                        .ok();
+                }
+            });
+        let on_toggle_resolved: githunk_plugin_review_api::ReviewStringCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |id, cx| {
+                    app.update(cx, |app, cx| app.toggle_review_comment_resolved(id, cx))
+                        .ok();
+                }
+            });
+        let on_delete_comment: githunk_plugin_review_api::ReviewStringCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |id, cx| {
+                    app.update(cx, |app, cx| app.delete_review_comment(id, cx))
+                        .ok();
+                }
+            });
+        let on_toggle_bookmark: githunk_plugin_review_api::ReviewActionCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.toggle_bookmark_advance(cx))
+                        .ok();
+                }
+            });
+        let on_preview_markdown: githunk_plugin_review_api::ReviewWindowActionCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |window, cx| {
+                    app.update(cx, |app, cx| app.preview_review_markdown(window, cx))
+                        .ok();
+                }
+            });
+        let on_copy: githunk_plugin_review_api::ReviewActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |cx| {
                 app.update(cx, |app, cx| app.copy_review_markdown(cx)).ok();
             }
         });
-        let on_export_markdown: ui::ReviewActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |cx| {
-                app.update(cx, |app, cx| app.export_review_markdown_file(cx))
-                    .ok();
-            }
-        });
-        let on_export_multi_repo: ui::ReviewWindowActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |window, cx| {
-                let ws_id = app
-                    .update(cx, |app, cx| {
-                        let active_ws = app.active_tab().and_then(|tab| {
-                            let t = tab.read(cx);
-                            app.tab_state
-                                .workspaces
-                                .workspace_for_repo_id(&t.session_id)
-                                .or_else(|| {
-                                    let path = app.persisted_tab_path_for(t);
-                                    app.tab_state.workspaces.workspace_for_repo(&path)
-                                })
-                                .map(|ws| ws.id.clone())
-                        });
-                        app.open_multi_repo_review_export_dialog(active_ws, window, cx);
-                    })
-                    .ok();
-                let _ = ws_id;
-            }
-        });
-        let on_save: ui::ReviewWindowActionCallback = std::rc::Rc::new({
+        let on_export_markdown: githunk_plugin_review_api::ReviewActionCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.export_review_markdown_file(cx))
+                        .ok();
+                }
+            });
+        let on_export_multi_repo: githunk_plugin_review_api::ReviewWindowActionCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |window, cx| {
+                    let ws_id = app
+                        .update(cx, |app, cx| {
+                            let active_ws = app.active_tab().and_then(|tab| {
+                                let t = tab.read(cx);
+                                app.tab_state
+                                    .workspaces
+                                    .workspace_for_repo_id(&t.session_id)
+                                    .or_else(|| {
+                                        let path = app.persisted_tab_path_for(t);
+                                        app.tab_state.workspaces.workspace_for_repo(&path)
+                                    })
+                                    .map(|ws| ws.id.clone())
+                            });
+                            app.open_multi_repo_review_export_dialog(active_ws, window, cx);
+                        })
+                        .ok();
+                    let _ = ws_id;
+                }
+            });
+        let on_save: githunk_plugin_review_api::ReviewWindowActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |window, cx| {
                 app.update(cx, |app, cx| app.save_review(window, cx)).ok();
             }
         });
-        let on_toggle_collapsed: ui::ReviewActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |cx| {
-                app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx))
-                    .ok();
-            }
-        });
-        let on_toggle_annotations_visible: ui::ReviewActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |cx| {
-                app.update(cx, |app, cx| app.toggle_annotations_visible(cx))
-                    .ok();
-            }
-        });
-        let props = ui::ReviewBarProps {
+        let on_toggle_collapsed: githunk_plugin_review_api::ReviewActionCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx))
+                        .ok();
+                }
+            });
+        let on_toggle_annotations_visible: githunk_plugin_review_api::ReviewActionCallback =
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.toggle_annotations_visible(cx))
+                        .ok();
+                }
+            });
+        let props = githunk_plugin_review_api::ReviewBarProps {
             collapsed: self.review_panel_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
@@ -499,9 +518,9 @@ impl AppShell {
             annotations_visible: state.annotations_visible,
             comments: state.comments,
         };
-        Some(ui::render_review_bar_pane_parts(
+        Some(renderer.render_pane_parts(
             props,
-            ui::ReviewBarCallbacks {
+            githunk_plugin_review_api::ReviewBarCallbacks {
                 on_toggle_collapsed,
                 on_set_finish_tab,
                 on_set_filter,

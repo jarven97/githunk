@@ -405,6 +405,12 @@ impl AppShell {
                 decorated_lines.get(text).cloned().unwrap_or_default()
             }));
         }
+        let review_pane = self
+            .plugin_views_for_slot(crate::plugin::ViewSlot::InspectorSection)
+            .into_iter()
+            .any(|v| v.id == githunk_plugin_review_api::REVIEW_INSPECTOR_VIEW_ID)
+            .then(|| self.render_review_bar_pane_parts(cx))
+            .flatten();
         ui::render_commit_detail(
             ui::CommitDetailProps {
                 tab,
@@ -417,7 +423,7 @@ impl AppShell {
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
                 review_collapsed: self.review_panel_collapsed,
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
-                review_pane: self.render_review_bar_pane_parts(cx),
+                review_pane,
                 files_body_override: Some(files_body),
             },
             callbacks,

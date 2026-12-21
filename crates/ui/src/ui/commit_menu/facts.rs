@@ -24,8 +24,9 @@ pub type CommitOpenAuthorActivityFn = Rc<dyn Fn(String, String, &mut Window, &mu
 pub type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
 pub type CommitClearVisFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
 pub type CommitToggleVisFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
-pub type CommitBranchReviewFn = Rc<dyn Fn(String, bool, &mut App)>;
-pub type CommitClearBookmarkFn = Rc<dyn Fn(String, &mut App)>;
+pub type CommitBranchPluginItemsFn =
+    Rc<dyn Fn(&App) -> Vec<githunk_plugin_api::UiItemContribution>>;
+pub type CommitRunBranchPluginItemFn = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct CommitMenuHost {
@@ -47,8 +48,8 @@ pub struct CommitMenuHost {
     pub clear_history_visibility: CommitClearVisFn,
     pub toggle_solo: CommitToggleVisFn,
     pub toggle_hide: CommitToggleVisFn,
-    pub start_branch_review: CommitBranchReviewFn,
-    pub clear_branch_bookmark: CommitClearBookmarkFn,
+    pub branch_plugin_items: CommitBranchPluginItemsFn,
+    pub run_branch_plugin_item: CommitRunBranchPluginItemFn,
 }
 
 #[derive(Clone)]

@@ -393,10 +393,20 @@ impl AppShell {
                     plugins_and_nav::AppShellNavigator::new(cx.weak_entity()),
                 )),
             ));
+        let review_bridge = Rc::new(plugins_and_nav::WorkbenchReviewBridge::new(
+            cx.weak_entity(),
+        ));
+        plugins
+            .services()
+            .provide::<githunk_plugin_review_api::ReviewWorkbenchBridgeKey>(Rc::clone(
+                &review_bridge,
+            )
+                as Rc<dyn githunk_plugin_review_api::ReviewWorkbenchBridge>);
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
             review_store: None,
             plugin_settings: std::rc::Rc::clone(plugins.settings_store()),
+            enabled_nav_dimensions: Vec::new(),
             host: Arc::clone(&host),
             open_repo_tabs: Vec::new(),
             workspaces: workspaces.clone(),
@@ -418,6 +428,7 @@ impl AppShell {
             host,
             platform_callbacks,
             plugins,
+            review_bridge,
             titlebar_view,
             sidebar_view,
             host_adapter,

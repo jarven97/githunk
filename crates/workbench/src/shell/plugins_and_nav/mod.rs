@@ -96,6 +96,7 @@ impl AppShell {
             cx,
         );
         self.apply_plugin_keybindings_only(cx);
+        self.sync_activity_host_state(cx);
     }
 
     pub(crate) fn apply_plugin_keybindings_only(&self, cx: &mut App) {
@@ -216,6 +217,26 @@ impl AppShell {
                 },
                 cx,
             );
+        }
+        self.sync_activity_host_state(cx);
+        if plugin_id == githunk_plugin_review_api::REVIEW_PLUGIN_ID {
+            let mut left_report_without_activity = false;
+            if let Some(view) = self.activity_view.clone() {
+                let was_report =
+                    view.read(cx).current_dimension() == githunk_activity::ActivityDimension::MonthlyReport;
+                view.update(cx, |view, cx| {
+                    view.on_review_plugin_state_changed(enabled, cx);
+                });
+                if !enabled
+                    && was_report
+                    && !self.is_plugin_active_or_lazy(githunk_activity::ActivityPlugin::ID)
+                {
+                    left_report_without_activity = true;
+                }
+            }
+            if left_report_without_activity && self.tab_state.hub_section == HubSection::Activity {
+                self.tab_state.hub_section = HubSection::Workspaces;
+            }
         }
         githunk_file_tree::set_global_file_icon_registry(
             Rc::new(self.plugins.file_icons().clone()),
@@ -419,43 +440,20 @@ impl AppShell {
                 self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
                 self.add_terminal_session(window, cx);
             }
-            "review.add_comment" => {
-                if let Some(path) = self.active_code_file_path(cx) {
-                    self.begin_review_comment(
-                        review::CommentSelection {
-                            path,
-                            side: None,
-                            start_line: None,
-                            end_line: None,
-                        },
-                        window,
-                        cx,
-                    );
-                }
-            }
-            "review.start_branch_incremental" => {
-                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
-                    self.start_branch_review(branch, review::BranchReviewMode::Incremental, cx);
-                }
-            }
-            "review.start_branch_base" => {
-                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
-                    self.start_branch_review(branch, review::BranchReviewMode::Base, cx);
-                }
-            }
-            "review.clear_bookmark" => {
-                if let Some(branch) = self.active_repo_info(cx).and_then(|repo| repo.head_branch) {
-                    self.clear_branch_bookmark(branch, cx);
-                }
-            }
-            "review.export_multi_repo" => {
-                self.open_multi_repo_review_export_dialog(None, window, cx);
-            }
-            "review.toggle_annotations" => {
-                self.toggle_annotations_visible(cx);
-            }
             _ => {}
         }
+    }
+
+    pub fn execute_branch_plugin_command(
+        &mut self,
+        command_id: &str,
+        branch: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.review_bridge.set_target_branch(Some(branch));
+        self.execute_plugin_command(command_id, window, cx);
+        self.review_bridge.set_target_branch(None);
     }
 
     /// Broadcasts a read-only [`crate::plugin::WorkbenchEvent`] to all active
@@ -655,6 +653,8 @@ impl AppShell {
 
 
 mod navigator;
+mod review_bridge;
 pub(super) use navigator::AppShellNavigator;
 #[cfg(test)]
 pub(super) use navigator::parse_hex_oid;
+pub(crate) use review_bridge::WorkbenchReviewBridge;

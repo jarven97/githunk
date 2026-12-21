@@ -3,14 +3,16 @@ pub mod charts;
 pub mod export;
 pub mod heatmap;
 pub mod model;
-pub mod monthly_report;
 pub mod plugin;
 pub mod scanner;
 pub mod sidebar;
 pub mod types;
 pub mod view;
 
-pub use plugin::{ActivityOpenCommand, ActivityPlugin, ActivityRefreshCommand};
+pub use plugin::{
+    ACTIVITY_ALL_REPOS_VIEW_ID, ACTIVITY_AUTHOR_VIEW_ID, ActivityOpenCommand, ActivityPlugin,
+    ActivityRefreshCommand,
+};
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -29,7 +31,8 @@ pub use types::{
     ActivityExtraCardRendererFn, ActivityHost, ActivityLabels, ActivityLaunchTarget,
     ActivityPreferences, ActivityRepoSnapshotInput, ActivitySummaryFn, AsyncActivityBackend,
     AsyncFormatReviewMarkdownFn, AsyncReviewStoreFn, BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS,
-    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
+    EnabledNavDimensionsFn, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
+    REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
 };
 pub use view::ActivityView;
 

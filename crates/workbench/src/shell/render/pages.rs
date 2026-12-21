@@ -23,9 +23,11 @@ impl AppShell {
             let app_handle = cx.weak_entity();
             let app_nav_activity = app_handle.clone();
             let activity_labels = githunk_activity::ActivityLabels::localized();
+            let enabled_nav_dims = self.enabled_hub_navigation_dimensions();
             let navigation_rail = githunk_activity::render_navigation_rail(
                 true,
                 githunk_activity::ActivityDimension::AllRepositories,
+                &enabled_nav_dims,
                 false,
                 &activity_labels,
                 std::rc::Rc::new(|_, _| {}),

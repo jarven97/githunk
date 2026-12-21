@@ -52,6 +52,24 @@ impl AppShell {
         }
     }
 
+    pub fn enabled_hub_navigation_dimensions(&self) -> Vec<githunk_activity::ActivityDimension> {
+        self.plugin_views_for_slot(crate::plugin::ViewSlot::NavigationPage)
+            .into_iter()
+            .filter_map(|view| match view.id {
+                githunk_activity::ACTIVITY_ALL_REPOS_VIEW_ID => {
+                    Some(githunk_activity::ActivityDimension::AllRepositories)
+                }
+                githunk_activity::ACTIVITY_AUTHOR_VIEW_ID => {
+                    Some(githunk_activity::ActivityDimension::Author)
+                }
+                githunk_plugin_review_api::REVIEW_REPORT_VIEW_ID => {
+                    Some(githunk_activity::ActivityDimension::MonthlyReport)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn sync_activity_host_state(&self, cx: &mut App) {
         let open_repo_tabs: Vec<(String, githunk_core::RepoOrigin, PathBuf)> = self
             .repository_tabs()
@@ -65,12 +83,14 @@ impl AppShell {
             })
             .collect();
         let services = self.services.clone();
-        let review_store = Some(self.review_store());
+        let review_store = self.is_review_plugin_active().then(|| self.review_store());
+        let enabled_nav_dimensions = self.enabled_hub_navigation_dimensions();
         let host = Arc::clone(&self.host);
         let workspaces = self.tab_state.workspaces.clone();
         self.activity_host_state.update(cx, |state, _| {
             state.services = services;
             state.review_store = review_store;
+            state.enabled_nav_dimensions = enabled_nav_dimensions;
             state.host = host;
             state.open_repo_tabs = open_repo_tabs;
             state.workspaces = workspaces;
@@ -330,6 +350,23 @@ impl AppShell {
                         })
                         .ok();
                     });
+                }
+            })),
+            enabled_nav_dimensions: Some(std::rc::Rc::new({
+                let host_state = host_state.clone();
+                move |cx| host_state.read(cx).enabled_nav_dimensions.clone()
+            })),
+            render_monthly_report: Some(std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |props, callbacks, window, cx| {
+                    let renderer = app.upgrade().and_then(|entity| {
+                        entity
+                            .read(cx)
+                            .plugins
+                            .services()
+                            .get::<githunk_plugin_review_api::ReviewMonthlyReportRendererKey>()
+                    });
+                    renderer.map(|r| r.render_report(props, callbacks, window, cx))
                 }
             })),
         };

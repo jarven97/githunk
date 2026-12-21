@@ -828,40 +828,25 @@ pub(super) fn build(
                     );
                 }
                 if let Some(review_branch) = review_branch.clone() {
-                    if compare_commit.is_some() {
-                        submenu = submenu.separator();
+                    let plugin_items = (compare_target.host.branch_plugin_items)(cx);
+                    if !plugin_items.is_empty() {
+                        if compare_commit.is_some() {
+                            submenu = submenu.separator();
+                        }
+                        for item in plugin_items {
+                            let on_run = compare_target.host.run_branch_plugin_item.clone();
+                            let command_id = item.id;
+                            let branch_name = review_branch.clone();
+                            submenu = submenu.item(
+                                PopupMenuItem::new(item.label)
+                                    .icon(Icon::new(item.icon))
+                                    .disabled(custom_disabled)
+                                    .on_click(move |_, window, cx| {
+                                        on_run(command_id.clone(), branch_name.clone(), window, cx);
+                                    }),
+                            );
+                        }
                     }
-                    let on_incremental = compare_target.host.start_branch_review.clone();
-                    let incremental_branch = review_branch.clone();
-                    let on_base = compare_target.host.start_branch_review.clone();
-                    let base_branch = review_branch.clone();
-                    let on_clear = compare_target.host.clear_branch_bookmark.clone();
-                    let clear_branch = review_branch;
-                    submenu = submenu
-                        .item(
-                            PopupMenuItem::new(crate::t!("review.menu.incremental").to_string())
-                                .icon(Icon::new(IconName::MessageSquare))
-                                .disabled(custom_disabled)
-                                .on_click(move |_, _, cx| {
-                                    on_incremental(incremental_branch.clone(), false, cx);
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(crate::t!("review.menu.compare_base").to_string())
-                                .icon(Icon::new(IconName::GitBranch))
-                                .disabled(custom_disabled)
-                                .on_click(move |_, _, cx| {
-                                    on_base(base_branch.clone(), true, cx);
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(crate::t!("review.menu.clear_bookmark").to_string())
-                                .icon(Icon::new(IconName::X))
-                                .disabled(custom_disabled)
-                                .on_click(move |_, _, cx| {
-                                    on_clear(clear_branch.clone(), cx);
-                                }),
-                        );
                 }
                 if let Some(commit) = compare_commit.as_ref() {
                     let author_email = commit.author_email().to_owned();

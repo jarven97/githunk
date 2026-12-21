@@ -40,7 +40,8 @@ use crate::shell::ActiveDiff;
 use githunk_ui::state::{Comparison, RepoTab};
 
 /// Filter applied to the sidebar review comment navigator.
-pub use githunk_ui::review::{ActiveReviewPopover, ReviewCommentFilter, ReviewPopoverMode};
+pub use githunk_plugin_review_api::ReviewCommentFilter;
+pub use githunk_ui::review::{ActiveReviewPopover, ReviewPopoverMode};
 pub struct ReviewContext {
     pub key: String,
     pub repo_id: String,
@@ -276,7 +277,29 @@ impl AppShell {
         join_safe_submodule_dir(&root, submodule_path)
     }
 
+    pub fn is_review_plugin_active(&self) -> bool {
+        self.plugins
+            .services()
+            .has::<githunk_plugin_review_api::ReviewStoreServiceKey>()
+    }
+
+    pub(crate) fn clear_active_review_overlays(&mut self, cx: &mut Context<Self>) {
+        self.review.active_popover = None;
+        self.review.pending = None;
+        self.review.pending_extra_snippets.clear();
+        self.review.appending_snippet_target = None;
+        self.review.editing_comment_id = None;
+        self.review.finish_popover_open = false;
+        self.review.pending_jump_popover = None;
+        self.review.pending_clear_comment_input = false;
+        self.review.pending_set_comment_input = None;
+        cx.notify();
+    }
+
     pub fn review_context(&self, cx: &App) -> Option<ReviewContext> {
+        if !self.is_review_plugin_active() {
+            return None;
+        }
         let tab = self.active_tab()?;
         let branch = self.review.branch_context.as_ref();
         self.review_context_for_tab(&tab, branch, cx)
@@ -288,6 +311,9 @@ impl AppShell {
         branch: Option<&BranchReviewContext>,
         cx: &App,
     ) -> Option<ReviewContext> {
+        if !self.is_review_plugin_active() {
+            return None;
+        }
         let tab_ref = tab.read(cx);
         // Working Tree changes are excluded from review & inline annotations.
         if matches!(
