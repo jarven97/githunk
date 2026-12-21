@@ -351,7 +351,6 @@ pub(super) fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
         router,
         services: Rc::clone(host.services()),
         settings: host.settings_store().scoped("test"),
-        reviews_dir: PathBuf::from("/tmp/reviews"),
         open_repository: Rc::new(|_, _, _| {}),
         refresh_active_tab: Rc::new(|_| {}),
         notify: Rc::new(|_| {}),

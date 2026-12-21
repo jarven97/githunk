@@ -327,7 +327,6 @@ impl AppShell {
             router: Rc::clone(&self.services.router),
             services: Rc::clone(self.plugins.services()),
             settings: self.plugins.settings_store().scoped(""),
-            reviews_dir: self.reviews_dir.clone(),
             open_repository: Rc::new(move |origin, path, cx| {
                 let app_open = app_open.clone();
                 cx.defer(move |cx| {

@@ -381,9 +381,8 @@ impl AppShell {
             .activity
             .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
-        let reviews_dir = self.reviews_dir.clone();
         let view = cx.new(|cx| {
-            githunk_activity::ActivityView::new(prefs, cache_dir, reviews_dir, host, window, cx)
+            githunk_activity::ActivityView::new(prefs, cache_dir, host, window, cx)
         });
         view.update(cx, |view, cx| view.refresh(false, cx));
         self.activity_view = Some(view.clone());

@@ -110,7 +110,6 @@ fn select_dimension_before_scan_preserves_loading_skeleton_and_avoids_double_sca
         ActivityView::new(
             ActivityPreferences::default(),
             temp_dir.join("cache"),
-            temp_dir.join("reviews"),
             host,
             window,
             cx,
@@ -149,7 +148,6 @@ fn refresh_if_needed_reuses_warm_cache_until_sources_change(cx: &mut gpui_kit::T
         ActivityView::new(
             ActivityPreferences::default(),
             temp_dir.join("cache"),
-            temp_dir.join("reviews"),
             host,
             window,
             cx,
@@ -206,7 +204,6 @@ fn mark_repo_dirty_defers_rescan_until_refresh_if_needed(cx: &mut gpui_kit::Test
         ActivityView::new(
             ActivityPreferences::default(),
             temp_dir.join("cache"),
-            temp_dir.join("reviews"),
             host,
             window,
             cx,
@@ -258,7 +255,6 @@ fn select_dimension_switches_immediately_with_skeleton_then_finishes_in_backgrou
         ActivityView::new(
             ActivityPreferences::default(),
             temp_dir.join("cache"),
-            temp_dir.join("reviews"),
             host,
             window,
             cx,
@@ -372,7 +368,6 @@ fn host_update_reentrancy_never_reads_leased_parent_entity(cx: &mut gpui_kit::Te
                 ActivityView::new(
                     ActivityPreferences::default(),
                     temp_dir.join("cache"),
-                    temp_dir.join("reviews"),
                     host,
                     window,
                     cx,

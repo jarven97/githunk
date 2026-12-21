@@ -216,7 +216,6 @@ pub struct PluginContext {
     pub router: Rc<dyn BackendRouter>,
     pub services: Rc<ServiceRegistry>,
     pub settings: PluginSettingsScope,
-    pub reviews_dir: PathBuf,
     pub open_repository: Rc<dyn Fn(RepoOrigin, PathBuf, &mut App)>,
     pub refresh_active_tab: Rc<dyn Fn(&mut App)>,
     pub notify: Rc<dyn Fn(&mut App)>,

@@ -465,7 +465,6 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         router,
         services: Rc::clone(host.services()),
         settings: host.settings_store().scoped("p.toggle"),
-        reviews_dir: std::path::PathBuf::new(),
         open_repository: Rc::new(|_, _, _| {}),
         refresh_active_tab: Rc::new(|_| {}),
         notify: Rc::new(|_| {}),

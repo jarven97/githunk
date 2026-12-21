@@ -130,7 +130,6 @@ impl ActivityView {
     pub fn new(
         prefs: ActivityPreferences,
         cache_dir: PathBuf,
-        _reviews_dir: PathBuf,
         host: ActivityHost,
         window: &mut Window,
         cx: &mut Context<Self>,
