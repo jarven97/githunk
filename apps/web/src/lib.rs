@@ -1,5 +1,7 @@
 pub mod assets;
+#[cfg(feature = "plugin-pet")]
 mod pet_canvas;
+#[cfg(feature = "plugin-terminal")]
 mod terminal_command;
 
 use std::cell::RefCell;
@@ -28,9 +30,10 @@ pub use githunk_ui::{CommandPalettePresentation, ShellPlatformCallbacks, WindowC
 use githunk_workbench::AppShell;
 use githunk_workbench::shell::{AppBootstrapPaths, StartupConfig, apply_theme};
 pub use githunk_workbench::shell::{apply_locale_direct, apply_theme_direct};
+#[cfg(feature = "plugin-pet")]
+use gpui_kit::{InteractiveElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement};
 use gpui_kit::{
-    App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, StyleRefinement, Styled, TaskExt, Window,
+    App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, TaskExt, Window,
     WindowOptions, div,
 };
 
@@ -109,21 +112,29 @@ pub(crate) fn standalone_web_platform_callbacks() -> ShellPlatformCallbacks {
     }
 }
 
-/// Creates a standalone `AppShell` entity preloaded with the in-memory demo repository.
+/// Attaches compiled-in web plugins to an `AppShell`.
 pub(crate) fn attach_web_plugins(
     app: AppShell,
-    review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
+    #[cfg(feature = "plugin-review")] review_store: Rc<
+        dyn githunk_plugin_review_api::AsyncReviewStore,
+    >,
 ) -> AppShell {
-    app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()))
-        .with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()))
-        .with_plugin(std::rc::Rc::new(
-            githunk_terminal::TerminalPlugin::new()
-                .with_backend_factory(std::rc::Rc::new(terminal_command::CommandTerminalFactory)),
-        ))
-        .with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()))
-        .with_plugin(std::rc::Rc::new(
-            githunk_plugin_review_ui::ReviewPlugin::new(review_store),
-        ))
+    #[cfg(feature = "plugin-pet")]
+    let app = app.with_plugin(std::rc::Rc::new(githunk_pet::PetPlugin::new()));
+    #[cfg(feature = "plugin-activity")]
+    let app = app.with_plugin(std::rc::Rc::new(githunk_activity::ActivityPlugin::new()));
+    #[cfg(feature = "plugin-terminal")]
+    let app = app.with_plugin(std::rc::Rc::new(
+        githunk_terminal::TerminalPlugin::new()
+            .with_backend_factory(std::rc::Rc::new(terminal_command::CommandTerminalFactory)),
+    ));
+    #[cfg(feature = "plugin-log-panel")]
+    let app = app.with_plugin(std::rc::Rc::new(githunk_workbench::LogPanelPlugin::new()));
+    #[cfg(feature = "plugin-review")]
+    let app = app.with_plugin(std::rc::Rc::new(
+        githunk_plugin_review_ui::ReviewPlugin::new(review_store),
+    ));
+    app
 }
 
 pub fn create_demo_app_shell(window: &mut Window, cx: &mut App) -> Entity<AppShell> {
@@ -142,6 +153,7 @@ pub fn create_demo_app_shell_with_callbacks(
     let paths = web_bootstrap_paths();
     let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
     cx.new(|cx| {
+        #[cfg(feature = "plugin-review")]
         let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
             Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
         let mut app = attach_web_plugins(
@@ -154,6 +166,7 @@ pub fn create_demo_app_shell_with_callbacks(
                 window,
                 cx,
             ),
+            #[cfg(feature = "plugin-review")]
             review_store,
         );
         app.mount_plugins(cx);

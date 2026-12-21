@@ -15,12 +15,15 @@ use super::actions::render_state_badge;
 use super::*;
 
 impl ForgeSidebarPanelView {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_body(
         &self,
         prefix: &str,
         provider: &Rc<dyn ForgeProvider>,
         repo: &ForgeRepoRef,
         item_count: usize,
+        matched_count: usize,
+        search_query: &str,
         colors: &gpui_kit::component::ThemeColor,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
@@ -125,6 +128,53 @@ impl ForgeSidebarPanelView {
                     ForgeSidebarMode::Issues => tr("暂无 Issue", "No Issues"),
                 })
                 .into_any_element()
+        } else if matched_count == 0 && !search_query.trim().is_empty() {
+            let query_preview = search_query.trim().to_owned();
+            div()
+                .flex_1()
+                .p_3()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(if is_zh_locale() {
+                            format!("未找到匹配 \"{query_preview}\" 的结果")
+                        } else {
+                            format!("No results matching \"{query_preview}\"")
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-empty-clear-search")))
+                                .secondary()
+                                .xsmall()
+                                .label(tr("清除搜索", "Clear search"))
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.clear_search(window, cx);
+                                })),
+                        )
+                        .when(self.has_more && !self.loading_more, |row| {
+                            row.child(
+                                Button::new(SharedString::from(format!("{prefix}-empty-load-more")))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(tr("加载更多", "Load More"))
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.load_more(cx);
+                                    })),
+                            )
+                        }),
+                )
+                .into_any_element()
         } else {
             let host_api = self.host.clone();
             let remote_name_for_fetch = self
@@ -148,7 +198,11 @@ impl ForgeSidebarPanelView {
 
             match self.mode {
                 ForgeSidebarMode::PullRequests => {
-                    for pr in &self.prs {
+                    for pr in self
+                        .prs
+                        .iter()
+                        .filter(|pr| matches_pr_search(pr, search_query))
+                    {
                         let number = pr.number;
                         let url = pr.url.clone();
                         let refspec = provider.pr_fetch_refspec(number);
@@ -306,7 +360,11 @@ let on_submitted: Rc<
                     }
                 }
                 ForgeSidebarMode::Issues => {
-                    for issue in &self.issues {
+                    for issue in self
+                        .issues
+                        .iter()
+                        .filter(|issue| matches_issue_search(issue, search_query))
+                    {
                         let number = issue.number;
                         let url = issue.url.clone();
                         let branch_cmd = format!(

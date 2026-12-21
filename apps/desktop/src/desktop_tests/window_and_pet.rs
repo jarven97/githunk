@@ -1,3 +1,4 @@
+#[cfg(feature = "plugin-pet")]
 use super::*;
 
 #[test]
@@ -96,6 +97,7 @@ fn resolve_initial_window_bounds_clamps_across_monitors_and_unplugged_displays()
     );
 }
 
+#[cfg(feature = "plugin-pet")]
 #[gpui_kit::test]
 fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
@@ -211,6 +213,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
     fs::remove_file(path).expect("remove desktop pet settings fixture");
 }
 
+#[cfg(feature = "plugin-pet")]
 #[gpui_kit::test]
 fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::WindowExt as _;
@@ -321,6 +324,7 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
     cx.run_until_parked();
 }
 
+#[cfg(feature = "plugin-pet")]
 #[gpui_kit::test]
 fn desktop_starts_without_pet_plugin_and_dynamically_attaches_on_toggle(
     cx: &mut gpui_kit::TestAppContext,

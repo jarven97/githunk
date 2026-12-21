@@ -260,20 +260,41 @@ pub(crate) fn render_entry<V: Render>(
         })
         .when(
             !compact && visibility_state != EntryVisibilityState::Normal,
-            |this| {
-                let (icon_name, icon_color) = match visibility_state {
-                    EntryVisibilityState::Soloed => (AssetIconName::Eye, colors.success),
-                    EntryVisibilityState::Hidden => {
-                        (AssetIconName::EyeOff, colors.muted_foreground)
-                    }
-                    EntryVisibilityState::Normal => unreachable!(),
-                };
-                this.child(
-                    Icon::new(icon_name)
+            |this| match (visibility_state, entry_visibility_target(&entry)) {
+                (EntryVisibilityState::Soloed, Some(solo_target)) => {
+                    let stop_solo_label = crate::t!("sidebar_menu.stop_solo").to_string();
+                    let solo_host = host.clone();
+                    let solo_tab = tab.clone();
+                    this.child(
+                        Button::new(namespaced_id(&element_id, "sidebar-entry-stop-solo"))
+                            .icon(Icon::new(AssetIconName::Eye).size_3())
+                            .xsmall()
+                            .ghost()
+                            .p_0()
+                            .focus_ring(false)
+                            .flex_none()
+                            .text_color(colors.success)
+                            .tooltip(stop_solo_label.clone())
+                            .accessibility_label(stop_solo_label)
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                (solo_host.on_toggle_solo)(&solo_tab, solo_target.clone(), cx);
+                            }),
+                    )
+                }
+                (EntryVisibilityState::Soloed, None) => this.child(
+                    Icon::new(AssetIconName::Eye)
                         .size_3()
                         .flex_none()
-                        .text_color(icon_color),
-                )
+                        .text_color(colors.success),
+                ),
+                (EntryVisibilityState::Hidden, _) => this.child(
+                    Icon::new(AssetIconName::EyeOff)
+                        .size_3()
+                        .flex_none()
+                        .text_color(colors.muted_foreground),
+                ),
+                (EntryVisibilityState::Normal, _) => unreachable!(),
             },
         )
         .when(!compact, |this| {

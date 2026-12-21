@@ -46,3 +46,78 @@ fn loads_pr_template_from_worktree_when_present() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn matches_pr_search_filters_by_number_title_author_branches_and_labels() {
+    use githunk_plugin_forge_api::{
+        CiState, ForgeItemState, ForgeLabel, ForgeUser, PullRequestSummary,
+    };
+
+    let pr = PullRequestSummary {
+        number: 142,
+        title: "Add Forge Sidebar Search".to_owned(),
+        state: ForgeItemState::Open,
+        is_draft: false,
+        author: ForgeUser {
+            login: "jarven97".to_owned(),
+            display_name: None,
+            avatar_url: None,
+        },
+        source_branch: "feat/forge-search".to_owned(),
+        target_branch: "main".to_owned(),
+        url: String::new(),
+        labels: vec![ForgeLabel {
+            name: "enhancement".to_owned(),
+            color: None,
+        }],
+        ci_state: CiState::Success,
+        comments_count: 2,
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+
+    assert!(super::matches_pr_search(&pr, ""));
+    assert!(super::matches_pr_search(&pr, "   "));
+    assert!(super::matches_pr_search(&pr, "#142"));
+    assert!(super::matches_pr_search(&pr, "142"));
+    assert!(super::matches_pr_search(&pr, "sidebar search"));
+    assert!(super::matches_pr_search(&pr, "@jarven97 feat/forge"));
+    assert!(super::matches_pr_search(&pr, "MAIN enhancement"));
+    assert!(!super::matches_pr_search(&pr, "#143"));
+    assert!(!super::matches_pr_search(&pr, "sidebar missing-token"));
+}
+
+#[test]
+fn matches_issue_search_filters_by_number_title_author_labels_and_assignees() {
+    use githunk_plugin_forge_api::{ForgeItemState, ForgeLabel, ForgeUser, IssueSummary};
+
+    let issue = IssueSummary {
+        number: 88,
+        title: "Ctrl+Shift+F selection race".to_owned(),
+        state: ForgeItemState::Open,
+        author: ForgeUser {
+            login: "alice".to_owned(),
+            display_name: None,
+            avatar_url: None,
+        },
+        labels: vec![ForgeLabel {
+            name: "bug".to_owned(),
+            color: None,
+        }],
+        assignees: vec![ForgeUser {
+            login: "bob".to_owned(),
+            display_name: None,
+            avatar_url: None,
+        }],
+        url: String::new(),
+        comments_count: 1,
+        created_at: String::new(),
+        updated_at: String::new(),
+    };
+
+    assert!(super::matches_issue_search(&issue, ""));
+    assert!(super::matches_issue_search(&issue, "#88"));
+    assert!(super::matches_issue_search(&issue, "ctrl+shift+f BUG"));
+    assert!(super::matches_issue_search(&issue, "@alice bob"));
+    assert!(!super::matches_issue_search(&issue, "bug @charlie"));
+}

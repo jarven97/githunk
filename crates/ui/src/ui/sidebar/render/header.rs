@@ -466,6 +466,21 @@ pub(crate) enum EntryVisibilityState {
     Hidden,
 }
 
+pub(crate) fn entry_visibility_target(entry: &SidebarEntry) -> Option<VisibilityTarget> {
+    if let Some(host) = &entry.remote_host {
+        return Some(VisibilityTarget::Remote(host.clone()));
+    }
+    if let Some(SidebarTarget::Branch(name)) = &entry.target {
+        if entry.group == SidebarGroup::Remote {
+            return Some(VisibilityTarget::RemoteBranch(name.clone()));
+        }
+        if entry.group == SidebarGroup::Local {
+            return Some(VisibilityTarget::LocalBranch(name.clone()));
+        }
+    }
+    None
+}
+
 pub(crate) fn entry_visibility_state(
     entry: &SidebarEntry,
     visibility: &HistoryVisibility,
@@ -673,7 +688,8 @@ pub(crate) fn entry_hover_tooltip(
 
 #[cfg(test)]
 mod tests {
-    use super::entry_hover_tooltip;
+    use super::{entry_hover_tooltip, entry_visibility_target};
+    use crate::ui::sidebar::{SidebarEntry, SidebarGroup, SidebarTarget, VisibilityTarget};
 
     #[test]
     fn entry_hover_tooltip_prefers_explicit_and_uses_plain_fallback_label() {
@@ -686,5 +702,51 @@ mod tests {
             Some("feature/auth/login".into())
         );
         assert_eq!(entry_hover_tooltip(None, "".into()), None);
+    }
+
+    #[test]
+    fn entry_visibility_target_maps_local_remote_branch_and_host_entries() {
+        let make_entry = |group: SidebarGroup, label: &str| SidebarEntry {
+            id: gpui_kit::ElementId::Name(label.to_owned().into()),
+            group,
+            label: label.to_owned().into(),
+            search_text: None,
+            accessibility_label: None,
+            tooltip: None,
+            suffix: None,
+            worktree_meta: None,
+            submodule_meta: None,
+            active: false,
+            depth: 0,
+            folder: None,
+            remote_host: None,
+            action: crate::ui::sidebar::model::EntryAction::Select,
+            target: None,
+        };
+
+        let mut local = make_entry(SidebarGroup::Local, "main");
+        local.target = Some(SidebarTarget::Branch("main".into()));
+        assert_eq!(
+            entry_visibility_target(&local),
+            Some(VisibilityTarget::LocalBranch("main".into()))
+        );
+
+        let mut remote_branch = make_entry(SidebarGroup::Remote, "origin/main");
+        remote_branch.target = Some(SidebarTarget::Branch("origin/main".into()));
+        assert_eq!(
+            entry_visibility_target(&remote_branch),
+            Some(VisibilityTarget::RemoteBranch("origin/main".into()))
+        );
+
+        let mut remote_host = make_entry(SidebarGroup::Remote, "origin");
+        remote_host.remote_host = Some("origin".into());
+        assert_eq!(
+            entry_visibility_target(&remote_host),
+            Some(VisibilityTarget::Remote("origin".into()))
+        );
+
+        let mut tag = make_entry(SidebarGroup::Tags, "v1.0.0");
+        tag.target = Some(SidebarTarget::Tag("v1.0.0".into()));
+        assert_eq!(entry_visibility_target(&tag), None);
     }
 }

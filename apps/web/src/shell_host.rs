@@ -8,22 +8,29 @@ use super::*;
 /// normally.
 pub struct WebShellHost {
     content: Entity<AppShell>,
+    #[cfg(feature = "plugin-pet")]
     pet_controller: Option<Entity<githunk_pet::PetController>>,
+    #[cfg(feature = "plugin-pet")]
     pet_overlay: Option<Entity<githunk_pet::PetRoamOverlayView>>,
+    #[cfg(feature = "plugin-pet")]
     context_menu_host: Option<Entity<pet_canvas::WebPetContextMenuHost>>,
     embedded: bool,
+    #[cfg(feature = "plugin-pet")]
     cache_content: bool,
+    #[cfg(feature = "plugin-pet")]
     _pet_overlay_sub: Option<gpui_kit::Subscription>,
+    #[cfg(feature = "plugin-pet")]
     _shell_sub: gpui_kit::Subscription,
-    #[cfg(target_family = "wasm")]
+    #[cfg(all(feature = "plugin-pet", target_family = "wasm"))]
     window_handle: Option<gpui_kit::AnyWindowHandle>,
-    #[cfg(target_family = "wasm")]
+    #[cfg(all(feature = "plugin-pet", target_family = "wasm"))]
     _pet_canvas_host: Option<Rc<pet_canvas::WebPetCanvasHost>>,
-    #[cfg(target_family = "wasm")]
+    #[cfg(all(feature = "plugin-pet", target_family = "wasm"))]
     _pet_canvas_subs: Vec<gpui_kit::Subscription>,
 }
 
 impl WebShellHost {
+    #[cfg(feature = "plugin-pet")]
     fn observe_pet_overlay(
         pet_overlay: &Entity<githunk_pet::PetRoamOverlayView>,
         cx: &mut Context<Self>,
@@ -39,6 +46,7 @@ impl WebShellHost {
         (cache_content, sub)
     }
 
+    #[cfg(feature = "plugin-pet")]
     fn sync_pet_runtime(&mut self, cx: &mut Context<Self>) {
         let next_pet = self
             .content
@@ -146,15 +154,17 @@ impl WebShellHost {
     }
 
     fn wrap(shell: Entity<AppShell>, window: &Window, cx: &mut App) -> Entity<Self> {
-        #[cfg(target_family = "wasm")]
+        #[cfg(all(feature = "plugin-pet", target_family = "wasm"))]
         let window_handle = Some(window.window_handle());
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(all(feature = "plugin-pet", target_family = "wasm")))]
         let _ = window;
 
         cx.new(|cx| {
+            #[cfg(feature = "plugin-pet")]
             let shell_sub = cx.observe(&shell, |this: &mut Self, _, cx| {
                 this.sync_pet_runtime(cx);
             });
+            #[cfg(feature = "plugin-pet")]
             let mut host = Self {
                 content: shell,
                 pet_controller: None,
@@ -171,16 +181,26 @@ impl WebShellHost {
                 #[cfg(target_family = "wasm")]
                 _pet_canvas_subs: Vec::new(),
             };
+            #[cfg(feature = "plugin-pet")]
             host.sync_pet_runtime(cx);
+            #[cfg(not(feature = "plugin-pet"))]
+            let _ = cx;
+            #[cfg(not(feature = "plugin-pet"))]
+            let host = Self {
+                content: shell,
+                embedded: false,
+            };
             host
         })
     }
 
     pub(crate) fn wrap_embedded(shell: Entity<AppShell>, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
+            #[cfg(feature = "plugin-pet")]
             let shell_sub = cx.observe(&shell, |this: &mut Self, _, cx| {
                 this.sync_pet_runtime(cx);
             });
+            #[cfg(feature = "plugin-pet")]
             let mut host = Self {
                 content: shell,
                 pet_controller: None,
@@ -197,11 +217,20 @@ impl WebShellHost {
                 #[cfg(target_family = "wasm")]
                 _pet_canvas_subs: Vec::new(),
             };
+            #[cfg(feature = "plugin-pet")]
             host.sync_pet_runtime(cx);
+            #[cfg(not(feature = "plugin-pet"))]
+            let _ = cx;
+            #[cfg(not(feature = "plugin-pet"))]
+            let host = Self {
+                content: shell,
+                embedded: true,
+            };
             host
         })
     }
 
+    #[cfg(feature = "plugin-pet")]
     fn handle_pet_mouse_move(
         &mut self,
         position: Point<Pixels>,
@@ -250,6 +279,7 @@ impl WebShellHost {
         });
     }
 
+    #[cfg(feature = "plugin-pet")]
     fn handle_pet_mouse_up(
         &mut self,
         position: Point<Pixels>,
@@ -279,6 +309,7 @@ impl Render for WebShellHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut root = div().size_full().relative();
         if self.embedded {
+            #[cfg(feature = "plugin-pet")]
             let ctrl = self.pet_controller.clone();
             let embedded_bounds = Rc::clone(&self.content.read(cx).embedded_bounds);
             root = root.child(
@@ -287,9 +318,12 @@ impl Render for WebShellHost {
                         let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
                         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                         embedded_bounds.set(Some((origin.0, origin.1, size.0, size.1)));
+                        #[cfg(feature = "plugin-pet")]
                         if let Some(ctrl) = ctrl.as_ref() {
                             ctrl.read(cx).set_embedded_bounds(origin, size);
                         }
+                        #[cfg(not(feature = "plugin-pet"))]
+                        let _ = cx;
                     },
                     |_, _, _, _| {},
                 )
@@ -297,6 +331,7 @@ impl Render for WebShellHost {
                 .inset_0(),
             );
         }
+        #[cfg(feature = "plugin-pet")]
         let content = if self.cache_content {
             gpui_kit::base::cached_unless_a11y(
                 self.content.clone().into(),
@@ -306,24 +341,32 @@ impl Render for WebShellHost {
         } else {
             self.content.clone().into_any_element()
         };
+        #[cfg(not(feature = "plugin-pet"))]
+        let content = {
+            let _ = window;
+            self.content.clone().into_any_element()
+        };
         root = root.child(content);
-        if self.pet_controller.is_some() {
-            root = root
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                    this.handle_pet_mouse_move(event.position, window, cx);
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                        this.handle_pet_mouse_up(event.position, window, cx);
-                    }),
-                );
-        }
-        if let Some(overlay) = self.pet_overlay.clone() {
-            root = root.child(overlay);
-        }
-        if let Some(menu_host) = self.context_menu_host.clone() {
-            root = root.child(menu_host);
+        #[cfg(feature = "plugin-pet")]
+        {
+            if self.pet_controller.is_some() {
+                root = root
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.handle_pet_mouse_move(event.position, window, cx);
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                            this.handle_pet_mouse_up(event.position, window, cx);
+                        }),
+                    );
+            }
+            if let Some(overlay) = self.pet_overlay.clone() {
+                root = root.child(overlay);
+            }
+            if let Some(menu_host) = self.context_menu_host.clone() {
+                root = root.child(menu_host);
+            }
         }
         root
     }
@@ -342,6 +385,7 @@ pub fn launch_demo_workbench() {
                 let paths = web_bootstrap_paths();
                 let host: Arc<dyn AppHost> = Arc::new(WebAppHost);
                 let shell = cx.new(|cx| {
+                    #[cfg(feature = "plugin-review")]
                     let review_store: Rc<dyn githunk_plugin_review_api::AsyncReviewStore> =
                         Rc::new(githunk_plugin_review_api::MemoryAsyncReviewStore::default());
                     let mut app = attach_web_plugins(
@@ -354,6 +398,7 @@ pub fn launch_demo_workbench() {
                             window,
                             cx,
                         ),
+                        #[cfg(feature = "plugin-review")]
                         review_store,
                     );
                     app.mount_plugins(cx);
@@ -384,6 +429,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                     OriginConnectionState::Disconnected
                 };
                 let router = Rc::new(WebBackendRouter::new(origin.clone(), initial_state));
+                #[cfg(feature = "plugin-review")]
                 let swappable_review_store =
                     Rc::new(githunk_plugin_review_api::SwappableAsyncReviewStore::new(Rc::new(
                         githunk_plugin_review_api::MemoryAsyncReviewStore::default(),
@@ -408,8 +454,11 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                             window,
                             cx,
                         ),
-                        Rc::clone(&swappable_review_store)
-                            as Rc<dyn githunk_plugin_review_api::AsyncReviewStore>,
+                        #[cfg(feature = "plugin-review")]
+                        {
+                            Rc::clone(&swappable_review_store)
+                                as Rc<dyn githunk_plugin_review_api::AsyncReviewStore>
+                        },
                     );
                     app.mount_plugins(cx);
                     app.show_initial_hub(cx);
@@ -423,6 +472,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                     let shell_weak = shell.downgrade();
                     let window_handle = window.window_handle();
                     let router_for_connect = Rc::clone(&router);
+                    #[cfg(feature = "plugin-review")]
                     let review_store_for_connect = Rc::clone(&swappable_review_store);
                     let origin_for_connect = origin.clone();
 
@@ -459,6 +509,7 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                                                     Rc::clone(&session.client),
                                                 ),
                                             ));
+                                            #[cfg(feature = "plugin-review")]
                                             review_store_for_connect.replace(Rc::new(
                                                 githunk_plugin_remote_client::WebSocketAsyncReviewStore::new(
                                                     Rc::clone(&session.client),
@@ -613,7 +664,9 @@ pub fn launch_web_workbench(endpoint_label: Option<String>) {
                     .detach();
                 }
 
-                let _ = (&endpoint, &swappable_review_store);
+                #[cfg(feature = "plugin-review")]
+                let _ = &swappable_review_store;
+                let _ = &endpoint;
                 let host_view = WebShellHost::wrap(shell, window, cx);
                 cx.new(|cx| gpui_kit::component::Root::new(host_view, window, cx))
             })

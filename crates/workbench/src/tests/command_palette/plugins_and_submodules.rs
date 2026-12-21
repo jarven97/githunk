@@ -704,3 +704,82 @@ fn switching_between_forge_and_non_forge_repos_updates_plugin_sidebar_visibility
         );
     });
 }
+
+#[test]
+fn focus_branch_and_commit_search_select_all_existing_text_for_immediate_replace() {
+    with_test_context("focus_search_selects_all_existing_text", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+
+        // Pre-populate both sidebar branch search and commit history search.
+        cx.update(|window, cx| {
+            let (sidebar_input, commit_input) = {
+                let app_ref = app.read(cx);
+                (
+                    app_ref.search_inputs.sidebar_search_input.clone(),
+                    app_ref.search_inputs.commit_search_input.clone(),
+                )
+            };
+            sidebar_input.update(cx, |input, cx| {
+                input.set_value("old-branch", window, cx);
+            });
+            commit_input.update(cx, |input, cx| {
+                input.set_value("old-commit", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // 1. Trigger focus_branch_search and immediately type/paste replacement text.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.focus_branch_search(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("new-branch");
+        cx.run_until_parked();
+
+        let branch_value = with_app(cx, |cx| {
+            app.read(cx)
+                .search_inputs
+                .sidebar_search_input
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert_eq!(
+            branch_value, "new-branch",
+            "focus_branch_search must select all existing text so typing/pasting replaces it"
+        );
+
+        // 2. Trigger focus_commit_search (Ctrl+Shift+F) and immediately type/paste replacement text.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.focus_commit_search(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("new-commit");
+        cx.run_until_parked();
+
+        let commit_value = with_app(cx, |cx| {
+            app.read(cx)
+                .search_inputs
+                .commit_search_input
+                .read(cx)
+                .value()
+                .to_string()
+        });
+        assert_eq!(
+            commit_value, "new-commit",
+            "focus_commit_search (Ctrl+Shift+F) must select all existing text so typing/pasting replaces it"
+        );
+    });
+}

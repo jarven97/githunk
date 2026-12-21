@@ -5,11 +5,16 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
 use gpui_kit::component::Theme;
+#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
 use gpui_kit::test::TestWindowExt as _;
+#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
 use gpui_kit::{AppContext as _, Entity};
 
-use crate::app::{AppTabId, StartupConfig};
+#[cfg(any(feature = "plugin-pet", feature = "plugin-remote"))]
+use crate::app::AppTabId;
+use crate::app::StartupConfig;
 
 #[cfg(feature = "plugin-remote")]
 fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit::App) -> R) -> R {
@@ -75,5 +80,35 @@ fn new_test_desktop_app(
 }
 
 
-mod window_and_pet;
+#[test]
+fn desktop_app_opens_and_renders_repository_with_configured_plugins() {
+    let repo = test_repo();
+    let mut app = gpui_kit::TestAppContext::single();
+    let (view, cx) = app.add_window_view(|window, cx| {
+        gpui_kit::init(cx);
+        new_test_desktop_app(window, cx)
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |shell, cx| {
+            shell.open_repository(repo.path.clone(), cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    let active_path = cx.update(|_, cx| {
+        view.read(cx)
+            .active_tab()
+            .map(|tab| tab.read(cx).active_worktree.clone())
+    });
+    assert!(
+        active_path.is_some(),
+        "desktop app must open a repository cleanly regardless of enabled plugin features"
+    );
+}
+
+#[cfg(feature = "plugin-remote")]
 mod mixed_local_and_ssh;
+mod window_and_pet;

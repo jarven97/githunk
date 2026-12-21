@@ -9,10 +9,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+#[cfg(feature = "plugin-pet")]
 use gpui_kit::{
-    App, AppContext, Context, Entity, ExternalPaths, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, StyleRefinement, Styled,
-    Subscription, Window, div,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, StyleRefinement, Subscription,
+};
+use gpui_kit::{
+    App, AppContext, Context, Entity, ExternalPaths, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Window, div,
 };
 
 type DropCallback = Rc<RefCell<Box<dyn FnMut(&[PathBuf], &mut App)>>>;
@@ -28,10 +31,15 @@ type DropCallback = Rc<RefCell<Box<dyn FnMut(&[PathBuf], &mut App)>>>;
 /// inside `AppShell` on every shell update.
 pub(crate) struct DropTarget<V: Render> {
     content: Entity<V>,
+    #[cfg(feature = "plugin-pet")]
     pet_controller: Option<Entity<githunk_pet::PetController>>,
+    #[cfg(feature = "plugin-pet")]
     pet_overlay: Option<Entity<githunk_pet::PetRoamOverlayView>>,
+    #[cfg(feature = "plugin-pet")]
     pet_context_menu_host: Option<Entity<crate::pet_window::PetContextMenuHost>>,
+    #[cfg(feature = "plugin-pet")]
     cache_content: bool,
+    #[cfg(feature = "plugin-pet")]
     _pet_overlay_sub: Option<Subscription>,
     on_drop: DropCallback,
 }
@@ -46,6 +54,7 @@ pub(crate) struct DropTarget<V: Render> {
 ///
 /// Keep the returned entity alive as the window's root content. Install it before
 /// rendering the window, rather than from a later `update` or a render pass.
+#[cfg(feature = "plugin-pet")]
 pub(crate) fn install_with_optional_pet_overlay<V: Render>(
     content: Entity<V>,
     pet: Option<(
@@ -66,6 +75,16 @@ pub(crate) fn install_with_optional_pet_overlay<V: Render>(
     })
 }
 
+#[cfg(not(feature = "plugin-pet"))]
+pub(crate) fn install<V: Render>(
+    content: Entity<V>,
+    _window: &mut Window,
+    cx: &mut App,
+    on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
+) -> Entity<DropTarget<V>> {
+    cx.new(|_| DropTarget::new(content, on_drop))
+}
+
 impl<V: Render> DropTarget<V> {
     pub(crate) fn new(
         content: Entity<V>,
@@ -73,16 +92,21 @@ impl<V: Render> DropTarget<V> {
     ) -> Self {
         Self {
             content,
+            #[cfg(feature = "plugin-pet")]
             pet_controller: None,
+            #[cfg(feature = "plugin-pet")]
             pet_overlay: None,
+            #[cfg(feature = "plugin-pet")]
             pet_context_menu_host: None,
+            #[cfg(feature = "plugin-pet")]
             cache_content: false,
+            #[cfg(feature = "plugin-pet")]
             _pet_overlay_sub: None,
             on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "plugin-pet"))]
     pub(crate) fn new_with_pet_overlay(
         content: Entity<V>,
         pet_controller: Entity<githunk_pet::PetController>,
@@ -109,10 +133,12 @@ impl<V: Render> DropTarget<V> {
         }
     }
 
+    #[cfg(feature = "plugin-pet")]
     pub(crate) fn pet_controller_id(&self) -> Option<gpui_kit::EntityId> {
         self.pet_controller.as_ref().map(|c| c.entity_id())
     }
 
+    #[cfg(feature = "plugin-pet")]
     pub(crate) fn attach_pet(
         &mut self,
         pet_controller: Entity<githunk_pet::PetController>,
@@ -136,6 +162,7 @@ impl<V: Render> DropTarget<V> {
         cx.notify();
     }
 
+    #[cfg(feature = "plugin-pet")]
     pub(crate) fn detach_pet(&mut self, cx: &mut Context<Self>) {
         if self.pet_controller.is_none()
             && self.pet_overlay.is_none()
@@ -151,12 +178,12 @@ impl<V: Render> DropTarget<V> {
         cx.notify();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "plugin-pet"))]
     pub(crate) fn is_caching_content(&self) -> bool {
         self.cache_content
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "plugin-pet"))]
     pub(crate) fn with_pet_context_menu_host(
         mut self,
         host: Entity<crate::pet_window::PetContextMenuHost>,
@@ -186,6 +213,7 @@ impl<V: Render> DropTarget<V> {
         .detach();
     }
 
+    #[cfg(feature = "plugin-pet")]
     fn handle_pet_mouse_move(
         &mut self,
         position: Point<Pixels>,
@@ -274,6 +302,7 @@ impl<V: Render> DropTarget<V> {
         });
     }
 
+    #[cfg(feature = "plugin-pet")]
     fn handle_pet_mouse_up(
         &mut self,
         position: Point<Pixels>,
@@ -297,6 +326,7 @@ impl<V: Render> DropTarget<V> {
 
 impl<V: Render> Render for DropTarget<V> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "plugin-pet")]
         let content = if self.cache_content {
             gpui_kit::base::cached_unless_a11y(
                 self.content.clone().into(),
@@ -306,28 +336,42 @@ impl<V: Render> Render for DropTarget<V> {
         } else {
             self.content.clone().into_any_element()
         };
+        #[cfg(not(feature = "plugin-pet"))]
+        let content = {
+            let _ = window;
+            self.content.clone().into_any_element()
+        };
+        #[cfg_attr(not(feature = "plugin-pet"), allow(unused_mut))]
         let mut root = div()
             .size_full()
             .relative()
             .on_drop(cx.listener(Self::handle_drop))
             .child(content);
-        if self.pet_controller.is_some() {
-            root = root
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                    this.handle_pet_mouse_move(event.position, event.pressed_button, window, cx);
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                        this.handle_pet_mouse_up(event.position, window, cx);
-                    }),
-                );
-        }
-        if let Some(overlay) = self.pet_overlay.clone() {
-            root = root.child(overlay);
-        }
-        if let Some(menu_host) = self.pet_context_menu_host.clone() {
-            root = root.child(menu_host);
+        #[cfg(feature = "plugin-pet")]
+        {
+            if self.pet_controller.is_some() {
+                root = root
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.handle_pet_mouse_move(
+                            event.position,
+                            event.pressed_button,
+                            window,
+                            cx,
+                        );
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                            this.handle_pet_mouse_up(event.position, window, cx);
+                        }),
+                    );
+            }
+            if let Some(overlay) = self.pet_overlay.clone() {
+                root = root.child(overlay);
+            }
+            if let Some(menu_host) = self.pet_context_menu_host.clone() {
+                root = root.child(menu_host);
+            }
         }
         root
     }
@@ -464,6 +508,7 @@ mod tests {
         assert_eq!(directories, paths(&["/repo", "/other"]));
     }
 
+    #[cfg(feature = "plugin-pet")]
     #[gpui_kit::test]
     fn drop_target_preserves_inner_view_cache_when_pet_overlay_is_inactive(
         cx: &mut gpui_kit::TestAppContext,

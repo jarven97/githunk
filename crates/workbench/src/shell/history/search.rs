@@ -255,15 +255,21 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let has_text = !input.read(cx).value().is_empty();
-        input.update(cx, |input, cx| input.focus(window, cx));
-        if has_text {
-            let input_for_select = input.clone();
-            cx.defer_in(window, move |_, window, cx| {
-                input_for_select.update(cx, |input, cx| input.focus(window, cx));
-                window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+        input.update(cx, |input, cx| {
+            input.focus(window, cx);
+            if !input.value().is_empty() {
+                input.select_all(window, cx);
+            }
+        });
+        let input_for_select = input.clone();
+        cx.defer_in(window, move |_, window, cx| {
+            input_for_select.update(cx, |input, cx| {
+                input.focus(window, cx);
+                if !input.value().is_empty() {
+                    input.select_all(window, cx);
+                }
             });
-        }
+        });
     }
 
     pub fn is_left_sidebar_search_context(&self, window: &Window, cx: &App) -> bool {
@@ -351,14 +357,8 @@ impl AppShell {
         }
         self.sync_sidebar_search_input(window, cx);
         let input = self.search_inputs.sidebar_search_input.clone();
+        Self::focus_and_select_all_input(input, window, cx);
         cx.notify();
-        cx.defer_in(window, move |_, window, cx| {
-            let has_text = !input.read(cx).value().is_empty();
-            input.update(cx, |input, cx| input.focus(window, cx));
-            if has_text {
-                window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
-            }
-        });
     }
 
     pub fn focus_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -372,15 +372,9 @@ impl AppShell {
             self.show_graph(cx);
         }
         self.search_inputs.commit_search_open = true;
-        cx.notify();
         let input = self.search_inputs.commit_search_input.clone();
-        let has_text = !input.read(cx).value().is_empty();
-        cx.defer_in(window, move |_, window, cx| {
-            input.update(cx, |input, cx| input.focus(window, cx));
-            if has_text {
-                window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
-            }
-        });
+        Self::focus_and_select_all_input(input, window, cx);
+        cx.notify();
     }
 
     pub fn clear_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {

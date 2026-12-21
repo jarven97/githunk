@@ -8,6 +8,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, FontWeight, Render, SharedString, Window, div, px};
 
@@ -374,9 +375,39 @@ impl Render for ForgeSidebarPanelView {
             None
         };
 
-        let item_count = match self.mode {
+        let search_query = self.search_query(cx);
+        let search_active = !search_query.trim().is_empty();
+        let total_count = match self.mode {
             ForgeSidebarMode::PullRequests => self.prs.len(),
             ForgeSidebarMode::Issues => self.issues.len(),
+        };
+        let matched_count = if search_active {
+            match self.mode {
+                ForgeSidebarMode::PullRequests => self
+                    .prs
+                    .iter()
+                    .filter(|pr| matches_pr_search(pr, &search_query))
+                    .count(),
+                ForgeSidebarMode::Issues => self
+                    .issues
+                    .iter()
+                    .filter(|issue| matches_issue_search(issue, &search_query))
+                    .count(),
+            }
+        } else {
+            total_count
+        };
+
+        let count_label = if search_active {
+            if self.has_more && total_count > 0 {
+                format!("{matched_count}/{total_count}+")
+            } else {
+                format!("{matched_count}/{total_count}")
+            }
+        } else if self.has_more && total_count > 0 {
+            format!("{total_count}+")
+        } else {
+            format!("{total_count}")
         };
 
         let filter_bar = div()
@@ -419,13 +450,55 @@ impl Render for ForgeSidebarPanelView {
                     }),
                 ),
             )
-            .child(div().text_xs().text_color(colors.muted_foreground).child(
-                if self.has_more && item_count > 0 {
-                    format!("{item_count}+")
-                } else {
-                    format!("{item_count}")
-                },
-            ));
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(count_label),
+            );
+
+        let show_search_bar = !self.creating
+            && !self.detail_loading
+            && self.selected_pr_detail.is_none()
+            && self.selected_issue_detail.is_none();
+        let search_bar = show_search_bar.then(|| {
+            let clear_label = tr("清除搜索", "Clear search");
+            div()
+                .flex_none()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(colors.sidebar_border)
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&self.search_input)
+                            .small()
+                            .aria_label(match self.mode {
+                                ForgeSidebarMode::PullRequests => {
+                                    tr("搜索 Pull Requests", "Search Pull Requests")
+                                }
+                                ForgeSidebarMode::Issues => tr("搜索 Issues", "Search Issues"),
+                            }),
+                    ),
+                )
+                .when(search_active, |row| {
+                    row.child(
+                        Button::new(SharedString::from(format!("{prefix}-search-clear")))
+                            .icon(Icon::new(AssetIconName::X).size_3())
+                            .ghost()
+                            .xsmall()
+                            .p_0p5()
+                            .tooltip(clear_label)
+                            .accessibility_label(clear_label)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.clear_search(window, cx);
+                            })),
+                    )
+                })
+        });
 
         let active_account_id = self
             .resolved_account
@@ -590,7 +663,16 @@ impl Render for ForgeSidebarPanelView {
             None
         };
 
-        let body = self.render_body(prefix, &provider, &repo, item_count, &colors, cx);
+        let body = self.render_body(
+            prefix,
+            &provider,
+            &repo,
+            total_count,
+            matched_count,
+            &search_query,
+            &colors,
+            cx,
+        );
 
         div()
             .size_full()
@@ -601,6 +683,7 @@ impl Render for ForgeSidebarPanelView {
             .child(header)
             .when_some(remote_switcher, |panel, bar| panel.child(bar))
             .child(filter_bar)
+            .when_some(search_bar, |panel, bar| panel.child(bar))
             .when_some(account_bar, |panel, bar| panel.child(bar))
             .when_some(auth_banner, |panel, banner| panel.child(banner))
             .child(body)

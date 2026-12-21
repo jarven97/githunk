@@ -17,9 +17,9 @@ use githunk_plugin_forge_api::{
     PullRequestSummary, ResolvedForgeRemote, find_pr_template_path, read_git_user_email,
     resolve_account_for_repo,
 };
-use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ScrollHandle, Window, point, px};
+use gpui_kit::{App, Context, Entity, ScrollHandle, Subscription, Window, point, px};
 
 use crate::accounts::{
     load_forge_config, repo_binding_key, restore_account_token_from_host, save_forge_config,
@@ -122,6 +122,68 @@ fn compute_has_more(
     }
 }
 
+/// Case-insensitive multi-token search matcher for Pull Requests.
+pub(crate) fn matches_pr_search(pr: &PullRequestSummary, query: &str) -> bool {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let num_str = pr.number.to_string();
+    let hash_num = format!("#{num_str}");
+    let title_lower = pr.title.to_ascii_lowercase();
+    let author_lower = pr.author.login.to_ascii_lowercase();
+    let author_at = format!("@{author_lower}");
+    let source_lower = pr.source_branch.to_ascii_lowercase();
+    let target_lower = pr.target_branch.to_ascii_lowercase();
+    let labels_lower: Vec<String> = pr
+        .labels
+        .iter()
+        .map(|l| l.name.to_ascii_lowercase())
+        .collect();
+    query.split_whitespace().all(|token| {
+        num_str.contains(token)
+            || hash_num.contains(token)
+            || title_lower.contains(token)
+            || author_lower.contains(token)
+            || author_at.contains(token)
+            || source_lower.contains(token)
+            || target_lower.contains(token)
+            || labels_lower.iter().any(|l| l.contains(token))
+    })
+}
+
+/// Case-insensitive multi-token search matcher for Issues.
+pub(crate) fn matches_issue_search(issue: &IssueSummary, query: &str) -> bool {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let num_str = issue.number.to_string();
+    let hash_num = format!("#{num_str}");
+    let title_lower = issue.title.to_ascii_lowercase();
+    let author_lower = issue.author.login.to_ascii_lowercase();
+    let author_at = format!("@{author_lower}");
+    let labels_lower: Vec<String> = issue
+        .labels
+        .iter()
+        .map(|l| l.name.to_ascii_lowercase())
+        .collect();
+    let assignees_lower: Vec<String> = issue
+        .assignees
+        .iter()
+        .map(|a| a.login.to_ascii_lowercase())
+        .collect();
+    query.split_whitespace().all(|token| {
+        num_str.contains(token)
+            || hash_num.contains(token)
+            || title_lower.contains(token)
+            || author_lower.contains(token)
+            || author_at.contains(token)
+            || labels_lower.iter().any(|l| l.contains(token))
+            || assignees_lower.iter().any(|a| a.contains(token))
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ForgeSidebarMode {
     PullRequests,
@@ -187,6 +249,8 @@ pub(crate) struct ForgeSidebarPanelView {
     pr_cache: BoundedSidebarCache<PullRequestSummary>,
     issue_cache: BoundedSidebarCache<IssueSummary>,
     list_scroll: ScrollHandle,
+    search_input: Entity<InputState>,
+    _search_sub: Subscription,
     title_input: Entity<InputState>,
     source_input: Entity<InputState>,
     target_input: Entity<InputState>,
@@ -247,6 +311,22 @@ impl ForgeSidebarPanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let search_placeholder = match mode {
+            ForgeSidebarMode::PullRequests => tr(
+                "搜索 PR (#编号、标题、作者、分支)...",
+                "Search PRs (#number, title, author, branch)...",
+            ),
+            ForgeSidebarMode::Issues => tr(
+                "搜索 Issue (#编号、标题、作者、标签)...",
+                "Search issues (#number, title, author, label)...",
+            ),
+        };
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
+        let _search_sub = cx.subscribe(&search_input, |_view, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let title_placeholder = match mode {
             ForgeSidebarMode::PullRequests => tr("PR / MR 标题", "PR / MR title"),
             ForgeSidebarMode::Issues => tr("Issue 标题", "Issue title"),
@@ -309,11 +389,24 @@ impl ForgeSidebarPanelView {
             pr_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             issue_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             list_scroll: ScrollHandle::new(),
+            search_input,
+            _search_sub,
             title_input,
             source_input,
             target_input,
             body_input,
         }
+    }
+
+    pub(super) fn search_query(&self, cx: &App) -> String {
+        self.search_input.read(cx).value().to_string()
+    }
+
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+        cx.notify();
     }
 
     fn remote_key_for(entry: &ResolvedForgeRemote) -> String {

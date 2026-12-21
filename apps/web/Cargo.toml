@@ -9,16 +9,30 @@ description = "WebAssembly frontend shell for GitHunk powered by gpui-kit and gi
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = [
+    "plugin-pet",
+    "plugin-activity",
+    "plugin-terminal",
+    "plugin-log-panel",
+    "plugin-review",
+]
+plugin-pet = ["dep:githunk-pet"]
+plugin-activity = ["dep:githunk-activity"]
+plugin-terminal = ["dep:githunk-terminal"]
+plugin-log-panel = []
+plugin-review = ["dep:githunk-plugin-review-api", "dep:githunk-plugin-review-ui"]
+
 [dependencies]
-githunk-activity.workspace = true
+githunk-activity = { workspace = true, optional = true }
 githunk-backend.workspace = true
 githunk-core.workspace = true
-githunk-pet.workspace = true
+githunk-pet = { workspace = true, optional = true }
 githunk-platform.workspace = true
 githunk-plugin-remote-client.workspace = true
-githunk-plugin-review-api.workspace = true
-githunk-plugin-review-ui.workspace = true
-githunk-terminal.workspace = true
+githunk-plugin-review-api = { workspace = true, optional = true }
+githunk-plugin-review-ui = { workspace = true, optional = true }
+githunk-terminal = { workspace = true, optional = true }
 githunk-ui.workspace = true
 githunk-workbench.workspace = true
 futures.workspace = true
