@@ -80,28 +80,26 @@ pub fn format_single_comment_markdown_with_options(
         let cat = category_label(comment.category);
         let location = format_comment_location(comment);
         let target_plain = format_target_plain(target);
+        let locations_attr = if comment.extra_snippets.is_empty() {
+            String::new()
+        } else {
+            format!(" locations=\"{}\"", format_all_comment_locations(comment))
+        };
         let _ = writeln!(
             out,
-            "<comment repo=\"{repo_display_name}\" target=\"{target_plain}\" file=\"{}\" location=\"{location}\" severity=\"{sev}\" category=\"{cat}\">",
+            "<comment repo=\"{repo_display_name}\" target=\"{target_plain}\" file=\"{}\" location=\"{location}\"{locations_attr} severity=\"{sev}\" category=\"{cat}\">",
             comment.path
         );
         if !comment.body.trim().is_empty() {
             let _ = writeln!(out, "{}", comment.body.trim());
         }
-        if let Some(excerpt) = resolved_excerpt {
-            let lang = fence_language(&comment.path);
-            let fence = if looks_like_diff_excerpt(excerpt, lang) {
-                "diff"
-            } else {
-                lang
-            };
-            let marker = backtick_fence(excerpt);
-            let _ = writeln!(out, "{marker}{fence}");
-            for line in excerpt.lines() {
-                let _ = writeln!(out, "{line}");
-            }
-            let _ = writeln!(out, "{marker}");
-        }
+        out.push_str(&render_comment_code_blocks(
+            comment,
+            resolved_excerpt,
+            options.include_code_excerpts,
+            "",
+            false,
+        ));
         let _ = writeln!(out, "</comment>");
         return out;
     }
@@ -139,7 +137,15 @@ pub fn format_single_comment_markdown_with_options(
 
     let _ = writeln!(out, "- File: `{}`", comment.path);
     let _ = writeln!(out, "- Context: `{repo_display_name}` · {target_label}");
-    let _ = writeln!(out, "- Location: {location}");
+    if comment.extra_snippets.is_empty() {
+        let _ = writeln!(out, "- Location: {location}");
+    } else {
+        let _ = writeln!(
+            out,
+            "- Locations: {}",
+            format_all_comment_locations_backticked(comment)
+        );
+    }
     let _ = writeln!(out, "- Tag: **[{sev}][{cat}]**{resolved_suffix}");
 
     let body = comment.body.trim();
@@ -150,17 +156,16 @@ pub fn format_single_comment_markdown_with_options(
         }
     }
 
-    if let Some(excerpt) = resolved_excerpt {
-        let lang = fence_language(&comment.path);
-        let is_diff = looks_like_diff_excerpt(excerpt, lang);
-        let fence = if is_diff { "diff" } else { lang };
-        let marker = backtick_fence(excerpt);
+    let rendered_blocks = render_comment_code_blocks(
+        comment,
+        resolved_excerpt,
+        options.include_code_excerpts,
+        "",
+        false,
+    );
+    if !rendered_blocks.is_empty() {
         let _ = writeln!(out);
-        let _ = writeln!(out, "{marker}{fence}");
-        for line in excerpt.lines() {
-            let _ = writeln!(out, "{line}");
-        }
-        let _ = writeln!(out, "{marker}");
+        out.push_str(&rendered_blocks);
     }
 
     out

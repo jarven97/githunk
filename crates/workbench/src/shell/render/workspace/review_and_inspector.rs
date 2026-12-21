@@ -22,27 +22,29 @@ impl AppShell {
         let app_weak = cx.weak_entity();
         let mut annotations: Vec<ui::ReviewAnnotationData> = comments
             .iter()
-            .filter_map(|comment| {
-                let line = comment.start_line? as usize;
-                let end_line = comment
-                    .end_line
-                    .map(|end| end as usize)
-                    .unwrap_or(line)
-                    .max(line);
-                let side = match comment.side.as_deref() {
-                    Some("original") => DiffSide::Original,
-                    _ => DiffSide::Modified,
-                };
-                Some(ui::ReviewAnnotationData {
-                    id: comment.id.clone(),
-                    path: comment.path.clone(),
-                    side,
-                    line,
-                    end_line,
-                    severity: comment.severity,
-                    category: comment.category,
-                    resolved: comment.resolved,
-                    body: comment.body.clone(),
+            .flat_map(|comment| {
+                comment.all_snippets().into_iter().filter_map(|snippet| {
+                    let line = snippet.start_line? as usize;
+                    let end_line = snippet
+                        .end_line
+                        .map(|end| end as usize)
+                        .unwrap_or(line)
+                        .max(line);
+                    let side = match snippet.side.as_deref() {
+                        Some("original") => DiffSide::Original,
+                        _ => DiffSide::Modified,
+                    };
+                    Some(ui::ReviewAnnotationData {
+                        id: comment.id.clone(),
+                        path: snippet.path,
+                        side,
+                        line,
+                        end_line,
+                        severity: comment.severity,
+                        category: comment.category,
+                        resolved: comment.resolved,
+                        body: comment.body.clone(),
+                    })
                 })
             })
             .collect();
@@ -91,6 +93,18 @@ impl AppShell {
                 });
             }
         }
+        let format_chip_label = |path: &str, start: usize, end: usize| -> String {
+            let short_file = Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path);
+            let range = if end > start {
+                format!("L{start}–L{end}")
+            } else {
+                format!("L{start}")
+            };
+            format!("{short_file}:{range}")
+        };
         let composer = self
             .review
             .active_popover
@@ -118,11 +132,71 @@ impl AppShell {
                     )
                 });
                 let editing_comment_id = self.review.editing_comment_id.clone();
-                let resolved = editing_comment_id
+                let editing_comment = editing_comment_id
                     .as_deref()
-                    .and_then(|id| comments.iter().find(|c| c.id == id))
-                    .is_some_and(|c| c.resolved);
+                    .and_then(|id| comments.iter().find(|c| c.id == id));
+                let resolved = editing_comment.is_some_and(|c| c.resolved);
+                let snippets: Vec<ui::ReviewSnippetChipData> = if let Some(existing) = editing_comment
+                {
+                    existing
+                        .all_snippets()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, s)| {
+                            let start = s.start_line.unwrap_or(1).max(1) as usize;
+                            let end = s.end_line.unwrap_or(start as u32).max(start as u32) as usize;
+                            let side = match s.side.as_deref() {
+                                Some("original") => DiffSide::Original,
+                                _ => DiffSide::Modified,
+                            };
+                            let label = format_chip_label(&s.path, start, end);
+                            ui::ReviewSnippetChipData {
+                                path: s.path,
+                                side,
+                                start_line: start,
+                                end_line: end,
+                                label,
+                                is_primary: ix == 0,
+                            }
+                        })
+                        .collect()
+                } else {
+                    let mut list = Vec::with_capacity(1 + self.review.pending_extra_snippets.len());
+                    let start = pending.start_line.unwrap_or(1).max(1) as usize;
+                    let end = pending.end_line.unwrap_or(start as u32).max(start as u32) as usize;
+                    let side = match pending.side.as_deref() {
+                        Some("original") => DiffSide::Original,
+                        _ => DiffSide::Modified,
+                    };
+                    list.push(ui::ReviewSnippetChipData {
+                        path: pending.path.clone(),
+                        side,
+                        start_line: start,
+                        end_line: end,
+                        label: format_chip_label(&pending.path, start, end),
+                        is_primary: true,
+                    });
+                    for s in &self.review.pending_extra_snippets {
+                        let s_start = s.start_line.unwrap_or(1).max(1) as usize;
+                        let s_end =
+                            s.end_line.unwrap_or(s_start as u32).max(s_start as u32) as usize;
+                        let s_side = match s.side.as_deref() {
+                            Some("original") => DiffSide::Original,
+                            _ => DiffSide::Modified,
+                        };
+                        list.push(ui::ReviewSnippetChipData {
+                            path: s.path.clone(),
+                            side: s_side,
+                            start_line: s_start,
+                            end_line: s_end,
+                            label: format_chip_label(&s.path, s_start, s_end),
+                            is_primary: false,
+                        });
+                    }
+                    list
+                };
                 let anchor = &active.anchor;
+                let mut seen_ids = std::collections::HashSet::new();
                 let sibling_comments: Vec<ui::ReviewAnnotationData> = annotations
                     .iter()
                     .filter(|ann| {
@@ -131,6 +205,7 @@ impl AppShell {
                             && ann.side == anchor.side()
                             && anchor.line() >= ann.line.min(ann.end_line).max(1)
                             && anchor.line() <= ann.line.max(ann.end_line).max(1)
+                            && seen_ids.insert(ann.id.clone())
                     })
                     .cloned()
                     .collect();
@@ -143,6 +218,7 @@ impl AppShell {
                     editing_comment_id,
                     resolved,
                     sibling_comments,
+                    snippets,
                     pending_range,
                 })
             });
@@ -230,6 +306,29 @@ impl AppShell {
                 app.update(cx, |app, cx| app.cancel_review_comment(cx)).ok();
             }
         });
+        let on_start_append_snippet: ui::StartAppendSnippetCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |_window, cx| {
+                app.update(cx, |app, cx| app.start_append_review_snippet(cx))
+                    .ok();
+            }
+        });
+        let on_remove_snippet: ui::RemoveSnippetCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |index, _window, cx| {
+                app.update(cx, |app, cx| app.remove_review_snippet(index, cx))
+                    .ok();
+            }
+        });
+        let on_jump_snippet: ui::JumpSnippetCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |path, side, start_line, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.jump_to_review_snippet(path, side, start_line, window, cx);
+                })
+                .ok();
+            }
+        });
         Some(ui::ReviewDiffLayer {
             annotations,
             annotations_visible: self.review.annotations_visible,
@@ -245,6 +344,9 @@ impl AppShell {
             on_set_category,
             on_save_comment,
             on_cancel_comment,
+            on_start_append_snippet,
+            on_remove_snippet,
+            on_jump_snippet,
         })
     }
 

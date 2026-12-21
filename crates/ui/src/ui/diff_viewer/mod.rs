@@ -64,9 +64,10 @@ pub use self::types::{
     DiffPatchCallback, DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback,
     DiffStateCallback, DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,
     DiffViewerCallbacks, DiffViewerProps, EditAnnotationCallback, FileHistoryRevisionCallback,
-    FileHistorySelectionCallback, FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer,
-    ReviewPopoverComposerData, SaveReviewCommentCallback, SetReviewCategoryCallback,
-    SetReviewSeverityCallback, SplitEmptySide, ToggleResolvedAnnotationCallback,
+    FileHistorySelectionCallback, FileHistoryViewLayer, JumpSnippetCallback, RemoveSnippetCallback,
+    ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData, ReviewSnippetChipData,
+    SaveReviewCommentCallback, SetReviewCategoryCallback, SetReviewSeverityCallback,
+    SplitEmptySide, StartAppendSnippetCallback, ToggleResolvedAnnotationCallback,
     ToggleReviewPopoverCallback, split_empty_side,
 };
 pub use self::viewport::{

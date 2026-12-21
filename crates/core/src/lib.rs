@@ -86,5 +86,6 @@ pub use graph_layout::{
     layout_graph_with_wip_and_colors,
 };
 pub use review_types::{
-    ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict,
+    ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet, ReviewComment, ReviewSeverity,
+    ReviewVerdict,
 };

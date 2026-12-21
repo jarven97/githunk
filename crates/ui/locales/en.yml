@@ -1274,6 +1274,7 @@ zoom.out: Zoom Out
 zoom.reset: "Reset Zoom (100%)"
 zoom.label: "Zoom: %{percent}%"
 code_menu.add_comment_range: "Add comment (%{range})"
+code_menu.append_comment_range: "Append to comment (%{range})"
 code_menu.copy: Copy
 code_menu.copy_line: Copy Line
 code_menu.copy_line_ref: "Copy Line Reference (%{line_ref})"

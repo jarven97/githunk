@@ -20,8 +20,9 @@ use githunk_core::{
 };
 use githunk_core::{DiffRow, LineKind};
 use githunk_plugin_review_api::{
-    BranchReviewBookmark, ReviewAuthorRef, ReviewCategory, ReviewComment, ReviewDraft,
-    ReviewMarkdownInput, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
+    BranchReviewBookmark, ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet, ReviewComment,
+    ReviewDraft, ReviewMarkdownInput, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget,
+    ReviewVerdict,
     draft_key_for_commit, draft_key_for_range, new_ledger_id,
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
@@ -96,6 +97,8 @@ pub struct ReviewWorkspace {
     pub comment_subscription: Option<Subscription>,
     pub active_summary_key: Option<String>,
     pub pending: Option<CommentSelection>,
+    pub pending_extra_snippets: Vec<ReviewCodeSnippet>,
+    pub appending_snippet_target: Option<String>,
     pub active_popover: Option<ActiveReviewPopover>,
     pub pending_clear_comment_input: bool,
     pub pending_set_comment_input: Option<String>,
@@ -123,6 +126,8 @@ impl ReviewWorkspace {
             comment_subscription: None,
             active_summary_key: None,
             pending: None,
+            pending_extra_snippets: Vec::new(),
+            appending_snippet_target: None,
             active_popover: None,
             pending_clear_comment_input: false,
             pending_set_comment_input: None,

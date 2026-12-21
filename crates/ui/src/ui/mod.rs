@@ -79,8 +79,9 @@ pub use diff_viewer::{
     BeginLineCommentCallback, BlameViewLayer, CancelReviewCommentCallback, CodePointerCallbacks,
     ConflictViewLayer, CopyAnnotationCallback, DeleteAnnotationCallback,
     DiffCodeContextMenuCallback, DiffViewerCallbacks, DiffViewerProps, EditAnnotationCallback,
-    FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData,
-    SaveReviewCommentCallback, SetReviewCategoryCallback, SetReviewSeverityCallback,
+    FileHistoryViewLayer, JumpSnippetCallback, RemoveSnippetCallback, ReviewAnnotationData,
+    ReviewDiffLayer, ReviewPopoverComposerData, ReviewSnippetChipData, SaveReviewCommentCallback,
+    SetReviewCategoryCallback, SetReviewSeverityCallback, StartAppendSnippetCallback,
     ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback, clear_blame_render_cache,
     clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };

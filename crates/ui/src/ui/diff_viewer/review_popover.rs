@@ -52,11 +52,40 @@ pub fn build_review_decorations(
         return Vec::new();
     };
     if active.mode == crate::app::review::ReviewPopoverMode::Compose {
-        return composer
-            .and_then(|c| c.pending_range.clone())
-            .map(|range| DiffDecoration::new(range).with_background(colors.info.opacity(0.14)))
-            .into_iter()
-            .collect();
+        if let Some(c) = composer {
+            if let Some(edit_id) = c.editing_comment_id.as_deref() {
+                let accent = if c.resolved {
+                    colors.muted_foreground
+                } else {
+                    review_severity_color(c.severity, colors)
+                };
+                let ranges: Vec<DiffDecoration> = data
+                    .iter()
+                    .filter(|item| item.id == edit_id)
+                    .map(|item| {
+                        let start = item.line.min(item.end_line).max(1);
+                        let end = item.line.max(item.end_line).max(start);
+                        DiffDecoration::new(DiffLineRange::new(
+                            item.path.clone(),
+                            item.side,
+                            start,
+                            end,
+                        ))
+                        .with_background(accent.opacity(0.14))
+                    })
+                    .collect();
+                if !ranges.is_empty() {
+                    return ranges;
+                }
+            }
+            return c
+                .pending_range
+                .clone()
+                .map(|range| DiffDecoration::new(range).with_background(colors.info.opacity(0.14)))
+                .into_iter()
+                .collect();
+        }
+        return Vec::new();
     }
     let anchor = &active.anchor;
     data.iter()
@@ -808,6 +837,85 @@ fn render_review_compose_popover_body(
                             }),
                     ),
             )
+        })
+        .child({
+            let is_zh = crate::i18n::current().to_ascii_lowercase().starts_with("zh");
+            let append_label = if is_zh {
+                "追加代码块"
+            } else {
+                "Add snippet"
+            };
+            let on_start_append = layer.on_start_append_snippet.clone();
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
+                .children(composer.snippets.iter().enumerate().map(|(idx, snippet)| {
+                    let jump_path = snippet.path.clone();
+                    let jump_side = snippet.side;
+                    let jump_line = snippet.start_line;
+                    let on_jump = layer.on_jump_snippet.clone();
+                    let is_primary = snippet.is_primary;
+                    let extra_ix = idx.saturating_sub(1);
+                    let on_remove = layer.on_remove_snippet.clone();
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.secondary.opacity(0.6))
+                        .child(
+                            Button::new(ElementId::Name(
+                                format!("review-popover-snippet-jump:{idx}").into(),
+                            ))
+                            .xsmall()
+                            .ghost()
+                            .p_0()
+                            .h(px(16.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_family(crate::ui::MONO_FONT_FAMILY)
+                                    .text_color(colors.foreground)
+                                    .child(snippet.label.clone()),
+                            )
+                            .on_click(move |_, window, cx| {
+                                on_jump(jump_path.clone(), jump_side, jump_line, window, cx);
+                            }),
+                        )
+                        .when(!is_primary, |chip| {
+                            chip.child(
+                                Button::new(ElementId::Name(
+                                    format!("review-popover-snippet-remove:{extra_ix}").into(),
+                                ))
+                                .debug_selector(move || {
+                                    format!("review-popover-snippet-remove-{extra_ix}")
+                                })
+                                .xsmall()
+                                .ghost()
+                                .p_0()
+                                .size(px(14.0))
+                                .icon(Icon::new(AssetIconName::X).size_2p5())
+                                .on_click(move |_, window, cx| {
+                                    on_remove(extra_ix, window, cx);
+                                }),
+                            )
+                        })
+                }))
+                .child(
+                    Button::new("review-popover-append-snippet")
+                        .debug_selector(|| "review-popover-append-snippet".into())
+                        .xsmall()
+                        .ghost()
+                        .icon(Icon::new(AssetIconName::Plus).size_3())
+                        .label(append_label)
+                        .on_click(move |_, window, cx| on_start_append(window, cx)),
+                )
         })
         .child(div().flex().items_center().flex_wrap().gap_1().children(
             REVIEW_SEVERITIES.into_iter().map(|severity| {

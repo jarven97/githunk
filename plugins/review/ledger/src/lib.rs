@@ -24,10 +24,10 @@ pub use markdown::{
     suggested_multi_repo_review_markdown_filename, suggested_review_markdown_filename,
 };
 pub use model::{
-    BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewComment,
-    ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewLedgerStore, ReviewQuery,
-    ReviewRecord, ReviewRecordSource, ReviewSeverity, ReviewSource, ReviewStoreStats, ReviewTarget,
-    ReviewVerdict, draft_key_for_commit, draft_key_for_range, new_ledger_id,
+    BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet,
+    ReviewComment, ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewLedgerStore,
+    ReviewQuery, ReviewRecord, ReviewRecordSource, ReviewSeverity, ReviewSource, ReviewStoreStats,
+    ReviewTarget, ReviewVerdict, draft_key_for_commit, draft_key_for_range, new_ledger_id,
 };
 
 #[cfg(test)]
@@ -68,6 +68,7 @@ mod tests {
                     start_line: Some(42),
                     end_line: Some(48),
                     code_excerpt: None,
+                    extra_snippets: Vec::new(),
                     severity: ReviewSeverity::Blocker,
                     category: ReviewCategory::Bug,
                     body: "扣款重试路径未做幂等键校验。".to_owned(),
@@ -82,6 +83,7 @@ mod tests {
                     start_line: Some(91),
                     end_line: Some(91),
                     code_excerpt: None,
+                    extra_snippets: Vec::new(),
                     severity: ReviewSeverity::Note,
                     category: ReviewCategory::General,
                     body: "这里命名很清晰。".to_owned(),
@@ -273,6 +275,7 @@ mod tests {
             start_line: Some(10),
             end_line: Some(10),
             code_excerpt: None,
+            extra_snippets: Vec::new(),
             severity: ReviewSeverity::Major,
             category: ReviewCategory::Security,
             body: "Avoid unwrap here".to_owned(),
@@ -307,6 +310,7 @@ mod tests {
             start_line: Some(12),
             end_line: Some(12),
             code_excerpt: None,
+            extra_snippets: Vec::new(),
             severity: ReviewSeverity::Blocker,
             category: ReviewCategory::Bug,
             body: "Mismatch field name".to_owned(),
@@ -325,6 +329,7 @@ mod tests {
             start_line: Some(45),
             end_line: Some(48),
             code_excerpt: None,
+            extra_snippets: Vec::new(),
             severity: ReviewSeverity::Suggestion,
             category: ReviewCategory::Design,
             body: "Extract helper".to_owned(),
@@ -377,6 +382,7 @@ mod tests {
             start_line: Some(1),
             end_line: Some(3),
             code_excerpt: None,
+            extra_snippets: Vec::new(),
             severity: ReviewSeverity::Note,
             category: ReviewCategory::General,
             body: "Nested fence test".to_owned(),
@@ -416,6 +422,7 @@ mod tests {
             start_line: Some(10),
             end_line: Some(12),
             code_excerpt: Some("fn charge(amount: u64) {\n    process(amount);\n}".to_owned()),
+            extra_snippets: Vec::new(),
             severity: ReviewSeverity::Blocker,
             category: ReviewCategory::Bug,
             body: "Missing idempotency guard".to_owned(),
@@ -592,5 +599,91 @@ mod tests {
             single_custom,
             "crates/pay/src/checkout.rs@L42–L48 (new): 扣款重试路径未做幂等键校验。"
         );
+    }
+
+    #[test]
+    fn multi_snippet_comment_renders_all_locations_and_code_blocks_across_presets() {
+        let mut record = sample_record("rev-multi", "repo-1", 1_700_000_000);
+        record.comments[0].extra_snippets.push(ReviewCodeSnippet {
+            path: "crates/pay/src/retry.rs".to_owned(),
+            side: Some("modified".to_owned()),
+            start_line: Some(10),
+            end_line: Some(15),
+            code_excerpt: Some("pub fn retry_charge(id: &str) {\n    send(id);\n}".to_owned()),
+        });
+        let excerpts = HashMap::from([(
+            record.comments[0].id.clone(),
+            "pub fn charge(req: Request) {\n    retry_charge(&req.id);\n}".to_owned(),
+        )]);
+
+        let standard = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::ZhCn,
+                preset: MarkdownTemplatePreset::Standard,
+                include_resolved: false,
+                include_code_excerpts: true,
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert!(standard.contains("crates/pay/src/checkout.rs:L42–L48"));
+        assert!(standard.contains("crates/pay/src/retry.rs:L10–L15"));
+        assert!(standard.contains("pub fn charge(req: Request)"));
+        assert!(standard.contains("pub fn retry_charge(id: &str)"));
+
+        let compact = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::Compact,
+                include_resolved: false,
+                include_code_excerpts: false,
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert!(compact.contains("`crates/pay/src/checkout.rs:L42–L48`"));
+        assert!(compact.contains("`crates/pay/src/retry.rs:L10–L15`"));
+
+        let agent = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::AiAgent,
+                include_resolved: false,
+                include_code_excerpts: true,
+                ..MarkdownExportOptions::default()
+            },
+        );
+        assert!(
+            agent.contains(
+                "locations=\"crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15\""
+            )
+        );
+        assert!(agent.contains("pub fn retry_charge(id: &str)"));
+
+        let custom = format_review_markdown_with_options(
+            &record,
+            "GitHunk",
+            &excerpts,
+            &MarkdownExportOptions {
+                locale: MarkdownLocale::En,
+                preset: MarkdownTemplatePreset::Custom,
+                include_resolved: false,
+                include_code_excerpts: true,
+                custom_report_template: Some("{{comments}}".to_owned()),
+                custom_comment_template: Some(
+                    "[{{snippet_count}}] {{locations}}\n{{code_block}}".to_owned(),
+                ),
+            },
+        );
+        assert!(custom.contains("[2] crates/pay/src/checkout.rs:L42–L48, crates/pay/src/retry.rs:L10–L15"));
+        assert!(custom.contains("pub fn charge(req: Request)"));
+        assert!(custom.contains("pub fn retry_charge(id: &str)"));
     }
 }

@@ -44,10 +44,11 @@ pub use diff_viewer::{
     BeginLineCommentCallback, BlameViewLayer, CancelReviewCommentCallback, CodePointerCallbacks,
     ConflictViewLayer, CopyAnnotationCallback, DeleteAnnotationCallback,
     DiffCodeContextMenuCallback, DiffViewerProps, EditAnnotationCallback, FileHistoryViewLayer,
-    ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData, SaveReviewCommentCallback,
-    SetReviewCategoryCallback, SetReviewSeverityCallback, ToggleResolvedAnnotationCallback,
-    ToggleReviewPopoverCallback, clear_blame_render_cache, clear_diff_viewer_caches,
-    first_diff_change_position, render_diff,
+    JumpSnippetCallback, RemoveSnippetCallback, ReviewAnnotationData, ReviewDiffLayer,
+    ReviewPopoverComposerData, ReviewSnippetChipData, SaveReviewCommentCallback,
+    SetReviewCategoryCallback, SetReviewSeverityCallback, StartAppendSnippetCallback,
+    ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback, clear_blame_render_cache,
+    clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub use editor_intelligence::{
     CONFLICT_DIAGNOSTICS_DEBOUNCE, configure_editor_intelligence, sync_editor_diagnostics,

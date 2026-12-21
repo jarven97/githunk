@@ -115,6 +115,7 @@ pub struct DiffContextMenuSnapshot {
     pub target: Option<DiffLineRange>,
     pub range_label: Option<String>,
     pub can_review: bool,
+    pub can_append_review_snippet: bool,
     pub copy_text: Option<String>,
     pub copy_is_selection: bool,
     pub line_ref: Option<String>,
@@ -335,11 +336,22 @@ impl AppShell {
 
         let plugin_items =
             self.plugin_context_menu_items(crate::plugin::MenuTarget::DiffSelection, cx);
+        let review_ctx = self.review_context(cx);
+        let can_review = review_ctx.is_some() && !change_is_conflict;
+        let can_append_review_snippet = can_review
+            && (self.review.appending_snippet_target.is_some()
+                || self.review.editing_comment_id.is_some()
+                || self.review.pending.is_some()
+                || review_ctx
+                    .as_ref()
+                    .and_then(|c| self.review.drafts.get(&c.key))
+                    .is_some_and(|d| !d.comments.is_empty()));
         Some(DiffContextMenuSnapshot {
             path: Some(path),
             target: normalized_range,
             range_label,
-            can_review: self.review_context(cx).is_some() && !change_is_conflict,
+            can_review,
+            can_append_review_snippet,
             copy_text,
             copy_is_selection,
             line_ref,
@@ -363,18 +375,35 @@ impl AppShell {
             && let (Some(target), Some(label)) = (snap.target.clone(), snap.range_label.as_deref())
         {
             let app = app_weak.clone();
+            let add_target = target.clone();
             menu = menu.item(
                 PopupMenuItem::new(
                     crate::t!("code_menu.add_comment_range", range = label).to_string(),
                 )
                 .on_click(move |_, window, cx| {
-                    let range = target.clone();
+                    let range = add_target.clone();
                     app.update(cx, |app, cx| {
                         app.begin_review_comment_for_range(&range, window, cx);
                     })
                     .ok();
                 }),
             );
+            if snap.can_append_review_snippet {
+                let app = app_weak.clone();
+                let append_target = target;
+                menu = menu.item(
+                    PopupMenuItem::new(
+                        crate::t!("code_menu.append_comment_range", range = label).to_string(),
+                    )
+                    .on_click(move |_, window, cx| {
+                        let range = append_target.clone();
+                        app.update(cx, |app, cx| {
+                            app.append_review_snippet_for_range(&range, window, cx);
+                        })
+                        .ok();
+                    }),
+                );
+            }
             needs_sep = true;
         }
 

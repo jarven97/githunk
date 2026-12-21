@@ -408,29 +408,37 @@ fn format_review_standard(
             } else {
                 ""
             };
+            let extra_refs = format_extra_snippet_refs(comment);
+            let extra_suffix = if extra_refs.is_empty() {
+                String::new()
+            } else {
+                format!(" + {}", extra_refs.join(", "))
+            };
             if line_label.is_empty() {
-                let _ = writeln!(out, "{}. **[{sev}][{cat}]**{resolved_suffix}", ix + 1);
+                let _ = writeln!(
+                    out,
+                    "{}. **[{sev}][{cat}]**{extra_suffix}{resolved_suffix}",
+                    ix + 1
+                );
             } else {
                 let _ = writeln!(
                     out,
-                    "{}. **[{sev}][{cat}] {line_label}**{resolved_suffix}",
+                    "{}. **[{sev}][{cat}] {line_label}**{extra_suffix}{resolved_suffix}",
                     ix + 1
                 );
             }
             for line in comment.body.trim().lines() {
                 let _ = writeln!(out, "   > {line}");
             }
-            if let Some(excerpt) =
-                resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts)
-            {
-                let lang = fence_language(path);
-                let marker = backtick_fence(excerpt);
-                let _ = writeln!(out, "   {marker}{lang}");
-                for line in clean_code_excerpt_lines(excerpt, lang) {
-                    let _ = writeln!(out, "   {line}");
-                }
-                let _ = writeln!(out, "   {marker}");
-            }
+            let primary_excerpt =
+                resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
+            out.push_str(&render_comment_code_blocks(
+                comment,
+                primary_excerpt,
+                options.include_code_excerpts,
+                "   ",
+                true,
+            ));
         }
     }
 
@@ -457,11 +465,15 @@ fn format_review_compact(
         for comment in visible {
             let sev = severity_label(comment.severity, locale);
             let cat = category_label(comment.category);
-            let line_label = format_line_range(comment.start_line, comment.end_line);
-            let loc = if line_label.is_empty() {
-                format!("`{}`", comment.path)
+            let loc = if comment.extra_snippets.is_empty() {
+                let line_label = format_line_range(comment.start_line, comment.end_line);
+                if line_label.is_empty() {
+                    format!("`{}`", comment.path)
+                } else {
+                    format!("`{}:{line_label}`", comment.path)
+                }
             } else {
-                format!("`{}:{line_label}`", comment.path)
+                format_all_comment_locations_backticked(comment)
             };
             let resolved_suffix = if comment.resolved {
                 if locale.is_zh() { " [已解决]" } else { " [Resolved]" }
@@ -477,17 +489,15 @@ fn format_review_compact(
                 .collect::<Vec<_>>()
                 .join(" ");
             let _ = writeln!(out, "- [{sev}][{cat}] {loc}{resolved_suffix}: {body_one_line}");
-            if let Some(excerpt) =
-                resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts)
-            {
-                let lang = fence_language(&comment.path);
-                let marker = backtick_fence(excerpt);
-                let _ = writeln!(out, "  {marker}{lang}");
-                for line in clean_code_excerpt_lines(excerpt, lang) {
-                    let _ = writeln!(out, "  {line}");
-                }
-                let _ = writeln!(out, "  {marker}");
-            }
+            let primary_excerpt =
+                resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
+            out.push_str(&render_comment_code_blocks(
+                comment,
+                primary_excerpt,
+                options.include_code_excerpts,
+                "  ",
+                true,
+            ));
         }
     }
     out
@@ -519,26 +529,29 @@ fn format_review_ai_agent(
         } else {
             ""
         };
+        let locations_attr = if comment.extra_snippets.is_empty() {
+            String::new()
+        } else {
+            format!(" locations=\"{}\"", format_all_comment_locations(comment))
+        };
         let _ = writeln!(
             out,
-            "<comment file=\"{}\" location=\"{location}\" severity=\"{sev}\" category=\"{cat}\"{resolved_attr}>",
+            "<comment file=\"{}\" location=\"{location}\"{locations_attr} severity=\"{sev}\" category=\"{cat}\"{resolved_attr}>",
             comment.path
         );
         let body = comment.body.trim();
         if !body.is_empty() {
             let _ = writeln!(out, "{body}");
         }
-        if let Some(excerpt) =
-            resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts)
-        {
-            let lang = fence_language(&comment.path);
-            let marker = backtick_fence(excerpt);
-            let _ = writeln!(out, "{marker}{lang}");
-            for line in clean_code_excerpt_lines(excerpt, lang) {
-                let _ = writeln!(out, "{line}");
-            }
-            let _ = writeln!(out, "{marker}");
-        }
+        let primary_excerpt =
+            resolved_comment_excerpt(comment, excerpts, options.include_code_excerpts);
+        out.push_str(&render_comment_code_blocks(
+            comment,
+            primary_excerpt,
+            options.include_code_excerpts,
+            "",
+            true,
+        ));
         let _ = writeln!(out, "</comment>");
     }
     let _ = writeln!(out, "</code_review>");
@@ -658,21 +671,18 @@ pub(super) fn build_comment_template_vars<'a>(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let (excerpt_str, code_block) = if let Some(raw) = excerpt.filter(|s| !s.trim().is_empty()) {
-        let lang = fence_language(&comment.path);
-        let is_diff = looks_like_diff_excerpt(raw, lang);
-        let fence = if is_diff { "diff" } else { lang };
-        let marker = backtick_fence(raw);
-        let mut block = String::new();
-        let _ = writeln!(block, "{marker}{fence}");
-        for line in raw.lines() {
-            let _ = writeln!(block, "{line}");
-        }
-        let _ = write!(block, "{marker}");
-        (raw.to_owned(), block)
-    } else {
-        (String::new(), String::new())
-    };
+    let include_code = excerpt.is_some()
+        || comment
+            .extra_snippets
+            .iter()
+            .any(|s| s.code_excerpt.as_deref().is_some_and(|e| !e.trim().is_empty()));
+    let excerpt_str = excerpt
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    let code_block = render_comment_code_blocks(comment, excerpt, include_code, "", false)
+        .trim_end_matches('\n')
+        .to_owned();
     let resolved = if comment.resolved {
         if locale.is_zh() {
             "已解决".to_owned()
@@ -689,6 +699,8 @@ pub(super) fn build_comment_template_vars<'a>(
     vars.insert("target", format_target_label(target));
     vars.insert("file", comment.path.clone());
     vars.insert("location", location);
+    vars.insert("locations", format_all_comment_locations(comment));
+    vars.insert("snippet_count", comment.snippet_count().to_string());
     vars.insert("lines", lines);
     vars.insert("side", side);
     vars.insert("severity", severity_label(comment.severity, locale).to_owned());
@@ -699,6 +711,103 @@ pub(super) fn build_comment_template_vars<'a>(
     vars.insert("excerpt", excerpt_str);
     vars.insert("code_block", code_block);
     vars
+}
+
+pub(super) fn format_snippet_ref(
+    path: &str,
+    start_line: Option<u32>,
+    end_line: Option<u32>,
+) -> String {
+    let line_range = format_line_range(start_line, end_line);
+    if line_range.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}:{line_range}")
+    }
+}
+
+pub(super) fn format_extra_snippet_refs(comment: &ReviewComment) -> Vec<String> {
+    comment
+        .extra_snippets
+        .iter()
+        .map(|s| format!("`{}`", format_snippet_ref(&s.path, s.start_line, s.end_line)))
+        .collect()
+}
+
+pub(super) fn format_all_comment_locations(comment: &ReviewComment) -> String {
+    comment
+        .all_snippets()
+        .into_iter()
+        .map(|s| format_snippet_ref(&s.path, s.start_line, s.end_line))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(super) fn format_all_comment_locations_backticked(comment: &ReviewComment) -> String {
+    comment
+        .all_snippets()
+        .into_iter()
+        .map(|s| format!("`{}`", format_snippet_ref(&s.path, s.start_line, s.end_line)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub(super) fn render_comment_code_blocks(
+    comment: &ReviewComment,
+    primary_excerpt: Option<&str>,
+    include_code_excerpts: bool,
+    indent: &str,
+    clean_diff_prefix: bool,
+) -> String {
+    if !include_code_excerpts {
+        return String::new();
+    }
+    let is_multi = !comment.extra_snippets.is_empty();
+    let mut out = String::new();
+    let snippets = comment.all_snippets();
+    for (idx, snippet) in snippets.iter().enumerate() {
+        let raw = if idx == 0 {
+            primary_excerpt
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    snippet
+                        .code_excerpt
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                })
+        } else {
+            snippet
+                .code_excerpt
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+        };
+        let Some(raw) = raw else {
+            continue;
+        };
+        if is_multi {
+            let label = format_snippet_ref(&snippet.path, snippet.start_line, snippet.end_line);
+            let _ = writeln!(out, "{indent}`{label}`");
+        }
+        let lang = fence_language(&snippet.path);
+        let fence = if !clean_diff_prefix && looks_like_diff_excerpt(raw, lang) {
+            "diff"
+        } else {
+            lang
+        };
+        let marker = backtick_fence(raw);
+        let _ = writeln!(out, "{indent}{marker}{fence}");
+        if clean_diff_prefix {
+            for line in clean_code_excerpt_lines(raw, lang) {
+                let _ = writeln!(out, "{indent}{line}");
+            }
+        } else {
+            for line in raw.lines() {
+                let _ = writeln!(out, "{indent}{line}");
+            }
+        }
+        let _ = writeln!(out, "{indent}{marker}");
+    }
+    out
 }
 
 pub(super) fn format_comment_location(comment: &ReviewComment) -> String {

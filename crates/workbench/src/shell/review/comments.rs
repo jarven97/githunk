@@ -72,6 +72,8 @@ impl AppShell {
     pub fn close_review_popover(&mut self, cx: &mut Context<Self>) {
         self.review.active_popover = None;
         self.review.pending = None;
+        self.review.pending_extra_snippets.clear();
+        self.review.appending_snippet_target = None;
         self.review.editing_comment_id = None;
         self.review.pending_clear_comment_input = false;
         self.review.pending_set_comment_input = None;
@@ -114,32 +116,26 @@ impl AppShell {
             DiffSide::Modified => "modified",
         };
         let line = pos.line() as u32;
-        // Prefer a comment starting on this exact line, otherwise any comment covering this line.
-        let matching = |exact_start: bool| {
-            draft.comments.iter().find(|c| {
-                if c.path != pos.path().as_str() {
-                    return false;
-                }
-                let side = match c.side.as_deref() {
+        // Prefer a comment whose snippet starts on this exact line, otherwise any comment covering it.
+        let path = pos.path().as_str();
+        let exact = draft.comments.iter().find(|c| {
+            c.all_snippets().iter().any(|s| {
+                let side = match s.side.as_deref() {
                     Some("original") => "original",
                     _ => "modified",
                 };
-                if side != target_side {
-                    return false;
-                }
-                let Some(start) = c.start_line else {
-                    return false;
-                };
-                let end = c.end_line.unwrap_or(start).max(start);
-                if exact_start {
-                    start.max(1) == line
-                } else {
-                    line >= start.max(1) && line <= end.max(1)
-                }
+                s.path == path
+                    && side == target_side
+                    && s.start_line.is_some_and(|st| st.max(1) == line)
             })
-        };
-        matching(true)
-            .or_else(|| matching(false))
+        });
+        exact
+            .or_else(|| {
+                draft
+                    .comments
+                    .iter()
+                    .find(|c| c.covers_line(path, target_side, line))
+            })
             .map(|c| c.id.clone())
     }
 
@@ -206,6 +202,8 @@ impl AppShell {
             }
         });
         self.review.pending = Some(selection);
+        self.review.pending_extra_snippets.clear();
+        self.review.appending_snippet_target = None;
         self.review.editing_comment_id = None;
         self.review.pending_severity = ReviewSeverity::Suggestion;
         self.review.pending_category = ReviewCategory::General;
@@ -293,6 +291,8 @@ impl AppShell {
 
     pub fn cancel_review_comment(&mut self, cx: &mut Context<Self>) {
         self.review.pending = None;
+        self.review.pending_extra_snippets.clear();
+        self.review.appending_snippet_target = None;
         self.review.editing_comment_id = None;
         self.review.active_popover = None;
         self.review.pending_clear_comment_input = false;
@@ -355,6 +355,7 @@ impl AppShell {
                 start_line: pending.start_line,
                 end_line: pending.end_line,
                 code_excerpt: captured_excerpt,
+                extra_snippets: std::mem::take(&mut self.review.pending_extra_snippets),
                 severity,
                 category,
                 body,
@@ -367,6 +368,8 @@ impl AppShell {
             draft.updated_at = now_ts();
         }
         self.review.pending = None;
+        self.review.pending_extra_snippets.clear();
+        self.review.appending_snippet_target = None;
         self.review.active_popover = None;
         self.review.pending_clear_comment_input = false;
         self.review.pending_set_comment_input = None;
@@ -377,6 +380,167 @@ impl AppShell {
         if let Some(input) = self.review.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        cx.notify();
+    }
+
+    pub fn start_append_review_snippet(&mut self, cx: &mut Context<Self>) {
+        if let Some(edit_id) = self.review.editing_comment_id.clone() {
+            self.review.appending_snippet_target = Some(edit_id);
+        } else if self.review.pending.is_some() {
+            self.review.appending_snippet_target = Some("__new__".to_owned());
+        } else {
+            return;
+        }
+        // Hide the popover temporarily so the user can freely select another code block
+        // in the same file or another file and right-click to append it.
+        self.review.active_popover = None;
+        cx.notify();
+    }
+
+    pub fn append_review_snippet_for_range(
+        &mut self,
+        range: &DiffLineRange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let files = self
+            .peek_active_diff_state(cx)
+            .map(|s| s.read(cx).files().to_vec())
+            .unwrap_or_default();
+        let (side, start, end) = crate::shell::normalize_diff_line_range(range, &files);
+        let side_str = match side {
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
+        };
+        let path = range.path().to_string();
+        let start_u32 = start as u32;
+        let end_u32 = end as u32;
+        let excerpt = self.capture_code_excerpt_from_active_diff(
+            &path,
+            Some(side_str),
+            Some(start_u32),
+            Some(end_u32),
+            cx,
+        );
+        let snippet = ReviewCodeSnippet {
+            path: path.clone(),
+            side: Some(side_str.to_owned()),
+            start_line: Some(start_u32),
+            end_line: Some(end_u32),
+            code_excerpt: excerpt,
+        };
+
+        let target = self.review.appending_snippet_target.take().or_else(|| {
+            self.review.editing_comment_id.clone().or_else(|| {
+                self.review
+                    .drafts
+                    .get(&context.key)
+                    .and_then(|d| d.comments.last())
+                    .map(|c| c.id.clone())
+            })
+        });
+
+        match target.as_deref() {
+            Some("__new__") => {
+                let already_present = self.review.pending.as_ref().is_some_and(|p| {
+                    p.path == snippet.path
+                        && p.side == snippet.side
+                        && p.start_line == snippet.start_line
+                        && p.end_line == snippet.end_line
+                }) || self.review.pending_extra_snippets.iter().any(|s| {
+                    s.path == snippet.path
+                        && s.side == snippet.side
+                        && s.start_line == snippet.start_line
+                        && s.end_line == snippet.end_line
+                });
+                if !already_present {
+                    self.review.pending_extra_snippets.push(snippet);
+                }
+                let anchor = DiffLinePosition::new(path, side, start.max(1));
+                self.review.active_popover = Some(ActiveReviewPopover {
+                    anchor,
+                    mode: ReviewPopoverMode::Compose,
+                });
+                cx.notify();
+            }
+            Some(comment_id) => {
+                let cid = comment_id.to_owned();
+                if let Some(draft) = self.review.drafts.get_mut(&context.key)
+                    && let Some(comment) = draft.comments.iter_mut().find(|c| c.id == cid)
+                {
+                    let already_present = comment.all_snippets().iter().any(|s| {
+                        s.path == snippet.path
+                            && s.side == snippet.side
+                            && s.start_line == snippet.start_line
+                            && s.end_line == snippet.end_line
+                    });
+                    if !already_present {
+                        comment.extra_snippets.push(snippet);
+                        draft.updated_at = now_ts();
+                    }
+                }
+                let anchor = DiffLinePosition::new(path, side, start.max(1));
+                self.begin_edit_review_comment_at(cid, Some(anchor), window, cx);
+            }
+            None => {}
+        }
+    }
+
+    pub fn remove_review_snippet(&mut self, extra_index: usize, cx: &mut Context<Self>) {
+        if let Some(edit_id) = self.review.editing_comment_id.clone() {
+            if let Some(context) = self.review_context(cx)
+                && let Some(draft) = self.review.drafts.get_mut(&context.key)
+                && let Some(comment) = draft.comments.iter_mut().find(|c| c.id == edit_id)
+                && extra_index < comment.extra_snippets.len()
+            {
+                comment.extra_snippets.remove(extra_index);
+                draft.updated_at = now_ts();
+            }
+        } else if extra_index < self.review.pending_extra_snippets.len() {
+            self.review.pending_extra_snippets.remove(extra_index);
+        }
+        cx.notify();
+    }
+
+    pub fn jump_to_review_snippet(
+        &mut self,
+        path: String,
+        side: DiffSide,
+        start_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let switched_file = self.active_code_file_path(cx).as_deref() != Some(path.as_str());
+        if switched_file {
+            let target = PathBuf::from(&path);
+            if context.pair.is_some() {
+                self.select_comparison_path(target, cx);
+            } else {
+                self.select_commit_path(target, cx);
+            }
+        }
+        let anchor = DiffLinePosition::new(path, side, start_line.max(1));
+        let popover = ActiveReviewPopover {
+            anchor,
+            mode: ReviewPopoverMode::Compose,
+        };
+        if switched_file {
+            self.review.pending_jump_popover = Some(popover);
+        } else {
+            self.review.active_popover = Some(popover.clone());
+            if let Some(diff_state) = self.peek_active_diff_state(cx) {
+                let a = popover.anchor.clone();
+                diff_state.update(cx, |state, cx| state.scroll_to_line(a, cx));
+            }
+            self.set_code_cursor(popover.anchor, cx);
+        }
+        self.sync_pending_review_popover(window, cx);
         cx.notify();
     }
 

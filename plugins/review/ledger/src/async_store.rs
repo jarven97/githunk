@@ -388,6 +388,7 @@ mod tests {
                 start_line: Some(1),
                 end_line: Some(1),
                 code_excerpt: None,
+                extra_snippets: Vec::new(),
                 severity: ReviewSeverity::Note,
                 category: ReviewCategory::General,
                 body: "Nice".to_owned(),

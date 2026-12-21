@@ -1274,6 +1274,7 @@ zoom.out: 缩小界面
 zoom.reset: "重置缩放 (100%)"
 zoom.label: "界面缩放：%{percent}%"
 code_menu.add_comment_range: "添加批注 (%{range})"
+code_menu.append_comment_range: "追加到批注 (%{range})"
 code_menu.copy: 复制
 code_menu.copy_line: 复制当前行
 code_menu.copy_line_ref: "复制行引用 (%{line_ref})"

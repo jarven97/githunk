@@ -623,3 +623,110 @@ fn review_save_auto_upserts_and_exports_on_demand_git_excerpt() {
         },
     );
 }
+
+#[test]
+fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
+    with_test_context(
+        "review_comment_supports_appending_and_removing_multiple_code_snippets",
+        |cx| {
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // 1. Create an initial comment on L1..=L2.
+            let range1 =
+                gpui_kit::component::diff::DiffLineRange::new("src/app.rs", DiffSide::Modified, 1, 2);
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.begin_review_comment_for_range(&range1, window, cx);
+                    app.review
+                        .comment_input
+                        .as_ref()
+                        .expect("comment input")
+                        .update(cx, |input, cx| {
+                            input.set_value("Merge two related blocks", window, cx);
+                        });
+                    app.save_review_comment(window, cx);
+                });
+            });
+            cx.run_until_parked();
+
+            // 2. Append a second code block L4..=L5 to the saved comment.
+            let range2 = gpui_kit::component::diff::DiffLineRange::new(
+                "src/app.rs",
+                DiffSide::Modified,
+                4,
+                5,
+            );
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    let menu_snap = app
+                        .prepare_diff_context_menu(window, cx)
+                        .expect("diff context menu snapshot");
+                    assert!(
+                        menu_snap.can_append_review_snippet,
+                        "context menu should offer appending to an existing comment"
+                    );
+                    app.append_review_snippet_for_range(&range2, window, cx);
+                });
+            });
+            cx.run_until_parked();
+
+            cx.update(|_window, cx| {
+                app.update(cx, |app_ref, cx| {
+                    let key = app_ref.review_context(cx).expect("review context").key;
+                    let draft = app_ref.review.drafts.get(&key).expect("review draft");
+                    assert_eq!(draft.comments.len(), 1);
+                    let comment = &draft.comments[0];
+                    assert_eq!(comment.snippet_count(), 2);
+                    assert_eq!(comment.extra_snippets.len(), 1);
+                    assert_eq!(comment.extra_snippets[0].start_line, Some(4));
+                    assert_eq!(comment.extra_snippets[0].end_line, Some(5));
+                    assert!(comment.covers_line("src/app.rs", "modified", 1));
+                    assert!(comment.covers_line("src/app.rs", "modified", 4));
+
+                    let layer = app_ref
+                        .review_diff_layer(cx)
+                        .expect("review diff layer");
+                    assert_eq!(
+                        layer.annotations.len(),
+                        2,
+                        "both primary and extra snippet must project gutter annotations"
+                    );
+                    let composer = layer.composer.expect("composer stays open after appending");
+                    assert_eq!(composer.snippets.len(), 2);
+                    assert!(composer.snippets[0].is_primary);
+                    assert!(!composer.snippets[1].is_primary);
+                });
+            });
+
+            // 3. Remove the extra snippet and verify only the primary snippet remains.
+            cx.update(|_window, cx| {
+                app.update(cx, |app, cx| {
+                    app.remove_review_snippet(0, cx);
+                });
+            });
+            cx.run_until_parked();
+
+            cx.update(|_window, cx| {
+                app.update(cx, |app_ref, cx| {
+                    let key = app_ref.review_context(cx).expect("review context").key;
+                    let draft = app_ref.review.drafts.get(&key).expect("review draft");
+                    assert_eq!(draft.comments[0].snippet_count(), 1);
+                    let layer = app_ref
+                        .review_diff_layer(cx)
+                        .expect("review diff layer");
+                    assert_eq!(layer.annotations.len(), 1);
+                });
+            });
+        },
+    );
+}

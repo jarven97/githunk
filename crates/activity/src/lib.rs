@@ -346,6 +346,7 @@ mod tests {
                 start_line: Some(12),
                 end_line: Some(18),
                 code_excerpt: None,
+                extra_snippets: Vec::new(),
                 severity: ReviewSeverity::Blocker,
                 category: ReviewCategory::Bug,
                 body: "Missing check, \"quoted\" line".to_owned(),

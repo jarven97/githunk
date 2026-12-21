@@ -175,6 +175,16 @@ pub struct ReviewAnnotationData {
     pub body: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewSnippetChipData {
+    pub path: String,
+    pub side: DiffSide,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub label: String,
+    pub is_primary: bool,
+}
+
 #[derive(Clone)]
 pub struct ReviewPopoverComposerData {
     pub target_label: String,
@@ -185,6 +195,7 @@ pub struct ReviewPopoverComposerData {
     pub editing_comment_id: Option<String>,
     pub resolved: bool,
     pub sibling_comments: Vec<ReviewAnnotationData>,
+    pub snippets: Vec<ReviewSnippetChipData>,
     pub pending_range: Option<DiffLineRange>,
 }
 
@@ -198,6 +209,9 @@ pub type SetReviewSeverityCallback = Rc<dyn Fn(ReviewSeverity, &mut Window, &mut
 pub type SetReviewCategoryCallback = Rc<dyn Fn(ReviewCategory, &mut Window, &mut App)>;
 pub type SaveReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type CancelReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type StartAppendSnippetCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type RemoveSnippetCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub type JumpSnippetCallback = Rc<dyn Fn(String, DiffSide, usize, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct ReviewDiffLayer {
@@ -215,6 +229,9 @@ pub struct ReviewDiffLayer {
     pub on_set_category: SetReviewCategoryCallback,
     pub on_save_comment: SaveReviewCommentCallback,
     pub on_cancel_comment: CancelReviewCommentCallback,
+    pub on_start_append_snippet: StartAppendSnippetCallback,
+    pub on_remove_snippet: RemoveSnippetCallback,
+    pub on_jump_snippet: JumpSnippetCallback,
 }
 
 pub type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
