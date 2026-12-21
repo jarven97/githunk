@@ -710,6 +710,7 @@ impl AppShell {
                 }
                 let mut applied = false;
                 let mut unchanged_snapshot = false;
+                let mut worktree_unchanged_refs_only = false;
                 let mut refreshed_common_dir = None;
                 let mut had_conflicts = false;
                 let mut had_merge = false;
@@ -771,8 +772,26 @@ impl AppShell {
                                     ),
                                     started,
                                 );
+                                let refs_only_scope = scope
+                                    .is_some_and(|s| !s.intersects(WatchScope::WORKTREE_FILES));
+                                let worktree_unchanged =
+                                    tab.snapshot.as_ref().is_some_and(|prev| {
+                                        prev.head == snapshot.head
+                                            && prev.merge_head == snapshot.merge_head
+                                            && prev.cherry_pick_head == snapshot.cherry_pick_head
+                                            && prev.revert_head == snapshot.revert_head
+                                            && prev.rebase_in_progress
+                                                == snapshot.rebase_in_progress
+                                            && prev.changes == snapshot.changes
+                                    });
+                                worktree_unchanged_refs_only =
+                                    refs_only_scope && worktree_unchanged && !force_history_reload;
                                 refreshed_common_dir = Some(snapshot.context.common_dir.clone());
-                                tab.apply_snapshot(snapshot);
+                                if worktree_unchanged_refs_only {
+                                    tab.apply_refs_only_snapshot(snapshot);
+                                } else {
+                                    tab.apply_snapshot(snapshot);
+                                }
                             }
                         }
                         Ok(
@@ -816,6 +835,16 @@ impl AppShell {
                     if reload_worktree_diff {
                         app.load_active_diff(current.clone(), cx);
                     }
+                    if current.read(cx).history_needs_load() {
+                        app.load_history(current, cx);
+                    }
+                } else if applied && worktree_unchanged_refs_only {
+                    // Background ref updates (such as auto-fetch updating remote
+                    // tracking branches) did not touch HEAD or working-tree files:
+                    // refresh commit history in the background without disrupting
+                    // the active diff, file tree, or scroll position.
+                    app.watch_active(cx);
+                    app.dispatch_wip_relayout_if_needed(current.clone(), cx);
                     if current.read(cx).history_needs_load() {
                         app.load_history(current, cx);
                     }

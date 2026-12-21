@@ -324,9 +324,9 @@ impl AppShell {
             accepted
         });
         if accepted && worktree_refresh {
-            retain_cached(&mut self.file_tree_diff.comparison_diff_states, |key| {
-                key.0 != tab_id || key.1 != worktree || key.3 != target
-            });
+            // Invalidate cached diff payloads so worktree edits reload, while
+            // keeping existing DiffState entities alive so unchanged diffs
+            // retain their scroll position.
             retain_cached(&mut self.file_tree_diff.comparison_diffs, |key| {
                 key.0 != tab_id || key.1 != worktree || key.3 != target
             });
@@ -471,19 +471,33 @@ impl AppShell {
                                 .put(diff_key.clone(), state.clone());
                             state
                         };
-                        let overview_patch = if !diff.full_patch.is_empty() {
-                            diff.full_patch.as_str()
-                        } else {
-                            diff.patch.as_str()
-                        };
-                        app.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
+                        let unchanged_diff = !state.read(cx).files().is_empty()
+                            && current
+                                .read(cx)
+                                .comparison_diff()
+                                .is_some_and(|existing| existing.is_equivalent_to(&diff));
+                        if !unchanged_diff {
+                            let overview_patch = if !diff.full_patch.is_empty() {
+                                diff.full_patch.as_str()
+                            } else {
+                                diff.patch.as_str()
+                            };
+                            app.apply_diff_state_preferences(
+                                &state,
+                                Some(files),
+                                overview_patch,
+                                cx,
+                            );
+                        }
                         app.file_tree_diff
                             .comparison_diffs
                             .put(diff_key, diff.clone());
-                        current.update(cx, |tab, cx| {
-                            tab.apply_comparison_diff(target, diff);
-                            cx.notify();
-                        });
+                        if !unchanged_diff {
+                            current.update(cx, |tab, cx| {
+                                tab.apply_comparison_diff(target, diff);
+                                cx.notify();
+                            });
+                        }
                     }
                     Err(error) => {
                         current.update(cx, |tab, cx| {

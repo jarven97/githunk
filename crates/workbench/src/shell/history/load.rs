@@ -503,33 +503,66 @@ impl AppShell {
         // A commit picked in the sidebar may only have become addressable now
         // that the page (or the full history) holding it has arrived.
         self.apply_pending_reveal(cx);
-        let (center_view, comparison_target, selected_commit, preview_to_reload) = {
+        let (
+            center_view,
+            active_diff_loaded,
+            comparison_target,
+            comparison_files_loaded,
+            comparison_diff_loaded,
+            selected_commit,
+            commit_files_loaded,
+            preview_to_reload,
+        ) = {
             let tab = current.read(cx);
+            let comparison_target = tab.comparison_target();
+            let selected_commit = tab.selected_commit();
+            let active_diff_loaded = match tab.active_diff_target() {
+                Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff().is_some(),
+                Some(ActiveDiff::Worktree { .. } | ActiveDiff::Commit { .. }) => {
+                    tab.diff().is_some()
+                }
+                None => true,
+            };
+            let comparison_files_loaded = comparison_target
+                .is_some_and(|target| tab.comparison_files(target).is_some());
+            let comparison_diff_loaded = tab.comparison_diff().is_some();
+            let commit_files_loaded =
+                selected_commit.is_some_and(|oid| tab.commit_files(oid).is_some());
             let preview_to_reload = (tab.center_view() == CenterView::FilePreview
                 && tab.file_preview().is_none())
             .then(|| tab.file_preview_path().map(Path::to_path_buf))
             .flatten();
             (
                 tab.center_view(),
-                tab.comparison_target(),
-                tab.selected_commit(),
+                active_diff_loaded,
+                comparison_target,
+                comparison_files_loaded,
+                comparison_diff_loaded,
+                selected_commit,
+                commit_files_loaded,
                 preview_to_reload,
             )
         };
         if center_view == CenterView::Diff {
-            self.load_active_diff(current.clone(), cx);
+            if !active_diff_loaded {
+                self.load_active_diff(current.clone(), cx);
+            }
         } else if let Some(path) = preview_to_reload
             && self.active_tab().is_some_and(|active| active == current)
         {
             self.open_repo_file(path, cx);
         }
         if let Some(target) = comparison_target {
-            self.load_comparison_files(current.clone(), target, cx);
-            self.sync_commit_file_tree(cx);
-            if center_view != CenterView::Diff {
+            if !comparison_files_loaded {
+                self.load_comparison_files(current.clone(), target, cx);
+                self.sync_commit_file_tree(cx);
+            }
+            if center_view != CenterView::Diff && !comparison_diff_loaded {
                 self.load_comparison_diff(current, cx);
             }
-        } else if let Some(oid) = selected_commit {
+        } else if let Some(oid) = selected_commit
+            && !commit_files_loaded
+        {
             self.load_commit_files(current, oid, cx);
         }
         cx.notify();

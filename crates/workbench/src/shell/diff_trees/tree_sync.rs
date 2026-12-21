@@ -546,6 +546,7 @@ impl AppShell {
         let full_context = self.file_tree_diff.diff_full_context;
         let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let highlight_theme = cx.theme().highlight_theme.clone();
+        let replaced_files = files.is_some();
         state.update(cx, |state, cx| {
             if let Some(files) = files {
                 state.set_files(files, cx);
@@ -571,16 +572,18 @@ impl AppShell {
                 state.set_mode(mode, cx);
             }
             state.set_inline_unit(inline_unit, cx);
-            let unchanged_two_sided = is_unchanged_two_sided_diff(state.files());
-            if full_context || unchanged_two_sided {
-                state.set_context_lines(None, cx);
-                state.expand_unchanged(cx);
-                if !unchanged_two_sided {
-                    scroll_diff_to_first_change(state, overview_patch, cx);
+            if replaced_files {
+                let unchanged_two_sided = is_unchanged_two_sided_diff(state.files());
+                if full_context || unchanged_two_sided {
+                    state.set_context_lines(None, cx);
+                    state.expand_unchanged(cx);
+                    if !unchanged_two_sided {
+                        scroll_diff_to_first_change(state, overview_patch, cx);
+                    }
+                } else {
+                    state.set_context_lines(Some(3), cx);
+                    state.collapse_unchanged(cx);
                 }
-            } else {
-                state.set_context_lines(Some(3), cx);
-                state.collapse_unchanged(cx);
             }
         });
     }

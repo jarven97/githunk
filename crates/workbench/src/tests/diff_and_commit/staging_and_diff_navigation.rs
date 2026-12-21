@@ -862,3 +862,82 @@ fn abort_merge_clears_commit_summary_and_description() {
         });
     });
 }
+
+#[test]
+fn background_auto_fetch_ref_update_preserves_active_diff_and_file_tree() {
+    with_test_context(
+        "background_auto_fetch_ref_update_preserves_active_diff_and_file_tree",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+            app.update(cx, |app, cx| {
+                app.select_path("notes.txt".into(), false, cx);
+            });
+            cx.run_until_parked();
+
+            let (patch_ptr_before, tree_rev_before, diff_state_id_before, head_hex) =
+                app.update(cx, |app, cx| {
+                    let diff_state_id = app.diff_state(&tab, cx).entity_id();
+                    let tab_ref = tab.read(cx);
+                    assert_eq!(tab_ref.center_view(), CenterView::Diff);
+                    assert_eq!(tab_ref.selected_path(), Some(Path::new("notes.txt")));
+                    let patch_ptr = std::sync::Arc::as_ptr(&tab_ref.diff().expect("active diff").patch);
+                    let head = tab_ref.snapshot.as_ref().and_then(|s| s.head).unwrap();
+                    (
+                        patch_ptr,
+                        app.file_tree_diff.file_tree_revision.clone(),
+                        diff_state_id,
+                        githunk_git_core::oid_hex(&head),
+                    )
+                });
+
+            // Simulate a background `git fetch --all` advancing a remote tracking
+            // branch without touching HEAD or working-tree files.
+            GitCli::default()
+                .run(
+                    &repo.path,
+                    &[
+                        "update-ref",
+                        "refs/remotes/origin/feature-fetched",
+                        &head_hex,
+                    ],
+                )
+                .expect("advance remote tracking branch");
+
+            app.update(cx, |app, cx| {
+                app.refresh_tab_after_auto_fetch(tab.clone(), cx);
+            });
+            cx.run_until_parked();
+
+            app.update(cx, |app, cx| {
+                let diff_state_id_after = app.diff_state(&tab, cx).entity_id();
+                let tab_ref = tab.read(cx);
+                assert!(
+                    tab_ref
+                        .snapshot
+                        .as_ref()
+                        .expect("snapshot")
+                        .remote_branches
+                        .iter()
+                        .any(|b| b.as_ref() == "origin/feature-fetched"),
+                    "auto-fetch refresh should pick up updated remote tracking branches"
+                );
+                assert_eq!(tab_ref.center_view(), CenterView::Diff);
+                assert_eq!(tab_ref.selected_path(), Some(Path::new("notes.txt")));
+                let patch_ptr_after =
+                    std::sync::Arc::as_ptr(&tab_ref.diff().expect("active diff").patch);
+                assert_eq!(
+                    patch_ptr_after, patch_ptr_before,
+                    "refs-only auto-fetch must not clear or reload the active diff"
+                );
+                assert_eq!(
+                    app.file_tree_diff.file_tree_revision, tree_rev_before,
+                    "refs-only auto-fetch must not invalidate the active file tree"
+                );
+                assert_eq!(diff_state_id_after, diff_state_id_before);
+            });
+        },
+    );
+}

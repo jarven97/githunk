@@ -55,3 +55,60 @@ fn apply_snapshot_clears_refs_loading_while_merge_working_tree_preserves_it() {
     assert!(!tab.is_local_refs_loading());
     assert!(!tab.is_remote_refs_loading());
 }
+
+#[test]
+fn apply_refs_only_snapshot_preserves_worktree_comparison_when_worktree_unchanged() {
+    let path = PathBuf::from("/tmp/githunk-repo-tab-refs-only");
+    let mut tab = RepoTab::new(1, path.clone());
+    let mut base = sample_snapshot(&path);
+    base.changes.push(FileChange {
+        path: PathBuf::from("notes.txt"),
+        old_path: None,
+        staged: None,
+        unstaged: Some(githunk_core::ChangeKind::Modified),
+    });
+    tab.apply_snapshot(base.clone());
+
+    let target = Comparison::Worktree { oid: [1; 20] };
+    tab.compare_commit_with_worktree([1; 20]);
+    tab.apply_comparison_files(target, base.changes.clone());
+    tab.select_comparison_path(PathBuf::from("notes.txt"));
+    tab.apply_comparison_diff(
+        target,
+        Arc::new(githunk_core::FileDiff {
+            path: PathBuf::from("notes.txt"),
+            old_path: None,
+            rows: Arc::new(Vec::new()),
+            patch: Arc::new("@@ -1 +1 @@\n-old\n+new\n".to_owned()),
+            full_patch: Arc::new("@@ -1 +1 @@\n-old\n+new\n".to_owned()),
+            added: 1,
+            removed: 1,
+            fingerprint: 42,
+            submodule: None,
+            image: None,
+            markdown_preview: None,
+            markdown_before: None,
+            conflict_stages: None,
+        }),
+    );
+    assert!(tab.comparison_files(target).is_some());
+    assert!(tab.comparison_diff().is_some());
+
+    // Remote ref update (e.g. background `git fetch --all`) with unchanged HEAD
+    // and working-tree changes must keep the active comparison files & diff intact.
+    let mut fetched = base.clone();
+    fetched.remote_branches.push(Arc::from("origin/feature"));
+    fetched.refs_fingerprint = 2;
+    tab.apply_refs_only_snapshot(fetched);
+    assert!(tab.comparison_files(target).is_some());
+    assert!(tab.comparison_diff().is_some());
+
+    // Once HEAD actually moves, even a refs-only snapshot must invalidate the
+    // stale worktree comparison diff.
+    let mut moved_head = base;
+    moved_head.head = Some([2; 20]);
+    moved_head.refs_fingerprint = 3;
+    tab.apply_refs_only_snapshot(moved_head);
+    assert!(tab.comparison_files(target).is_none());
+    assert!(tab.comparison_diff().is_none());
+}

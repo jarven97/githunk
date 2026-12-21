@@ -560,7 +560,7 @@ impl RepoTab {
         } else {
             working_tree
         };
-        self.apply_snapshot_inner(merged, false);
+        self.apply_snapshot_inner(merged, false, false);
     }
 
     /// Ends the placeholder state of a working-tree scan that failed.
@@ -605,10 +605,22 @@ impl RepoTab {
     }
 
     pub fn apply_snapshot(&mut self, snapshot: RepoSnapshot) {
-        self.apply_snapshot_inner(snapshot, true);
+        self.apply_snapshot_inner(snapshot, true, false);
     }
 
-    fn apply_snapshot_inner(&mut self, mut snapshot: RepoSnapshot, clear_refs_loading: bool) {
+    /// Applies a refs-only refresh (such as background auto-fetch) without
+    /// clearing active worktree comparison diffs when `HEAD`, merge/rebase
+    /// state, and working-tree changes did not change.
+    pub fn apply_refs_only_snapshot(&mut self, snapshot: RepoSnapshot) {
+        self.apply_snapshot_inner(snapshot, true, true);
+    }
+
+    fn apply_snapshot_inner(
+        &mut self,
+        mut snapshot: RepoSnapshot,
+        clear_refs_loading: bool,
+        preserve_worktree_comparisons_if_unchanged: bool,
+    ) {
         let prev_display = self.graph_wip_display();
         let had_parked_hint = self.parked_wip_hint.take().is_some();
         let prev_change_count = self.changes().len();
@@ -686,21 +698,31 @@ impl RepoTab {
         snapshot
             .changes
             .sort_by(|a, b| githunk_file_tree::compare_paths(&a.path, &b.path));
-        let review = self.review_mut();
-        let worktree_comparisons = review
-            .comparison_files
-            .iter()
-            .filter(|(target, _)| matches!(target, Comparison::Worktree { .. }))
-            .map(|(target, _)| *target)
-            .collect::<Vec<_>>();
-        for target in worktree_comparisons {
-            review.comparison_files.pop(&target);
-        }
-        review
-            .comparison_files_loading
-            .retain(|target| !matches!(target, Comparison::Worktree { .. }));
-        if review.comparison_worktree_oid.is_some() {
-            review.clear_diff_contents();
+        let worktree_changed = self.snapshot.as_ref().is_none_or(|existing| {
+            existing.head != snapshot.head
+                || existing.merge_head != snapshot.merge_head
+                || existing.cherry_pick_head != snapshot.cherry_pick_head
+                || existing.revert_head != snapshot.revert_head
+                || existing.rebase_in_progress != snapshot.rebase_in_progress
+                || existing.changes != snapshot.changes
+        });
+        if !preserve_worktree_comparisons_if_unchanged || worktree_changed {
+            let review = self.review_mut();
+            let worktree_comparisons = review
+                .comparison_files
+                .iter()
+                .filter(|(target, _)| matches!(target, Comparison::Worktree { .. }))
+                .map(|(target, _)| *target)
+                .collect::<Vec<_>>();
+            for target in worktree_comparisons {
+                review.comparison_files.pop(&target);
+            }
+            review
+                .comparison_files_loading
+                .retain(|target| !matches!(target, Comparison::Worktree { .. }));
+            if review.comparison_worktree_oid.is_some() {
+                review.clear_diff_contents();
+            }
         }
         let selected_path = self.selected_path().map(ToOwned::to_owned);
         let selected_staged = self.selected_change_is_staged();
