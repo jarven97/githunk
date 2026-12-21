@@ -533,6 +533,52 @@ fn settings_page_opens_cleanly_without_group_box_outlines(cx: &mut gpui_kit::Tes
 }
 
 #[gpui_kit::test]
+fn settings_hides_plugins_page_and_manages_feature_toggles_per_page(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(crate::platform_host::new_test_desktop_app);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+        let page_count = app.plugin_settings_page_count();
+        assert!(page_count > 0, "expected injected feature settings pages");
+        assert_eq!(
+            app.settings_section_page_index(githunk_ui::SettingsSection::Shortcuts),
+            3 + page_count,
+            "shortcuts page should immediately follow General(0), Repository(1), Activity(2), and feature pages"
+        );
+        let review_ix = app
+            .plugin_settings_page_index("review")
+            .expect("review settings page should be registered");
+        assert!(
+            review_ix >= 3 && review_ix < 3 + page_count,
+            "review settings page index {review_ix} should be in feature page range 3..{}",
+            3 + page_count
+        );
+        app.open_plugin_settings_page("review", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    assert!(
+        cx.update(|window, _| window
+            .try_find("settings-feature-toggle-review")
+            .is_some()),
+        "toggleable feature page should render its own enable/disable switch"
+    );
+    assert!(
+        cx.update(|window, _| window
+            .try_find("settings-plugin-toggle-review")
+            .is_none()),
+        "legacy plugins manager toggle should no longer exist"
+    );
+}
+
+#[gpui_kit::test]
 fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
     cx: &mut gpui_kit::TestAppContext,
 ) {

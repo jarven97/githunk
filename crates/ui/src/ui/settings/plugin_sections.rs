@@ -91,32 +91,94 @@ pub(super) fn build_plugin_pages(
             continue;
         };
         sections.sort_by_key(|(idx, section)| (section.order, *idx));
-        let mut page = SettingPage::new(title).default_open(true).resettable(false);
+        let mut page = SettingPage::new(title.clone()).default_open(true).resettable(false);
         if let Some(desc) = description {
             page = page.description(desc);
         }
         if let Some(icon_name) = icon {
             page = page.icon(Icon::new(icon_name));
         }
-        if let Some(headers) = props.plugin_settings_page_headers.get(&id)
-            && !headers.is_empty()
-        {
-            let mut header_group = SettingGroup::new();
-            for renderer in headers {
-                let renderer = renderer.clone();
-                header_group = header_group.item(SettingItem::render(move |_, window, cx| {
-                    renderer(window, cx).unwrap_or_else(|| div().into_any_element())
-                }));
+
+        // Optional feature modules manage their own enable switch directly inside
+        // their injected settings page so the Settings UI never exposes "Plugins".
+        let page_plugin_id = sections.first().map(|(_, s)| s.plugin_id);
+        let toggle_item = page_plugin_id.and_then(|pid| {
+            props
+                .plugins
+                .iter()
+                .find(|item| item.id == pid && item.toggleable)
+        });
+        let page_enabled = toggle_item.is_none_or(|item| item.enabled);
+        if let Some(item) = toggle_item {
+            let is_zh = locale.to_ascii_lowercase().starts_with("zh");
+            let pid = item.id.to_owned();
+            let enabled = item.enabled;
+            let toggle_label = if is_zh {
+                format!("启用{title}")
+            } else {
+                format!("Enable {title}")
+            };
+            let on_toggle = callbacks.on_set_plugin_enabled.clone();
+            let mut toggle_group = SettingGroup::new().item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = cx.theme().colors;
+                    let pid_cb = pid.clone();
+                    let on_toggle = on_toggle.clone();
+                    h_flex()
+                        .id(ElementId::Name(format!("settings-feature-row-{pid}").into()))
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap_4()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.foreground)
+                                .child(toggle_label.clone()),
+                        )
+                        .child(
+                            Switch::new(ElementId::Name(
+                                format!("settings-feature-toggle-{pid}").into(),
+                            ))
+                            .checked(enabled)
+                            .on_click(move |next, _, cx| {
+                                if let Some(cb) = &on_toggle {
+                                    cb(pid_cb.clone(), *next, cx);
+                                }
+                            }),
+                        )
+                        .into_any_element()
+                })
+                .keywords([title.clone()]),
+            );
+            if !page_enabled {
+                toggle_group = toggle_group.pb_12();
             }
-            page = page.group(header_group);
+            page = page.group(toggle_group);
         }
-        let last_ix = sections.len().saturating_sub(1);
-        for (pos, (_, section)) in sections.into_iter().enumerate() {
-            let mut group = build_plugin_group(section, &locale, props, callbacks);
-            if pos == last_ix {
-                group = group.pb_12();
+
+        if page_enabled {
+            if let Some(headers) = props.plugin_settings_page_headers.get(&id)
+                && !headers.is_empty()
+            {
+                let mut header_group = SettingGroup::new();
+                for renderer in headers {
+                    let renderer = renderer.clone();
+                    header_group = header_group.item(SettingItem::render(move |_, window, cx| {
+                        renderer(window, cx).unwrap_or_else(|| div().into_any_element())
+                    }));
+                }
+                page = page.group(header_group);
             }
-            page = page.group(group);
+            let last_ix = sections.len().saturating_sub(1);
+            for (pos, (_, section)) in sections.into_iter().enumerate() {
+                let mut group = build_plugin_group(section, &locale, props, callbacks);
+                if pos == last_ix {
+                    group = group.pb_12();
+                }
+                page = page.group(group);
+            }
         }
         pages.push(page);
     }

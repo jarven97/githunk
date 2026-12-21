@@ -379,13 +379,13 @@ impl AppShell {
             SettingsSection::General => 0,
             SettingsSection::Repository => 1,
             SettingsSection::Activity => 2,
-            // Pages 0..=3 are General, Repository, Activity, Plugins; plugin pages
-            // follow at 4..4+N, and Shortcuts is always the final page.
-            SettingsSection::Shortcuts => 4 + self.plugin_settings_page_count(),
+            // Pages 0..=2 are General, Repository, Activity; injected feature
+            // pages follow at 3..3+N, and Shortcuts is always the final page.
+            SettingsSection::Shortcuts => 3 + self.plugin_settings_page_count(),
         }
     }
 
-    fn plugin_settings_page_count(&self) -> usize {
+    pub(crate) fn plugin_settings_page_count(&self) -> usize {
         let mut seen: Vec<&str> = Vec::new();
         for section in self.plugins.settings_sections() {
             if let crate::plugin::SettingsPlacement::Page { id, .. } = &section.placement
@@ -424,7 +424,7 @@ impl AppShell {
                 && !seen.contains(&id.as_str())
             {
                 if id == page_id {
-                    return Some(4 + seen.len());
+                    return Some(3 + seen.len());
                 }
                 seen.push(id.as_str());
             }
