@@ -182,6 +182,9 @@ pub struct ReviewPopoverComposerData {
     pub severity: ReviewSeverity,
     pub category: ReviewCategory,
     pub is_editing: bool,
+    pub editing_comment_id: Option<String>,
+    pub resolved: bool,
+    pub sibling_comments: Vec<ReviewAnnotationData>,
     pub pending_range: Option<DiffLineRange>,
 }
 

@@ -315,7 +315,7 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                 assert_eq!(saved.end_line, Some(4));
             });
 
-            // Open View popover from L3 marker -> View popover header displays full L2–L4 range.
+            // Open unified popover from L3 marker -> header displays full L2–L4 target range.
             let marker3 = cx
                 .debug_bounds("review-gutter-marker-mod-3")
                 .expect("marker on L3");
@@ -323,7 +323,8 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());
-            assert!(cx.debug_bounds("review-popover-header-range").is_some());
+            assert!(cx.debug_bounds("review-popover-compose-target").is_some());
+            assert!(cx.debug_bounds("review-popover-input").is_some());
             with_app(cx, |cx| {
                 let app = app.read(cx);
                 let key = app.review_context(cx).expect("review context").key;

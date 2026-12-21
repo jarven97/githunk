@@ -96,7 +96,7 @@ impl AppShell {
             .active_popover
             .as_ref()
             .filter(|active| active.mode == review::ReviewPopoverMode::Compose)
-            .and_then(|_| {
+            .and_then(|active| {
                 let comment_input = self.review.comment_input.clone()?;
                 let pending = self.review.pending.as_ref()?;
                 let target_label = match (pending.start_line, pending.end_line) {
@@ -117,12 +117,32 @@ impl AppShell {
                         end.max(1) as usize,
                     )
                 });
+                let editing_comment_id = self.review.editing_comment_id.clone();
+                let resolved = editing_comment_id
+                    .as_deref()
+                    .and_then(|id| comments.iter().find(|c| c.id == id))
+                    .is_some_and(|c| c.resolved);
+                let anchor = &active.anchor;
+                let sibling_comments: Vec<ui::ReviewAnnotationData> = annotations
+                    .iter()
+                    .filter(|ann| {
+                        !ann.id.starts_with("plugin:")
+                            && ann.path == anchor.path().as_str()
+                            && ann.side == anchor.side()
+                            && anchor.line() >= ann.line.min(ann.end_line).max(1)
+                            && anchor.line() <= ann.line.max(ann.end_line).max(1)
+                    })
+                    .cloned()
+                    .collect();
                 Some(ui::ReviewPopoverComposerData {
                     target_label: format!("{} · {target_label}", pending.path),
                     comment_input,
                     severity: self.review.pending_severity,
                     category: self.review.pending_category,
-                    is_editing: self.review.editing_comment_id.is_some(),
+                    is_editing: editing_comment_id.is_some(),
+                    editing_comment_id,
+                    resolved,
+                    sibling_comments,
                     pending_range,
                 })
             });

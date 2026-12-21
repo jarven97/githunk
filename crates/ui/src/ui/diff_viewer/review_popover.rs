@@ -365,7 +365,12 @@ pub(super) fn render_review_gutter_popover(
                     active.mode == crate::app::review::ReviewPopoverMode::Compose
                 });
             if show_compose && let Some(composer) = layer_for_content.composer.as_ref() {
-                return render_review_compose_popover_body(composer, &layer_for_content, colors);
+                return render_review_compose_popover_body(
+                    &pos_for_content,
+                    composer,
+                    &layer_for_content,
+                    colors,
+                );
             }
             render_review_view_popover_body(
                 &pos_for_content,
@@ -626,6 +631,7 @@ fn render_review_view_popover_body(
 }
 
 fn render_review_compose_popover_body(
+    pos: &DiffLinePosition,
     composer: &ReviewPopoverComposerData,
     layer: &Rc<ReviewDiffLayer>,
     colors: ThemeColor,
@@ -633,6 +639,8 @@ fn render_review_compose_popover_body(
     let on_cancel_top = layer.on_cancel_comment.clone();
     let on_cancel_btn = layer.on_cancel_comment.clone();
     let on_save = layer.on_save_comment.clone();
+    let on_begin_line = layer.on_begin_line_comment.clone();
+    let pos_for_add = pos.clone();
     let save_label = if composer.is_editing {
         crate::t!("review.comment_update").to_string()
     } else {
@@ -640,6 +648,14 @@ fn render_review_compose_popover_body(
     };
 
     let target_label_tooltip = composer.target_label.clone();
+    let editing_id = composer.editing_comment_id.clone();
+    let is_resolved = composer.resolved;
+    let resolve_tip = if is_resolved {
+        crate::t!("review.comment_unresolve").to_string()
+    } else {
+        crate::t!("review.comment_resolve").to_string()
+    };
+    let has_siblings = !composer.sibling_comments.is_empty();
 
     div()
         .debug_selector(|| "review-popover-content".into())
@@ -671,15 +687,128 @@ fn render_review_compose_popover_body(
                         .child(composer.target_label.clone()),
                 )
                 .child(
-                    div().flex_shrink_0().child(
-                        Button::new("review-popover-compose-close")
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(AssetIconName::Close).size_3())
-                            .on_click(move |_, window, cx| on_cancel_top(window, cx)),
-                    ),
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .when_some(editing_id.clone(), |row, id| {
+                            let id_copy = id.clone();
+                            let id_resolve = id.clone();
+                            let id_delete = id.clone();
+                            let on_copy = layer.on_copy.clone();
+                            let on_resolve = layer.on_toggle_resolved.clone();
+                            let on_delete = layer.on_delete.clone();
+                            row.child(
+                                Button::new(ElementId::Name(
+                                    format!("review-popover-copy:{id}").into(),
+                                ))
+                                .debug_selector({
+                                    let id = id.clone();
+                                    move || format!("review-popover-copy-{id}")
+                                })
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::new(AssetIconName::Copy).size_3())
+                                .tooltip(crate::t!("review.comment_copy").to_string())
+                                .on_click(move |_, window, cx| {
+                                    on_copy(id_copy.clone(), window, cx);
+                                }),
+                            )
+                            .child(
+                                Button::new(ElementId::Name(
+                                    format!("review-popover-resolve:{id}").into(),
+                                ))
+                                .debug_selector({
+                                    let id = id.clone();
+                                    move || format!("review-popover-resolve-{id}")
+                                })
+                                .xsmall()
+                                .when(is_resolved, |b| b.secondary())
+                                .when(!is_resolved, |b| b.ghost())
+                                .selected(is_resolved)
+                                .icon(Icon::new(AssetIconName::Check).size_3())
+                                .tooltip(resolve_tip)
+                                .on_click(move |_, window, cx| {
+                                    on_resolve(id_resolve.clone(), window, cx);
+                                }),
+                            )
+                            .child(
+                                Button::new(ElementId::Name(
+                                    format!("review-popover-delete:{id}").into(),
+                                ))
+                                .debug_selector({
+                                    let id = id.clone();
+                                    move || format!("review-popover-delete-{id}")
+                                })
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::new(AssetIconName::Trash).size_3())
+                                .tooltip(crate::t!("review.comment_delete").to_string())
+                                .on_click(move |_, window, cx| {
+                                    on_delete(id_delete.clone(), window, cx);
+                                }),
+                            )
+                        })
+                        .child(
+                            Button::new("review-popover-compose-close")
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::new(AssetIconName::Close).size_3())
+                                .on_click(move |_, window, cx| on_cancel_top(window, cx)),
+                        ),
                 ),
         )
+        .when(has_siblings, |col| {
+            col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(composer.sibling_comments.iter().enumerate().map(
+                        |(ix, item)| {
+                            let active = editing_id.as_deref() == Some(item.id.as_str());
+                            let accent = if item.resolved {
+                                colors.muted_foreground
+                            } else {
+                                review_severity_color(item.severity, colors)
+                            };
+                            let id_for_edit = item.id.clone();
+                            let on_edit = layer.on_edit.clone();
+                            Button::new(ElementId::Name(
+                                format!("review-popover-switch:{}", item.id).into(),
+                            ))
+                            .xsmall()
+                            .when(active, |b| b.secondary())
+                            .when(!active, |b| b.ghost())
+                            .selected(active)
+                            .on_click(move |_, window, cx| {
+                                on_edit(id_for_edit.clone(), window, cx);
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(div().size(px(6.0)).rounded_full().bg(accent))
+                                    .child(format!("#{}", ix + 1)),
+                            )
+                        },
+                    ))
+                    .child(
+                        Button::new("review-popover-add-here")
+                            .debug_selector(|| "review-popover-add-here".into())
+                            .xsmall()
+                            .ghost()
+                            .icon(Icon::new(AssetIconName::Plus).size_3())
+                            .label(crate::t!("review.comment_add").to_string())
+                            .on_click(move |_, window, cx| {
+                                on_begin_line(pos_for_add.clone(), window, cx);
+                            }),
+                    ),
+            )
+        })
         .child(div().flex().items_center().flex_wrap().gap_1().children(
             REVIEW_SEVERITIES.into_iter().map(|severity| {
                 let on_set = layer.on_set_severity.clone();
@@ -737,14 +866,16 @@ fn render_review_compose_popover_body(
                 .items_center()
                 .justify_end()
                 .gap_1p5()
-                .child(
-                    Button::new("review-popover-cancel")
-                        .debug_selector(|| "review-popover-cancel".into())
-                        .compact()
-                        .ghost()
-                        .label(crate::t!("review.comment_cancel").to_string())
-                        .on_click(move |_, window, cx| on_cancel_btn(window, cx)),
-                )
+                .when(!composer.is_editing, |row| {
+                    row.child(
+                        Button::new("review-popover-cancel")
+                            .debug_selector(|| "review-popover-cancel".into())
+                            .compact()
+                            .ghost()
+                            .label(crate::t!("review.comment_cancel").to_string())
+                            .on_click(move |_, window, cx| on_cancel_btn(window, cx)),
+                    )
+                })
                 .child(
                     Button::new("review-popover-save")
                         .debug_selector(|| "review-popover-save".into())

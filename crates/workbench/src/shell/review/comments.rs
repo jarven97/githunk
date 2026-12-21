@@ -91,7 +91,11 @@ impl AppShell {
     ) {
         if open {
             self.set_code_cursor(pos.clone(), cx);
-            self.open_review_popover(pos, ReviewPopoverMode::View, window, cx);
+            if let Some(comment_id) = self.first_review_comment_covering(&pos, cx) {
+                self.begin_edit_review_comment_at(comment_id, Some(pos), window, cx);
+            } else {
+                self.open_review_popover(pos, ReviewPopoverMode::View, window, cx);
+            }
         } else if self
             .review
             .active_popover
@@ -100,6 +104,43 @@ impl AppShell {
         {
             self.close_review_popover(cx);
         }
+    }
+
+    fn first_review_comment_covering(&self, pos: &DiffLinePosition, cx: &App) -> Option<String> {
+        let context = self.review_context(cx)?;
+        let draft = self.review.drafts.get(&context.key)?;
+        let target_side = match pos.side() {
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
+        };
+        let line = pos.line() as u32;
+        // Prefer a comment starting on this exact line, otherwise any comment covering this line.
+        let matching = |exact_start: bool| {
+            draft.comments.iter().find(|c| {
+                if c.path != pos.path().as_str() {
+                    return false;
+                }
+                let side = match c.side.as_deref() {
+                    Some("original") => "original",
+                    _ => "modified",
+                };
+                if side != target_side {
+                    return false;
+                }
+                let Some(start) = c.start_line else {
+                    return false;
+                };
+                let end = c.end_line.unwrap_or(start).max(start);
+                if exact_start {
+                    start.max(1) == line
+                } else {
+                    line >= start.max(1) && line <= end.max(1)
+                }
+            })
+        };
+        matching(true)
+            .or_else(|| matching(false))
+            .map(|c| c.id.clone())
     }
 
     pub fn begin_review_comment_for_range(
@@ -138,41 +179,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(context) = self.review_context(cx) else {
-            return;
-        };
-        let Some(comment) = self
-            .review
-            .drafts
-            .get(&context.key)
-            .and_then(|draft| draft.comments.iter().find(|item| item.id == id))
-            .cloned()
-        else {
-            return;
-        };
-        let target = PathBuf::from(&comment.path);
-        if self.active_code_file_path(cx).as_deref() != Some(comment.path.as_str()) {
-            if context.pair.is_some() {
-                self.select_comparison_path(target, cx);
-            } else {
-                self.select_commit_path(target, cx);
-            }
-        }
-        if let Some(start_line) = comment.start_line {
-            let side = match comment.side.as_deref() {
-                Some("original") => DiffSide::Original,
-                _ => DiffSide::Modified,
-            };
-            let anchor = DiffLinePosition::new(comment.path, side, start_line.max(1) as usize);
-            self.review.pending = None;
-            self.review.editing_comment_id = None;
-            self.review.pending_jump_popover = Some(ActiveReviewPopover {
-                anchor,
-                mode: ReviewPopoverMode::View,
-            });
-            self.sync_pending_review_popover(window, cx);
-        }
-        cx.notify();
+        self.begin_edit_review_comment_at(id, None, window, cx);
     }
 
     pub fn begin_review_comment(
@@ -190,9 +197,11 @@ impl AppShell {
                 Some("original") => DiffSide::Original,
                 _ => DiffSide::Modified,
             };
-            let end = selection.end_line.unwrap_or(start).max(start).max(1) as usize;
+            // Always anchor at the starting line so the add popover aligns with
+            // the gutter icon and never jumps to the bottom of a multi-line range.
+            let anchor_line = start.max(1) as usize;
             ActiveReviewPopover {
-                anchor: DiffLinePosition::new(selection.path.clone(), side, end),
+                anchor: DiffLinePosition::new(selection.path.clone(), side, anchor_line),
                 mode: ReviewPopoverMode::Compose,
             }
         });
@@ -216,6 +225,16 @@ impl AppShell {
     pub fn begin_edit_review_comment(
         &mut self,
         id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_edit_review_comment_at(id, None, window, cx);
+    }
+
+    pub(crate) fn begin_edit_review_comment_at(
+        &mut self,
+        id: String,
+        anchor_override: Option<DiffLinePosition>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -255,11 +274,8 @@ impl AppShell {
             Some("original") => DiffSide::Original,
             _ => DiffSide::Modified,
         };
-        let end = existing
-            .start_line
-            .map(|start| existing.end_line.unwrap_or(start).max(start).max(1) as usize)
-            .unwrap_or(1);
-        let anchor = DiffLinePosition::new(existing.path, side, end);
+        let start = existing.start_line.unwrap_or(1).max(1) as usize;
+        let anchor = anchor_override.unwrap_or_else(|| DiffLinePosition::new(existing.path, side, start));
         let popover = ActiveReviewPopover {
             anchor,
             mode: ReviewPopoverMode::Compose,

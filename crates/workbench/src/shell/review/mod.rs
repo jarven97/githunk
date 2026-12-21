@@ -93,6 +93,7 @@ pub struct ReviewWorkspace {
     pub summary_input: Option<Entity<TextareaState>>,
     pub comment_input: Option<Entity<TextareaState>>,
     pub summary_subscription: Option<Subscription>,
+    pub comment_subscription: Option<Subscription>,
     pub active_summary_key: Option<String>,
     pub pending: Option<CommentSelection>,
     pub active_popover: Option<ActiveReviewPopover>,
@@ -119,6 +120,7 @@ impl ReviewWorkspace {
             summary_input: None,
             comment_input: None,
             summary_subscription: None,
+            comment_subscription: None,
             active_summary_key: None,
             pending: None,
             active_popover: None,
@@ -508,7 +510,38 @@ impl AppShell {
                     .placeholder(crate::t!("review.comment_placeholder").to_string())
                     .soft_wrap(true)
             });
+            let subscription = cx.subscribe(&input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    app.on_review_comment_input_changed(input.read(cx).value().to_string(), cx);
+                }
+            });
             self.review.comment_input = Some(input);
+            self.review.comment_subscription = Some(subscription);
+        }
+    }
+
+    pub(crate) fn on_review_comment_input_changed(
+        &mut self,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(edit_id) = self.review.editing_comment_id.clone() else {
+            return;
+        };
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        if let Some(draft) = self.review.drafts.get_mut(&context.key)
+            && let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id)
+            && comment.body != trimmed
+        {
+            comment.body = trimmed.to_owned();
+            draft.updated_at = now_ts();
+            cx.notify();
         }
     }
 
@@ -578,11 +611,27 @@ impl AppShell {
 
     pub fn set_pending_severity(&mut self, severity: ReviewSeverity, cx: &mut Context<Self>) {
         self.review.pending_severity = severity;
+        if let Some(edit_id) = self.review.editing_comment_id.clone()
+            && let Some(context) = self.review_context(cx)
+            && let Some(draft) = self.review.drafts.get_mut(&context.key)
+            && let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id)
+        {
+            comment.severity = severity;
+            draft.updated_at = now_ts();
+        }
         cx.notify();
     }
 
     pub fn set_pending_category(&mut self, category: ReviewCategory, cx: &mut Context<Self>) {
         self.review.pending_category = category;
+        if let Some(edit_id) = self.review.editing_comment_id.clone()
+            && let Some(context) = self.review_context(cx)
+            && let Some(draft) = self.review.drafts.get_mut(&context.key)
+            && let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id)
+        {
+            comment.category = category;
+            draft.updated_at = now_ts();
+        }
         cx.notify();
     }
 

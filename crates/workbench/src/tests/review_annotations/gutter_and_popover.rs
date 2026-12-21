@@ -213,6 +213,21 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             });
 
             assert!(cx.debug_bounds("review-popover-content").is_some());
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                let anchor = app
+                    .review
+                    .active_popover
+                    .as_ref()
+                    .expect("compose popover open")
+                    .anchor
+                    .clone();
+                assert_eq!(
+                    anchor.line(),
+                    2,
+                    "add-comment popover for L2..=L4 must anchor at start_line 2, not bottom line 4"
+                );
+            });
             cx.update(|window, cx| window.input("Multi-line issue", cx));
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
@@ -257,7 +272,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 .origin
                 .y;
 
-            // Click marker on line 3 to open floating View Popover.
+            // Click marker on line 3 to open the unified direct-edit Popover.
             let marker3 = cx
                 .debug_bounds("review-gutter-marker-mod-3")
                 .expect("marker on line 3");
@@ -266,6 +281,10 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
             cx.update(|window, cx| window.render_frame(cx));
 
             assert!(cx.debug_bounds("review-popover-content").is_some());
+            assert!(
+                cx.debug_bounds("review-popover-input").is_some(),
+                "opening an existing comment must immediately show the unified editable input"
+            );
             let line5_y_after = cx
                 .update(|window, _| window.within(("new", 4usize)).find("source").bounds())
                 .origin
@@ -281,7 +300,7 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 app.review.drafts[&key].comments[0].id.clone()
             });
 
-            // Toggle resolved from inside the floating Popover.
+            // Toggle resolved directly from inside the unified Popover.
             let resolve_bounds = cx.update(|window, _| {
                 window
                     .find(gpui_kit::ElementId::Name(
@@ -298,26 +317,15 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                 app.review.drafts[&key].comments[0].resolved
             }));
 
-            // Edit from inside the floating Popover.
-            let edit_bounds = cx.update(|window, _| {
-                window
-                    .find(gpui_kit::ElementId::Name(
-                        format!("review-popover-edit:{comment_id}").into(),
-                    ))
-                    .bounds()
-            });
-            cx.simulate_click(edit_bounds.center(), gpui_kit::Modifiers::default());
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
+            // Type directly in the unified Popover (no separate Edit button click needed).
+            let input_bounds = cx
+                .debug_bounds("review-popover-input")
+                .expect("unified popover input");
+            cx.simulate_click(input_bounds.center(), gpui_kit::Modifiers::default());
             cx.update(|window, cx| window.input(" (edited)", cx));
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
-            let update_bounds = cx
-                .debug_bounds("review-popover-save")
-                .expect("update save button");
-            cx.simulate_click(update_bounds.center(), gpui_kit::Modifiers::default());
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
+            // Live auto-sync updates the comment immediately even before clicking Done/Save.
             assert!(with_app(cx, |cx| {
                 let app = app.read(cx);
                 let key = app.review_context(cx).expect("review context").key;
@@ -325,6 +333,12 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
                     .body
                     .contains("(edited)")
             }));
+            let update_bounds = cx
+                .debug_bounds("review-popover-save")
+                .expect("update save button");
+            cx.simulate_click(update_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
 
             // Reopen marker and delete comment from inside Popover.
             let marker2 = cx
