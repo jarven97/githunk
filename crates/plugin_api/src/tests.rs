@@ -349,7 +349,7 @@ fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
         host: std::sync::Arc::new(githunk_platform::NoopAppHost),
         router,
         services: Rc::clone(host.services()),
-        settings: Rc::clone(host.settings_store()),
+        settings: host.settings_store().scoped("test"),
         reviews_dir: PathBuf::from("/tmp/reviews"),
         open_repository: Rc::new(|_, _, _| {}),
         refresh_active_tab: Rc::new(|_| {}),
@@ -801,9 +801,9 @@ impl WorkbenchPlugin for ToggleablePlugin {
         }
     }
 
-    fn should_activate(&self, settings: &PluginSettingsStore) -> bool {
+    fn should_activate(&self, settings: &PluginSettingsView) -> bool {
         settings
-            .get(self.id, "enabled")
+            .get("enabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(true)
     }
@@ -899,7 +899,7 @@ fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
         host: dummy_host,
         router,
         services: Rc::clone(host.services()),
-        settings: Rc::clone(host.settings_store()),
+        settings: host.settings_store().scoped("p.toggle"),
         reviews_dir: std::path::PathBuf::new(),
         open_repository: Rc::new(|_, _, _| {}),
         refresh_active_tab: Rc::new(|_| {}),

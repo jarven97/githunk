@@ -8,8 +8,8 @@ use chrono::{Local, NaiveDate};
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActivitySummarySnapshot, CommandMarker, CommandSpec,
     GitOperationKind, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar,
-    PluginSettingsStore, ServiceKey, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
+    PluginReadContext, PluginRegistrar, PluginSettingsRead, PluginSettingsScope,
+    PluginSettingsView, ServiceKey, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
     SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, ViewContribution, ViewSlot,
     WorkbenchEvent, WorkbenchPlugin, WorkspaceAlertState,
 };
@@ -216,143 +216,108 @@ fn activity_scope_from_str(value: &str) -> Option<PetActivityScope> {
     }
 }
 
-/// Loads [`PetSettings`] from [`PluginSettingsStore`], combining the persisted
-/// internal `"state"` blob with top-level declarative setting keys.
-pub fn load_pet_settings(store: &PluginSettingsStore) -> PetSettings {
+/// Loads [`PetSettings`] from a pet-scoped settings view/scope, combining the
+/// persisted internal `"state"` blob with top-level declarative setting keys.
+pub fn load_pet_settings(store: &impl PluginSettingsRead) -> PetSettings {
     let mut settings = store
-        .get(PetPlugin::ID, "state")
+        .get("state")
         .and_then(|val| serde_json::from_value::<PetSettings>(val).ok())
         .unwrap_or_default();
     if let Some(species) = store
-        .get(PetPlugin::ID, "species")
+        .get("species")
         .and_then(|v| v.as_str().and_then(species_from_str))
     {
         settings.species = species;
     }
     if let Some(nickname) = store
-        .get(PetPlugin::ID, "nickname")
+        .get("nickname")
         .and_then(|v| v.as_str().map(str::to_owned))
     {
         settings.nickname = PetSettings::sanitized_nickname(&nickname);
     }
     if let Some(habitat) = store
-        .get(PetPlugin::ID, "habitat")
+        .get("habitat")
         .and_then(|v| v.as_str().and_then(habitat_from_str))
     {
         settings.habitat = habitat;
     }
-    if let Some(v) = store
-        .get(PetPlugin::ID, "allow_wander")
-        .and_then(|v| v.as_bool())
-    {
+    if let Some(v) = store.get("allow_wander").and_then(|v| v.as_bool()) {
         settings.allow_wander = v;
     }
     if let Some(zone) = store
-        .get(PetPlugin::ID, "wander_zone")
+        .get("wander_zone")
         .and_then(|v| v.as_str().and_then(wander_zone_from_str))
     {
         settings.wander_zone = zone;
     }
     if let Some(scope) = store
-        .get(PetPlugin::ID, "activity_scope")
+        .get("activity_scope")
         .and_then(|v| v.as_str().and_then(activity_scope_from_str))
     {
         settings.activity_scope = scope;
     }
-    if let Some(v) = store
-        .get(PetPlugin::ID, "weekend_streak_freeze")
-        .and_then(|v| v.as_bool())
-    {
+    if let Some(v) = store.get("weekend_streak_freeze").and_then(|v| v.as_bool()) {
         settings.weekend_streak_freeze = v;
     }
-    if let Some(v) = store
-        .get(PetPlugin::ID, "typing_accompaniment")
-        .and_then(|v| v.as_bool())
-    {
+    if let Some(v) = store.get("typing_accompaniment").and_then(|v| v.as_bool()) {
         settings.typing_accompaniment = v;
     }
-    if let Some(v) = store
-        .get(PetPlugin::ID, "workspace_awareness")
-        .and_then(|v| v.as_bool())
-    {
+    if let Some(v) = store.get("workspace_awareness").and_then(|v| v.as_bool()) {
         settings.workspace_awareness = v;
     }
-    if let Some(v) = store
-        .get(PetPlugin::ID, "daily_routine_enabled")
-        .and_then(|v| v.as_bool())
-    {
+    if let Some(v) = store.get("daily_routine_enabled").and_then(|v| v.as_bool()) {
         settings.daily_routine_enabled = v;
     }
-    if let Some(v) = store
-        .get(PetPlugin::ID, "quiet_mode")
-        .and_then(|v| v.as_bool())
-    {
+    if let Some(v) = store.get("quiet_mode").and_then(|v| v.as_bool()) {
         settings.quiet_mode = v;
     }
     settings
 }
 
-/// Persists [`PetSettings`] back into [`PluginSettingsStore`] under both
-/// declarative field keys and the internal `"state"` blob.
-pub fn save_pet_settings(store: &PluginSettingsStore, settings: &PetSettings) {
+/// Persists [`PetSettings`] back into a pet-scoped [`PluginSettingsScope`]
+/// under both declarative field keys and the internal `"state"` blob.
+pub fn save_pet_settings(store: &PluginSettingsScope, settings: &PetSettings) {
     if let Ok(state_val) = serde_json::to_value(settings) {
-        store.set(PetPlugin::ID, "state", state_val);
+        store.set("state", state_val);
     }
     store.set(
-        PetPlugin::ID,
         "species",
         serde_json::Value::String(species_to_str(settings.species).to_owned()),
     );
     store.set(
-        PetPlugin::ID,
         "nickname",
         serde_json::Value::String(settings.nickname.clone()),
     );
     store.set(
-        PetPlugin::ID,
         "habitat",
         serde_json::Value::String(habitat_to_str(settings.habitat).to_owned()),
     );
+    store.set("allow_wander", serde_json::Value::Bool(settings.allow_wander));
     store.set(
-        PetPlugin::ID,
-        "allow_wander",
-        serde_json::Value::Bool(settings.allow_wander),
-    );
-    store.set(
-        PetPlugin::ID,
         "wander_zone",
         serde_json::Value::String(wander_zone_to_str(settings.wander_zone).to_owned()),
     );
     store.set(
-        PetPlugin::ID,
         "activity_scope",
         serde_json::Value::String(activity_scope_to_str(settings.activity_scope).to_owned()),
     );
     store.set(
-        PetPlugin::ID,
         "weekend_streak_freeze",
         serde_json::Value::Bool(settings.weekend_streak_freeze),
     );
     store.set(
-        PetPlugin::ID,
         "typing_accompaniment",
         serde_json::Value::Bool(settings.typing_accompaniment),
     );
     store.set(
-        PetPlugin::ID,
         "workspace_awareness",
         serde_json::Value::Bool(settings.workspace_awareness),
     );
     store.set(
-        PetPlugin::ID,
         "daily_routine_enabled",
         serde_json::Value::Bool(settings.daily_routine_enabled),
     );
-    store.set(
-        PetPlugin::ID,
-        "quiet_mode",
-        serde_json::Value::Bool(settings.quiet_mode),
-    );
+    store.set("quiet_mode", serde_json::Value::Bool(settings.quiet_mode));
 }
 
 fn convert_activity_summary(snapshot: &ActivitySummarySnapshot) -> PetActivitySummary {
@@ -548,7 +513,7 @@ impl WorkbenchPlugin for PetPlugin {
         }
     }
 
-    fn should_activate(&self, settings: &PluginSettingsStore) -> bool {
+    fn should_activate(&self, settings: &PluginSettingsView) -> bool {
         load_pet_settings(settings).species.is_visible()
     }
 
@@ -557,7 +522,7 @@ impl WorkbenchPlugin for PetPlugin {
         registrar: &mut PluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
-        let store_for_header = Rc::clone(registrar.settings());
+        let store_for_header = registrar.settings();
         let services_for_header = Rc::clone(registrar.services());
         registrar.register_view(ViewContribution {
             id: "pet.settings_header",
@@ -588,7 +553,7 @@ impl WorkbenchPlugin for PetPlugin {
                     let selected = current_species == species;
                     let id = format!("settings-pet-species-{species:?}").to_lowercase();
                     let label = species.label().to_string();
-                    let store = Rc::clone(&store_for_header);
+                    let store = store_for_header.clone();
                     let services = Rc::clone(&services_for_header);
                     Button::new(id)
                         .when(selected, |b| b.secondary())
@@ -680,7 +645,7 @@ impl WorkbenchPlugin for PetPlugin {
         registrar: &mut ActivePluginRegistrar<'_>,
         cx: &mut App,
     ) -> Result<(), PluginError> {
-        let settings_store = Rc::clone(registrar.settings());
+        let settings_store = registrar.settings();
         let services = Rc::clone(registrar.services());
         let mut initial_settings = load_pet_settings(&settings_store);
         if !initial_settings.species.is_visible() {
@@ -709,7 +674,7 @@ impl WorkbenchPlugin for PetPlugin {
         });
         registrar.provide_service::<PetRuntimeServiceKey>(Rc::clone(&runtime));
 
-        let store_for_sub = Rc::clone(&settings_store);
+        let store_for_sub = settings_store.clone();
         let services_for_sub = Rc::clone(&services);
         let controller_sub = cx.subscribe(&controller, move |ctrl, event: &PetControllerEvent, cx| {
             let nav = services_for_sub.get::<ShellNavigatorKey>();
@@ -1019,7 +984,7 @@ impl WorkbenchPlugin for PetPlugin {
     }
 
     fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
-        let settings = load_pet_settings(ctx.settings);
+        let settings = load_pet_settings(&ctx.settings);
         let category = crate::tr("pet.card.title").to_string();
         if !settings.species.is_visible() {
             return vec![
@@ -1298,7 +1263,7 @@ mod tests {
         assert_eq!(plugin.id(), PetPlugin::ID);
         assert_eq!(plugin.manifest().activation, ActivationPolicy::Startup);
 
-        let store = PluginSettingsStore::default();
+        let store = Rc::new(githunk_plugin_api::PluginSettingsStore::default()).scoped(PetPlugin::ID);
         let mut settings = PetSettings::default();
         settings.species = PetSpecies::Fox;
         settings.nickname = "Mochi".to_owned();
@@ -1318,7 +1283,7 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let mut host = githunk_plugin_api::PluginHost::new();
-        let store = Rc::clone(host.settings_store());
+        let store = host.settings_store().scoped(PetPlugin::ID);
         let mut initial = PetSettings::default();
         initial.species = PetSpecies::None;
         save_pet_settings(&store, &initial);

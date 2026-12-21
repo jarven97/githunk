@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_plugin_api::PluginSettingsStore;
+use githunk_plugin_api::PluginSettingsScope;
 use githunk_plugin_forge_api::{
     ForgeAccountRecord, ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeRepositorySummary,
     parse_git_remote_url, resolve_account_for_repo,
@@ -264,7 +264,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
     provider_id: &str,
     registry: &Rc<ForgeRegistry>,
     host: &Arc<dyn githunk_platform::AppHost>,
-    settings: Rc<PluginSettingsStore>,
+    settings: PluginSettingsScope,
     ssh_aliases: &Rc<BTreeMap<String, String>>,
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
@@ -676,7 +676,7 @@ pub(crate) fn open_forge_remote_repo_dialog(
             let repo_input_submit = repo_input.clone();
             let registry_submit = Rc::clone(&registry_rc);
             let ssh_submit = Rc::clone(&ssh_aliases_rc);
-            let settings_submit = Rc::clone(&settings);
+            let settings_submit = settings.clone();
             let host_api_submit = Arc::clone(&host_api);
             let router_submit = Rc::clone(&router);
             let open_repo_submit = Rc::clone(&open_repository);

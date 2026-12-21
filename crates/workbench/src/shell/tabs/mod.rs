@@ -123,7 +123,9 @@ impl ActivityHostState {
             .resolve_review_repo_display_name(&record.repo_id, record.submodule_path.as_deref());
         let excerpts = HashMap::new();
         let options = githunk_plugin_review_api::markdown_export_options_from_settings(
-            &self.plugin_settings,
+            &self
+                .plugin_settings
+                .read_view(githunk_plugin_review_api::REVIEW_PLUGIN_ID),
             &i18n::current(),
         );
         let markdown = githunk_plugin_review_api::format_review_markdown_with_options(
@@ -148,7 +150,9 @@ impl ActivityHostState {
         let origin = self.resolve_review_origin(&record.repo_id);
         let bundle = self.services.router.resolve(&origin);
         let options = githunk_plugin_review_api::markdown_export_options_from_settings(
-            &self.plugin_settings,
+            &self
+                .plugin_settings
+                .read_view(githunk_plugin_review_api::REVIEW_PLUGIN_ID),
             &i18n::current(),
         );
         Box::pin(async move {

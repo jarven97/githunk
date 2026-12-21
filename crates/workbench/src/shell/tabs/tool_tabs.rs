@@ -295,6 +295,7 @@ impl AppShell {
                 .into_iter()
                 .map(|view| {
                     let app = app_weak.clone();
+                    let plugin_id = view.plugin_id;
                     let render = view.render;
                     std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
                         let entity = app.upgrade()?;
@@ -305,7 +306,7 @@ impl AppShell {
                                 Arc::clone(&shell.host),
                                 std::rc::Rc::clone(&shell.services.router),
                                 std::rc::Rc::clone(shell.plugins.services()),
-                                std::rc::Rc::clone(shell.plugins.settings_store()),
+                                shell.plugins.settings_store().read_view(plugin_id),
                             )
                         };
                         let read_ctx = crate::plugin::PluginReadContext {
@@ -313,7 +314,7 @@ impl AppShell {
                             host: &host,
                             router: &router,
                             services: &services,
-                            settings: &settings,
+                            settings,
                         };
                         Some((render)(&read_ctx, window, cx))
                     }) as githunk_activity::ActivityExtraCardRendererFn

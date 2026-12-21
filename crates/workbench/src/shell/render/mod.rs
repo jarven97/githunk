@@ -560,8 +560,8 @@ impl Render for AppShell {
                 let overlays = self.plugin_views_for_slot(crate::plugin::ViewSlot::WindowOverlay);
                 let mut elements = Vec::with_capacity(overlays.len());
                 if !overlays.is_empty() {
-                    let read_ctx = self.plugin_read_context(cx);
                     for overlay in overlays {
+                        let read_ctx = self.plugin_read_context_for(overlay.plugin_id, cx);
                         elements.push((overlay.render)(&read_ctx, window, cx));
                     }
                 }

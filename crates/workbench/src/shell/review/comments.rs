@@ -470,7 +470,10 @@ impl AppShell {
         &self,
     ) -> githunk_plugin_review_api::MarkdownExportOptions {
         githunk_plugin_review_api::markdown_export_options_from_settings(
-            self.plugins.settings_store(),
+            &self
+                .plugins
+                .settings_store()
+                .read_view(githunk_plugin_review_api::REVIEW_PLUGIN_ID),
             &githunk_ui::i18n::current(),
         )
     }

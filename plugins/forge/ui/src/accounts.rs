@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_plugin_api::PluginSettingsStore;
+use githunk_plugin_api::{PluginSettingsRead, PluginSettingsScope};
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiState, ForgeAccountRecord, ForgeError, ForgeItemState, ForgePluginConfig,
     ForgeProvider, ForgeRegistry, ForgeRepoRef, InlineReviewComment, OAuthTokenSet, ReviewDecision,
@@ -70,18 +70,18 @@ pub(crate) fn parse_ssh_aliases_input(raw: &str) -> Vec<String> {
     out
 }
 
-/// Loads persisted multi-account Forge configuration from `PluginSettingsStore`.
-pub fn load_forge_config(settings: &PluginSettingsStore) -> ForgePluginConfig {
+/// Loads persisted multi-account Forge configuration from a scoped Forge settings handle.
+pub fn load_forge_config(settings: &impl PluginSettingsRead) -> ForgePluginConfig {
     settings
-        .get(ForgePlugin::ID, ForgePlugin::CONFIG_KEY)
+        .get(ForgePlugin::CONFIG_KEY)
         .and_then(|val| serde_json::from_value::<ForgePluginConfig>(val).ok())
         .unwrap_or_default()
 }
 
-/// Persists multi-account Forge configuration into `PluginSettingsStore`.
-pub fn save_forge_config(settings: &PluginSettingsStore, config: &ForgePluginConfig) {
+/// Persists multi-account Forge configuration into a scoped Forge settings handle.
+pub fn save_forge_config(settings: &PluginSettingsScope, config: &ForgePluginConfig) {
     if let Ok(val) = serde_json::to_value(config) {
-        settings.set(ForgePlugin::ID, ForgePlugin::CONFIG_KEY, val);
+        settings.set(ForgePlugin::CONFIG_KEY, val);
     }
 }
 
@@ -189,7 +189,7 @@ pub(crate) async fn finalize_account_authentication(
     host: String,
     token_set: OAuthTokenSet,
     ssh_hosts: Vec<String>,
-    settings: Rc<PluginSettingsStore>,
+    settings: PluginSettingsScope,
 ) -> Result<ForgeAccountRecord, String> {
     let normalized_host = host.trim().to_ascii_lowercase();
     provider.register_custom_host(&normalized_host);

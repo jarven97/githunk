@@ -104,6 +104,7 @@ impl AppShell {
         > = HashMap::new();
         for (page_id, view) in self.plugins.settings_page_header_views() {
             let app = app_entity.clone();
+            let plugin_id = view.plugin_id;
             let render = view.render;
             plugin_settings_page_headers
                 .entry(page_id.to_owned())
@@ -117,7 +118,7 @@ impl AppShell {
                             Arc::clone(&shell.host),
                             std::rc::Rc::clone(&shell.services.router),
                             std::rc::Rc::clone(shell.plugins.services()),
-                            std::rc::Rc::clone(shell.plugins.settings_store()),
+                            shell.plugins.settings_store().read_view(plugin_id),
                         )
                     };
                     let read_ctx = crate::plugin::PluginReadContext {
@@ -125,7 +126,7 @@ impl AppShell {
                         host: &host,
                         router: &router,
                         services: &services,
-                        settings: &settings,
+                        settings,
                     };
                     Some((render)(&read_ctx, window, cx))
                 }));

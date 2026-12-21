@@ -23,7 +23,7 @@ impl AppShell {
         let status_widgets: Vec<AnyElement> = status_widget_views
             .into_iter()
             .map(|view| {
-                let read_ctx = self.plugin_read_context(cx);
+                let read_ctx = self.plugin_read_context_for(view.plugin_id, cx);
                 (view.render)(&read_ctx, window, cx)
             })
             .collect();

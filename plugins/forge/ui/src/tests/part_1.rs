@@ -109,7 +109,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         host: &host,
         router: &router,
         services: &services,
-        settings: &settings,
+        settings: settings.read_view(ForgePlugin::ID),
     };
     assert!(plugin.origin_backend().is_some());
 
@@ -148,7 +148,7 @@ fn forge_plugin_emits_commands_ui_items_and_autolink_decorations() {
         host: &host,
         router: &router,
         services: &services,
-        settings: &settings,
+        settings: settings.read_view(ForgePlugin::ID),
     };
     let cmds_with_repo = plugin.commands(&with_repo_ctx);
     assert!(!cmds_with_repo[1].disabled);
@@ -247,7 +247,8 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     let registry = Rc::new(registry);
     let auth_revision = Rc::new(Cell::new(0u64));
     let ssh_aliases = Rc::new(BTreeMap::new());
-    let settings = Rc::new(PluginSettingsStore::default());
+    let settings_store = Rc::new(PluginSettingsStore::default());
+    let settings = settings_store.scoped(ForgePlugin::ID);
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
     let active_repo = Some(ActiveRepoInfo {
         origin: githunk_core::RepoOrigin::Local,
@@ -264,6 +265,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     let auth_rev_for_view = Rc::clone(&auth_revision);
     let ssh_for_view = Rc::clone(&ssh_aliases);
     let selected_remotes = Rc::new(RefCell::new(HashMap::new()));
+    let settings_for_view = settings.clone();
     let (_root, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             ForgeSidebarPanelView::new(
@@ -272,6 +274,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
                 auth_rev_for_view,
                 ssh_for_view,
                 selected_remotes,
+                settings_for_view,
                 window,
                 cx,
             )
@@ -284,10 +287,9 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     // Initial unauthenticated sync triggers RateLimited -> shows rate-limit banner.
     let repo_initial = active_repo.clone();
     let host_initial = Arc::clone(&host);
-    let settings_initial = Rc::clone(&settings);
     cx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.sync(repo_initial, host_initial, settings_initial, window, cx)
+            v.sync(repo_initial, host_initial, window, cx)
         });
     });
     cx.run_until_parked();
@@ -331,7 +333,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
     auth_revision.set(auth_revision.get().wrapping_add(1));
 
     cx.update(|window, cx| {
-        view.update(cx, |v, cx| v.sync(active_repo, host, settings, window, cx));
+        view.update(cx, |v, cx| v.sync(active_repo, host, window, cx));
     });
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -357,7 +359,8 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
 fn multi_account_per_account_keychain_and_config_roundtrip() {
     let host = MemorySecretHost::new();
     let provider = DummyForgeProvider::new();
-    let settings = PluginSettingsStore::default();
+    let settings_store = Rc::new(PluginSettingsStore::default());
+    let settings = settings_store.scoped(ForgePlugin::ID);
 
     let personal_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "personal");
     let work_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "work");
@@ -477,7 +480,8 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     let registry = Rc::new(registry);
     let auth_revision = Rc::new(Cell::new(0u64));
     let ssh_aliases = Rc::new(BTreeMap::new());
-    let settings = Rc::new(PluginSettingsStore::default());
+    let settings_store = Rc::new(PluginSettingsStore::default());
+    let settings = settings_store.scoped(ForgePlugin::ID);
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
 
     let personal_id = ForgeAccountRecord::make_id("dummy", "dummy.example", "personal");
@@ -554,6 +558,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     let auth_rev_for_view = Rc::clone(&auth_revision);
     let ssh_for_view = Rc::clone(&ssh_aliases);
     let selected_remotes = Rc::new(RefCell::new(HashMap::new()));
+    let settings_for_view = settings.clone();
     let (_root, cx) = cx.add_window_view(|window, cx| {
         let view = cx.new(|cx| {
             ForgeSidebarPanelView::new(
@@ -562,6 +567,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
                 auth_rev_for_view,
                 ssh_for_view,
                 selected_remotes,
+                settings_for_view,
                 window,
                 cx,
             )
@@ -571,10 +577,9 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     });
     let view = built_view.expect("ForgeSidebarPanelView mounted");
 
-    let settings_sync = Rc::clone(&settings);
     cx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            v.sync(active_repo, host, settings_sync, window, cx)
+            v.sync(active_repo, host, window, cx)
         });
     });
     cx.run_until_parked();
@@ -650,7 +655,7 @@ fn forge_commands_are_localized_in_zh_cn_and_en() {
         host: &host,
         router: &router,
         services: &services,
-        settings: &settings,
+        settings: settings.read_view(ForgePlugin::ID),
     };
 
     rust_i18n::set_locale("zh-CN");

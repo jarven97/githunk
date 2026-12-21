@@ -1,7 +1,6 @@
 use crate::accounts::{is_access_denied_error, is_auth_recoverable_error, state_badge_label};
 use crate::auth_dialog::open_forge_auth_dialog;
 use crate::{is_zh_locale, tr};
-use githunk_plugin_api::PluginSettingsStore;
 use githunk_plugin_forge_api::{
     CreateIssueRequest, CreatePrRequest, ForgeItemState, ForgeStateFilter, ListIssueQuery,
     ListPrQuery,
@@ -268,10 +267,7 @@ impl ForgeSidebarPanelView {
         let Some(host) = self.host.as_ref() else {
             return;
         };
-        let settings = self
-            .settings
-            .clone()
-            .unwrap_or_else(|| Rc::new(PluginSettingsStore::default()));
+        let settings = self.settings.clone();
         let this = cx.weak_entity();
         let on_changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
             this.update(cx, |view, cx| {

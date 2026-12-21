@@ -17,28 +17,28 @@ pub const SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE: &str = "export_custom_report_te
 pub const SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE: &str = "export_custom_comment_template";
 
 /// Builds [`MarkdownExportOptions`] from the review plugin's persisted
-/// [`githunk_plugin_api::PluginSettingsStore`] entries.
+/// scoped settings entries.
 pub fn markdown_export_options_from_settings(
-    store: &githunk_plugin_api::PluginSettingsStore,
+    store: &impl githunk_plugin_api::PluginSettingsRead,
     locale: &str,
 ) -> MarkdownExportOptions {
     let preset = store
-        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_TEMPLATE_PRESET)
+        .get(SETTING_EXPORT_TEMPLATE_PRESET)
         .and_then(|v| v.as_str().map(MarkdownTemplatePreset::parse))
         .unwrap_or_default();
     let include_resolved = store
-        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_INCLUDE_RESOLVED)
+        .get(SETTING_EXPORT_INCLUDE_RESOLVED)
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     let include_code_excerpts = store
-        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_INCLUDE_CODE_EXCERPTS)
+        .get(SETTING_EXPORT_INCLUDE_CODE_EXCERPTS)
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
     let custom_report_template = store
-        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
+        .get(SETTING_EXPORT_CUSTOM_REPORT_TEMPLATE)
         .and_then(|v| v.as_str().map(str::to_owned));
     let custom_comment_template = store
-        .get(REVIEW_PLUGIN_ID, SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
+        .get(SETTING_EXPORT_CUSTOM_COMMENT_TEMPLATE)
         .and_then(|v| v.as_str().map(str::to_owned));
     MarkdownExportOptions {
         locale: MarkdownLocale::from_locale(locale),

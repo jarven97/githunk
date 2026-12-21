@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsStore};
+use githunk_plugin_api::{ActiveRepoInfo, PluginReadContext, PluginSettingsScope};
 use githunk_plugin_forge_api::{
     AccountMatchReason, CiStatusSummary, ForgeAccountRecord, ForgeProvider, ForgeRegistry,
     ForgeRepoRef, ForgeStateFilter, IssueDetail, IssueSummary, PullRequestDetail,
@@ -153,7 +153,7 @@ pub(crate) struct ForgeSidebarPanelView {
     last_auth_revision: u64,
     active_repo: Option<ActiveRepoInfo>,
     host: Option<Arc<dyn githunk_platform::AppHost>>,
-    settings: Option<Rc<PluginSettingsStore>>,
+    settings: PluginSettingsScope,
     all_remotes: Vec<ResolvedForgeRemote>,
     unsupported_remotes: Vec<String>,
     selected_remote_name: Option<String>,
@@ -201,6 +201,7 @@ pub(crate) fn render_or_create_sidebar_view(
     auth_revision: &Rc<Cell<u64>>,
     ssh_aliases: &Rc<BTreeMap<String, String>>,
     selected_remote_by_worktree: &Rc<RefCell<HashMap<PathBuf, String>>>,
+    settings: &PluginSettingsScope,
     ctx: &PluginReadContext<'_>,
     window: &mut Window,
     cx: &mut App,
@@ -217,6 +218,7 @@ pub(crate) fn render_or_create_sidebar_view(
                     Rc::clone(auth_revision),
                     Rc::clone(ssh_aliases),
                     Rc::clone(selected_remote_by_worktree),
+                    settings.clone(),
                     window,
                     cx,
                 )
@@ -227,20 +229,21 @@ pub(crate) fn render_or_create_sidebar_view(
     };
     let active_repo = ctx.active_repo.clone();
     let host = Arc::clone(ctx.host);
-    let settings = Rc::clone(ctx.settings);
     entity.update(cx, |view, cx| {
-        view.sync(active_repo, host, settings, window, cx);
+        view.sync(active_repo, host, window, cx);
     });
     entity.into_any_element()
 }
 
 impl ForgeSidebarPanelView {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         mode: ForgeSidebarMode,
         registry: Rc<ForgeRegistry>,
         auth_revision: Rc<Cell<u64>>,
         ssh_aliases: Rc<BTreeMap<String, String>>,
         selected_remote_by_worktree: Rc<RefCell<HashMap<PathBuf, String>>>,
+        settings: PluginSettingsScope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -272,7 +275,7 @@ impl ForgeSidebarPanelView {
             last_auth_revision: initial_rev,
             active_repo: None,
             host: None,
-            settings: None,
+            settings,
             all_remotes: Vec::new(),
             unsupported_remotes: Vec::new(),
             selected_remote_name: None,
@@ -340,11 +343,7 @@ impl ForgeSidebarPanelView {
             self.authenticated = false;
             return;
         };
-        let config = self
-            .settings
-            .as_deref()
-            .map(load_forge_config)
-            .unwrap_or_default();
+        let config = load_forge_config(&self.settings);
         sync_custom_hosts_from_config(&self.registry, &config);
         self.host_accounts = config
             .accounts_for_host(provider.id(), &repo.host)
@@ -380,16 +379,13 @@ impl ForgeSidebarPanelView {
         let Some((_, repo)) = self.target.clone() else {
             return;
         };
-        let Some(settings) = self.settings.clone() else {
-            return;
-        };
-        let mut config = load_forge_config(&settings);
+        let mut config = load_forge_config(&self.settings);
         let login = config
             .find_account(account_id)
             .map(|a| a.login.clone())
             .unwrap_or_else(|| account_id.to_owned());
         config.bind_repo(repo_binding_key(&repo), account_id);
-        save_forge_config(&settings, &config);
+        save_forge_config(&self.settings, &config);
         let next_rev = self.auth_revision.get().wrapping_add(1);
         self.auth_revision.set(next_rev);
         self.last_auth_revision = next_rev;
@@ -446,13 +442,11 @@ impl ForgeSidebarPanelView {
         &mut self,
         active_repo: Option<ActiveRepoInfo>,
         host: Arc<dyn githunk_platform::AppHost>,
-        settings: Rc<PluginSettingsStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.host = Some(Arc::clone(&host));
-        self.settings = Some(Rc::clone(&settings));
-        let config = load_forge_config(&settings);
+        let config = load_forge_config(&self.settings);
         sync_custom_hosts_from_config(&self.registry, &config);
 
         let all_remotes = active_repo

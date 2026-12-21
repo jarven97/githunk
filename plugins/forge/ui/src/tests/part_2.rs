@@ -38,13 +38,15 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
             Some(format!("GitLab ({gl_host})"))
         ))
     );
-    let settings = PluginSettingsStore::default();
+    let settings_store = Rc::new(PluginSettingsStore::default());
+    let settings_view = settings_store.read_view(ForgePlugin::ID);
+    let settings_scope = settings_store.scoped(ForgePlugin::ID);
     assert_eq!(
-        plugin.origin_default_workspace(&gh_origin, &settings),
+        plugin.origin_default_workspace(&gh_origin, &settings_view),
         Some(("GitHub".to_owned(), WorkspaceColor::Purple))
     );
     assert_eq!(
-        plugin.origin_default_workspace(&gl_origin, &settings),
+        plugin.origin_default_workspace(&gl_origin, &settings_view),
         Some(("GitLab".to_owned(), WorkspaceColor::Orange))
     );
     assert!(
@@ -54,7 +56,7 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
     );
     assert!(
         plugin
-            .origin_default_workspace(&githunk_core::RepoOrigin::Local, &settings)
+            .origin_default_workspace(&githunk_core::RepoOrigin::Local, &settings_view)
             .is_none()
     );
 
@@ -85,9 +87,9 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         is_default: false,
     });
     cfg.bind_repo(format!("github:{gh_host}/jarven97/githunk"), &acc2);
-    save_forge_config(&settings, &cfg);
+    save_forge_config(&settings_scope, &cfg);
     assert_eq!(
-        plugin.origin_default_workspace(&gh_origin, &settings),
+        plugin.origin_default_workspace(&gh_origin, &settings_view),
         Some(("GitHub · @work".to_owned(), WorkspaceColor::Purple))
     );
 
@@ -97,7 +99,6 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
     );
     let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
-    let settings_rc = Rc::new(settings);
     let vfs_plugin = ForgePlugin::new().with_provider(Rc::new(DummyForgeProvider::new()));
     let vfs_ctx = PluginReadContext {
         active_repo: Some(ActiveRepoInfo {
@@ -109,7 +110,7 @@ fn origin_tab_icon_and_default_workspace_match_github_and_gitlab() {
         host: &host,
         router: &router,
         services: &services,
-        settings: &settings_rc,
+        settings: settings_store.read_view(ForgePlugin::ID),
     };
     let toolbar_items = vfs_plugin.ui_items(UiSlot::RepoToolbar, &vfs_ctx);
     assert_eq!(toolbar_items.len(), 1);

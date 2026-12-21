@@ -40,8 +40,9 @@ pub use file_icon::{
 };
 pub use services::{ServiceKey, ServiceRegistry};
 pub use settings::{
-    LocalizedText, PluginSettingsStore, SettingFieldKind, SettingFieldSpec, SettingKey,
-    SettingOption, SettingsPlacement, SettingsSectionSpec, plugin_secret_key,
+    LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
+    PluginSettingsView, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
+    SettingsPlacement, SettingsSectionSpec, plugin_secret_key,
 };
 
 /// Determines when a plugin becomes active after being mounted.
@@ -133,10 +134,20 @@ pub struct PluginReadContext<'a> {
     pub host: &'a Arc<dyn AppHost>,
     pub router: &'a Rc<dyn BackendRouter>,
     pub services: &'a Rc<ServiceRegistry>,
-    pub settings: &'a Rc<PluginSettingsStore>,
+    pub settings: PluginSettingsView,
 }
 
-impl PluginReadContext<'_> {
+impl<'a> PluginReadContext<'a> {
+    pub fn with_settings(&self, settings: PluginSettingsView) -> PluginReadContext<'a> {
+        PluginReadContext {
+            active_repo: self.active_repo.clone(),
+            host: self.host,
+            router: self.router,
+            services: self.services,
+            settings,
+        }
+    }
+
     pub fn service<K: ServiceKey>(&self) -> Option<Rc<K::Service>> {
         self.services.get::<K>()
     }
@@ -155,7 +166,7 @@ pub struct PluginContext {
     pub host: Arc<dyn AppHost>,
     pub router: Rc<dyn BackendRouter>,
     pub services: Rc<ServiceRegistry>,
-    pub settings: Rc<PluginSettingsStore>,
+    pub settings: PluginSettingsScope,
     pub reviews_dir: PathBuf,
     pub open_repository: Rc<dyn Fn(RepoOrigin, PathBuf, &mut App)>,
     pub refresh_active_tab: Rc<dyn Fn(&mut App)>,
@@ -166,13 +177,19 @@ pub struct PluginContext {
 }
 
 impl PluginContext {
+    pub fn with_settings(&self, settings: PluginSettingsScope) -> Self {
+        let mut next = self.clone();
+        next.settings = settings;
+        next
+    }
+
     pub fn read(&self) -> PluginReadContext<'_> {
         PluginReadContext {
             active_repo: self.active_repo.clone(),
             host: &self.host,
             router: &self.router,
             services: &self.services,
-            settings: &self.settings,
+            settings: self.settings.read_only(),
         }
     }
 
@@ -180,16 +197,16 @@ impl PluginContext {
         self.services.get::<K>()
     }
 
-    pub fn get_setting(&self, plugin_id: &str, key: &str) -> Option<serde_json::Value> {
-        self.settings.get(plugin_id, key)
+    pub fn get_setting(&self, key: &str) -> Option<serde_json::Value> {
+        self.settings.get(key)
     }
 
     pub fn get_setting_typed<K: SettingKey>(&self) -> Option<K::Value> {
         self.settings.get_typed::<K>()
     }
 
-    pub fn set_setting(&self, plugin_id: &str, key: &str, value: serde_json::Value) {
-        self.settings.set(plugin_id, key, value);
+    pub fn set_setting(&self, key: &str, value: serde_json::Value) {
+        self.settings.set(key, value);
     }
 
     pub fn set_setting_typed<K: SettingKey>(
@@ -201,28 +218,27 @@ impl PluginContext {
 
     pub fn get_plugin_secret(
         &self,
-        plugin_id: &str,
         key: &str,
     ) -> Result<Option<String>, githunk_platform::PlatformError> {
-        self.host.get_secret(&plugin_secret_key(plugin_id, key))
+        self.host
+            .get_secret(&plugin_secret_key(self.settings.plugin_id(), key))
     }
 
     pub fn set_plugin_secret(
         &self,
-        plugin_id: &str,
         key: &str,
         value: &str,
     ) -> Result<(), githunk_platform::PlatformError> {
         self.host
-            .set_secret(&plugin_secret_key(plugin_id, key), value)
+            .set_secret(&plugin_secret_key(self.settings.plugin_id(), key), value)
     }
 
     pub fn delete_plugin_secret(
         &self,
-        plugin_id: &str,
         key: &str,
     ) -> Result<(), githunk_platform::PlatformError> {
-        self.host.delete_secret(&plugin_secret_key(plugin_id, key))
+        self.host
+            .delete_secret(&plugin_secret_key(self.settings.plugin_id(), key))
     }
 }
 
@@ -247,8 +263,8 @@ impl<'a> PluginRegistrar<'a> {
         self.plugin_id
     }
 
-    pub fn settings(&self) -> &Rc<PluginSettingsStore> {
-        self.settings_store
+    pub fn settings(&self) -> PluginSettingsScope {
+        self.settings_store.scoped(self.plugin_id)
     }
 
     pub fn services(&self) -> &Rc<ServiceRegistry> {
@@ -314,8 +330,8 @@ impl<'a> ActivePluginRegistrar<'a> {
         self.plugin_id
     }
 
-    pub fn settings(&self) -> &Rc<PluginSettingsStore> {
-        self.settings_store
+    pub fn settings(&self) -> PluginSettingsScope {
+        self.settings_store.scoped(self.plugin_id)
     }
 
     pub fn services(&self) -> &Rc<ServiceRegistry> {
@@ -378,7 +394,7 @@ pub trait WorkbenchPlugin: 'static {
     /// Declarative condition checked after settings are loaded (analogous to
     /// Vite's `apply`). Returning `false` keeps the plugin in `Disabled` state
     /// without invoking [`Self::on_activate`].
-    fn should_activate(&self, _settings: &PluginSettingsStore) -> bool {
+    fn should_activate(&self, _settings: &PluginSettingsView) -> bool {
         true
     }
 
@@ -431,7 +447,7 @@ pub trait WorkbenchPlugin: 'static {
     fn origin_default_workspace(
         &self,
         _origin: &githunk_core::RepoOrigin,
-        _settings: &PluginSettingsStore,
+        _settings: &PluginSettingsView,
     ) -> Option<(String, githunk_core::workspace::WorkspaceColor)> {
         None
     }

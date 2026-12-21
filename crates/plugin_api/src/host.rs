@@ -300,7 +300,8 @@ impl PluginHost {
             }
             let user_disabled =
                 self.entries[idx].manifest.toggleable && self.disabled_plugins.contains(id);
-            let should_apply = self.entries[idx].plugin.should_activate(&self.settings_store);
+            let settings_view = self.settings_store.read_view(id);
+            let should_apply = self.entries[idx].plugin.should_activate(&settings_view);
             if user_disabled || !should_apply {
                 self.entries[idx].status = PluginStatus::Disabled;
                 continue;
@@ -356,7 +357,8 @@ impl PluginHost {
             Ok(()) => {
                 self.entries[idx].status = PluginStatus::Mounted;
                 let user_disabled = toggleable && self.disabled_plugins.contains(id);
-                let should_apply = plugin.should_activate(&self.settings_store);
+                let settings_view = self.settings_store.read_view(id);
+                let should_apply = plugin.should_activate(&settings_view);
                 if user_disabled || !should_apply {
                     self.entries[idx].status = PluginStatus::Disabled;
                 } else if activation == ActivationPolicy::Startup
@@ -587,7 +589,8 @@ impl PluginHost {
                     e.status == PluginStatus::Mounted
                         && e.manifest.activation == ActivationPolicy::OnOriginKind(kind)
                         && !self.disabled_plugins.contains(e.plugin.id())
-                        && e.plugin.should_activate(&self.settings_store)
+                        && e.plugin
+                            .should_activate(&self.settings_store.read_view(e.plugin.id()))
                 })
                 .map(|e| e.plugin.id())
                 .collect();
@@ -604,7 +607,8 @@ impl PluginHost {
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         for plugin in active_plugins {
-            plugin.on_event(&event, ctx, cx);
+            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
+            plugin.on_event(&event, &scoped_ctx, cx);
         }
     }
 
@@ -621,7 +625,8 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            for cmd in entry.plugin.commands(ctx) {
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
+            for cmd in entry.plugin.commands(&scoped_ctx) {
                 if let Some(&idx) = index_by_id.get(&cmd.id) {
                     out[idx] = cmd;
                 } else {
@@ -645,7 +650,8 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            out.extend(entry.plugin.ui_items(slot, ctx));
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
+            out.extend(entry.plugin.ui_items(slot, &scoped_ctx));
         }
         out
     }
@@ -731,7 +737,8 @@ impl PluginHost {
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         for plugin in candidates {
-            if plugin.execute_command(command_id, ctx.clone(), window, cx) {
+            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
+            if plugin.execute_command(command_id, scoped_ctx, window, cx) {
                 return true;
             }
         }
@@ -803,8 +810,8 @@ impl PluginHost {
     ) -> Option<CliOutcome> {
         let (normalized, candidates) = self.prepare_cli_dispatch(invocation);
         for plugin in candidates {
-            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx)
-            {
+            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
+            if let Some(outcome) = plugin.execute_cli_command(&normalized, scoped_ctx, window, cx) {
                 return Some(outcome);
             }
         }
@@ -838,10 +845,8 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            if let Some(ws) = entry
-                .plugin
-                .origin_default_workspace(origin, &self.settings_store)
-            {
+            let settings_view = self.settings_store.read_view(entry.plugin.id());
+            if let Some(ws) = entry.plugin.origin_default_workspace(origin, &settings_view) {
                 return Some(ws);
             }
         }
@@ -869,7 +874,8 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            out.extend(entry.plugin.decorate_text(text, ctx));
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
+            out.extend(entry.plugin.decorate_text(text, &scoped_ctx));
         }
         out.sort_by_key(|d| (d.range.start, d.range.end));
         out
@@ -886,7 +892,8 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            out.extend(entry.plugin.diff_annotations(file_path, ctx));
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
+            out.extend(entry.plugin.diff_annotations(file_path, &scoped_ctx));
         }
         out.sort_by_key(|a| a.line);
         out
@@ -902,7 +909,8 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
-            if let Some(spec) = entry.plugin.active_diff_popover(file_path, ctx) {
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
+            if let Some(spec) = entry.plugin.active_diff_popover(file_path, &scoped_ctx) {
                 return Some(spec);
             }
         }
@@ -922,9 +930,10 @@ impl PluginHost {
             if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
             if let Some(element) = entry
                 .plugin
-                .render_diff_popover(popover_key, ctx, window, cx)
+                .render_diff_popover(popover_key, &scoped_ctx, window, cx)
             {
                 return Some(element);
             }
@@ -950,11 +959,12 @@ impl PluginHost {
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         for plugin in candidates {
+            let scoped_ctx = ctx.with_settings(self.settings_store.scoped(plugin.id()));
             if plugin.on_diff_selection_action(
                 action_id,
                 anchor,
                 code_excerpt,
-                ctx.clone(),
+                scoped_ctx,
                 window,
                 cx,
             ) {

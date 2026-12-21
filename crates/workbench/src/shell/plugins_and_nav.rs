@@ -266,14 +266,22 @@ impl AppShell {
         })
     }
 
-    pub fn plugin_read_context(&self, cx: &App) -> crate::plugin::PluginReadContext<'_> {
+    pub fn plugin_read_context_for(
+        &self,
+        plugin_id: &'static str,
+        cx: &App,
+    ) -> crate::plugin::PluginReadContext<'_> {
         crate::plugin::PluginReadContext {
             active_repo: self.active_repo_info(cx),
             host: &self.host,
             router: &self.services.router,
             services: self.plugins.services(),
-            settings: self.plugins.settings_store(),
+            settings: self.plugins.settings_store().read_view(plugin_id),
         }
+    }
+
+    pub fn plugin_read_context(&self, cx: &App) -> crate::plugin::PluginReadContext<'_> {
+        self.plugin_read_context_for("", cx)
     }
 
     pub fn build_plugin_context(&self, cx: &mut Context<Self>) -> crate::plugin::PluginContext {
@@ -288,7 +296,7 @@ impl AppShell {
             host: Arc::clone(&self.host),
             router: Rc::clone(&self.services.router),
             services: Rc::clone(self.plugins.services()),
-            settings: Rc::clone(self.plugins.settings_store()),
+            settings: self.plugins.settings_store().scoped(""),
             reviews_dir: self.reviews_dir.clone(),
             open_repository: Rc::new(move |origin, path, cx| {
                 app_open
@@ -351,14 +359,15 @@ impl AppShell {
         window: &mut Window,
         cx: &mut App,
     ) -> crate::plugin::CliOutcome {
-        let (normalized, candidates, ctx) = app.update(cx, |app, cx| {
+        let (normalized, candidates, ctx, settings_store) = app.update(cx, |app, cx| {
             let ctx = app.build_plugin_context(cx);
+            let settings_store = Rc::clone(app.plugins.settings_store());
             let (normalized, candidates) = app.plugins.prepare_cli_dispatch(invocation);
-            (normalized, candidates, ctx)
+            (normalized, candidates, ctx, settings_store)
         });
         for plugin in candidates {
-            if let Some(outcome) = plugin.execute_cli_command(&normalized, ctx.clone(), window, cx)
-            {
+            let scoped_ctx = ctx.with_settings(settings_store.scoped(plugin.id()));
+            if let Some(outcome) = plugin.execute_cli_command(&normalized, scoped_ctx, window, cx) {
                 return outcome;
             }
         }

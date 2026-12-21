@@ -1,5 +1,6 @@
 use super::*;
 use githunk_core::{ReviewCategory, ReviewComment, ReviewSeverity};
+use githunk_plugin_api::PluginSettingsStore;
 use githunk_plugin_forge_api::{
     CreateIssueRequest, CreatePrRequest, ForgeAccountRecord, ForgeAuthMethod, ForgeError,
     ForgeItemState, ForgePluginConfig, ForgeRepositorySummary, IssueSummary, ListIssueQuery,

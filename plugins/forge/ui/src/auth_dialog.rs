@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_plugin_api::{ActiveRepoInfo, PluginSettingsStore};
+use githunk_plugin_api::{ActiveRepoInfo, PluginSettingsScope};
 use githunk_plugin_forge_api::{
     DeviceCodeChallenge, DevicePollOutcome, ForgeAuthMethod, ForgeProvider, ForgeRegistry,
     OAuthTokenSet,
@@ -33,7 +33,7 @@ type OnAuthChanged = Rc<dyn Fn(&mut App)>;
 pub(crate) fn open_forge_auth_dialog(
     registry: &ForgeRegistry,
     host: &Arc<dyn githunk_platform::AppHost>,
-    settings: Rc<PluginSettingsStore>,
+    settings: PluginSettingsScope,
     ssh_aliases: &BTreeMap<String, String>,
     active_repo: Option<&ActiveRepoInfo>,
     auth_revision: Rc<Cell<u64>>,
@@ -191,8 +191,8 @@ pub(crate) fn open_forge_auth_dialog(
                     let acc_host = acc.host.clone();
                     let acc_login = acc.login.clone();
                     let acc_login_remove = acc.login.clone();
-                    let settings_default = Rc::clone(&settings);
-                    let settings_remove = Rc::clone(&settings);
+                    let settings_default = settings.clone();
+                    let settings_remove = settings.clone();
                     let notify_default = Rc::clone(&notify_auth_changed);
                     let notify_remove = Rc::clone(&notify_auth_changed);
                     let state_default = state.clone();
@@ -518,7 +518,7 @@ pub(crate) fn open_forge_auth_dialog(
                         let dev_code = challenge.device_code.clone();
                         let state_poll = state.clone();
                         let host_api_poll = Arc::clone(&host_api);
-                        let settings_poll = Rc::clone(&settings);
+                        let settings_poll = settings.clone();
                         let ssh_input_poll = ssh_aliases_input.clone();
                         let notify_poll = Rc::clone(&notify_auth_changed);
                         oauth_row = oauth_row.child(
@@ -533,7 +533,7 @@ pub(crate) fn open_forge_auth_dialog(
                                     let dev_code = dev_code.clone();
                                     let state = state_poll.clone();
                                     let host_api = Arc::clone(&host_api_poll);
-                                    let settings = Rc::clone(&settings_poll);
+                                    let settings = settings_poll.clone();
                                     let ssh_hosts = parse_ssh_aliases_input(
                                         ssh_input_poll.read(cx).value().as_ref(),
                                     );
@@ -658,7 +658,7 @@ pub(crate) fn open_forge_auth_dialog(
                         let host_pkce = current_host.clone();
                         let state_pkce = state.clone();
                         let host_api_pkce = Arc::clone(&host_api);
-                        let settings_pkce = Rc::clone(&settings);
+                        let settings_pkce = settings.clone();
                         let ssh_input_pkce = ssh_aliases_input.clone();
                         let notify_pkce = Rc::clone(&notify_auth_changed);
                         body = body.child(
@@ -682,7 +682,7 @@ pub(crate) fn open_forge_auth_dialog(
                                     let host = host_pkce.clone();
                                     let state = state_pkce.clone();
                                     let host_api = Arc::clone(&host_api_pkce);
-                                    let settings = Rc::clone(&settings_pkce);
+                                    let settings = settings_pkce.clone();
                                     let ssh_hosts = parse_ssh_aliases_input(
                                         ssh_input_pkce.read(cx).value().as_ref(),
                                     );
@@ -842,7 +842,7 @@ pub(crate) fn open_forge_auth_dialog(
             let ssh_save = ssh_aliases_input.clone();
             let state_save = state.clone();
             let host_api_save = Arc::clone(&host_api);
-            let settings_save = Rc::clone(&settings);
+            let settings_save = settings.clone();
             let notify_save = Rc::clone(&notify_auth_changed);
 
 
@@ -923,7 +923,7 @@ pub(crate) fn open_forge_auth_dialog(
                                             let prov = Rc::clone(&prov_save);
                                             let host = host_save.clone();
                                             let host_api = Arc::clone(&host_api_save);
-                                            let settings = Rc::clone(&settings_save);
+                                            let settings = settings_save.clone();
                                             let state = state_save.clone();
                                             let notify = Rc::clone(&notify_save);
                                             cx.spawn(async move |cx| {

@@ -191,8 +191,139 @@ pub trait SettingKey: 'static {
     type Value: Serialize + serde::de::DeserializeOwned;
 }
 
+use std::rc::Rc;
+
+/// Read-only trait implemented by both [`PluginSettingsView`] and
+/// [`PluginSettingsScope`] so helper functions like `load_*_settings` can
+/// accept either a read-only view or a read-write scope without boilerplate.
+pub trait PluginSettingsRead {
+    fn plugin_id(&self) -> &'static str;
+    fn get(&self, key: &str) -> Option<Value>;
+    fn get_typed<K: SettingKey>(&self) -> Option<K::Value>;
+}
+
+/// Read-only, namespace-isolated view into a single plugin's settings
+/// (`plugins.<plugin_id>`). Plugins cannot read or mutate other plugins'
+/// namespaces or obtain the full host snapshot.
+#[derive(Clone)]
+pub struct PluginSettingsView {
+    store: Rc<PluginSettingsStore>,
+    plugin_id: &'static str,
+}
+
+impl PluginSettingsRead for PluginSettingsView {
+    fn plugin_id(&self) -> &'static str {
+        self.plugin_id
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        self.store.get(self.plugin_id, key)
+    }
+
+    fn get_typed<K: SettingKey>(&self) -> Option<K::Value> {
+        PluginSettingsView::get_typed::<K>(self)
+    }
+}
+
+impl PluginSettingsView {
+    pub fn plugin_id(&self) -> &'static str {
+        self.plugin_id
+    }
+
+    pub fn get(&self, key: &str) -> Option<Value> {
+        self.store.get(self.plugin_id, key)
+    }
+
+    pub fn get_typed<K: SettingKey>(&self) -> Option<K::Value> {
+        if K::PLUGIN_ID != self.plugin_id {
+            log::warn!(
+                "plugin '{}' attempted to read setting '{}' belonging to '{}'",
+                self.plugin_id,
+                K::KEY,
+                K::PLUGIN_ID
+            );
+            return None;
+        }
+        self.store.get_typed::<K>()
+    }
+}
+
+/// Read-write, namespace-isolated handle into a single plugin's settings
+/// (`plugins.<plugin_id>`). Plugins can only inspect and modify keys under
+/// their own `plugin_id`.
+#[derive(Clone)]
+pub struct PluginSettingsScope {
+    store: Rc<PluginSettingsStore>,
+    plugin_id: &'static str,
+}
+
+impl PluginSettingsRead for PluginSettingsScope {
+    fn plugin_id(&self) -> &'static str {
+        self.plugin_id
+    }
+
+    fn get(&self, key: &str) -> Option<Value> {
+        self.store.get(self.plugin_id, key)
+    }
+
+    fn get_typed<K: SettingKey>(&self) -> Option<K::Value> {
+        PluginSettingsScope::get_typed::<K>(self)
+    }
+}
+
+impl PluginSettingsScope {
+    pub fn plugin_id(&self) -> &'static str {
+        self.plugin_id
+    }
+
+    pub fn read_only(&self) -> PluginSettingsView {
+        PluginSettingsView {
+            store: Rc::clone(&self.store),
+            plugin_id: self.plugin_id,
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<Value> {
+        self.store.get(self.plugin_id, key)
+    }
+
+    pub fn get_typed<K: SettingKey>(&self) -> Option<K::Value> {
+        if K::PLUGIN_ID != self.plugin_id {
+            log::warn!(
+                "plugin '{}' attempted to read setting '{}' belonging to '{}'",
+                self.plugin_id,
+                K::KEY,
+                K::PLUGIN_ID
+            );
+            return None;
+        }
+        self.store.get_typed::<K>()
+    }
+
+    pub fn set(&self, key: &str, value: Value) {
+        self.store.set(self.plugin_id, key, value);
+    }
+
+    pub fn set_typed<K: SettingKey>(&self, value: &K::Value) -> Result<(), serde_json::Error> {
+        if K::PLUGIN_ID != self.plugin_id {
+            log::warn!(
+                "plugin '{}' attempted to write setting '{}' belonging to '{}'",
+                self.plugin_id,
+                K::KEY,
+                K::PLUGIN_ID
+            );
+            return Ok(());
+        }
+        self.store.set_typed::<K>(value)
+    }
+}
+
 /// Namespace-isolated runtime store for plugin settings (`plugins.<plugin_id>`),
 /// backed by `BTreeMap<String, serde_json::Value>` for clean JSON persistence.
+///
+/// Owned by the host (`PluginHost` / `AppShell`); individual plugins receive
+/// [`PluginSettingsScope`] or [`PluginSettingsView`] bound to their own
+/// `plugin_id` so they cannot read or tamper with other plugins' settings.
 #[derive(Default)]
 pub struct PluginSettingsStore {
     values: RefCell<BTreeMap<String, Value>>,
@@ -202,6 +333,22 @@ impl PluginSettingsStore {
     pub fn new(initial: BTreeMap<String, Value>) -> Self {
         Self {
             values: RefCell::new(initial),
+        }
+    }
+
+    /// Creates a read-write [`PluginSettingsScope`] restricted to `plugin_id`.
+    pub fn scoped(self: &Rc<Self>, plugin_id: &'static str) -> PluginSettingsScope {
+        PluginSettingsScope {
+            store: Rc::clone(self),
+            plugin_id,
+        }
+    }
+
+    /// Creates a read-only [`PluginSettingsView`] restricted to `plugin_id`.
+    pub fn read_view(self: &Rc<Self>, plugin_id: &'static str) -> PluginSettingsView {
+        PluginSettingsView {
+            store: Rc::clone(self),
+            plugin_id,
         }
     }
 
@@ -257,12 +404,45 @@ mod tests {
         type Value = bool;
     }
 
+    struct OtherPluginFlag;
+    impl SettingKey for OtherPluginFlag {
+        const PLUGIN_ID: &'static str = "other";
+        const KEY: &'static str = "flag";
+        type Value = bool;
+    }
+
     #[test]
     fn typed_setting_key_roundtrips_cleanly() {
         let store = PluginSettingsStore::default();
         assert_eq!(store.get_typed::<AutoFetchEnabled>(), None);
         store.set_typed::<AutoFetchEnabled>(&true).unwrap();
         assert_eq!(store.get_typed::<AutoFetchEnabled>(), Some(true));
+    }
+
+    #[test]
+    fn scoped_settings_isolates_plugin_namespaces() {
+        let store = Rc::new(PluginSettingsStore::default());
+        store.set_typed::<OtherPluginFlag>(&true).unwrap();
+
+        let demo_scope = store.scoped("demo");
+        demo_scope.set("token_mode", Value::String("oauth".into()));
+        assert_eq!(
+            demo_scope.get("token_mode"),
+            Some(Value::String("oauth".into()))
+        );
+        assert_eq!(demo_scope.get("flag"), None);
+
+        // Cross-plugin typed read/write must be rejected without touching "other".
+        assert_eq!(demo_scope.get_typed::<OtherPluginFlag>(), None);
+        demo_scope.set_typed::<OtherPluginFlag>(&false).unwrap();
+        assert_eq!(store.get_typed::<OtherPluginFlag>(), Some(true));
+
+        let demo_view = demo_scope.read_only();
+        assert_eq!(
+            demo_view.get("token_mode"),
+            Some(Value::String("oauth".into()))
+        );
+        assert_eq!(demo_view.get_typed::<OtherPluginFlag>(), None);
     }
 
     #[test]

@@ -399,7 +399,7 @@ impl AppShell {
                         .plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection)
                         .into_iter()
                         .find(|v| v.id == view_id)?;
-                    let read_ctx = self.plugin_read_context(cx);
+                    let read_ctx = self.plugin_read_context_for(contribution.plugin_id, cx);
                     Some((contribution.render)(&read_ctx, window, cx))
                 })
         } else {

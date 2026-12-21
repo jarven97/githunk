@@ -6,7 +6,8 @@ use std::rc::Rc;
 use githunk_core::workspace::WorkspaceColor;
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, ActiveRepoInfo, CommandMarker, CommandSpec,
-    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginSettingsStore,
+    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginSettingsRead,
+    PluginSettingsView,
     TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 use githunk_plugin_forge_api::{
@@ -168,7 +169,7 @@ impl ForgePlugin {
     pub fn resolve_active_target_with_alias(
         &self,
         active_repo: Option<&ActiveRepoInfo>,
-        settings: &PluginSettingsStore,
+        settings: &impl PluginSettingsRead,
     ) -> Option<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>)> {
         let config = load_forge_config(settings);
         sync_custom_hosts_from_config(&self.registry, &config);
@@ -254,6 +255,7 @@ impl WorkbenchPlugin for ForgePlugin {
             let pr_ssh_aliases = Rc::clone(&self.ssh_aliases);
             let pr_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
             let pr_slot = Rc::clone(&self.pr_sidebar_view);
+            let pr_settings = registrar.settings();
             registrar.register_view(ViewContribution {
                 id: Self::VIEW_PULL_REQUESTS,
                 plugin_id: Self::ID,
@@ -269,6 +271,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         &pr_auth_rev,
                         &pr_ssh_aliases,
                         &pr_selected_remote,
+                        &pr_settings,
                         ctx,
                         window,
                         cx,
@@ -281,6 +284,7 @@ impl WorkbenchPlugin for ForgePlugin {
             let issues_ssh_aliases = Rc::clone(&self.ssh_aliases);
             let issues_selected_remote = Rc::clone(&self.selected_remote_by_worktree);
             let issues_slot = Rc::clone(&self.issues_sidebar_view);
+            let issues_settings = registrar.settings();
             registrar.register_view(ViewContribution {
                 id: Self::VIEW_ISSUES,
                 plugin_id: Self::ID,
@@ -296,6 +300,7 @@ impl WorkbenchPlugin for ForgePlugin {
                         &issues_auth_rev,
                         &issues_ssh_aliases,
                         &issues_selected_remote,
+                        &issues_settings,
                         ctx,
                         window,
                         cx,
@@ -352,7 +357,7 @@ impl WorkbenchPlugin for ForgePlugin {
     fn origin_default_workspace(
         &self,
         origin: &githunk_core::RepoOrigin,
-        settings: &PluginSettingsStore,
+        settings: &PluginSettingsView,
     ) -> Option<(String, WorkspaceColor)> {
         let githunk_core::RepoOrigin::Virtual {
             provider_id,
@@ -442,7 +447,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 items
             }
             UiSlot::HubHeader => {
-                let account_count = load_forge_config(ctx.settings).accounts.len();
+                let account_count = load_forge_config(&ctx.settings).accounts.len();
                 let label = if account_count > 0 {
                     t!("forge.hub.accounts_with_count", count = account_count).to_string()
                 } else {
@@ -634,7 +639,7 @@ impl WorkbenchPlugin for ForgePlugin {
                 open_forge_auth_dialog(
                     &self.registry,
                     &ctx.host,
-                    Rc::clone(&ctx.settings),
+                    ctx.settings.clone(),
                     &self.ssh_aliases,
                     ctx.active_repo.as_ref(),
                     Rc::clone(&self.auth_revision),
@@ -649,7 +654,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     "github",
                     &self.registry,
                     &ctx.host,
-                    Rc::clone(&ctx.settings),
+                    ctx.settings.clone(),
                     &self.ssh_aliases,
                     Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
@@ -664,7 +669,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     "gitlab",
                     &self.registry,
                     &ctx.host,
-                    Rc::clone(&ctx.settings),
+                    ctx.settings.clone(),
                     &self.ssh_aliases,
                     Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
@@ -712,7 +717,7 @@ impl WorkbenchPlugin for ForgePlugin {
     }
 
     fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
-        let config = load_forge_config(ctx.settings);
+        let config = load_forge_config(&ctx.settings);
         sync_custom_hosts_from_config(&self.registry, &config);
         let active_target = ctx.active_repo.as_ref().and_then(|repo| {
             self.registry
@@ -904,6 +909,7 @@ mod decorate_text_tests {
     fn decorate_text_supports_custom_gitlab_host_and_custom_autolink_rules() {
         let plugin = ForgePlugin::new().with_provider(Rc::new(CustomHostGitLabProvider::new()));
         let store = Rc::new(PluginSettingsStore::default());
+        let scope = store.scoped(ForgePlugin::ID);
         let custom_host = "gitlab.corp.local";
         let tracker_host = "tracker.corp.local";
         let mut config = ForgePluginConfig {
@@ -915,7 +921,7 @@ mod decorate_text_tests {
             ..ForgePluginConfig::default()
         };
         config.upsert_account(ForgeAccountRecord::new("gitlab", custom_host, "alice"));
-        crate::accounts::save_forge_config(&store, &config);
+        crate::accounts::save_forge_config(&scope, &config);
 
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(githunk_platform::NoopAppHost);
         let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
@@ -936,7 +942,7 @@ mod decorate_text_tests {
             host: &host,
             router: &router,
             services: &services,
-            settings: &store,
+            settings: store.read_view(ForgePlugin::ID),
         };
         let decs = plugin.decorate_text("Fixes #12 and !34 (JIRA-567)", &ctx);
         assert_eq!(decs.len(), 3);
@@ -958,6 +964,7 @@ mod decorate_text_tests {
     fn decorate_text_applies_custom_rules_without_active_forge_repo() {
         let plugin = ForgePlugin::new();
         let store = Rc::new(PluginSettingsStore::default());
+        let scope = store.scoped(ForgePlugin::ID);
         let tracker_host = "issues.corp.local";
         let config = ForgePluginConfig {
             autolink_rules: vec![AutolinkRule {
@@ -967,7 +974,7 @@ mod decorate_text_tests {
             }],
             ..ForgePluginConfig::default()
         };
-        crate::accounts::save_forge_config(&store, &config);
+        crate::accounts::save_forge_config(&scope, &config);
 
         let host: Arc<dyn githunk_platform::AppHost> = Arc::new(githunk_platform::NoopAppHost);
         let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
@@ -979,7 +986,7 @@ mod decorate_text_tests {
             host: &host,
             router: &router,
             services: &services,
-            settings: &store,
+            settings: store.read_view(ForgePlugin::ID),
         };
         let decs = plugin.decorate_text("Refs #99 and ENG-101", &ctx);
         assert_eq!(decs.len(), 1);

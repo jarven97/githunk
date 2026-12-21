@@ -31,7 +31,7 @@ fn ssh_plugin_exposes_metadata_commands_and_hub_action() {
         host: &host,
         router: &router,
         services: &services,
-        settings: &settings,
+        settings: settings.read_view(SshRemotePlugin::ID),
     };
     let cmds = plugin.commands(&ctx);
     assert_eq!(cmds.len(), 1);
@@ -77,7 +77,7 @@ fn empty_remote_plugin_has_no_backend_and_ignores_other_slots() {
         host: &host,
         router: &router,
         services: &services,
-        settings: &settings,
+        settings: settings.read_view(SshRemotePlugin::ID),
     };
     assert!(plugin.ui_items(UiSlot::RepoToolbar, &ctx).is_empty());
     assert!(plugin.ui_items(UiSlot::StatusBarLeft, &ctx).is_empty());
