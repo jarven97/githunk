@@ -381,6 +381,15 @@ impl Render for CommandPaletteView {
             .on_action(move |_: &crate::actions::OpenFilePalette, window, cx| {
                 on_switch_mode_file(false, window, cx);
             })
+            .on_action(
+                cx.listener(
+                    |this, action: &gpui_kit::component::input::Enter, window, cx| {
+                        if !action.secondary && !action.shift {
+                            this.execute_selected(window, cx);
+                        }
+                    },
+                ),
+            )
             .when(
                 self.presentation == crate::host::CommandPalettePresentation::InlineOverlay,
                 |el| {
