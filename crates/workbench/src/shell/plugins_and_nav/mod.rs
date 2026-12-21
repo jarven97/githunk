@@ -305,6 +305,22 @@ impl AppShell {
         let app_open_sidebar = cx.weak_entity();
         let app_open_clone = cx.weak_entity();
         let nav = Rc::new(AppShellNavigator::new(cx.weak_entity()));
+        #[allow(clippy::type_complexity)]
+        let finish_command_palette: Option<Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>> =
+            self.command_palette_view.clone().map(|palette_view| {
+                Rc::new(
+                    move |result: Result<(), String>, window: &mut Window, cx: &mut App| {
+                        let palette_view = palette_view.clone();
+                        window.defer(cx, move |window, cx| {
+                            palette_view.update(cx, |view, cx| match result {
+                                Ok(()) => view.finish_pending_ok(window, cx),
+                                Err(message) => view.finish_pending_error(message, window, cx),
+                            });
+                            window.refresh();
+                        });
+                    },
+                ) as Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>
+            });
         crate::plugin::PluginContext {
             active_repo: self.active_repo_info(cx),
             host: Arc::clone(&self.host),
@@ -313,52 +329,68 @@ impl AppShell {
             settings: self.plugins.settings_store().scoped(""),
             reviews_dir: self.reviews_dir.clone(),
             open_repository: Rc::new(move |origin, path, cx| {
-                app_open
-                    .update(cx, |app, cx| {
-                        app.open_repository_for_origin(origin, path, true, cx);
-                        app.sync_remote_connection_badge(cx);
-                    })
-                    .ok();
+                let app_open = app_open.clone();
+                cx.defer(move |cx| {
+                    app_open
+                        .update(cx, |app, cx| {
+                            app.open_repository_for_origin(origin, path, true, cx);
+                            app.sync_remote_connection_badge(cx);
+                        })
+                        .ok();
+                });
             }),
             refresh_active_tab: Rc::new(move |cx| {
-                app_refresh
-                    .update(cx, |app, cx| {
-                        if let Some(tab) = app.active_tab() {
-                            app.refresh_tab_with_fetch(tab, cx);
-                        }
-                    })
-                    .ok();
+                let app_refresh = app_refresh.clone();
+                cx.defer(move |cx| {
+                    app_refresh
+                        .update(cx, |app, cx| {
+                            if let Some(tab) = app.active_tab() {
+                                app.refresh_tab_with_fetch(tab, cx);
+                            }
+                        })
+                        .ok();
+                });
             }),
             notify: Rc::new(move |cx| {
-                app_notify
-                    .update(cx, |app, cx| {
-                        let plugin_snapshot = app.plugins.settings_store().snapshot();
-                        if app.settings_form.settings.plugins != plugin_snapshot {
-                            app.settings_form.settings.plugins = plugin_snapshot;
-                            app.save_settings();
-                        }
-                        app.sync_remote_connection_badge(cx);
-                        cx.notify();
-                    })
-                    .ok();
+                let app_notify = app_notify.clone();
+                cx.defer(move |cx| {
+                    app_notify
+                        .update(cx, |app, cx| {
+                            let plugin_snapshot = app.plugins.settings_store().snapshot();
+                            if app.settings_form.settings.plugins != plugin_snapshot {
+                                app.settings_form.settings.plugins = plugin_snapshot;
+                                app.save_settings();
+                            }
+                            app.sync_remote_connection_badge(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                });
             }),
             open_sidebar_view: Rc::new(move |view_id, window, cx| {
                 let view_id = view_id.to_owned();
-                app_open_sidebar
-                    .update(cx, |app, cx| {
-                        app.open_plugin_sidebar_view(&view_id, window, cx);
-                    })
-                    .ok();
+                let app_open_sidebar = app_open_sidebar.clone();
+                window.defer(cx, move |window, cx| {
+                    app_open_sidebar
+                        .update(cx, |app, cx| {
+                            app.open_plugin_sidebar_view(&view_id, window, cx);
+                        })
+                        .ok();
+                });
             }),
             open_clone_dialog: Rc::new(move |initial_url, window, cx| {
-                app_open_clone
-                    .update(cx, |app, cx| {
-                        app.open_clone_dialog_with_url(initial_url, window, cx);
-                    })
-                    .ok();
+                let app_open_clone = app_open_clone.clone();
+                window.defer(cx, move |window, cx| {
+                    app_open_clone
+                        .update(cx, |app, cx| {
+                            app.open_clone_dialog_with_url(initial_url, window, cx);
+                        })
+                        .ok();
+                });
             }),
             nav,
             menu_context: Default::default(),
+            finish_command_palette,
         }
     }
 

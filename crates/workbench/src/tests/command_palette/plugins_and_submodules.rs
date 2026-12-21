@@ -45,6 +45,7 @@ fn command_palette_plugin_commands_filter_and_mru_key() {
             icon_path: None,
             keywords: vec!["demo".into(), "custom".into()],
             disabled: false,
+            async_keep_open: false,
         });
     let catalog = CommandPaletteCatalog::build(&snapshot);
     let results = catalog.filter("> demo");
@@ -424,6 +425,7 @@ fn command_palette_dynamic_remote_url_ranks_first_in_command_and_file_modes() {
         icon_path: Some("icons/github.svg".into()),
         keywords: vec![url.into(), "jarven97/githunk".into()],
         disabled: false,
+        async_keep_open: false,
     }];
     let expected = CommandPaletteAction::PluginCommand(format!("forge.open_remote_url:{url}"));
 
@@ -780,6 +782,178 @@ fn focus_branch_and_commit_search_select_all_existing_text_for_immediate_replace
         assert_eq!(
             commit_value, "new-commit",
             "focus_commit_search (Ctrl+Shift+F) must select all existing text so typing/pasting replaces it"
+        );
+    });
+}
+
+#[test]
+fn command_palette_async_keep_open_flag_propagates_to_filtered_rows() {
+    rust_i18n::set_locale("en");
+    let snapshot = sample_snapshot();
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+    let dynamic = [
+        githunk_ui::ui::PluginCommandItem {
+            id: "forge.open_remote_url:demo".into(),
+            category: "Forge".into(),
+            label: "Open Remote Demo".into(),
+            detail: None,
+            icon: gpui_kit::assets::IconName::Globe,
+            icon_path: None,
+            keywords: vec!["remote".into()],
+            disabled: false,
+            async_keep_open: true,
+        },
+        githunk_ui::ui::PluginCommandItem {
+            id: "forge.instant".into(),
+            category: "Forge".into(),
+            label: "Instant Action".into(),
+            detail: None,
+            icon: gpui_kit::assets::IconName::Globe,
+            icon_path: None,
+            keywords: vec!["instant".into()],
+            disabled: false,
+            async_keep_open: false,
+        },
+    ];
+
+    let keep_open_filtered = catalog.filter_with_dynamic("> Open Remote Demo", &dynamic[..1]);
+    let first_row = keep_open_filtered
+        .first_enabled_row()
+        .expect("expected async_keep_open row");
+    assert!(keep_open_filtered.row_keeps_palette_open(first_row));
+
+    let instant_filtered = catalog.filter_with_dynamic("> Instant Action", &dynamic[1..]);
+    let instant_row = instant_filtered
+        .first_enabled_row()
+        .expect("expected instant row");
+    assert!(!instant_filtered.row_keeps_palette_open(instant_row));
+}
+
+#[test]
+fn command_palette_close_restores_app_focus_for_subsequent_shortcuts() {
+    with_test_context("command_palette_close_restores_app_focus", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.open_command_palette(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+
+        // Close palette via Escape; window focus must return to AppShell's focus_handle
+        // instead of becoming None so global shortcuts like Ctrl+Shift+F work immediately.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let (has_dialog, app_focused) = cx.update(|window, cx| {
+            (
+                window.has_active_dialog(cx),
+                app.read(cx).focus_handle.is_focused(window),
+            )
+        });
+        assert!(!has_dialog);
+        assert!(
+            app_focused,
+            "closing desktop command palette must restore focus to AppShell"
+        );
+    });
+}
+
+#[test]
+fn plugin_command_context_callbacks_do_not_reentrantly_panic_app_shell() {
+    use crate::plugin::{
+        PluginContext, PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin,
+    };
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
+    use std::rc::Rc;
+
+    struct ReentrantCallbackPlugin;
+
+    impl WorkbenchPlugin for ReentrantCallbackPlugin {
+        fn id(&self) -> &'static str {
+            "test.reentrant.plugin"
+        }
+
+        fn display_name(&self) -> String {
+            "Reentrant Test Plugin".into()
+        }
+
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut gpui_kit::App,
+        ) -> Result<(), PluginError> {
+            registrar.register_view(ViewContribution {
+                id: "test.reentrant.view",
+                plugin_id: self.id(),
+                slot: ViewSlot::SidebarSection,
+                title: "Reentrant View".into(),
+                icon: gpui_kit::assets::IconName::Globe,
+                order: 120,
+                render: Rc::new(|_ctx, _window, _cx| {
+                    gpui_kit::IntoElement::into_any_element(
+                        div().id("reentrant-view").size_full().child("OK"),
+                    )
+                }),
+            });
+            Ok(())
+        }
+
+        fn execute_command(
+            &self,
+            command_id: &str,
+            ctx: PluginContext,
+            window: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::App,
+        ) -> bool {
+            if command_id == "test.reentrant.trigger" {
+                (ctx.open_sidebar_view)("test.reentrant.view", window, cx);
+                (ctx.notify)(cx);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    with_test_context("plugin_command_context_no_reentrant_panic", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            app.update(cx, |app, cx| {
+                app.plugins.register(Rc::new(ReentrantCallbackPlugin));
+                app.mount_plugins(cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        // Execute plugin command from inside `app.update(...)` — previously panicked with
+        // `cannot update githunk_workbench::shell::AppShell while it is already being updated`.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.execute_plugin_command("test.reentrant.trigger", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert_eq!(
+            with_app(cx, |cx| app.read(cx).active_plugin_sidebar_view.clone()),
+            Some("test.reentrant.view".to_owned())
         );
     });
 }
