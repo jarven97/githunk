@@ -28,6 +28,23 @@ pub(crate) fn tr(zh: &'static str, en: &'static str) -> &'static str {
     if is_zh_locale() { zh } else { en }
 }
 
+#[cfg(test)]
+pub(crate) struct LocaleTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+#[cfg(test)]
+impl Drop for LocaleTestGuard {
+    fn drop(&mut self) {
+        rust_i18n::set_locale("en");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
+    static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    LocaleTestGuard(guard)
+}
+
 pub mod accounts;
 mod auth_dialog;
 pub mod remote_repo_dialog;

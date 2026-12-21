@@ -643,6 +643,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
 
 #[test]
 fn forge_commands_are_localized_in_zh_cn_and_en() {
+    let _guard = crate::lock_locale_for_test();
     let plugin = ForgePlugin::new().with_provider(Rc::new(RateLimitedThenAuthedProvider::new()));
     let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
     let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(

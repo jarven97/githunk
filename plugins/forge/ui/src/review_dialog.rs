@@ -394,6 +394,7 @@ mod tests {
 
     #[test]
     fn decision_label_and_validation_error_follow_locale() {
+        let _guard = crate::lock_locale_for_test();
         rust_i18n::set_locale("en");
         assert_eq!(decision_label(ReviewDecision::Approve), "Approve");
         assert_eq!(
