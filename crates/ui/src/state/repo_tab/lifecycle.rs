@@ -667,6 +667,12 @@ impl RepoTab {
             );
         }
         let branch_changed = prev_branch.as_deref() != Some(snapshot.branch.as_str());
+        if prev_branch
+            .as_deref()
+            .is_some_and(|prev| prev != snapshot.branch.as_str())
+        {
+            self.clear_solo_for_branch_switch(&snapshot.worktrees);
+        }
         let repointed_in_place = self.try_repoint_history_head_in_place(
             snapshot.head,
             &snapshot.branch,

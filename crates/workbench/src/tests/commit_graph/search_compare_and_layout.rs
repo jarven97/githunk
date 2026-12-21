@@ -872,3 +872,104 @@ fn sidebar_reveal_escalates_truncated_history_to_full_for_older_tag() {
         },
     );
 }
+
+#[test]
+fn switching_branch_auto_exits_solo_and_clears_child_submodule_solo() {
+    with_test_context(
+        "switching_branch_auto_exits_solo_and_clears_child_submodule_solo",
+        |cx| {
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            let parent_hex = githunk_git_core::oid_hex(&repo.history.commits[1].oid);
+            cli.run(&repo.path, &["branch", "feature/other", &parent_hex])
+                .expect("create feature/other branch");
+            cli.run(&repo.path, &["branch", "feature/hidden", &parent_hex])
+                .expect("create feature/hidden branch");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+            let parent_worktree = repo.path.clone();
+            let submodule_worktree = repo.path.join("vendor/sub");
+
+            // Enter submodule and enable Solo there.
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(submodule_worktree.clone(), vec![parent_worktree.clone()])
+            }));
+            let mut sub_snapshot = repo.snapshot.clone();
+            sub_snapshot.context.work_dir = submodule_worktree.clone();
+            sub_snapshot.context.git_dir = submodule_worktree.join(".git");
+            sub_snapshot.context.parent_stack = vec![parent_worktree.clone()];
+            tab.update(cx, |tab, _| tab.apply_snapshot(sub_snapshot));
+            app.update(cx, |app, cx| {
+                app.toggle_solo(
+                    &tab,
+                    githunk_git_core::VisibilityTarget::LocalBranch("main".into()),
+                    cx,
+                );
+            });
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).history_visibility().solo.len(), 1);
+            });
+
+            // Return to parent repo, enable Solo + Hide, then switch branch to `feature/other`.
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(parent_worktree.clone(), Vec::new())
+            }));
+            tab.update(cx, |tab, _| tab.apply_snapshot(repo.snapshot.clone()));
+            app.update(cx, |app, cx| {
+                app.toggle_solo(
+                    &tab,
+                    githunk_git_core::VisibilityTarget::LocalBranch("main".into()),
+                    cx,
+                );
+                app.toggle_hide(
+                    &tab,
+                    githunk_git_core::VisibilityTarget::LocalBranch("feature/hidden".into()),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let vis = tab.read(cx).history_visibility();
+                assert_eq!(vis.solo.len(), 1);
+                assert_eq!(vis.hidden.len(), 1);
+            });
+
+            app.update(cx, |app, cx| {
+                app.switch_branch("feature/other".to_owned(), cx);
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                assert_eq!(
+                    tab_ref.snapshot.as_ref().map(|s| s.branch.as_str()),
+                    Some("feature/other")
+                );
+                assert!(
+                    tab_ref.history_visibility().solo.is_empty(),
+                    "switching branch must auto-exit Solo on parent repo"
+                );
+                assert_eq!(
+                    tab_ref.history_visibility().hidden,
+                    vec![githunk_git_core::VisibilityTarget::LocalBranch(
+                        "feature/hidden".into()
+                    )],
+                    "hidden branches should stay preserved when Solo auto-exits"
+                );
+            });
+
+            // Re-enter the submodule and verify its cached Solo was also cleared.
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(submodule_worktree, vec![parent_worktree])
+            }));
+            with_app(cx, |cx| {
+                assert!(
+                    tab.read(cx).history_visibility().solo.is_empty(),
+                    "parent branch switch must clear child submodule Solo state"
+                );
+            });
+        },
+    );
+}

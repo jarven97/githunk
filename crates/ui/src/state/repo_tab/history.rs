@@ -123,6 +123,72 @@ impl RepoTab {
         changed
     }
 
+    /// Clears Solo mode on the active worktree and on any cached child
+    /// submodule reviews under it when the active worktree switches branches.
+    pub fn clear_solo_for_branch_switch(
+        &mut self,
+        worktrees: &[githunk_core::RepoWorktreeInfo],
+    ) -> bool {
+        let mut changed = self.clear_solo();
+        let active_worktree = self.active_worktree.clone();
+        changed |= self.clear_solo_under_parent(&active_worktree, worktrees);
+        changed
+    }
+
+    /// Clears Solo mode on any review whose worktree is a child submodule of
+    /// `parent_worktree` (excluding linked worktrees).
+    pub fn clear_solo_under_parent(
+        &mut self,
+        parent_worktree: &std::path::Path,
+        parent_worktrees: &[githunk_core::RepoWorktreeInfo],
+    ) -> bool {
+        fn normalize_prefix_path(path: &std::path::Path) -> std::path::PathBuf {
+            #[cfg(target_os = "macos")]
+            if let Ok(rest) = path.strip_prefix("/private") {
+                return std::path::Path::new("/").join(rest);
+            }
+            path.to_path_buf()
+        }
+
+        let parent_norm = normalize_prefix_path(parent_worktree);
+        let worktree_norms: Vec<std::path::PathBuf> = parent_worktrees
+            .iter()
+            .map(|wt| normalize_prefix_path(&wt.path))
+            .collect();
+        let mut changed = false;
+        let active_worktree = self.active_worktree.clone();
+        for (review_path, review) in &mut self.reviews {
+            let review_norm = normalize_prefix_path(review_path);
+            if review_norm == parent_norm
+                || !review_norm.starts_with(&parent_norm)
+                || worktree_norms.iter().any(|wt| wt == &review_norm)
+            {
+                continue;
+            }
+            if review.history_visibility.clear_solo() {
+                if review.history_visibility.is_empty() {
+                    review.base_commit_colors = Arc::new(HashMap::new());
+                }
+                if review_path == &active_worktree {
+                    let keep_full = !review.commit_search_query.trim().is_empty()
+                        || !review.commit_author_filter.is_empty();
+                    review.history_loading = false;
+                    review.history_generation += 1;
+                    review.loaded_history_limit = None;
+                    review.history_target_limit =
+                        (!keep_full).then_some(githunk_core::HISTORY_INITIAL_WINDOW);
+                } else {
+                    review.history_loaded = false;
+                    review.history_loading = false;
+                    review.history_generation += 1;
+                    review.loaded_history_limit = None;
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn rename_remote_visibility(&mut self, old: &str, new: &str) {
         if self.review_mut().history_visibility.rename_remote(old, new) {
             self.retire_history_load_for_visibility();

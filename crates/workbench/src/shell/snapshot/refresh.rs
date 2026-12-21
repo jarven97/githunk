@@ -711,6 +711,7 @@ impl AppShell {
                 let mut applied = false;
                 let mut unchanged_snapshot = false;
                 let mut worktree_unchanged_refs_only = false;
+                let mut switched_branch = false;
                 let mut refreshed_common_dir = None;
                 let mut had_conflicts = false;
                 let mut had_merge = false;
@@ -786,6 +787,10 @@ impl AppShell {
                                     });
                                 worktree_unchanged_refs_only =
                                     refs_only_scope && worktree_unchanged && !force_history_reload;
+                                switched_branch = tab
+                                    .snapshot
+                                    .as_ref()
+                                    .is_some_and(|prev| prev.branch != snapshot.branch);
                                 refreshed_common_dir = Some(snapshot.context.common_dir.clone());
                                 if worktree_unchanged_refs_only {
                                     tab.apply_refs_only_snapshot(snapshot);
@@ -817,6 +822,41 @@ impl AppShell {
                 });
                 if let Some(common_dir) = refreshed_common_dir {
                     app.invalidate_activity_repo(&common_dir, cx);
+                }
+                if switched_branch {
+                    let (parent_origin_key, parent_worktree, parent_worktrees) = {
+                        let tab_ref = current.read(cx);
+                        (
+                            tab_ref.origin.connection_key(),
+                            tab_ref.active_worktree.clone(),
+                            tab_ref
+                                .snapshot
+                                .as_ref()
+                                .map(|s| s.worktrees.clone())
+                                .unwrap_or_default(),
+                        )
+                    };
+                    let other_tabs: Vec<Entity<RepoTab>> = app
+                        .repository_tabs()
+                        .filter(|other| {
+                            let other_ref = other.read(cx);
+                            other_ref.id != id
+                                && other_ref.origin.connection_key() == parent_origin_key
+                        })
+                        .collect();
+                    for other_tab in other_tabs {
+                        let cleared = other_tab.update(cx, |tab, cx| {
+                            let changed =
+                                tab.clear_solo_under_parent(&parent_worktree, &parent_worktrees);
+                            if changed {
+                                cx.notify();
+                            }
+                            changed
+                        });
+                        if cleared && other_tab.read(cx).history_needs_load() {
+                            app.load_history(other_tab, cx);
+                        }
+                    }
                 }
                 if applied && unchanged_snapshot {
                     if scope.is_none_or(|s| s.intersects(WatchScope::WORKTREE_FILES)) {
