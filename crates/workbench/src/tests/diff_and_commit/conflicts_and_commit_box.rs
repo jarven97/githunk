@@ -437,3 +437,247 @@ fn commit_summary_enter_moves_focus_and_multiline_paste_splits_and_amend_and_hoo
         },
     );
 }
+
+#[test]
+fn returning_from_submodule_after_parent_merge_finishes_clears_stale_commit_summary_and_description()
+{
+    with_test_context(
+        "returning_from_submodule_after_parent_merge_finishes_clears_stale_commit_summary_and_description",
+        |cx| {
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            let parent_hex = githunk_git_core::oid_hex(&repo.history.commits[1].oid);
+
+            cli.run(
+                &repo.path,
+                &["switch", "-c", "feature/submodule-return-merge", &parent_hex],
+            )
+            .expect("create feature branch from parent");
+            fs::write(repo.path.join("notes.txt"), "feature conflict line\n")
+                .expect("write feature conflict");
+            cli.run(&repo.path, &["add", "notes.txt"])
+                .expect("stage feature conflict");
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "feature conflict",
+                ],
+                None,
+            )
+            .expect("commit feature conflict");
+            cli.run(&repo.path, &["switch", "main"])
+                .expect("switch back to main");
+            let merge_output = cli
+                .output_unchecked(
+                    &repo.path,
+                    &["merge", "feature/submodule-return-merge"],
+                    None,
+                )
+                .expect("run conflicting merge");
+            assert!(
+                !merge_output.status.success(),
+                "expected merge conflict before entering submodule"
+            );
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+            app.update(cx, |app, cx| {
+                app.prefill_merge_commit_message_if_needed(&tab, false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert!(tab_ref.merge_head().is_some());
+                assert!(
+                    !app_ref
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .value()
+                        .trim()
+                        .is_empty(),
+                    "parent merge should prefill commit summary"
+                );
+                assert!(
+                    app_ref
+                        .search_inputs
+                        .commit_input
+                        .read(cx)
+                        .value()
+                        .contains("notes.txt"),
+                    "parent merge should prefill commit description"
+                );
+            });
+
+            // Enter a submodule while the parent merge is still in progress.
+            let parent_worktree = repo.path.clone();
+            let submodule_worktree = repo.path.join("vendor/sub");
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(submodule_worktree.clone(), vec![parent_worktree.clone()])
+            }));
+            let mut sub_snapshot = repo.snapshot.clone();
+            sub_snapshot.context.work_dir = submodule_worktree.clone();
+            sub_snapshot.context.git_dir = submodule_worktree.join(".git");
+            sub_snapshot.context.parent_stack = vec![parent_worktree.clone()];
+            sub_snapshot.merge_head = None;
+            sub_snapshot.changes.clear();
+            tab.update(cx, |tab, _| tab.apply_snapshot(sub_snapshot));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            // Finish the parent merge before returning to the parent repository.
+            fs::write(repo.path.join("notes.txt"), "resolved content\n")
+                .expect("resolve parent conflict");
+            cli.run(&repo.path, &["add", "notes.txt"])
+                .expect("stage resolved conflict");
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--no-edit",
+                ],
+                None,
+            )
+            .expect("complete parent merge");
+            reload_test_repo(&mut repo);
+            assert!(repo.snapshot.merge_head.is_none());
+
+            // Return to parent repo (first restoring cached snapshot, then applying fresh snapshot).
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(parent_worktree.clone(), Vec::new())
+            }));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            tab.update(cx, |tab, _| tab.apply_snapshot(repo.snapshot.clone()));
+            app.update(cx, |app, cx| {
+                app.prefill_merge_commit_message_if_needed(&tab, false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert!(tab_ref.merge_head().is_none());
+                assert!(
+                    tab_ref.commit_message().is_empty(),
+                    "stale merge commit message should be cleared after returning from submodule, got: {:?}",
+                    tab_ref.commit_message()
+                );
+                assert!(
+                    app_ref
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .value()
+                        .is_empty(),
+                    "commit summary input should be cleared"
+                );
+                assert!(
+                    app_ref
+                        .search_inputs
+                        .commit_input
+                        .read(cx)
+                        .value()
+                        .is_empty(),
+                    "commit description input should be cleared"
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn normal_commit_draft_is_preserved_across_submodule_switch_and_snapshot_refresh() {
+    with_test_context(
+        "normal_commit_draft_is_preserved_across_submodule_switch_and_snapshot_refresh",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.apply_commit_inputs(
+                        "feat: keep normal draft".to_owned(),
+                        "Manual description stays intact".to_owned(),
+                        false,
+                        window,
+                        cx,
+                    );
+                });
+            });
+            cx.run_until_parked();
+
+            let parent_worktree = repo.path.clone();
+            let submodule_worktree = repo.path.join("vendor/sub");
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(submodule_worktree.clone(), vec![parent_worktree.clone()])
+            }));
+            let mut sub_snapshot = repo.snapshot.clone();
+            sub_snapshot.context.work_dir = submodule_worktree.clone();
+            sub_snapshot.context.git_dir = submodule_worktree.join(".git");
+            sub_snapshot.context.parent_stack = vec![parent_worktree.clone()];
+            tab.update(cx, |tab, _| tab.apply_snapshot(sub_snapshot));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            assert!(tab.update(cx, |tab, _| {
+                tab.begin_context_switch(parent_worktree.clone(), Vec::new())
+            }));
+            tab.update(cx, |tab, _| tab.apply_snapshot(repo.snapshot.clone()));
+            app.update(cx, |app, cx| {
+                app.prefill_merge_commit_message_if_needed(&tab, false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                let tab_ref = tab.read(cx);
+                assert_eq!(
+                    tab_ref.commit_message(),
+                    "feat: keep normal draft\n\nManual description stays intact"
+                );
+                assert_eq!(
+                    app_ref
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .value()
+                        .as_str(),
+                    "feat: keep normal draft"
+                );
+                assert_eq!(
+                    app_ref.search_inputs.commit_input.read(cx).value().as_str(),
+                    "Manual description stays intact"
+                );
+            });
+        },
+    );
+}

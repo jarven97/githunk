@@ -401,6 +401,7 @@ impl RepoTab {
         self.active_worktree = path;
         self.parent_stack = parent_stack;
         self.snapshot = self.snapshot_cache.pop(&self.active_worktree);
+        self.clear_stale_tx_commit_message();
         self.ref_metadata_cache = OnceLock::new();
         self.parked_wip_hint = None;
         self.loading = self.snapshot.is_none();
@@ -764,6 +765,7 @@ impl RepoTab {
         }
         let next_head = snapshot.head;
         self.snapshot = Some(snapshot);
+        self.clear_stale_tx_commit_message();
         self.ref_metadata_cache = OnceLock::new();
         self.sidebar_revision += 1;
         self.loading = false;

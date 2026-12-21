@@ -718,7 +718,7 @@ impl AppShell {
         had_merge: bool,
         cx: &mut Context<Self>,
     ) {
-        let (fallback_summary, context_opt, origin, conflict_paths) = {
+        let (fallback_summary, context_opt, origin, conflict_paths, expected_worktree) = {
             let tab_ref = tab.read(cx);
             let fallback_summary = if tab_ref.merge_head().is_some() {
                 Some("Merge branch")
@@ -747,15 +747,21 @@ impl AppShell {
                 context_opt,
                 tab_ref.origin.clone(),
                 conflict_paths,
+                tab_ref.active_worktree.clone(),
             )
         };
         let Some(fallback_summary) = fallback_summary else {
+            tab.update(cx, |tab, cx| {
+                if tab.clear_stale_tx_commit_message() {
+                    cx.notify();
+                }
+            });
             return;
         };
         let Some(context) = context_opt else {
             let message = format_merge_commit_message(None, &conflict_paths, fallback_summary);
             tab.update(cx, |tab, cx| {
-                tab.set_commit_message(message);
+                tab.set_tx_commit_message(message);
                 cx.notify();
             });
             return;
@@ -763,7 +769,7 @@ impl AppShell {
         let Some(bundle) = self.bundle_for_origin(&origin) else {
             let message = format_merge_commit_message(None, &conflict_paths, fallback_summary);
             tab.update(cx, |tab, cx| {
-                tab.set_commit_message(message);
+                tab.set_tx_commit_message(message);
                 cx.notify();
             });
             return;
@@ -777,11 +783,11 @@ impl AppShell {
                 fallback_summary,
             );
             let _ = tab_weak.update(cx, |tab, cx| {
-                let has_tx = tab.merge_head().is_some()
-                    || tab.cherry_pick_head().is_some()
-                    || tab.revert_head().is_some();
-                if has_tx && (!had_merge || tab.commit_message().trim().is_empty()) {
-                    tab.set_commit_message(message);
+                if tab.active_worktree == expected_worktree
+                    && tab.has_commit_tx()
+                    && (!had_merge || tab.commit_message().trim().is_empty())
+                {
+                    tab.set_tx_commit_message(message);
                     cx.notify();
                 }
             });

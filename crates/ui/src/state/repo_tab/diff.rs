@@ -129,8 +129,37 @@ impl RepoTab {
         &self.review().commit_message
     }
 
+    pub fn has_commit_tx(&self) -> bool {
+        self.merge_head().is_some()
+            || self.cherry_pick_head().is_some()
+            || self.revert_head().is_some()
+    }
+
     pub fn set_commit_message(&mut self, message: String) {
-        self.review_mut().commit_message = message;
+        let for_tx = !message.trim().is_empty() && self.has_commit_tx();
+        let review = self.review_mut();
+        review.commit_message = message;
+        review.commit_message_for_tx = for_tx;
+    }
+
+    pub fn set_tx_commit_message(&mut self, message: String) {
+        let for_tx = !message.trim().is_empty();
+        let review = self.review_mut();
+        review.commit_message = message;
+        review.commit_message_for_tx = for_tx;
+    }
+
+    /// Clears a commit message that was populated for an in-progress merge,
+    /// cherry-pick, or revert once the repository snapshot confirms no such
+    /// transaction is active anymore.
+    pub fn clear_stale_tx_commit_message(&mut self) -> bool {
+        if self.snapshot.is_none() || self.has_commit_tx() || !self.review().commit_message_for_tx {
+            return false;
+        }
+        let review = self.review_mut();
+        review.commit_message.clear();
+        review.commit_message_for_tx = false;
+        true
     }
 
     pub fn no_verify(&self) -> bool {
@@ -193,6 +222,7 @@ impl RepoTab {
         self.operation_generation += 1;
         let review = self.review_mut();
         review.commit_message.clear();
+        review.commit_message_for_tx = false;
         review.amend = false;
     }
 

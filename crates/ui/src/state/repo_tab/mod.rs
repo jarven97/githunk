@@ -146,6 +146,9 @@ struct WorktreeReview {
     diff_target: Option<ActiveDiff>,
     diff_request: Option<(ActiveDiff, u64)>,
     commit_message: String,
+    /// True when `commit_message` belongs to an in-progress merge, cherry-pick, or revert
+    /// transaction so it is cleared automatically once that transaction finishes or aborts.
+    commit_message_for_tx: bool,
     no_verify: bool,
     amend: bool,
     push_after_commit: bool,
@@ -219,6 +222,7 @@ impl Default for WorktreeReview {
             diff_target: None,
             diff_request: None,
             commit_message: String::new(),
+            commit_message_for_tx: false,
             no_verify: false,
             amend: false,
             push_after_commit: false,
