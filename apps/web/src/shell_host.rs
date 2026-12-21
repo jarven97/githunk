@@ -38,10 +38,12 @@ impl WebShellHost {
     fn wrap(shell: Entity<AppShell>, window: &Window, cx: &mut App) -> Entity<Self> {
         let (pet_controller, pet_overlay) = {
             let app = shell.read(cx);
-            (
-                app.pet_controller.clone(),
-                app.pet_roam_overlay_view.clone(),
-            )
+            let pet = app
+                .plugins
+                .services()
+                .get::<githunk_pet::PetRuntimeServiceKey>()
+                .expect("PetPlugin must be mounted on web");
+            (pet.controller.clone(), pet.roam_overlay.clone())
         };
         let context_menu_host =
             cx.new(|_| pet_canvas::WebPetContextMenuHost::new(pet_controller.clone()));
@@ -144,10 +146,12 @@ impl WebShellHost {
     pub(crate) fn wrap_embedded(shell: Entity<AppShell>, cx: &mut App) -> Entity<Self> {
         let (pet_controller, pet_overlay) = {
             let app = shell.read(cx);
-            (
-                app.pet_controller.clone(),
-                app.pet_roam_overlay_view.clone(),
-            )
+            let pet = app
+                .plugins
+                .services()
+                .get::<githunk_pet::PetRuntimeServiceKey>()
+                .expect("PetPlugin must be mounted on web");
+            (pet.controller.clone(), pet.roam_overlay.clone())
         };
         let context_menu_host =
             cx.new(|_| pet_canvas::WebPetContextMenuHost::new(pet_controller.clone()));
@@ -241,13 +245,14 @@ impl Render for WebShellHost {
         let mut root = div().size_full().relative();
         if self.embedded {
             let ctrl = self.pet_controller.clone();
+            let embedded_bounds = Rc::clone(&self.content.read(cx).embedded_bounds);
             root = root.child(
                 gpui_kit::canvas(
                     move |bounds, _, cx| {
-                        ctrl.read(cx).set_embedded_bounds(
-                            (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
-                            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
-                        );
+                        let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        embedded_bounds.set(Some((origin.0, origin.1, size.0, size.1)));
+                        ctrl.read(cx).set_embedded_bounds(origin, size);
                     },
                     |_, _, _, _| {},
                 )

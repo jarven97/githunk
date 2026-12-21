@@ -238,7 +238,6 @@ pub enum SettingsSection {
     #[default]
     General,
     Repository,
-    Pet,
     Activity,
     Shortcuts,
 }
@@ -248,9 +247,8 @@ impl SettingsSection {
         match self {
             Self::General => 0,
             Self::Repository => 1,
-            Self::Pet => 2,
-            Self::Activity => 3,
-            Self::Shortcuts => 4,
+            Self::Activity => 2,
+            Self::Shortcuts => 3,
         }
     }
 }

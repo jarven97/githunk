@@ -23,16 +23,16 @@ use thiserror::Error;
 
 pub use cli::{
     CliCommandRegistry, CliCommandSpec, CliInvocation, CliOutcome, NoopShellNavigator,
-    ShellNavigator, WorkspaceSummary,
+    SharedShellNavigator, ShellNavigator, ShellNavigatorKey, WorkspaceSummary,
 };
 pub use commands::{
     CommandBus, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, MenuTarget,
     PluginShortcutSpec, UiItemContribution, UiSlot, ViewContribution, ViewRenderFn, ViewSlot,
 };
 pub use events::{
-    ActiveDiffTarget, DiffAnchor, DiffAnnotationSeverity, DiffGutterAnnotation,
-    DiffInlinePopoverSpec, DiffLineSide, EventBus, ReviewVerdictKind, TextDecoration,
-    WorkbenchEvent,
+    ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
+    DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
+    GitOperationKind, ReviewVerdictKind, TextDecoration, WorkbenchEvent, WorkspaceAlertState,
 };
 pub use file_icon::{
     FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
@@ -228,12 +228,21 @@ pub struct PluginRegistrar<'a> {
     origin_backends: &'a mut Vec<Rc<dyn OriginBackendProvider>>,
     file_icons: &'a mut FileIconRegistry,
     settings_sections: &'a mut Vec<SettingsSectionSpec>,
+    settings_store: &'a Rc<PluginSettingsStore>,
     services: &'a Rc<ServiceRegistry>,
 }
 
 impl<'a> PluginRegistrar<'a> {
     pub fn plugin_id(&self) -> &'static str {
         self.plugin_id
+    }
+
+    pub fn settings(&self) -> &Rc<PluginSettingsStore> {
+        self.settings_store
+    }
+
+    pub fn services(&self) -> &Rc<ServiceRegistry> {
+        self.services
     }
 
     pub fn register_command(&mut self, spec: CommandSpec) {

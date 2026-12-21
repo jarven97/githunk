@@ -9,8 +9,8 @@ use crate::settings::{PullAction, ThemePreference};
 
 use crate::ui::{
     CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp,
-    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
-    CommandPaletteSubmodule, CommandPaletteWorktree, PaletteQueryMode,
+    CommandPaletteRepoSnapshot, CommandPaletteSnapshot, CommandPaletteSubmodule,
+    CommandPaletteWorktree, PaletteQueryMode,
 };
 
 use gpui_kit::component::IndexPath;
@@ -89,13 +89,6 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         recent_repositories: vec![PathBuf::from("/tmp/repo")],
         recent_workspace_groups: Vec::new(),
         current_theme: ThemePreference::Dark,
-        pet: CommandPalettePetSnapshot {
-            species: githunk_pet::PetSpecies::Cat,
-            habitat: githunk_pet::PetHabitatMode::Docked,
-            quiet_mode: false,
-            cursor_chase: false,
-            focus_running: false,
-        },
         mru_keys: vec!["git.push".into(), "terminal.open".into()],
         shortcuts: std::collections::HashMap::new(),
     }

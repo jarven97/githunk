@@ -7,7 +7,7 @@ use githunk_backend::ActivityBackend;
 use githunk_core::ActivityBranchScope;
 use githunk_plugin_review_api::ReviewLedgerStore;
 use githunk_plugin_review_api::ReviewRecord;
-use gpui_kit::{App, Entity, SharedString, Window};
+use gpui_kit::{AnyElement, App, SharedString, Window};
 
 use crate::model::{
     ActivityDateBasis, ActivityMetric, ActivityTimeRange, ActivityWeekStart, AuthorAliasGroupConfig,
@@ -86,7 +86,8 @@ pub type UpdatePreferencesFn = Rc<dyn Fn(ActivityPreferences, &mut Window, &mut 
 pub type ExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
 pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub type PetActivitySummaryFn = Rc<dyn Fn(githunk_pet::PetActivitySummary, &mut App)>;
+pub type ActivityExtraCardRendererFn = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+pub type ActivitySummaryFn = Rc<dyn Fn(githunk_plugin_api::ActivitySummarySnapshot, &mut App)>;
 pub type ResolveReviewRepoNameFn = Rc<dyn Fn(&ReviewRecord, &App) -> String>;
 pub type ResolveRepoIdForPathFn = Rc<dyn Fn(&Path, &App) -> Option<String>>;
 pub type FormatReviewMarkdownFn = Rc<dyn Fn(&ReviewRecord, &App) -> (String, String, String)>;
@@ -115,8 +116,8 @@ pub struct ActivityHost {
     pub on_export_file: ExportFileFn,
     pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
-    pub pet_controller: Option<Entity<githunk_pet::PetController>>,
-    pub on_pet_activity_summary: Option<PetActivitySummaryFn>,
+    pub extra_card_renderers: Vec<ActivityExtraCardRendererFn>,
+    pub on_activity_summary: Option<ActivitySummaryFn>,
 }
 
 #[derive(Clone)]

@@ -289,7 +289,7 @@ impl AppShell {
                         });
                     }
                     Some(Err(None)) => {
-                        app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
                         app.refresh_tab_after_failure(current, cx);
                     }
                     None => {}

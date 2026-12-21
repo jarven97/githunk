@@ -26,7 +26,6 @@ pub fn resolve(preference: LanguagePreference) -> &'static str {
 pub fn apply_locale(locale: &str) {
     rust_i18n::set_locale(locale);
     gpui_kit::component::set_locale(locale);
-    githunk_pet::set_locale(locale);
     githunk_file_tree::set_locale(locale);
     githunk_activity::set_locale(locale);
 }

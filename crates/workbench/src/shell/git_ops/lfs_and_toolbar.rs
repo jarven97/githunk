@@ -495,9 +495,9 @@ impl AppShell {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Push)) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::PushSuccess, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::PushSuccess, cx);
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pull)) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::PullUpdated, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::PullUpdated, cx);
                     } else if matches!(
                         toolbar_op,
                         Some(
@@ -507,39 +507,39 @@ impl AppShell {
                                 | state::ActiveToolbarOperation::AbortRevert
                         )
                     ) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::OperationAborted, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::OperationAborted, cx);
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::ContinueMerge)
                     ) || log_detail.starts_with("merge")
                     {
-                        app.pet_git_event(githunk_pet::PetGitEvent::MergeSuccess, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::MergeSuccess, cx);
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::ContinueCherryPick)
                     ) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::CherryPickSuccess, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::CherryPickSuccess, cx);
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::ContinueRevert)
                     ) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::RevertSuccess, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::RevertSuccess, cx);
                     } else if log_detail.starts_with("checkout") {
-                        app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::BranchSwitched, cx);
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Stash))
                         || log_detail.starts_with("stash push")
                     {
-                        app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
                     } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pop))
                         || log_detail.starts_with("stash pop")
                         || log_detail.starts_with("stash apply")
                     {
-                        app.pet_git_event(githunk_pet::PetGitEvent::StashPopped, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::StashPopped, cx);
                     } else if matches!(
                         toolbar_op,
                         Some(state::ActiveToolbarOperation::SaveResolved)
                     ) {
-                        app.pet_git_event(githunk_pet::PetGitEvent::ConflictResolved, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::ConflictResolved, cx);
                     }
                     if matches!(
                         toolbar_op,
@@ -556,9 +556,9 @@ impl AppShell {
                     if let Err(error) = &result {
                         let lower = error.to_string().to_lowercase();
                         if lower.contains("conflict") || lower.contains("冲突") {
-                            app.pet_git_event(githunk_pet::PetGitEvent::MergeConflict, cx);
+                            app.pet_git_event(githunk_plugin_api::GitOperationKind::MergeConflict, cx);
                         } else {
-                            app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+                            app.pet_git_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
                         }
                         if log_detail == "push"
                             && githunk_core::is_push_rejected_non_fast_forward_stderr(

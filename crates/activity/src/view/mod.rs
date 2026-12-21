@@ -123,7 +123,6 @@ pub struct ActivityView {
     sidebar_search_options: SearchOptions,
     _sidebar_search_subscription: Subscription,
     heatmap_focus_handle: FocusHandle,
-    pet_growth_card: Option<Entity<githunk_pet::PetGrowthCardView>>,
 }
 
 impl Focusable for ActivityView {
@@ -265,11 +264,6 @@ impl ActivityView {
             .map(px)
             .unwrap_or_else(|| rems(ACTIVITY_SIDEBAR_DEFAULT_WIDTH).to_pixels(rem_size));
 
-        let pet_growth_card = host
-            .pet_controller
-            .as_ref()
-            .map(|ctrl| cx.new(|cx| githunk_pet::PetGrowthCardView::new(ctrl.clone(), cx)));
-
         Self {
             prefs,
             cache_dir,
@@ -333,7 +327,6 @@ impl ActivityView {
             sidebar_search_options: SearchOptions::default(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
-            pet_growth_card,
         }
     }
 
@@ -431,14 +424,8 @@ impl ActivityView {
         self.scan_dirty = true;
     }
 
-    /// Propagates Activity page visibility to child views that observe
-    /// background controllers (such as `PetGrowthCardView`) so they skip
-    /// unnecessary re-render notifications while hidden.
-    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if let Some(card) = &self.pet_growth_card {
-            card.update(cx, |card, cx| card.set_visible(visible, cx));
-        }
-    }
+    /// Hook called when the Activity page visibility changes.
+    pub fn set_visible(&mut self, _visible: bool, _cx: &mut Context<Self>) {}
 
     pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
         self.memory_cache.clear();

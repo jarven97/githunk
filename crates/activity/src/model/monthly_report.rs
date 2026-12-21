@@ -1,5 +1,5 @@
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
-use githunk_pet::{PetActivityDay, PetActivitySummary};
+use githunk_plugin_api::{ActivityDaySummary, ActivitySummarySnapshot};
 use githunk_plugin_review_api::{ReviewRecord, ReviewSeverity, ReviewVerdict};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -460,15 +460,15 @@ pub fn build_monthly_report(
 }
 
 /// Aggregates the authenticated user's non-merge commits across repositories
-/// into a lightweight `PetActivitySummary` for the `githunk-pet` growth engine.
-pub fn build_pet_activity_summary(
+/// into a lightweight `ActivitySummarySnapshot` for plugins.
+pub fn build_activity_summary_snapshot(
     inputs: &[RepoActivityInput<'_>],
     resolver: &AuthorIdentityResolver,
     date_basis: ActivityDateBasis,
     selected_repos: Option<&HashSet<PathBuf>>,
-) -> PetActivitySummary {
+) -> ActivitySummarySnapshot {
     let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
-    let mut day_map: BTreeMap<NaiveDate, PetActivityDay> = BTreeMap::new();
+    let mut day_map: BTreeMap<NaiveDate, ActivityDaySummary> = BTreeMap::new();
     let mut weekly_repos: HashMap<(i32, u32), HashSet<&Path>> = HashMap::new();
     let mut early_bird_commits: u32 = 0;
     let mut night_owl_commits: u32 = 0;
@@ -523,8 +523,10 @@ pub fn build_pet_activity_summary(
                     d.insertions = d.insertions.saturating_add(ins);
                     d.deletions = d.deletions.saturating_add(del);
                 })
-                .or_insert(PetActivityDay {
-                    date,
+                .or_insert(ActivityDaySummary {
+                    year: date.year(),
+                    month: date.month(),
+                    day: date.day(),
                     commits: 1,
                     insertions: ins,
                     deletions: del,
@@ -547,7 +549,7 @@ pub fn build_pet_activity_summary(
 
     let max_weekly_repos = weekly_repos.values().map(HashSet::len).max().unwrap_or(0);
 
-    PetActivitySummary {
+    ActivitySummarySnapshot {
         days: day_map.into_values().collect(),
         early_bird_commits,
         night_owl_commits,

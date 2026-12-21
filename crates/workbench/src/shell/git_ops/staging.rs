@@ -509,7 +509,7 @@ impl AppShell {
                 } else if refresh_after_stale_success {
                     app.refresh_tab(current, cx);
                 } else {
-                    app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+                    app.pet_git_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });

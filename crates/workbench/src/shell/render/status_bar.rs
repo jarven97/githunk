@@ -6,6 +6,7 @@ impl AppShell {
         &mut self,
         active: Option<AppTabId>,
         has_repository_tab: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
@@ -18,6 +19,14 @@ impl AppShell {
             crate::plugin::UiSlot::StatusBarRight,
             &self.plugin_read_context(cx),
         );
+        let status_widget_views = self.plugin_views_for_slot(crate::plugin::ViewSlot::StatusBarWidget);
+        let status_widgets: Vec<AnyElement> = status_widget_views
+            .into_iter()
+            .map(|view| {
+                let read_ctx = self.plugin_read_context(cx);
+                (view.render)(&read_ctx, window, cx)
+            })
+            .collect();
         let render_status_plugin_item =
             |slot_prefix: &'static str,
              item: crate::plugin::UiItemContribution,
@@ -151,7 +160,7 @@ impl AppShell {
                             render_status_plugin_item("status-bar-right-plugin", item, cx)
                         }),
                     )
-                    .child(self.pet_status_bar_view.clone())
+                    .children(status_widgets)
                     .child({
                         let zoom = self.ui_zoom();
                         let zoom_percent = settings::ui_zoom_percent(zoom);

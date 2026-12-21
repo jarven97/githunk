@@ -12,8 +12,8 @@ pub mod sprites;
 pub mod status_bar;
 
 pub use plugin::{
-    PetHabitatSetting, PetPlugin, PetQuietModeSetting, PetToggleHabitatCommand,
-    PetToggleQuietCommand, PetToggleVisibleCommand,
+    PetHabitatSetting, PetPlugin, PetQuietModeSetting, PetRuntimeService, PetRuntimeServiceKey,
+    PetToggleHabitatCommand, PetToggleQuietCommand, PetToggleVisibleCommand,
 };
 
 #[cfg(test)]

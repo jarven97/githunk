@@ -26,7 +26,6 @@ pub(super) fn push_git_recent_pet_theme_groups(
     let cat_view = &cats.view;
     let cat_terminal = &cats.terminal;
     let cat_settings = &cats.settings;
-    let cat_pet = &cats.pet;
     let _ = (
         cat_git,
         cat_branch,
@@ -36,7 +35,6 @@ pub(super) fn push_git_recent_pet_theme_groups(
         cat_view,
         cat_terminal,
         cat_settings,
-        cat_pet,
     );
     // 4. Git Operations
     if let Some(repo) = &snapshot.repo {
@@ -533,186 +531,6 @@ pub(super) fn push_git_recent_pet_theme_groups(
         }
     }
 
-    // 6. Desktop pet
-    let pet_items = if !snapshot.pet.species.is_visible() {
-        vec![entry(
-            PaletteEntryKind::Command,
-            cat_pet.clone(),
-            crate::t!("command_palette.action.pet_wake").to_string(),
-            None,
-            None,
-            AssetIconName::Activity,
-            &["pet", "wake", "show", "cat", "宠物", "桌面宠物", "唤出"],
-            false,
-            false,
-            CommandPaletteAction::PetWake,
-        )]
-    } else {
-        let toggle_habitat_label = match snapshot.pet.habitat {
-            githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::tr("pet.action.dock").to_string(),
-            githunk_pet::PetHabitatMode::Docked => githunk_pet::tr("pet.action.undock").to_string(),
-        };
-        vec![
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.feed_treat").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &["pet", "feed", "treat", "snack", "宠物", "喂食", "零食"],
-                false,
-                false,
-                CommandPaletteAction::PetFeedTreat,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.do_trick").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &["pet", "trick", "play", "宠物", "才艺", "表演"],
-                false,
-                false,
-                CommandPaletteAction::PetDoTrick,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.random_outfit").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &[
-                    "pet",
-                    "outfit",
-                    "accessory",
-                    "dress",
-                    "random",
-                    "宠物",
-                    "换装",
-                    "装扮",
-                ],
-                false,
-                false,
-                CommandPaletteAction::PetRandomOutfit,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.perimeter_lap").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &[
-                    "pet",
-                    "lap",
-                    "run",
-                    "zoomies",
-                    "around",
-                    "宠物",
-                    "跑一圈",
-                    "绕圈",
-                ],
-                false,
-                false,
-                CommandPaletteAction::PetPerimeterLap,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.throw_toy").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &["pet", "toy", "throw", "ball", "宠物", "玩具", "丢球"],
-                false,
-                false,
-                CommandPaletteAction::PetThrowToy,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.chase_cursor").to_string(),
-                None,
-                None,
-                AssetIconName::Eye,
-                &["pet", "cursor", "chase", "mouse", "宠物", "追鼠标"],
-                snapshot.pet.cursor_chase,
-                false,
-                CommandPaletteAction::PetToggleCursorChase,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                toggle_habitat_label,
-                None,
-                None,
-                AssetIconName::House,
-                &["pet", "dock", "roam", "float", "宠物", "漫游", "状态栏"],
-                false,
-                false,
-                CommandPaletteAction::PetToggleHabitat,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.quiet_mode").to_string(),
-                None,
-                None,
-                AssetIconName::Eye,
-                &[
-                    "pet",
-                    "quiet",
-                    "mute",
-                    "focus",
-                    "宠物",
-                    "安静模式",
-                    "免打扰",
-                ],
-                snapshot.pet.quiet_mode,
-                false,
-                CommandPaletteAction::PetToggleQuietMode,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                crate::t!("command_palette.action.pet_toggle_focus").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &[
-                    "pet",
-                    "focus",
-                    "pomodoro",
-                    "timer",
-                    "宠物",
-                    "专注",
-                    "番茄钟",
-                ],
-                snapshot.pet.focus_running,
-                false,
-                CommandPaletteAction::PetToggleFocus25,
-            ),
-            entry(
-                PaletteEntryKind::Command,
-                cat_pet.clone(),
-                githunk_pet::tr("pet.action.open_card").to_string(),
-                None,
-                None,
-                AssetIconName::Activity,
-                &["pet", "card", "growth", "atlas", "宠物", "成长", "图鉴"],
-                false,
-                false,
-                CommandPaletteAction::PetOpenGrowthCard,
-            ),
-        ]
-    };
-    groups.push(PaletteGroup {
-        label: crate::t!("command_palette.group.pet").to_string().into(),
-        items: pet_items,
-    });
 
     // 7. Themes / Appearance
     let theme_items = [

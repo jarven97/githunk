@@ -5,19 +5,19 @@ mod tests;
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
-use githunk_pet::{
-    PetActivityDay, PetActivityScope, PetActivitySummary, PetGitEvent, PetHabitatMode,
-    PetRepoAlertState, PetSpecies, PetWanderZone, PetWorkspaceContext, compute_pet_growth,
+use githunk_plugin_api::{
+    ActivityDaySummary, ActivitySummarySnapshot, GitOperationKind, WorkbenchEvent,
+    WorkspaceAlertState,
 };
 
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PetRuntimeFastKey {
+pub(crate) struct PetRuntimeFastKey {
     win_w_bits: u32,
     win_h_bits: u32,
     rem_scale_bits: u32,
-    is_busy: bool,
+    pub(crate) is_busy: bool,
     modal_open: bool,
     review_viewed: u32,
     review_total: u32,
@@ -30,65 +30,35 @@ struct PetRuntimeFastKey {
     bisect_in_progress: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct RuntimeWorkspaceSnapshot {
+    repo_name: Option<String>,
+    alert_state: WorkspaceAlertState,
+    conflict_count: usize,
+    dirty_count: usize,
+    review_viewed: u32,
+    review_total: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PetRuntimeSyncKey {
-    fast: PetRuntimeFastKey,
+    pub(crate) fast: PetRuntimeFastKey,
     raw_busy_label: Option<String>,
     busy_label: Option<String>,
-    workspace: PetWorkspaceContext,
+    workspace: RuntimeWorkspaceSnapshot,
 }
 
 impl AppShell {
-    pub fn sync_pet_controller_settings(&self, cx: &mut Context<Self>) {
-        let next = self.settings_form.settings.pet.clone();
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.sync_settings(next, cx);
-        });
-    }
-
-    pub fn recompute_pet_growth(&mut self, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
-        let prev_total_commits = self.pet_growth.total_commits;
-        let snapshot = compute_pet_growth(
-            &self.pet_activity_summary,
-            &self.settings_form.settings.pet,
-            today,
-        );
-        let unlocked_new = self.settings_form.settings.pet.merge_unlocks(&snapshot);
-        self.pet_growth = snapshot.clone();
-        if unlocked_new {
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-        }
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.set_growth(snapshot, cx);
-            if prev_total_commits > 0 && unlocked_new {
-                ctrl.trigger_git_event(PetGitEvent::LevelUpOrUnlock, cx);
-            }
-        });
-    }
-
     pub fn update_pet_activity_summary(
         &mut self,
-        summary: PetActivitySummary,
+        summary: ActivitySummarySnapshot,
         cx: &mut Context<Self>,
     ) {
-        if self.pet_activity_summary == summary {
-            return;
-        }
-        self.pet_activity_summary = summary.clone();
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.set_activity_summary(summary, cx);
-        });
-        self.recompute_pet_growth(cx);
+        self.emit_plugin_event(WorkbenchEvent::ActivitySummaryUpdated { summary }, cx);
     }
 }
 
-/// Compact per-repository activity digest retained in memory for the desktop pet.
-///
-/// Storing pre-aggregated daily commit counts, early-bird/night-owl totals, and
-/// active ISO weeks avoids keeping full `RepoActivityHeaderScan` commit arrays
-/// for every open and recent repository in RAM.
+/// Compact per-repository activity digest retained in memory for plugins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PetRepoActivityDigest {
     pub refs_fingerprint: u64,
@@ -185,8 +155,8 @@ pub fn digest_repo_activity_scan(
 
 pub fn merge_pet_activity_digests(
     digests: &[&PetRepoActivityDigest],
-) -> githunk_pet::PetActivitySummary {
-    let mut day_map: BTreeMap<NaiveDate, PetActivityDay> = BTreeMap::new();
+) -> ActivitySummarySnapshot {
+    let mut day_map: BTreeMap<NaiveDate, ActivityDaySummary> = BTreeMap::new();
     let mut weekly_repo_counts: HashMap<(i32, u32), usize> = HashMap::new();
     let mut early_bird_commits: u32 = 0;
     let mut night_owl_commits: u32 = 0;
@@ -196,8 +166,10 @@ pub fn merge_pet_activity_digests(
             day_map
                 .entry(date)
                 .and_modify(|day| day.commits = day.commits.saturating_add(commits))
-                .or_insert(PetActivityDay {
-                    date,
+                .or_insert(ActivityDaySummary {
+                    year: date.year(),
+                    month: date.month(),
+                    day: date.day(),
                     commits,
                     insertions: 0,
                     deletions: 0,
@@ -212,7 +184,7 @@ pub fn merge_pet_activity_digests(
 
     let max_weekly_repos = weekly_repo_counts.values().copied().max().unwrap_or(0);
 
-    PetActivitySummary {
+    ActivitySummarySnapshot {
         days: day_map.into_values().collect(),
         early_bird_commits,
         night_owl_commits,
@@ -228,11 +200,7 @@ pub async fn scan_pet_activity_with_cache_async(
     scope_repo: Option<&PathBuf>,
     prefs: &githunk_activity::ActivityPreferences,
     cache: &PetActivityHeaderCache,
-) -> (
-    githunk_pet::PetActivitySummary,
-    PetActivityHeaderCache,
-    usize,
-) {
+) -> (ActivitySummarySnapshot, PetActivityHeaderCache, usize) {
     scan_pet_activity_with_cache_impl(
         backend,
         cache_dir,
@@ -256,11 +224,7 @@ async fn scan_pet_activity_with_cache_impl(
     prefs: &githunk_activity::ActivityPreferences,
     cache: &PetActivityHeaderCache,
     background_executor: Option<&gpui_kit::BackgroundExecutor>,
-) -> (
-    githunk_pet::PetActivitySummary,
-    PetActivityHeaderCache,
-    usize,
-) {
+) -> (ActivitySummarySnapshot, PetActivityHeaderCache, usize) {
     let batch = githunk_activity::scanner::resolve_repos_and_self_emails_async(
         backend,
         open_paths,
@@ -445,13 +409,13 @@ async fn scan_pet_activity_with_cache_impl(
 }
 
 impl AppShell {
-    /// Refreshes the pet's commit activity summary immediately in the background
+    /// Refreshes the commit activity summary immediately in the background
     /// without requiring the user to open the lazy `ActivityView` first.
     pub fn refresh_pet_activity_summary(&mut self, cx: &mut Context<Self>) {
         self.spawn_pet_activity_summary_refresh(None, cx);
     }
 
-    /// Defers the initial startup pet activity scan so it does not compete with
+    /// Defers the initial startup activity scan so it does not compete with
     /// first-frame rendering and initial repository snapshot loading.
     pub fn schedule_startup_pet_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
         #[cfg(any(test, feature = "test-support"))]
@@ -472,7 +436,13 @@ impl AppShell {
         debounce: Option<Duration>,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_form.settings.pet.species == PetSpecies::None {
+        if self
+            .plugins
+            .settings_store()
+            .get("pet", "species")
+            .and_then(|v| v.as_str().map(|s| s == "none"))
+            .unwrap_or(false)
+        {
             self.pet_activity_scan_task = None;
             return;
         }
@@ -503,9 +473,14 @@ impl AppShell {
             self.pet_activity_scan_task = None;
             return;
         }
-        let scope_repo = match self.settings_form.settings.pet.activity_scope {
-            PetActivityScope::AllRepositories => None,
-            PetActivityScope::CurrentRepository => self.active_tab().and_then(|tab| {
+        let current_repo_only = self
+            .plugins
+            .settings_store()
+            .get("pet", "activity_scope")
+            .and_then(|v| v.as_str().map(|s| s == "current_repository"))
+            .unwrap_or(false);
+        let scope_repo = if current_repo_only {
+            self.active_tab().and_then(|tab| {
                 let tab_ref = tab.read(cx);
                 if !tab_ref.origin.is_local() {
                     return None;
@@ -516,7 +491,9 @@ impl AppShell {
                         .as_ref()
                         .map(|s| s.context.common_dir.clone())
                 })
-            }),
+            })
+        } else {
+            None
         };
         let prefs = self
             .settings_form

@@ -61,7 +61,7 @@ fn new_test_desktop_app(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::GitHunk>,
 ) -> crate::GitHunk {
-    crate::platform_host::new_desktop_app(
+    let mut app = crate::platform_host::new_desktop_app(
         StartupConfig {
             settings: crate::settings::AppSettings::default(),
             workspaces: crate::workspaces::WorkspaceStore::default(),
@@ -69,7 +69,9 @@ fn new_test_desktop_app(
         },
         window,
         cx,
-    )
+    );
+    app.mount_plugins(cx);
+    app
 }
 
 #[test]
@@ -180,10 +182,12 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
         let app = cx.new(|cx| new_test_desktop_app(window, cx));
         let (pet_controller, pet_overlay) = {
             let app_ref = app.read(cx);
-            (
-                app_ref.pet_controller.clone(),
-                app_ref.pet_roam_overlay_view.clone(),
-            )
+            let pet = app_ref
+                .plugins
+                .services()
+                .get::<githunk_pet::PetRuntimeServiceKey>()
+                .expect("PetPlugin must be mounted on desktop");
+            (pet.controller.clone(), pet.roam_overlay.clone())
         };
         app_slot = Some(app.clone());
         crate::drag_drop::DropTarget::new_with_pet_overlay(
@@ -203,38 +207,61 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
     app.update(cx, |app, cx| {
         app.settings_form.settings_path = Some(path.clone());
         app.open_repository(repo.path.clone(), cx);
-        app.open_settings_section(crate::app::SettingsSection::Pet, cx);
+        app.open_plugin_settings_page(githunk_pet::PetPlugin::ID, cx);
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
 
     // Switch species to Dog and verify preview stage + persistence.
     app.update(cx, |app, cx| {
-        app.set_pet_species(crate::settings::PetSpecies::Dog, cx);
+        app.set_plugin_setting(
+            githunk_pet::PetPlugin::ID,
+            "species",
+            serde_json::Value::String("dog".to_owned()),
+            cx,
+        );
     });
     cx.update(|window, cx| window.render_frame(cx));
     assert!(cx.debug_bounds("settings-pet-preview-stage").is_some());
     assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
     assert_eq!(
-        crate::settings::AppSettings::load(&path).pet.species,
-        crate::settings::PetSpecies::Dog
+        crate::settings::AppSettings::load(&path)
+            .plugins
+            .get("pet")
+            .and_then(|v| v.get("species"))
+            .and_then(|v| v.as_str()),
+        Some("dog")
     );
 
     // Undock to FreeRoam: status bar slot hides and whole-app overlay mounts.
     app.update(cx, |app, cx| {
-        app.set_pet_habitat(crate::settings::PetHabitatMode::FreeRoam, cx);
+        app.set_plugin_setting(
+            githunk_pet::PetPlugin::ID,
+            "habitat",
+            serde_json::Value::String("free_roam".to_owned()),
+            cx,
+        );
     });
     cx.update(|window, cx| window.render_frame(cx));
     assert!(cx.debug_bounds("status-bar-pet-slot").is_none());
     assert!(cx.debug_bounds("pet-roam-hit-box").is_some());
     assert_eq!(
-        crate::settings::AppSettings::load(&path).pet.habitat,
-        crate::settings::PetHabitatMode::FreeRoam
+        crate::settings::AppSettings::load(&path)
+            .plugins
+            .get("pet")
+            .and_then(|v| v.get("habitat"))
+            .and_then(|v| v.as_str()),
+        Some("free_roam")
     );
 
     // Disable pet: when busy, status bar falls back to minimal busy indicator.
     app.update(cx, |app, cx| {
-        app.set_pet_species(crate::settings::PetSpecies::None, cx);
+        app.set_plugin_setting(
+            githunk_pet::PetPlugin::ID,
+            "species",
+            serde_json::Value::String("none".to_owned()),
+            cx,
+        );
         let index = app
             .app_tab_index(AppTabId::Repository(1))
             .expect("repository tab index");
@@ -246,6 +273,7 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
         });
         cx.notify();
     });
+    cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     assert!(cx.debug_bounds("status-bar-pet-slot").is_none());
     assert!(cx.debug_bounds("pet-roam-hit-box").is_none());

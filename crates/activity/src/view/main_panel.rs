@@ -237,7 +237,12 @@ impl ActivityView {
                 })
         });
 
-        let pet_growth_card = self.pet_growth_card.clone();
+        let extra_cards: Vec<AnyElement> = self
+            .host
+            .extra_card_renderers
+            .iter()
+            .filter_map(|renderer| renderer(window, cx))
+            .collect();
         let kpi_strip = self.render_kpi_strip(&agg, cx);
         let heatmap_card = self.render_heatmap_card(&agg, grid_arc, cx);
         let analytics_card = render_analytics_charts(
@@ -276,7 +281,7 @@ impl ActivityView {
                     .overflow_y_scrollbar()
                     .p_4()
                     .gap_4()
-                    .when_some(pet_growth_card, |col, card| col.child(card))
+                    .children(extra_cards)
                     .child(kpi_strip)
                     .child(heatmap_card)
                     .when(agg.total_commits == 0, |col| {

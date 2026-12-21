@@ -21,15 +21,15 @@ pub fn set_locale(locale: &str) {
 pub use model::{
     ActivityDateBasis, ActivityDimension, ActivityLeaderboardSort, ActivityMetric,
     ActivityTimeRange, ActivityWeekStart, AliasEmailConflict, AuthorAliasGroupConfig,
-    AuthorIdentityResolver, MonthlyReport, MonthlyReportSummary, build_pet_activity_summary,
+    AuthorIdentityResolver, MonthlyReport, MonthlyReportSummary, build_activity_summary_snapshot,
     parse_alias_emails, validate_alias_groups,
 };
 pub use sidebar::render_navigation_rail;
 pub use types::{
-    ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
-    ActivityRepoSnapshotInput, AsyncActivityBackend, AsyncFormatReviewMarkdownFn,
-    AsyncReviewStoreFn, BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
-    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
+    ActivityExtraCardRendererFn, ActivityHost, ActivityLabels, ActivityLaunchTarget,
+    ActivityPreferences, ActivityRepoSnapshotInput, ActivitySummaryFn, AsyncActivityBackend,
+    AsyncFormatReviewMarkdownFn, AsyncReviewStoreFn, BoxFuture, DEFAULT_REPORT_COLUMN_WIDTHS,
+    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
 };
 pub use view::ActivityView;
 
@@ -59,7 +59,7 @@ mod tests {
         ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityMetric, ActivityTimeRange,
         ActivityWeekStart, AuthorAliasGroupConfig, AuthorIdentityResolver, HeatmapCellKind,
         HeatmapLevel, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
-        build_monthly_report, build_pet_activity_summary, compute_streaks, parse_alias_emails,
+        build_activity_summary_snapshot, build_monthly_report, compute_streaks, parse_alias_emails,
         quantize_heatmap_level, validate_alias_groups,
     };
 
@@ -247,6 +247,7 @@ mod tests {
 
     #[test]
     fn builds_monthly_report_with_commits_and_reviews_and_exports_markdown_and_csv() {
+        super::set_locale("zh-CN");
         let groups = vec![AuthorAliasGroupConfig {
             id: "alice".to_owned(),
             display_name: "Alice".to_owned(),
@@ -435,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn pet_activity_summary_returns_zero_when_configured_self_has_no_commits() {
+    fn activity_summary_snapshot_returns_zero_when_configured_self_has_no_commits() {
         let resolver = AuthorIdentityResolver::new(&[], &HashSet::from(["me@work.com".to_owned()]));
         let scan = RepoActivityHeaderScan {
             common_dir: PathBuf::from("/repos/other/.git"),
@@ -469,7 +470,7 @@ mod tests {
             line_stats: &stats,
         };
         let summary =
-            build_pet_activity_summary(&[input], &resolver, ActivityDateBasis::AuthorDate, None);
+            build_activity_summary_snapshot(&[input], &resolver, ActivityDateBasis::AuthorDate, None);
         assert!(summary.days.is_empty());
         assert_eq!(summary.early_bird_commits, 0);
         assert_eq!(summary.night_owl_commits, 0);

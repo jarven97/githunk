@@ -468,7 +468,7 @@ impl AppShell {
             return;
         }
         self.switch_view(tab_id, canonical_target, next_parent_stack, cx);
-        self.pet_git_event(githunk_pet::PetGitEvent::WorktreeSwitched, cx);
+        self.pet_git_event(githunk_plugin_api::GitOperationKind::WorktreeSwitched, cx);
     }
 
     pub fn resolve_submodule_entry_path(
@@ -553,7 +553,7 @@ impl AppShell {
             return;
         };
         self.switch_view(tab_id, path, chain, cx);
-        self.pet_git_event(githunk_pet::PetGitEvent::SubmoduleEntered, cx);
+        self.pet_git_event(githunk_plugin_api::GitOperationKind::SubmoduleEntered, cx);
     }
 
     pub fn switch_view(

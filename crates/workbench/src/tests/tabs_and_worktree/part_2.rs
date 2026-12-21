@@ -34,15 +34,15 @@ fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 
@@ -78,7 +78,6 @@ fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
-    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
 
     app.update(cx, |app, cx| {
@@ -90,30 +89,24 @@ fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // Switching to an idle tab clears busy motion for the active view.
     app.update(cx, |app, cx| app.activate_app_tab(tab2_index, cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(!rt.is_busy);
-        assert_ne!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // Switching back resumes busy motion because tab1 is still busy.
     app.update(cx, |app, cx| app.activate_app_tab(tab1_index, cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 
@@ -131,17 +124,15 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         app.open_repository(repo.path.clone(), cx);
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // Once initial load settles, pet returns to non-busy state.
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // 2. Head-only bootstrap (working_tree_loading + local/remote refs loading) keeps busy active
@@ -156,8 +147,8 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        assert!(app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     app.update(cx, |app, cx| {
@@ -176,8 +167,8 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // 3. Full-repo file tree scan (`repo_files_loading`) activates pet busy motion.
@@ -191,8 +182,8 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        assert!(app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     app.update(cx, |app, cx| {
@@ -205,8 +196,8 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 
@@ -248,10 +239,8 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
         "switch_branch must immediately activate titlebar progress"
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // When `refresh_tab` runs right after an operation finishes, it must keep
@@ -267,10 +256,8 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
         "post-operation refresh_tab must keep busy state continuous"
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     cx.run_until_parked();
@@ -456,161 +443,6 @@ fn auto_refresh_tick_detects_external_commit_and_file_change(cx: &mut gpui_kit::
     });
 }
 
-#[gpui_kit::test]
-fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    let repo = test_repo();
-    let (app, cx) = mount_repo(cx, &repo);
-    let now = std::time::Instant::now();
-
-    // 1. Feed treat once -> Eating; 3 feeds -> TummyFull.
-    assert!(!githunk_pet::tr("pet.action.feed_treat").is_empty());
-    assert!(!githunk_pet::tr("pet.action.do_trick").is_empty());
-    assert!(!githunk_pet::tr("pet.action.chase_cursor").is_empty());
-
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.feed_treat(cx);
-        });
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Eating);
-        assert!(ctrl.runtime.active_treat.is_some());
-        let expected_msg = ctrl.settings.species.feed_message();
-        assert_eq!(
-            ctrl.runtime.active_speech_bubble(now),
-            Some(expected_msg.as_str())
-        );
-    });
-
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.feed_treat(cx);
-            ctrl.feed_treat(cx);
-        });
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::TummyFull);
-        let expected_full = githunk_pet::tr("pet.feed.full");
-        assert_eq!(
-            ctrl.runtime.active_speech_bubble(now),
-            Some(expected_full.as_str())
-        );
-    });
-
-    // 2. Double-click triggers species trick.
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_docked_mouse_down_with_clicks((100.0, 100.0), 2, cx);
-        });
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Trick);
-        let expected_trick = ctrl.settings.species.trick_message();
-        assert_eq!(
-            ctrl.runtime.active_speech_bubble(now),
-            Some(expected_trick.as_str())
-        );
-    });
-
-    // 3. Belly tickle and tail poke zone petting.
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_zone_click(githunk_pet::PetTouchZone::Belly, cx);
-        });
-    });
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::BellyTickle);
-        let expected_belly = githunk_pet::tr("pet.touch.belly_tickle");
-        assert_eq!(
-            ctrl.runtime.active_speech_bubble(now),
-            Some(expected_belly.as_str())
-        );
-    });
-
-    let facing_before = cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.facing);
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_zone_click(githunk_pet::PetTouchZone::Tail, cx);
-        });
-    });
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::TailPoke);
-        assert_ne!(ctrl.runtime.facing, facing_before);
-    });
-
-    // 4. Cursor chase toggles on in FreeRoam, tracks cursor movement directly
-    // anywhere in the window without a laser dot, and auto-cancels when command palette opens.
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.set_habitat(githunk_pet::PetHabitatMode::FreeRoam, cx);
-            ctrl.toggle_cursor_chase(cx);
-        });
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.cursor_chase));
-
-    app.update(cx, |app, cx| {
-        app.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_window_mouse_move((640.0, 360.0), (1280.0, 800.0), cx);
-        });
-    });
-    assert_eq!(
-        cx.read(|cx| app.read(cx).pet_controller.read(cx).cursor_px),
-        Some((640.0, 360.0)),
-        "cursor chase must track cursor movement directly without a laser dot"
-    );
-
-    app.update(cx, |app, cx| {
-        app.command_palette_open = true;
-        cx.notify();
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        !cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.cursor_chase),
-        "opening modal must auto-cancel cursor chase"
-    );
-    app.update(cx, |app, cx| {
-        app.command_palette_open = false;
-        cx.notify();
-    });
-
-    // 5. Git StashSaved and TagCreated events trigger Celebrate + localized bubble.
-    app.update(cx, |app, cx| {
-        app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
-    });
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Celebrate);
-        let expected_stash = githunk_pet::tr("pet.event.stash");
-        assert_eq!(
-            ctrl.runtime.active_speech_bubble(now),
-            Some(expected_stash.as_str())
-        );
-    });
-
-    app.update(cx, |app, cx| {
-        app.pet_git_event(githunk_pet::PetGitEvent::TagCreated, cx);
-    });
-    app.read_with(cx, |app, cx| {
-        let ctrl = app.pet_controller.read(cx);
-        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Celebrate);
-        let expected_tag = githunk_pet::tr("pet.event.tag");
-        assert_eq!(
-            ctrl.runtime.active_speech_bubble(now),
-            Some(expected_tag.as_str())
-        );
-    });
-}
 
 #[gpui_kit::test]
 fn command_palette_toggle_close_does_not_reentrantly_update_app(cx: &mut gpui_kit::TestAppContext) {
@@ -686,21 +518,11 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
     });
     cx.run_until_parked();
 
-    app.read_with(cx, |app, cx| {
+    app.read_with(cx, |app, _| {
         assert!(app.activity_view.is_none());
         assert!(
-            app.pet_growth.total_commits >= 1,
-            "pet growth should reflect commits without opening ActivityView: {:?}",
-            app.pet_growth
-        );
-        assert!(
-            app.pet_growth.today_commits >= 1,
-            "pet growth should count today's commit: {:?}",
-            app.pet_growth
-        );
-        assert!(
-            app.pet_controller.read(cx).growth.total_commits >= 1,
-            "pet controller should receive updated growth snapshot"
+            !app.pet_activity_cache.repos.is_empty(),
+            "background activity scan should populate header cache without opening ActivityView"
         );
     });
 }
@@ -776,8 +598,9 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         rescanned_3, 1,
         "only the repository whose refs changed should be rescanned"
     );
-    let total =
-        |s: &githunk_pet::PetActivitySummary| -> u32 { s.days.iter().map(|day| day.commits).sum() };
+    let total = |s: &githunk_plugin_api::ActivitySummarySnapshot| -> u32 {
+        s.days.iter().map(|day| day.commits).sum()
+    };
     assert_eq!(
         total(&summary_3),
         total(&summary_1) + 1,

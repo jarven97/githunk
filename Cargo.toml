@@ -2,7 +2,10 @@
 members = [
     "apps/*",
     "crates/*",
-    "plugins/*/*",
+    "plugins/pet",
+    "plugins/forge/*",
+    "plugins/remote/*",
+    "plugins/review/*",
 ]
 resolver = "2"
 
@@ -22,7 +25,7 @@ githunk-external-apps = { path = "crates/external_apps" }
 githunk-file-tree = { path = "crates/file_tree" }
 githunk-git-core = { path = "crates/git_core" }
 githunk-logger = { path = "crates/logger" }
-githunk-pet = { path = "crates/pet" }
+githunk-pet = { path = "plugins/pet" }
 githunk-platform = { path = "crates/platform" }
 githunk-plugin-api = { path = "crates/plugin_api" }
 githunk-plugin-forge-api = { path = "plugins/forge/api" }

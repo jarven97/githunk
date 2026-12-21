@@ -397,9 +397,8 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     );
     assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
     assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
-    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
     let settings_before = cx.update(|window, _| window.find("titlebar-settings").bounds());
 
@@ -416,11 +415,8 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
 
     assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
     let settings_during = cx.update(|window, _| window.find("titlebar-settings").bounds());
     assert_eq!(
@@ -438,10 +434,8 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(!rt.is_busy);
-        assert_ne!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // 3. Background/automatic refreshing alone does NOT trigger busy motion.
@@ -456,8 +450,8 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
@@ -496,11 +490,8 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-        assert!(cx.debug_bounds("status-bar-pet-slot").is_some());
-        app.read_with(cx, |app, cx| {
-            let rt = &app.pet_controller.read(cx).runtime;
-            assert!(rt.is_busy);
-            assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+        app.read_with(cx, |app, _| {
+            assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
         });
 
         app.update(cx, |app, cx| {
@@ -515,10 +506,8 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        app.read_with(cx, |app, cx| {
-            let rt = &app.pet_controller.read(cx).runtime;
-            assert!(!rt.is_busy);
-            assert_ne!(rt.motion, githunk_pet::PetMotion::Busy);
+        app.read_with(cx, |app, _| {
+            assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
         });
     }
 }
@@ -598,10 +587,8 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
         cx.debug_bounds("tabbar-ws-group-underline").is_some(),
         "workspace group underline stays visible while busy"
     );
-    app.read_with(cx, |app, cx| {
-        let rt = &app.pet_controller.read(cx).runtime;
-        assert!(rt.is_busy);
-        assert_eq!(rt.motion, githunk_pet::PetMotion::Busy);
+    app.read_with(cx, |app, _| {
+        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     app.update(cx, |app, cx| {
@@ -617,8 +604,8 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
     assert!(cx.debug_bounds("tabbar-ws-group-underline").is_some());
-    app.read_with(cx, |app, cx| {
-        assert!(!app.pet_controller.read(cx).runtime.is_busy);
+    app.read_with(cx, |app, _| {
+        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 

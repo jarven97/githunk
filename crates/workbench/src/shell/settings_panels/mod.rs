@@ -29,8 +29,12 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.settings_form.settings_view_state.is_none() {
-            let active_section = self.settings_form.active_section;
-            let page_ix = active_section.page_index();
+            let page_ix = self
+                .settings_form
+                .pending_settings_page_id
+                .take()
+                .and_then(|page_id| self.plugin_settings_page_index(&page_id))
+                .unwrap_or_else(|| self.settings_form.active_section.page_index());
             let state = cx.new(|cx| {
                 let mut state = gpui_kit::component::setting::SettingsState::new(window, cx);
                 if page_ix != 0 {
@@ -79,23 +83,6 @@ impl AppShell {
                 .author_alias_group_subscriptions
                 .extend(subscriptions);
         }
-        let initial_nickname = self.settings_form.settings.pet.nickname.clone();
-        let pet_nickname_input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
-                .placeholder(t!("settings.pet.nickname_placeholder").to_string());
-            if !initial_nickname.is_empty() {
-                input.set_value(initial_nickname, window, cx);
-            }
-            input
-        });
-        let pet_nickname_sub = cx.subscribe(&pet_nickname_input, |app, input, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                let value = input.read(cx).value().to_string();
-                app.set_pet_nickname(value, cx);
-            }
-        });
-        self.settings_form.pet_nickname_input = Some(pet_nickname_input);
-        self.settings_form._pet_nickname_subscription = Some(pet_nickname_sub);
         self.ensure_plugin_setting_inputs_initialized(window, cx);
     }
 
@@ -319,15 +306,6 @@ impl AppShell {
                 );
             });
         }
-        if let Some(input) = &self.settings_form.pet_nickname_input {
-            input.update(cx, |input, cx| {
-                input.set_placeholder(
-                    t!("settings.pet.nickname_placeholder").to_string(),
-                    window,
-                    cx,
-                );
-            });
-        }
         let locale = i18n::current();
         for section in self.plugins.settings_sections() {
             for field in &section.fields {
@@ -360,9 +338,6 @@ impl AppShell {
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.refresh_locale(window, cx));
         }
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.refresh_locale(cx);
-        });
     }
 
     pub(crate) fn apply_embedded_or_global_language(
@@ -412,10 +387,46 @@ impl AppShell {
                 );
             });
         }
+        self.settings_form.pending_settings_page_id = None;
         if self.settings_form.active_section != section {
             self.settings_form.active_section = section;
             cx.notify();
         }
+    }
+
+    pub fn plugin_settings_page_index(&self, page_id: &str) -> Option<usize> {
+        let mut seen: Vec<&str> = Vec::new();
+        for section in self.plugins.settings_sections() {
+            if let crate::plugin::SettingsPlacement::Page { id, .. } = &section.placement
+                && !seen.contains(&id.as_str())
+            {
+                if id == page_id {
+                    return Some(3 + seen.len());
+                }
+                seen.push(id.as_str());
+            }
+        }
+        None
+    }
+
+    pub fn open_plugin_settings_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
+        if let Some(page_ix) = self.plugin_settings_page_index(page_id) {
+            if let Some(state) = &self.settings_form.settings_view_state {
+                state.update(cx, |state, cx| {
+                    state.set_selected_index(
+                        gpui_kit::component::setting::SelectIndex {
+                            page_ix,
+                            group_ix: None,
+                        },
+                        cx,
+                    );
+                });
+                self.settings_form.pending_settings_page_id = None;
+            } else {
+                self.settings_form.pending_settings_page_id = Some(page_id.to_owned());
+            }
+        }
+        self.open_settings(cx);
     }
 
     pub fn set_activity_branch_scope(
@@ -718,8 +729,8 @@ impl AppShell {
 
     pub fn reset_settings_view_state(&mut self) {
         self.settings_form.settings_view_state = None;
-        self.pet_preview_stage_view = None;
         self.settings_form.active_section = SettingsSection::General;
+        self.settings_form.pending_settings_page_id = None;
         self.settings_form.recording_keymap_action = None;
         self.settings_form.global_hotkey_error = None;
         self.settings_form.cli_feedback = None;

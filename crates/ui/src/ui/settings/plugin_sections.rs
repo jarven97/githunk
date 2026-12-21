@@ -93,6 +93,18 @@ pub(super) fn build_plugin_pages(
         if let Some(icon_name) = icon {
             page = page.icon(Icon::new(icon_name));
         }
+        if let Some(headers) = props.plugin_settings_page_headers.get(&id)
+            && !headers.is_empty()
+        {
+            let mut header_group = SettingGroup::new();
+            for renderer in headers {
+                let renderer = renderer.clone();
+                header_group = header_group.item(SettingItem::render(move |_, window, cx| {
+                    renderer(window, cx).unwrap_or_else(|| div().into_any_element())
+                }));
+            }
+            page = page.group(header_group);
+        }
         let last_ix = sections.len().saturating_sub(1);
         for (pos, (_, section)) in sections.into_iter().enumerate() {
             let mut group = build_plugin_group(section, &locale, props, callbacks);

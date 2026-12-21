@@ -209,12 +209,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pet_verdict = match record.verdict {
-            ReviewVerdict::Approved => githunk_pet::PetReviewVerdict::Approved,
-            ReviewVerdict::ChangesRequested => githunk_pet::PetReviewVerdict::ChangesRequested,
-            ReviewVerdict::Commented => githunk_pet::PetReviewVerdict::Commented,
-        };
-        self.pet_git_event(githunk_pet::PetGitEvent::ReviewSubmitted(pet_verdict), cx);
         if let Some(repo) = self.active_repo_info(cx) {
             let verdict = match record.verdict {
                 ReviewVerdict::Approved => crate::plugin::ReviewVerdictKind::Approved,

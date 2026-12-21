@@ -104,7 +104,6 @@ pub enum SettingsPlacement {
     #[default]
     General,
     Repository,
-    Pet,
     Activity,
     Shortcuts,
     /// Contributes a dedicated native top-level sidebar page (without exposing

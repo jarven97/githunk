@@ -53,6 +53,66 @@ pub enum ReviewVerdictKind {
     Commented,
 }
 
+/// High-level Git or workspace operation kind emitted with
+/// [`WorkbenchEvent::GitOperationCompleted`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitOperationKind {
+    RepoOpened,
+    PushSuccess,
+    PullUpdated,
+    BranchSwitched,
+    WorktreeSwitched,
+    SubmoduleEntered,
+    StashSaved,
+    StashPopped,
+    TagCreated,
+    HardResetCompleted,
+    MergeSuccess,
+    MergeConflict,
+    ConflictResolved,
+    RebaseSuccess,
+    CherryPickSuccess,
+    RevertSuccess,
+    BisectMarked,
+    BisectFound,
+    OperationAborted,
+    OperationFailed,
+    TerminalCommandFinished,
+    FileReviewed,
+}
+
+/// Current repository alert state reported with [`WorkbenchEvent::WorkspaceRuntimeSync`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceAlertState {
+    #[default]
+    Normal,
+    Conflict,
+    Rebasing,
+    Bisecting,
+}
+
+/// Per-day commit totals reported with [`WorkbenchEvent::ActivitySummaryUpdated`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityDaySummary {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub commits: u32,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+/// Aggregated user commit activity summary broadcast to plugins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivitySummarySnapshot {
+    pub days: Vec<ActivityDaySummary>,
+    pub early_bird_commits: u32,
+    pub night_owl_commits: u32,
+    pub max_weekly_repos: usize,
+}
+
 /// Read-only lifecycle and Git workflow events broadcast from the microkernel
 /// to active plugins.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +155,32 @@ pub enum WorkbenchEvent {
         origin: RepoOrigin,
         worktree_path: PathBuf,
         has_conflicts: bool,
+    },
+    GitOperationCompleted {
+        kind: GitOperationKind,
+    },
+    TypingPulse,
+    ActivitySummaryUpdated {
+        summary: ActivitySummarySnapshot,
+    },
+    WorkspaceRuntimeSync {
+        window_width_bits: u32,
+        window_height_bits: u32,
+        rem_scale_bits: u32,
+        is_busy: bool,
+        busy_label: Option<String>,
+        modal_open: bool,
+        repo_name: Option<String>,
+        alert_state: WorkspaceAlertState,
+        conflict_count: usize,
+        dirty_count: usize,
+        review_viewed: u32,
+        review_total: u32,
+    },
+    PluginSettingChanged {
+        plugin_id: String,
+        key: String,
+        value: serde_json::Value,
     },
     BusyStateChanged {
         busy: bool,

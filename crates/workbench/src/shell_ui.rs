@@ -6,9 +6,9 @@ pub use githunk_ui::ui::{
 
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
-    CommandPaletteSubmodule, CommandPaletteView, CommandPaletteWorktree,
-    create_inline_command_palette, open_command_palette,
+    CommandPaletteRepoSnapshot, CommandPaletteSnapshot, CommandPaletteSubmodule,
+    CommandPaletteView, CommandPaletteWorktree, create_inline_command_palette,
+    open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,
@@ -83,8 +83,8 @@ pub use settings::{
     ActivityCacheSettingsProps, AuthorAliasGroupRowProps, AuthorAliasesCallbacks,
     BranchGroupingCallbacks, BranchGroupingRuleRowProps, CliInstallStatusView,
     CliSettingsCallbacks, CliSettingsProps, LogSettingsCallbacks, LogSettingsProps,
-    SettingsCallbacks, SettingsProps, StartupSettingsCallbacks, StartupSettingsProps,
-    render as render_settings,
+    PluginSettingsPageHeaderRenderer, SettingsCallbacks, SettingsProps, StartupSettingsCallbacks,
+    StartupSettingsProps, render as render_settings,
 };
 pub use workspace_dialog::open_workspace_dialog;
 pub use workspace_dock::{

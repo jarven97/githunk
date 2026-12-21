@@ -232,6 +232,12 @@ pub enum ViewSlot {
     SidebarSection,
     /// Floating overlay layered above the main window (e.g. Desktop Pet FreeRoam).
     WindowOverlay,
+    /// Custom widget rendered on the right side of the status bar (e.g. Desktop Pet).
+    StatusBarWidget,
+    /// Extra card rendered inside the Activity dashboard (e.g. Pet Growth Card).
+    ActivityExtraCard,
+    /// Custom header widget rendered at the top of a plugin-contributed settings page.
+    SettingsPageHeader { page_id: &'static str },
     /// Dedicated section inside the commit/diff inspector header or panel (e.g. Review Bar).
     InspectorSection,
     /// Contextual banner displayed above the repository workspace (e.g. Branch Review Banner).

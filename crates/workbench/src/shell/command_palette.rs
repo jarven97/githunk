@@ -271,15 +271,6 @@ impl AppShell {
             self.bottom_panel.fallback_terminal_sessions.instances.len()
         };
 
-        let pet_ctrl = self.pet_controller.read(cx);
-        let pet_snapshot = ui::CommandPalettePetSnapshot {
-            species: self.settings_form.settings.pet.species,
-            habitat: self.settings_form.settings.pet.habitat,
-            quiet_mode: self.settings_form.settings.pet.quiet_mode,
-            cursor_chase: pet_ctrl.runtime.cursor_chase,
-            focus_running: pet_ctrl.runtime.focus.is_active(),
-        };
-
         ui::CommandPaletteSnapshot {
             repo,
             tab_count,
@@ -294,12 +285,7 @@ impl AppShell {
                 .filter(|spec| {
                     !matches!(
                         spec.id.as_str(),
-                        "activity.open"
-                            | "terminal.toggle"
-                            | "terminal.new_session"
-                            | "pet.toggle_visible"
-                            | "pet.toggle_quiet"
-                            | "pet.toggle_habitat"
+                        "activity.open" | "terminal.toggle" | "terminal.new_session"
                     )
                 })
                 .map(|mut spec| {
@@ -339,7 +325,6 @@ impl AppShell {
                 Vec::new()
             },
             current_theme: self.settings_form.settings.theme,
-            pet: pet_snapshot,
             mru_keys: self.settings_form.settings.command_palette_mru.clone(),
             shortcuts: githunk_ui::keymap::ACTION_REGISTRY
                 .iter()
@@ -619,54 +604,6 @@ impl AppShell {
             CommandPaletteAction::OpenWorkspaceFile(path) => self.open_repo_file(path, cx),
             CommandPaletteAction::OpenRecentRepository(path) => self.open_repository(path, cx),
             CommandPaletteAction::SetTheme(theme) => self.set_theme(theme, cx),
-            CommandPaletteAction::PetWake => {
-                self.set_pet_species(githunk_pet::PetSpecies::Cat, cx);
-            }
-            CommandPaletteAction::PetFeedTreat => {
-                self.pet_controller
-                    .update(cx, |ctrl, cx| ctrl.feed_treat(cx));
-            }
-            CommandPaletteAction::PetDoTrick => {
-                self.pet_controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
-            }
-            CommandPaletteAction::PetRandomOutfit => {
-                self.pet_controller.update(cx, |ctrl, cx| {
-                    ctrl.randomize_outfit(cx);
-                });
-            }
-            CommandPaletteAction::PetPerimeterLap => {
-                self.pet_controller
-                    .update(cx, |ctrl, cx| ctrl.trigger_perimeter_lap(cx));
-            }
-            CommandPaletteAction::PetThrowToy => {
-                self.pet_controller
-                    .update(cx, |ctrl, cx| ctrl.throw_toy(cx));
-            }
-            CommandPaletteAction::PetToggleCursorChase => {
-                self.pet_controller
-                    .update(cx, |ctrl, cx| ctrl.toggle_cursor_chase(cx));
-            }
-            CommandPaletteAction::PetToggleHabitat => {
-                let next = match self.settings_form.settings.pet.habitat {
-                    githunk_pet::PetHabitatMode::Docked => githunk_pet::PetHabitatMode::FreeRoam,
-                    githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::PetHabitatMode::Docked,
-                };
-                self.set_pet_habitat(next, cx);
-            }
-            CommandPaletteAction::PetToggleFocus25 => {
-                self.pet_controller.update(cx, |ctrl, cx| {
-                    if ctrl.runtime.focus.is_active() {
-                        ctrl.stop_focus_session(cx);
-                    } else {
-                        ctrl.start_focus_session(25, cx);
-                    }
-                });
-            }
-            CommandPaletteAction::PetToggleQuietMode => {
-                let next = !self.settings_form.settings.pet.quiet_mode;
-                self.set_pet_quiet_mode(next, cx);
-            }
-            CommandPaletteAction::PetOpenGrowthCard => self.open_activity(None, window, cx),
         }
     }
 }

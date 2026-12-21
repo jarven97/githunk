@@ -243,6 +243,7 @@ impl PluginHost {
                 origin_backends: &mut new_backends,
                 file_icons: &mut self.file_icons,
                 settings_sections: &mut self.settings_sections,
+                settings_store: &self.settings_store,
                 services: &self.services,
             };
             match plugin.on_mount(&mut registrar, cx) {
@@ -294,6 +295,7 @@ impl PluginHost {
             origin_backends: &mut new_backends,
             file_icons: &mut self.file_icons,
             settings_sections: &mut self.settings_sections,
+            settings_store: &self.settings_store,
             services: &self.services,
         };
         match plugin.on_mount(&mut registrar, cx) {
@@ -402,6 +404,17 @@ impl PluginHost {
             .iter()
             .filter(|v| v.slot == slot)
             .cloned()
+            .collect()
+    }
+
+    /// Returns all custom header view contributions registered for plugin settings pages.
+    pub fn settings_page_header_views(&self) -> Vec<(&'static str, ViewContribution)> {
+        self.views
+            .iter()
+            .filter_map(|v| match v.slot {
+                ViewSlot::SettingsPageHeader { page_id } => Some((page_id, v.clone())),
+                _ => None,
+            })
             .collect()
     }
 

@@ -285,7 +285,7 @@ impl AppShell {
                 });
                 if accepted {
                     if succeeded {
-                        app.pet_git_event(githunk_pet::PetGitEvent::RebaseSuccess, cx);
+                        app.pet_git_event(githunk_plugin_api::GitOperationKind::RebaseSuccess, cx);
                         app.suppress_watcher_after_internal_op();
                     }
                     app.refresh_tab(current, cx);
@@ -492,7 +492,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let mut bisect_event: Option<githunk_pet::PetGitEvent> = None;
+                let mut bisect_event: Option<githunk_plugin_api::GitOperationKind> = None;
                 current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -505,9 +505,9 @@ impl AppShell {
                             let is_found =
                                 msg.to_ascii_lowercase().contains("is the first bad commit");
                             bisect_event = Some(if is_found {
-                                githunk_pet::PetGitEvent::BisectFound
+                                githunk_plugin_api::GitOperationKind::BisectFound
                             } else {
-                                githunk_pet::PetGitEvent::BisectMarked
+                                githunk_plugin_api::GitOperationKind::BisectMarked
                             });
                             let summary = msg.lines().next().unwrap_or("").to_owned();
                             tab.notice = Some(summary.clone());
@@ -571,7 +571,7 @@ impl AppShell {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let mut bisect_event: Option<githunk_pet::PetGitEvent> = None;
+                let mut bisect_event: Option<githunk_plugin_api::GitOperationKind> = None;
                 current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -584,9 +584,9 @@ impl AppShell {
                             let is_found =
                                 msg.to_ascii_lowercase().contains("is the first bad commit");
                             bisect_event = Some(if is_found {
-                                githunk_pet::PetGitEvent::BisectFound
+                                githunk_plugin_api::GitOperationKind::BisectFound
                             } else {
-                                githunk_pet::PetGitEvent::BisectMarked
+                                githunk_plugin_api::GitOperationKind::BisectMarked
                             });
                             let summary = msg.lines().next().unwrap_or("").to_owned();
                             tab.notice = Some(summary.clone());

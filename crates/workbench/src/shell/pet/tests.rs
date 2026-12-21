@@ -94,7 +94,7 @@ fn pet_activity_digest_matches_build_pet_activity_summary() {
         },
     ];
 
-    let expected = githunk_activity::build_pet_activity_summary(
+    let expected = githunk_activity::build_activity_summary_snapshot(
         &inputs,
         &resolver,
         githunk_activity::ActivityDateBasis::AuthorDate,
@@ -193,10 +193,11 @@ fn pet_controller_ticks_do_not_invalidate_cached_app_shell() {
     let shell_holder: Rc<Cell<Option<Entity<super::AppShell>>>> = Rc::new(Cell::new(None));
     let shell_holder_for_win = Rc::clone(&shell_holder);
 
+    struct DummyTicker;
+    let ticker = cx.new(|_| DummyTicker);
+
     let window = cx.add_window(move |window, cx| {
-        let mut startup = crate::tests::platform_host::load_startup_config();
-        startup.settings.pet.species = githunk_pet::PetSpecies::Cat;
-        startup.settings.pet.habitat = githunk_pet::PetHabitatMode::FreeRoam;
+        let startup = crate::tests::platform_host::load_startup_config();
         let shell = cx.new(|cx| crate::tests::platform_host::new_desktop_app(startup, window, cx));
         shell_holder_for_win.set(Some(shell.clone()));
         let inner = cx.new(|_| CountingShell {
@@ -220,30 +221,28 @@ fn pet_controller_ticks_do_not_invalidate_cached_app_shell() {
     let shell = shell_holder
         .take()
         .expect("AppShell should be initialized inside test window");
-    let pet_controller = cx.read(|cx| shell.read(cx).pet_controller.clone());
 
-    // Verify shared embedded-bounds handle stays in sync without reading
-    // `pet_controller` during `AppShell::render`.
     cx.update(|cx| {
-        pet_controller.update(cx, |ctrl, _| {
-            ctrl.set_embedded_bounds((12.0, 24.0), (960.0, 640.0));
-        });
+        shell
+            .read(cx)
+            .embedded_bounds
+            .set(Some((12.0, 24.0, 960.0, 640.0)));
         assert_eq!(
-            shell.read(cx).pet_embedded_bounds.get(),
+            shell.read(cx).embedded_bounds.get(),
             Some((12.0, 24.0, 960.0, 640.0))
         );
-        shell.read(cx).pet_embedded_bounds.set(None);
+        shell.read(cx).embedded_bounds.set(None);
     });
 
     let baseline_renders = renders.get();
     assert!(baseline_renders >= 1, "initial draw must render AppShell");
 
-    // Simulate 60fps pet animation ticks notifying `PetController`, then
-    // redraw the host window. `.cached()` must replay without re-rendering
-    // `AppShell` because `sync_pet_runtime` must never access `pet_controller`.
+    // Simulate external 60fps animation ticks notifying an independent entity,
+    // then redraw the host window. `.cached()` must replay without re-rendering
+    // `AppShell`.
     for _ in 0..3 {
         cx.update(|cx| {
-            pet_controller.update(cx, |_, cx| cx.notify());
+            ticker.update(cx, |_, cx| cx.notify());
         });
         let _ = cx.update_window(window.into(), |root, window, cx| {
             cx.notify(root.entity_id());
@@ -255,7 +254,7 @@ fn pet_controller_ticks_do_not_invalidate_cached_app_shell() {
     assert_eq!(
         renders.get(),
         baseline_renders,
-        "PetController ticks must not invalidate `.cached()` around AppShell"
+        "External ticks must not invalidate `.cached()` around AppShell"
     );
 }
 

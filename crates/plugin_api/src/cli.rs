@@ -185,6 +185,31 @@ pub trait ShellNavigator {
 
     /// Lists all configured workspaces in display order.
     fn list_workspaces(&self, cx: &App) -> Vec<WorkspaceSummary>;
+
+    /// Opens the Activity dashboard tab.
+    fn open_activity(&self, _cx: &mut App) {}
+
+    /// Opens the Settings tab focused on the page with `page_id` (e.g. `"pet"`).
+    fn open_settings_page(&self, _page_id: &str, _cx: &mut App) {}
+
+    /// Opens the bottom panel focused on the Terminal tab.
+    fn open_terminal(&self, _cx: &mut App) {}
+
+    /// Persists the current [`crate::PluginSettingsStore`] snapshot to disk and notifies the shell.
+    fn persist_plugin_settings(&self, _cx: &mut App) {}
+
+    /// Triggers an asynchronous refresh of the shared user activity summary.
+    fn refresh_activity_summary(&self, _cx: &mut App) {}
+}
+
+/// Service wrapper exposing [`ShellNavigator`] through [`crate::ServiceRegistry`].
+pub struct SharedShellNavigator(pub std::rc::Rc<dyn ShellNavigator>);
+
+/// [`crate::ServiceKey`] for retrieving [`SharedShellNavigator`] from [`crate::ServiceRegistry`].
+pub struct ShellNavigatorKey;
+
+impl crate::ServiceKey for ShellNavigatorKey {
+    type Service = SharedShellNavigator;
 }
 
 /// No-op [`ShellNavigator`] implementation for unit tests and headless contexts.

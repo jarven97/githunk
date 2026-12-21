@@ -19,14 +19,15 @@ impl AppShell {
                 view.read(cx).focus_handle(cx).is_focused(window)
             });
 
-        // Read shared embedded bounds directly without calling `pet_controller.read(cx)`
-        // during `AppShell::render`: GPUI records every `Entity::read` in the frame's
-        // `accessed_entities`, which would invalidate `.cached()` and redraw the entire
-        // main window on every 60fps pet animation tick.
-        let win_size = githunk_pet::PetController::effective_window_size_from_bounds(
-            self.pet_embedded_bounds.get(),
-            window,
-        );
+        let win_size = if let Some((_, _, w, h)) = self.embedded_bounds.get()
+            && w > 1.0
+            && h > 1.0
+        {
+            (w, h)
+        } else {
+            let vp = window.viewport_size();
+            (f32::from(vp.width), f32::from(vp.height))
+        };
         let rem_scale = f32::from(window.rem_size()) / 16.0;
 
         let modal_open = self.command_palette_open
@@ -47,7 +48,7 @@ impl AppShell {
 
         // Zero-allocation fast path: avoid cloning `repo_name`/`busy_label` or
         // scanning `changes` for conflicts on every render frame when nothing
-        // feeding the pet runtime has changed.
+        // feeding plugin runtime has changed.
         let (fast, raw_busy_matches) = if let Some(tab) = active_tab.as_ref() {
             let repo = tab.read(cx);
             let is_busy = repo.shows_titlebar_progress();
@@ -119,22 +120,22 @@ impl AppShell {
             let conflict_count = changes.iter().filter(|c| c.is_conflict()).count();
             let alert_state = if let Some(snap) = repo.snapshot.as_ref() {
                 if conflict_count > 0 || snap.merge_head.is_some() {
-                    PetRepoAlertState::Conflict
+                    WorkspaceAlertState::Conflict
                 } else if snap.rebase_in_progress {
-                    PetRepoAlertState::Rebasing
+                    WorkspaceAlertState::Rebasing
                 } else if snap.bisect_in_progress {
-                    PetRepoAlertState::Bisecting
+                    WorkspaceAlertState::Bisecting
                 } else {
-                    PetRepoAlertState::Normal
+                    WorkspaceAlertState::Normal
                 }
             } else {
-                PetRepoAlertState::Normal
+                WorkspaceAlertState::Normal
             };
             (
                 raw_busy,
                 label,
-                PetWorkspaceContext {
-                    repo_name,
+                RuntimeWorkspaceSnapshot {
+                    repo_name: (!repo_name.is_empty()).then_some(repo_name),
                     alert_state,
                     conflict_count,
                     dirty_count,
@@ -144,7 +145,11 @@ impl AppShell {
             )
         } else {
             let open_busy = self.tab_state.open_busy.clone();
-            (open_busy.clone(), open_busy, PetWorkspaceContext::default())
+            (
+                open_busy.clone(),
+                open_busy,
+                RuntimeWorkspaceSnapshot::default(),
+            )
         };
 
         if let Some(prev) = self.last_pet_runtime_sync.as_ref()
@@ -171,51 +176,54 @@ impl AppShell {
             workspace: workspace.clone(),
         });
 
-        // Deferred so the cached main view never records the controller as accessed;
-        // otherwise every pet tick would redraw the main window.
-        let controller = self.pet_controller.clone();
-        cx.defer(move |cx| {
-            controller.update(cx, |ctrl, cx| {
-                ctrl.sync_window_and_busy(win_size, rem_scale, is_busy, busy_label, modal_open, cx);
-                ctrl.sync_workspace_context(workspace, cx);
-            });
-        });
+        self.emit_plugin_event(
+            WorkbenchEvent::WorkspaceRuntimeSync {
+                window_width_bits: win_w_bits,
+                window_height_bits: win_h_bits,
+                rem_scale_bits,
+                is_busy,
+                busy_label,
+                modal_open,
+                repo_name: workspace.repo_name,
+                alert_state: workspace.alert_state,
+                conflict_count: workspace.conflict_count,
+                dirty_count: workspace.dirty_count,
+                review_viewed: workspace.review_viewed,
+                review_total: workspace.review_total,
+            },
+            cx,
+        );
     }
 
-    pub fn pet_git_event(&mut self, event: PetGitEvent, cx: &mut Context<Self>) {
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.trigger_git_event(event, cx);
-        });
+    pub fn pet_git_event(&mut self, kind: GitOperationKind, cx: &mut Context<Self>) {
         if let Some(info) = self.active_repo_info(cx) {
-            let plugin_event = match event {
-                PetGitEvent::PushSuccess => Some(crate::plugin::WorkbenchEvent::Pushed {
+            let structured = match kind {
+                GitOperationKind::PushSuccess => Some(WorkbenchEvent::Pushed {
                     origin: info.origin,
                     worktree_path: info.worktree_path,
                 }),
-                PetGitEvent::PullUpdated => Some(crate::plugin::WorkbenchEvent::Pulled {
+                GitOperationKind::PullUpdated => Some(WorkbenchEvent::Pulled {
                     origin: info.origin,
                     worktree_path: info.worktree_path,
                 }),
-                PetGitEvent::MergeConflict => {
-                    Some(crate::plugin::WorkbenchEvent::ConflictStateChanged {
-                        origin: info.origin,
-                        worktree_path: info.worktree_path,
-                        has_conflicts: true,
-                    })
-                }
-                PetGitEvent::ConflictResolved => {
-                    Some(crate::plugin::WorkbenchEvent::ConflictStateChanged {
-                        origin: info.origin,
-                        worktree_path: info.worktree_path,
-                        has_conflicts: false,
-                    })
-                }
+                GitOperationKind::MergeConflict => Some(WorkbenchEvent::ConflictStateChanged {
+                    origin: info.origin,
+                    worktree_path: info.worktree_path,
+                    has_conflicts: true,
+                }),
+                GitOperationKind::ConflictResolved => Some(WorkbenchEvent::ConflictStateChanged {
+                    origin: info.origin,
+                    worktree_path: info.worktree_path,
+                    has_conflicts: false,
+                }),
                 _ => None,
             };
-            if let Some(ev) = plugin_event {
+            if let Some(ev) = structured {
                 self.emit_plugin_event(ev, cx);
+                return;
             }
         }
+        self.emit_plugin_event(WorkbenchEvent::GitOperationCompleted { kind }, cx);
     }
 
     pub fn notify_terminal_pet_alert(
@@ -227,11 +235,6 @@ impl AppShell {
     }
 
     pub fn trigger_terminal_pet_alert(&mut self, cx: &mut Context<Self>) {
-        if !self.settings_form.settings.pet.species.is_visible()
-            || self.settings_form.settings.pet.quiet_mode
-        {
-            return;
-        }
         let terminal_visible_and_focused = self.bottom_panel.log_panel_open
             && !self.bottom_panel.log_panel_minimized
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
@@ -250,31 +253,18 @@ impl AppShell {
             return;
         }
         self.bottom_panel.last_terminal_pet_alert = Some(now);
-        self.pet_git_event(PetGitEvent::TerminalCommandFinished, cx);
+        self.pet_git_event(GitOperationKind::TerminalCommandFinished, cx);
     }
 
     pub fn notify_pet_typing_pulse(&mut self, cx: &mut Context<Self>) {
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.notify_typing_pulse(cx);
-        });
+        self.emit_plugin_event(WorkbenchEvent::TypingPulse, cx);
     }
 
     pub fn pet_commit_success(&mut self, summary: &str, cx: &mut Context<Self>) {
-        let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
-        self.settings_form
-            .settings
-            .pet
-            .journal
-            .record_commit(&today_str);
-        self.save_settings();
-        self.sync_pet_controller_settings(cx);
         let first_line = summary.lines().next().unwrap_or("").to_owned();
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.trigger_commit_with_summary(&first_line, cx);
-        });
         if let Some(info) = self.active_repo_info(cx) {
             self.emit_plugin_event(
-                crate::plugin::WorkbenchEvent::Committed {
+                WorkbenchEvent::Committed {
                     origin: info.origin,
                     worktree_path: info.worktree_path,
                     summary: first_line,
@@ -286,119 +276,11 @@ impl AppShell {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn pet_file_reviewed(&mut self, cx: &mut Context<Self>) {
-        let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
-        self.settings_form
-            .settings
-            .pet
-            .journal
-            .record_file_reviewed(&today_str);
-        self.save_settings();
-        self.sync_pet_controller_settings(cx);
-    }
-
-    pub fn set_pet_habitat(&mut self, habitat: PetHabitatMode, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.habitat != habitat {
-            self.settings_form.settings.pet.habitat = habitat;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_species(&mut self, species: PetSpecies, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.species != species {
-            let was_none = self.settings_form.settings.pet.species == PetSpecies::None;
-            self.settings_form.settings.pet.species = species;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            if was_none && species != PetSpecies::None {
-                self.refresh_pet_activity_summary(cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_nickname(&mut self, nickname: String, cx: &mut Context<Self>) {
-        let sanitized = settings::PetSettings::sanitized_nickname(&nickname);
-        if self.settings_form.settings.pet.nickname != sanitized {
-            self.settings_form.settings.pet.nickname = sanitized;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_allow_wander(&mut self, allow: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.allow_wander != allow {
-            self.settings_form.settings.pet.allow_wander = allow;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_wander_zone(&mut self, zone: PetWanderZone, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.wander_zone != zone {
-            self.settings_form.settings.pet.wander_zone = zone;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_activity_scope(&mut self, scope: PetActivityScope, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.activity_scope != scope {
-            self.settings_form.settings.pet.activity_scope = scope;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            self.refresh_pet_activity_summary(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_weekend_freeze(&mut self, freeze: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.weekend_streak_freeze != freeze {
-            self.settings_form.settings.pet.weekend_streak_freeze = freeze;
-            self.recompute_pet_growth(cx);
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_typing_accompaniment(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.typing_accompaniment != enabled {
-            self.settings_form.settings.pet.typing_accompaniment = enabled;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_workspace_awareness(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.workspace_awareness != enabled {
-            self.settings_form.settings.pet.workspace_awareness = enabled;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_daily_routine(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.daily_routine_enabled != enabled {
-            self.settings_form.settings.pet.daily_routine_enabled = enabled;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_pet_quiet_mode(&mut self, quiet: bool, cx: &mut Context<Self>) {
-        if self.settings_form.settings.pet.quiet_mode != quiet {
-            self.settings_form.settings.pet.quiet_mode = quiet;
-            self.save_settings();
-            self.sync_pet_controller_settings(cx);
-            cx.notify();
-        }
+        self.emit_plugin_event(
+            WorkbenchEvent::GitOperationCompleted {
+                kind: GitOperationKind::FileReviewed,
+            },
+            cx,
+        );
     }
 }

@@ -1,6 +1,6 @@
 use crate::model::{
     ActivityDimension, ActivityFilter, AuthorIdentityResolver, MonthlyReportFilter,
-    RepoActivityInput, aggregate_activity, build_monthly_report, build_pet_activity_summary,
+    RepoActivityInput, aggregate_activity, build_activity_summary_snapshot, build_monthly_report,
     collect_day_commits,
 };
 use crate::scanner::{
@@ -640,7 +640,7 @@ impl ActivityView {
         } else {
             Vec::new()
         };
-        let compute_pet = notify_pet && self.host.on_pet_activity_summary.is_some();
+        let compute_summary = notify_pet && self.host.on_activity_summary.is_some();
 
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
@@ -728,14 +728,15 @@ impl ActivityView {
                             },
                         )
                     });
-                    let pet_summary = compute_pet
-                        .then(|| build_pet_activity_summary(&inputs, &resolver, date_basis, None));
+                    let activity_summary = compute_summary.then(|| {
+                        build_activity_summary_snapshot(&inputs, &resolver, date_basis, None)
+                    });
                     (
                         agg,
                         repo_commit_counts,
                         me_canonical_ids,
                         monthly_report,
-                        pet_summary,
+                        activity_summary,
                         has_inputs,
                     )
                 })
@@ -750,7 +751,7 @@ impl ActivityView {
                     repo_commit_counts,
                     me_canonical_ids,
                     monthly_report,
-                    pet_summary,
+                    activity_summary,
                     has_inputs,
                 ) = output;
                 view.repo_commit_counts = repo_commit_counts;
@@ -769,10 +770,10 @@ impl ActivityView {
                     view.monthly_report_dirty = true;
                 }
 
-                if let Some(summary) = pet_summary
-                    && let Some(on_pet_summary) = &view.host.on_pet_activity_summary
+                if let Some(summary) = activity_summary
+                    && let Some(on_summary) = &view.host.on_activity_summary
                 {
-                    on_pet_summary(summary, cx);
+                    on_summary(summary, cx);
                 }
 
                 if needs_backfill {

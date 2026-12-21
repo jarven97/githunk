@@ -86,17 +86,6 @@ pub enum CommandPaletteAction {
     OpenWorkspaceFile(PathBuf),
     OpenRecentRepository(PathBuf),
     SetTheme(ThemePreference),
-    PetWake,
-    PetFeedTreat,
-    PetDoTrick,
-    PetRandomOutfit,
-    PetPerimeterLap,
-    PetThrowToy,
-    PetToggleCursorChase,
-    PetToggleHabitat,
-    PetToggleFocus25,
-    PetToggleQuietMode,
-    PetOpenGrowthCard,
 }
 
 impl CommandPaletteAction {
@@ -149,7 +138,6 @@ impl CommandPaletteAction {
             Self::OpenSettings => "settings.open".into(),
             Self::OpenSettingsSection(SettingsSection::General) => "settings.general".into(),
             Self::OpenSettingsSection(SettingsSection::Repository) => "settings.repository".into(),
-            Self::OpenSettingsSection(SettingsSection::Pet) => "settings.pet".into(),
             Self::OpenSettingsSection(SettingsSection::Activity) => "settings.activity".into(),
             Self::OpenSettingsSection(SettingsSection::Shortcuts) => "settings.shortcuts".into(),
             Self::InstallCli => "cli.install".into(),
@@ -167,17 +155,6 @@ impl CommandPaletteAction {
             Self::OpenWorkspaceFile(path) => format!("file:{}", path.display()),
             Self::OpenRecentRepository(path) => format!("recent_repo:{}", path.display()),
             Self::SetTheme(theme) => format!("theme:{}", theme.as_str()),
-            Self::PetWake => "pet.wake".into(),
-            Self::PetFeedTreat => "pet.feed_treat".into(),
-            Self::PetDoTrick => "pet.do_trick".into(),
-            Self::PetRandomOutfit => "pet.random_outfit".into(),
-            Self::PetPerimeterLap => "pet.perimeter_lap".into(),
-            Self::PetThrowToy => "pet.throw_toy".into(),
-            Self::PetToggleCursorChase => "pet.toggle_cursor_chase".into(),
-            Self::PetToggleHabitat => "pet.toggle_habitat".into(),
-            Self::PetToggleFocus25 => "pet.toggle_focus_25".into(),
-            Self::PetToggleQuietMode => "pet.toggle_quiet_mode".into(),
-            Self::PetOpenGrowthCard => "pet.open_growth_card".into(),
         }
     }
 }
@@ -229,14 +206,6 @@ pub struct CommandPaletteRepoSnapshot {
     pub workspace_files: Arc<[PathBuf]>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct CommandPalettePetSnapshot {
-    pub species: githunk_pet::PetSpecies,
-    pub habitat: githunk_pet::PetHabitatMode,
-    pub quiet_mode: bool,
-    pub cursor_chase: bool,
-    pub focus_running: bool,
-}
 
 #[derive(Clone, Debug)]
 pub struct PluginCommandItem {
@@ -266,7 +235,6 @@ pub struct CommandPaletteSnapshot {
     pub recent_repositories: Vec<PathBuf>,
     pub recent_workspace_groups: Vec<(String, Vec<PathBuf>)>,
     pub current_theme: ThemePreference,
-    pub pet: CommandPalettePetSnapshot,
     pub mru_keys: Vec<String>,
     pub shortcuts: HashMap<String, SharedString>,
 }
@@ -885,7 +853,6 @@ impl CommandPaletteCatalog {
         let cat_settings: SharedString = crate::t!("command_palette.category.settings")
             .to_string()
             .into();
-        let cat_pet: SharedString = crate::t!("command_palette.category.pet").to_string().into();
 
         let cats = CatalogCategories {
             git: cat_git,
@@ -896,7 +863,6 @@ impl CommandPaletteCatalog {
             view: cat_view,
             terminal: cat_terminal,
             settings: cat_settings,
-            pet: cat_pet,
         };
 
         build_nav::push_nav_tab_view_groups(
@@ -935,5 +901,4 @@ pub(super) struct CatalogCategories {
     pub(super) view: SharedString,
     pub(super) terminal: SharedString,
     pub(super) settings: SharedString,
-    pub(super) pet: SharedString,
 }

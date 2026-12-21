@@ -385,53 +385,14 @@ impl AppShell {
             log_body_view: Some(log_body_view),
             ..BottomPanelState::default()
         };
-        let pet_growth = githunk_pet::compute_pet_growth(
-            &githunk_pet::PetActivitySummary::default(),
-            &settings_form.settings.pet,
-            chrono::Local::now().date_naive(),
-        );
-        let pet_controller = cx.new(|_| {
-            githunk_pet::PetController::new(settings_form.settings.pet.clone(), pet_growth.clone())
-        });
-        let pet_embedded_bounds = pet_controller.read(cx).embedded_bounds_handle();
-        let pet_status_bar_view =
-            cx.new(|cx| githunk_pet::PetStatusBarView::new(pet_controller.clone(), cx));
-        let pet_roam_overlay_view =
-            cx.new(|cx| githunk_pet::PetRoamOverlayView::new(pet_controller.clone(), cx));
-
-        let _pet_controller_subscription = cx.subscribe_in(
-            &pet_controller,
-            window,
-            |app, _, event: &githunk_pet::PetControllerEvent, window, cx| match event {
-                githunk_pet::PetControllerEvent::SettingsChanged(next) => {
-                    if app.settings_form.settings.pet != *next {
-                        let growth_inputs_changed = app.settings_form.settings.pet.bond
-                            != next.bond
-                            || app.settings_form.settings.pet.unlocked_accessories
-                                != next.unlocked_accessories
-                            || app.settings_form.settings.pet.unlocked_species
-                                != next.unlocked_species;
-                        app.settings_form.settings.pet = next.clone();
-                        app.save_settings();
-                        if growth_inputs_changed {
-                            app.recompute_pet_growth(cx);
-                        }
-                    }
-                }
-                githunk_pet::PetControllerEvent::OpenGrowthCard => {
-                    app.open_activity(None, window, cx);
-                }
-                githunk_pet::PetControllerEvent::OpenSettings => {
-                    app.open_settings_section(SettingsSection::Pet, cx);
-                }
-                githunk_pet::PetControllerEvent::OpenTerminal => {
-                    app.set_log_panel_open(true, window, cx);
-                    app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
-                }
-                githunk_pet::PetControllerEvent::FloatingPointerOverChanged(_) => {}
-            },
-        );
         let plugins = crate::plugin::PluginRegistry::new();
+        plugins
+            .services()
+            .provide::<githunk_plugin_api::ShellNavigatorKey>(Rc::new(
+                githunk_plugin_api::SharedShellNavigator(Rc::new(
+                    plugins_and_nav::AppShellNavigator::new(cx.weak_entity()),
+                )),
+            ));
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
             review_store: None,
@@ -442,14 +403,7 @@ impl AppShell {
         });
         let mut app = Self {
             tab_state: TabState::new_with(workspaces, workspaces_path),
-            pet_controller,
-            pet_embedded_bounds,
-            pet_status_bar_view,
-            pet_roam_overlay_view,
-            pet_preview_stage_view: None,
-            _pet_controller_subscription,
-            pet_growth,
-            pet_activity_summary: githunk_pet::PetActivitySummary::default(),
+            embedded_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             pet_activity_cache: pet::PetActivityHeaderCache::default(),
             pet_activity_scan_gen: 0,
             pet_activity_scan_task: None,

@@ -98,6 +98,38 @@ impl AppShell {
                     })
                 }
             });
+        let mut plugin_settings_page_headers: HashMap<
+            String,
+            Vec<ui::PluginSettingsPageHeaderRenderer>,
+        > = HashMap::new();
+        for (page_id, view) in self.plugins.settings_page_header_views() {
+            let app = app_entity.clone();
+            let render = view.render;
+            plugin_settings_page_headers
+                .entry(page_id.to_owned())
+                .or_default()
+                .push(std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                    let entity = app.upgrade()?;
+                    let (active_repo, host, router, services, settings) = {
+                        let shell = entity.read(cx);
+                        (
+                            shell.active_repo_info(cx),
+                            Arc::clone(&shell.host),
+                            std::rc::Rc::clone(&shell.services.router),
+                            std::rc::Rc::clone(shell.plugins.services()),
+                            std::rc::Rc::clone(shell.plugins.settings_store()),
+                        )
+                    };
+                    let read_ctx = crate::plugin::PluginReadContext {
+                        active_repo,
+                        host: &host,
+                        router: &router,
+                        services: &services,
+                        settings: &settings,
+                    };
+                    Some((render)(&read_ctx, window, cx))
+                }));
+        }
         ui::render_settings(
             ui::SettingsProps {
                 settings_state: self
@@ -117,17 +149,6 @@ impl AppShell {
                         record_action_id: githunk_platform::GLOBAL_HOTKEY_RECORD_ACTION_ID,
                     },
                 ),
-                pet_settings: &self.settings_form.settings.pet,
-                pet_growth: &self.pet_growth,
-                pet_nickname_input: self.settings_form.pet_nickname_input.clone(),
-                pet_preview_stage: Some({
-                    let controller = self.pet_controller.clone();
-                    self.pet_preview_stage_view
-                        .get_or_insert_with(|| {
-                            cx.new(|cx| githunk_pet::PetPreviewStageView::new(controller, cx))
-                        })
-                        .clone()
-                }),
                 current_language: self.settings_form.settings.language,
                 branch_grouping_rules: Some(branch_grouping_rules),
                 activity_settings: &self.settings_form.settings.activity,
@@ -153,6 +174,7 @@ impl AppShell {
                 recording_keymap_action: self.settings_form.recording_keymap_action.as_deref(),
                 plugin_shortcuts: self.plugins.shortcuts(),
                 plugin_settings_sections: self.plugin_settings_sections(),
+                plugin_settings_page_headers,
                 plugin_settings_values: &self.settings_form.settings.plugins,
                 plugin_text_inputs: &self.settings_form.plugin_text_inputs,
                 plugin_textarea_inputs: &self.settings_form.plugin_textarea_inputs,
@@ -200,75 +222,6 @@ impl AppShell {
                                 .ok();
                         }
                     }),
-                }),
-                on_set_pet_species: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |species, cx| {
-                        app.update(cx, |app, cx| app.set_pet_species(species, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_habitat: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |mode, cx| {
-                        app.update(cx, |app, cx| app.set_pet_habitat(mode, cx)).ok();
-                    }
-                }),
-                on_set_pet_allow_wander: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |allow, cx| {
-                        app.update(cx, |app, cx| app.set_pet_allow_wander(allow, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_wander_zone: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |zone, cx| {
-                        app.update(cx, |app, cx| app.set_pet_wander_zone(zone, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_activity_scope: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |scope, cx| {
-                        app.update(cx, |app, cx| app.set_pet_activity_scope(scope, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_weekend_freeze: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |freeze, cx| {
-                        app.update(cx, |app, cx| app.set_pet_weekend_freeze(freeze, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_typing_accompaniment: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |enabled, cx| {
-                        app.update(cx, |app, cx| app.set_pet_typing_accompaniment(enabled, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_workspace_awareness: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |enabled, cx| {
-                        app.update(cx, |app, cx| app.set_pet_workspace_awareness(enabled, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_daily_routine: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |enabled, cx| {
-                        app.update(cx, |app, cx| app.set_pet_daily_routine(enabled, cx))
-                            .ok();
-                    }
-                }),
-                on_set_pet_quiet_mode: std::rc::Rc::new({
-                    let app = app_entity.clone();
-                    move |quiet, cx| {
-                        app.update(cx, |app, cx| app.set_pet_quiet_mode(quiet, cx))
-                            .ok();
-                    }
                 }),
                 on_set_language: std::rc::Rc::new({
                     let app = app_entity.clone();

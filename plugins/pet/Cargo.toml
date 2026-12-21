@@ -11,11 +11,11 @@ githunk-plugin-api.workspace = true
 gpui-kit.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 web-time = "1.1"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true
 
 [lints]
 workspace = true

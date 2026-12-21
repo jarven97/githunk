@@ -25,7 +25,6 @@ pub(super) fn push_nav_tab_view_groups(
     let cat_view = &cats.view;
     let cat_terminal = &cats.terminal;
     let cat_settings = &cats.settings;
-    let cat_pet = &cats.pet;
     let _ = (
         cat_git,
         cat_branch,
@@ -35,7 +34,6 @@ pub(super) fn push_nav_tab_view_groups(
         cat_view,
         cat_terminal,
         cat_settings,
-        cat_pet,
     );
     let has_repo = snapshot.repo.is_some();
     push_navigation_group(snapshot, cats, has_repo, groups);

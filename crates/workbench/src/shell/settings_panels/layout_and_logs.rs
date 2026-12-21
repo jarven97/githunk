@@ -29,7 +29,9 @@ impl AppShell {
             self.file_tree_diff.diff_full_context = parsed.diff_full_context;
             self.file_tree_diff.diff_inline_mode = parsed.diff_inline_mode;
             self.file_tree_diff.diff_markdown_preview = parsed.diff_markdown_preview;
-            self.sync_pet_controller_settings(cx);
+            self.plugins
+                .settings_store()
+                .replace_all(parsed.plugins.clone());
             self.sync_activity_view_preferences(cx);
         }
 
@@ -231,13 +233,6 @@ impl AppShell {
         }
         self.settings_form.author_alias_group_inputs.clear();
         self.settings_form.author_alias_group_subscriptions.clear();
-        if let Some(input) = &self.settings_form.pet_nickname_input {
-            input.update(cx, |input, cx| {
-                input.set_value(String::new(), window, cx);
-            });
-        }
-        self.sync_pet_controller_settings(cx);
-        self.recompute_pet_growth(cx);
         self.restart_auto_refresh_timer(cx);
 
         apply_code_diff_font_size_to_window(defaults.code_diff_font_size, window, cx);
@@ -504,13 +499,13 @@ impl AppShell {
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {
-            self.pet_git_event(githunk_pet::PetGitEvent::MergeConflict, cx);
+            self.pet_git_event(githunk_plugin_api::GitOperationKind::MergeConflict, cx);
             return;
         }
         if has_dialog_handling_error {
             return;
         }
-        self.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
+        self.pet_git_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
         let directories = self.active_tab_log_directories(cx);
         let entries = githunk_logger::oplog::entries_for_directories(&directories);
         let failed_entry_id = entries

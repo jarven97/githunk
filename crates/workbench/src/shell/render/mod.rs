@@ -338,7 +338,7 @@ impl Render for AppShell {
         } else {
             self.render_repository_workspace(window, cx)
         };
-        let status_bar = self.render_status_bar(active, has_repository_tab, cx);
+        let status_bar = self.render_status_bar(active, has_repository_tab, window, cx);
 
         let embedded_palette = (self.command_palette_open
             && self.command_palette_dialog_id.is_none())

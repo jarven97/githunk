@@ -90,8 +90,8 @@ fn test_host(
         on_export_file: Rc::new(|_, _, _, _| {}),
         on_preview_markdown: Rc::new(|_, _, _, _, _| {}),
         on_notify_toast: Rc::new(|_, _, _| {}),
-        pet_controller: None,
-        on_pet_activity_summary: None,
+        extra_card_renderers: Vec::new(),
+        on_activity_summary: None,
     }
 }
 

@@ -280,10 +280,12 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         let root_started = Instant::now();
         let (pet_controller, pet_overlay) = {
             let app_ref = app.read(cx);
-            (
-                app_ref.pet_controller.clone(),
-                app_ref.pet_roam_overlay_view.clone(),
-            )
+            let pet = app_ref
+                .plugins
+                .services()
+                .get::<githunk_pet::PetRuntimeServiceKey>()
+                .expect("PetPlugin must be mounted on desktop");
+            (pet.controller.clone(), pet.roam_overlay.clone())
         };
         let context_menu_host =
             cx.new(|_| pet_window::PetContextMenuHost::new(pet_controller.clone()));

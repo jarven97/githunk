@@ -290,14 +290,39 @@ impl AppShell {
             on_notify_toast: std::rc::Rc::new(move |msg, _, _| {
                 app_log::info("activity", "notice", msg);
             }),
-            pet_controller: Some(self.pet_controller.clone()),
-            on_pet_activity_summary: Some(std::rc::Rc::new({
+            extra_card_renderers: self
+                .plugin_views_for_slot(crate::plugin::ViewSlot::ActivityExtraCard)
+                .into_iter()
+                .map(|view| {
+                    let app = app_weak.clone();
+                    let render = view.render;
+                    std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
+                        let entity = app.upgrade()?;
+                        let (active_repo, host, router, services, settings) = {
+                            let shell = entity.read(cx);
+                            (
+                                shell.active_repo_info(cx),
+                                Arc::clone(&shell.host),
+                                std::rc::Rc::clone(&shell.services.router),
+                                std::rc::Rc::clone(shell.plugins.services()),
+                                std::rc::Rc::clone(shell.plugins.settings_store()),
+                            )
+                        };
+                        let read_ctx = crate::plugin::PluginReadContext {
+                            active_repo,
+                            host: &host,
+                            router: &router,
+                            services: &services,
+                            settings: &settings,
+                        };
+                        Some((render)(&read_ctx, window, cx))
+                    }) as githunk_activity::ActivityExtraCardRendererFn
+                })
+                .collect(),
+            on_activity_summary: Some(std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |summary, cx| {
                     let app = app.clone();
-                    // Defer so ActivityView recomputations triggered from inside
-                    // `&mut AppShell` (e.g. `select_dimension`, `open_target`,
-                    // `update_preferences`) never re-entrantly lease `AppShell`.
                     cx.defer(move |cx| {
                         app.update(cx, |app, cx| {
                             app.update_pet_activity_summary(summary, cx);
@@ -535,8 +560,12 @@ impl AppShell {
                         .copied()
                         .unwrap_or(settings::SidebarPanel::Local);
                     app_log::info("app", "switch-tab", path);
-                    if self.settings_form.settings.pet.activity_scope
-                        == githunk_pet::PetActivityScope::CurrentRepository
+                    if self
+                        .plugins
+                        .settings_store()
+                        .get("pet", "activity_scope")
+                        .and_then(|v| v.as_str().map(|s| s == "current_repository"))
+                        .unwrap_or(false)
                     {
                         self.refresh_pet_activity_summary(cx);
                     }

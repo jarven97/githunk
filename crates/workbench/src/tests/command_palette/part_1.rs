@@ -401,111 +401,6 @@ fn command_palette_toggles_inspector_panel() {
 }
 
 #[test]
-fn command_palette_exposes_pet_commands_for_visible_and_hidden_pet() {
-    rust_i18n::set_locale("en");
-
-    let mut visible_snapshot = sample_snapshot();
-    visible_snapshot.pet.species = githunk_pet::PetSpecies::Cat;
-    let visible_catalog = CommandPaletteCatalog::build(&visible_snapshot);
-    let visible_pet_results = visible_catalog.filter("> pet");
-    let visible_actions: Vec<CommandPaletteAction> = visible_pet_results
-        .all_actions()
-        .into_iter()
-        .map(|(action, _)| action)
-        .collect();
-    assert!(visible_actions.contains(&CommandPaletteAction::PetFeedTreat));
-    assert!(visible_actions.contains(&CommandPaletteAction::PetDoTrick));
-    assert!(visible_actions.contains(&CommandPaletteAction::PetToggleFocus25));
-    assert!(visible_actions.contains(&CommandPaletteAction::PetToggleQuietMode));
-    assert!(!visible_actions.contains(&CommandPaletteAction::PetWake));
-
-    let mut hidden_snapshot = sample_snapshot();
-    hidden_snapshot.pet.species = githunk_pet::PetSpecies::None;
-    let hidden_catalog = CommandPaletteCatalog::build(&hidden_snapshot);
-    let hidden_actions: Vec<CommandPaletteAction> = hidden_catalog
-        .filter("> pet")
-        .all_actions()
-        .into_iter()
-        .map(|(action, _)| action)
-        .collect();
-    assert!(hidden_actions.contains(&CommandPaletteAction::PetWake));
-    assert!(!hidden_actions.contains(&CommandPaletteAction::PetFeedTreat));
-}
-
-#[test]
-fn command_palette_executes_pet_commands_without_stealing_focus() {
-    with_test_context("command_palette_pet_execute_focus", |cx| {
-        rust_i18n::set_locale("en");
-        let repo = test_repo();
-        let (app, cx) = mount_repo_with_root(cx, &repo);
-        cx.update(|_, cx| cx.set_reduce_motion(true));
-
-        let focus_handle = cx.update(|window, cx| {
-            let handle = cx.focus_handle();
-            window.focus(&handle, cx);
-            handle
-        });
-        assert!(cx.update(|window, _| focus_handle.is_focused(window)));
-
-        cx.update(|window, cx| {
-            app.update(cx, |app, cx| {
-                app.execute_command_palette_action(
-                    CommandPaletteAction::PetToggleQuietMode,
-                    window,
-                    cx,
-                );
-            });
-        });
-        assert!(with_app(cx, |cx| app
-            .read(cx)
-            .settings_form
-            .settings
-            .pet
-            .quiet_mode));
-        assert!(
-            cx.update(|window, _| focus_handle.is_focused(window)),
-            "toggling quiet mode must not steal focus"
-        );
-
-        cx.update(|window, cx| {
-            app.update(cx, |app, cx| {
-                app.execute_command_palette_action(
-                    CommandPaletteAction::PetToggleFocus25,
-                    window,
-                    cx,
-                );
-            });
-        });
-        let focus_running = with_app(cx, |cx| {
-            app.read(cx).pet_controller.read(cx).runtime.focus.status
-                == githunk_pet::PetFocusStatus::Running
-        });
-        assert!(focus_running);
-        assert!(
-            cx.update(|window, _| focus_handle.is_focused(window)),
-            "starting focus session must not steal focus"
-        );
-
-        // Calling PetToggleFocus25 a second time stops the active focus session.
-        cx.update(|window, cx| {
-            app.update(cx, |app, cx| {
-                app.execute_command_palette_action(
-                    CommandPaletteAction::PetToggleFocus25,
-                    window,
-                    cx,
-                );
-            });
-        });
-        let focus_idle = with_app(cx, |cx| {
-            app.read(cx).pet_controller.read(cx).runtime.focus.status
-                == githunk_pet::PetFocusStatus::Idle
-        });
-        assert!(focus_idle);
-        assert!(cx.update(|window, _| focus_handle.is_focused(window)));
-    });
-}
-
-#[test]
 fn pet_workflow_signals_throttle_and_preserve_focus() {
     with_test_context("pet_workflow_signals_throttle_focus", |cx| {
         rust_i18n::set_locale("en");
@@ -520,21 +415,15 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
         });
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
 
-        // Typing pulse, commit success, and review signals update state without stealing focus.
+        // Typing pulse, commit success, and review signals emit plugin events without stealing focus.
         cx.update(|_, cx| {
             app.update(cx, |app, cx| {
                 app.notify_pet_typing_pulse(cx);
                 app.pet_commit_success("fix(pet): preserve editor focus", cx);
                 app.pet_file_reviewed(cx);
-                app.pet_git_event(githunk_pet::PetGitEvent::ReviewAllViewed, cx);
+                app.pet_git_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
             });
         });
-        let (commits, reviewed) = with_app(cx, |cx| {
-            let j = &app.read(cx).settings_form.settings.pet.journal;
-            (j.commits, j.files_reviewed)
-        });
-        assert_eq!(commits, 1);
-        assert_eq!(reviewed, 1);
         assert!(
             cx.update(|window, _| focus_handle.is_focused(window)),
             "git/review/typing pet signals must not steal focus"
@@ -548,14 +437,7 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
                 app.trigger_terminal_pet_alert(cx);
             });
         });
-        let (motion_after_alert, first_alert_at) = with_app(cx, |cx| {
-            let app_ref = app.read(cx);
-            (
-                app_ref.pet_controller.read(cx).runtime.motion,
-                app_ref.bottom_panel.last_terminal_pet_alert,
-            )
-        });
-        assert_eq!(motion_after_alert, githunk_pet::PetMotion::Alert);
+        let first_alert_at = with_app(cx, |cx| app.read(cx).bottom_panel.last_terminal_pet_alert);
         assert!(first_alert_at.is_some());
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
 
@@ -582,20 +464,6 @@ fn pet_workflow_signals_throttle_and_preserve_focus() {
         assert!(
             with_app(cx, |cx| app.read(cx).bottom_panel.last_terminal_pet_alert).is_none(),
             "terminal alert must be suppressed while terminal is visible and focused"
-        );
-
-        // Suppressed when quiet mode is enabled.
-        cx.update(|_, cx| {
-            app.update(cx, |app, cx| {
-                app.bottom_panel.log_panel_open = false;
-                app.bottom_panel.terminal_focused = false;
-                app.set_pet_quiet_mode(true, cx);
-                app.trigger_terminal_pet_alert(cx);
-            });
-        });
-        assert!(
-            with_app(cx, |cx| app.read(cx).bottom_panel.last_terminal_pet_alert).is_none(),
-            "terminal alert must be suppressed in quiet mode"
         );
         assert!(cx.update(|window, _| focus_handle.is_focused(window)));
     });

@@ -11,10 +11,8 @@ use std::rc::Rc;
 
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivitySettings,
-    ActivityWeekStartPreference, LanguagePreference, PetActivityScope, PetHabitatMode, PetSettings,
-    PetSpecies, PetWanderZone, ThemePreference,
+    ActivityWeekStartPreference, LanguagePreference, ThemePreference,
 };
-use githunk_pet::PetGrowthSnapshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::setting::SettingsState;
@@ -79,10 +77,6 @@ pub struct SettingsProps<'a> {
     pub code_diff_font_size: f32,
     pub highlight_commit_chain: bool,
     pub startup: Option<StartupSettingsProps<'a>>,
-    pub pet_settings: &'a PetSettings,
-    pub pet_growth: &'a PetGrowthSnapshot,
-    pub pet_nickname_input: Option<Entity<InputState>>,
-    pub pet_preview_stage: Option<Entity<githunk_pet::PetPreviewStageView>>,
     pub current_language: LanguagePreference,
     pub branch_grouping_rules: Option<Vec<BranchGroupingRuleRowProps>>,
     pub activity_settings: &'a ActivitySettings,
@@ -95,18 +89,17 @@ pub struct SettingsProps<'a> {
     pub recording_keymap_action: Option<&'a str>,
     pub plugin_shortcuts: &'a [githunk_plugin_api::PluginShortcutSpec],
     pub plugin_settings_sections: &'a [githunk_plugin_api::SettingsSectionSpec],
+    pub plugin_settings_page_headers: HashMap<String, Vec<PluginSettingsPageHeaderRenderer>>,
     pub plugin_settings_values: &'a std::collections::BTreeMap<String, serde_json::Value>,
     pub plugin_text_inputs: &'a HashMap<(String, String), Entity<InputState>>,
     pub plugin_textarea_inputs:
         &'a HashMap<(String, String), Entity<gpui_kit::component::input::TextareaState>>,
 }
 
+pub type PluginSettingsPageHeaderRenderer =
+    Rc<dyn Fn(&mut Window, &mut App) -> Option<gpui_kit::AnyElement>>;
 pub type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut Window, &mut App)>;
 pub type SetCodeDiffFontSizeCallback = Rc<dyn Fn(f32, &mut Window, &mut App)>;
-pub type SetPetSpeciesCallback = Rc<dyn Fn(PetSpecies, &mut App)>;
-pub type SetPetHabitatCallback = Rc<dyn Fn(PetHabitatMode, &mut App)>;
-pub type SetPetWanderZoneCallback = Rc<dyn Fn(PetWanderZone, &mut App)>;
-pub type SetPetActivityScopeCallback = Rc<dyn Fn(PetActivityScope, &mut App)>;
 pub type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
 pub type SetActivityBranchScopeCallback = Rc<dyn Fn(ActivityBranchScopePreference, &mut App)>;
 pub type SetBoolCallback = Rc<dyn Fn(bool, &mut App)>;
@@ -152,16 +145,6 @@ pub struct SettingsCallbacks {
     pub on_set_code_diff_font_size: SetCodeDiffFontSizeCallback,
     pub on_set_highlight_commit_chain: SetBoolCallback,
     pub startup: Option<StartupSettingsCallbacks>,
-    pub on_set_pet_species: SetPetSpeciesCallback,
-    pub on_set_pet_habitat: SetPetHabitatCallback,
-    pub on_set_pet_allow_wander: SetBoolCallback,
-    pub on_set_pet_wander_zone: SetPetWanderZoneCallback,
-    pub on_set_pet_activity_scope: SetPetActivityScopeCallback,
-    pub on_set_pet_weekend_freeze: SetBoolCallback,
-    pub on_set_pet_typing_accompaniment: SetBoolCallback,
-    pub on_set_pet_workspace_awareness: SetBoolCallback,
-    pub on_set_pet_daily_routine: SetBoolCallback,
-    pub on_set_pet_quiet_mode: SetBoolCallback,
     pub on_set_language: SetLanguageCallback,
     pub branch_grouping: Option<BranchGroupingCallbacks>,
     pub on_set_activity_branch_scope: SetActivityBranchScopeCallback,
@@ -364,10 +347,6 @@ pub fn render(
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
     let current_theme = props.current_theme;
-    let pet_settings = props.pet_settings.clone();
-    let pet_growth = props.pet_growth.clone();
-    let pet_nickname_input = props.pet_nickname_input.clone();
-    let pet_preview_stage = props.pet_preview_stage.clone();
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
@@ -377,21 +356,13 @@ pub fn render(
         current_theme,
         current_language,
     );
-    let (pet_page, activity_page) = pet_activity::build_pet_and_activity_pages(
-        &mut props,
-        &mut callbacks,
-        pet_settings,
-        pet_growth,
-        pet_nickname_input,
-        pet_preview_stage,
-    );
+    let activity_page = pet_activity::build_activity_page(&mut props, &mut callbacks);
     let settings_widget = keymap_plugins::build_keymap_and_plugin_pages(
         props,
         callbacks,
         sidebar_width,
         general_page,
         repository_page,
-        pet_page,
         activity_page,
     );
 

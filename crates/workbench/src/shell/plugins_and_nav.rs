@@ -161,6 +161,14 @@ impl AppShell {
             _ => {}
         }
         self.save_settings();
+        self.emit_plugin_event(
+            crate::plugin::WorkbenchEvent::PluginSettingChanged {
+                plugin_id: plugin_id.to_owned(),
+                key: key.to_owned(),
+                value,
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -338,25 +346,6 @@ impl AppShell {
                 self.set_log_panel_open(true, window, cx);
                 self.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
                 self.add_terminal_session(window, cx);
-            }
-            "pet.toggle_visible" => {
-                let next = if self.settings_form.settings.pet.species.is_visible() {
-                    githunk_pet::PetSpecies::None
-                } else {
-                    githunk_pet::PetSpecies::Cat
-                };
-                self.set_pet_species(next, cx);
-            }
-            "pet.toggle_quiet" => {
-                let next = !self.settings_form.settings.pet.quiet_mode;
-                self.set_pet_quiet_mode(next, cx);
-            }
-            "pet.toggle_habitat" => {
-                let next = match self.settings_form.settings.pet.habitat {
-                    githunk_pet::PetHabitatMode::Docked => githunk_pet::PetHabitatMode::FreeRoam,
-                    githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::PetHabitatMode::Docked,
-                };
-                self.set_pet_habitat(next, cx);
             }
             "review.add_comment" => {
                 if let Some(path) = self.active_code_file_path(cx) {
@@ -595,7 +584,7 @@ impl AppShell {
 /// [`crate::plugin::ShellNavigator`] implementation backed by a weak handle to
 /// [`AppShell`], letting CLI and workbench plugins drive navigation without
 /// coupling to `AppShell` internals.
-struct AppShellNavigator {
+pub(super) struct AppShellNavigator {
     app: WeakEntity<AppShell>,
 }
 
@@ -741,6 +730,62 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn open_activity(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx.active_window() {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| app.open_activity(None, window, cx));
+                });
+            } else {
+                let _ = app.update(cx, |app, cx| {
+                    app.tab_state.hub_section = HubSection::Activity;
+                    app.open_tool_tab(AppTabId::Hub, cx);
+                });
+            }
+        });
+    }
+
+    fn open_settings_page(&self, page_id: &str, cx: &mut App) {
+        let app = self.app.clone();
+        let page_id = page_id.to_owned();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.open_plugin_settings_page(&page_id, cx));
+        });
+    }
+
+    fn open_terminal(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            if let Some(win) = cx.active_window() {
+                let _ = win.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.set_log_panel_open(true, window, cx);
+                        app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+                    });
+                });
+            }
+        });
+    }
+
+    fn persist_plugin_settings(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.settings_form.settings.plugins = app.plugins.settings_store().snapshot();
+                app.save_settings();
+                cx.notify();
+            });
+        });
+    }
+
+    fn refresh_activity_summary(&self, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.refresh_pet_activity_summary(cx));
+        });
     }
 }
 
