@@ -65,11 +65,11 @@ impl AppShell {
     pub fn mount_plugins(&mut self, cx: &mut App) {
         if self
             .plugins
-            .status(githunk_file_tree::BuiltinIconPackPlugin::ID)
+            .status(githunk_file_tree::ThemePlugin::ID)
             .is_none()
         {
             self.plugins
-                .register(Rc::new(githunk_file_tree::BuiltinIconPackPlugin));
+                .register(Rc::new(githunk_file_tree::ThemePlugin::new()));
         }
         self.plugins
             .settings_store()

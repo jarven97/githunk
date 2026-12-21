@@ -5,8 +5,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, FileIconProvider, FileIconQuery, FileIconRegistry, PluginError,
-    PluginManifest, PluginRegistrar, ResolvedFileIcon, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, FileIconProvider, FileIconQuery, FileIconRegistry,
+    PluginError, PluginManifest, ResolvedFileIcon, WorkbenchPlugin,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, ThemeColor};
@@ -52,41 +52,60 @@ impl FileIconProvider for BuiltinFileIconProvider {
     }
 }
 
-/// Built-in [`WorkbenchPlugin`] that registers [`BuiltinFileIconProvider`]
-/// into the host's [`FileIconRegistry`].
-#[derive(Debug, Default)]
-pub struct BuiltinIconPackPlugin;
-
-impl BuiltinIconPackPlugin {
-    pub const ID: &'static str = "icons";
+/// Built-in [`WorkbenchPlugin`] managing file icon themes (built-in icon pack
+/// plus optional extra [`FileIconProvider`] themes). Disabling it cleanly
+/// unregisters its providers and lets the host fall back to its minimal
+/// built-in icon renderer.
+#[derive(Default)]
+pub struct ThemePlugin {
+    extra_providers: Vec<Rc<dyn FileIconProvider>>,
 }
 
-impl WorkbenchPlugin for BuiltinIconPackPlugin {
+impl ThemePlugin {
+    pub const ID: &'static str = "theme";
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_icon_provider(mut self, provider: Rc<dyn FileIconProvider>) -> Self {
+        self.extra_providers.push(provider);
+        self
+    }
+}
+
+/// Backward-compatible alias for [`ThemePlugin`].
+pub type BuiltinIconPackPlugin = ThemePlugin;
+
+impl WorkbenchPlugin for ThemePlugin {
     fn id(&self) -> &'static str {
         Self::ID
     }
 
     fn display_name(&self) -> String {
-        "Built-in File Icons".to_owned()
+        "Themes & Icons".to_owned()
     }
 
     fn manifest(&self) -> PluginManifest {
         PluginManifest {
             id: Self::ID,
-            display_name: "Built-in File Icons",
+            display_name: "Themes & Icons",
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
-            toggleable: false,
+            toggleable: true,
         }
     }
 
-    fn on_mount(
+    fn on_activate(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.register_file_icon_provider(Rc::new(BuiltinFileIconProvider));
+        for provider in &self.extra_providers {
+            registrar.register_file_icon_provider(Rc::clone(provider));
+        }
         Ok(())
     }
 }
@@ -287,5 +306,35 @@ mod tests {
                 color: None,
             })
         );
+    }
+
+    #[gpui_kit::test]
+    fn theme_plugin_registers_and_unregisters_icon_providers_on_toggle(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut host = githunk_plugin_api::PluginHost::new();
+        host.register(Rc::new(ThemePlugin::new()));
+        cx.update(|cx| {
+            host.mount_all(cx).unwrap();
+        });
+        assert_eq!(
+            host.status(ThemePlugin::ID),
+            Some(&githunk_plugin_api::PluginStatus::Active)
+        );
+        assert_eq!(host.file_icons().providers().len(), 1);
+
+        cx.update(|cx| {
+            assert!(host.deactivate_plugin(ThemePlugin::ID, cx));
+        });
+        assert_eq!(
+            host.status(ThemePlugin::ID),
+            Some(&githunk_plugin_api::PluginStatus::Disabled)
+        );
+        assert!(host.file_icons().providers().is_empty());
+
+        cx.update(|cx| {
+            assert!(host.activate_plugin(ThemePlugin::ID, cx).unwrap());
+        });
+        assert_eq!(host.file_icons().providers().len(), 1);
     }
 }

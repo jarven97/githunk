@@ -20,7 +20,7 @@ pub use changed_files::{
 };
 pub use file_order::{compare_file_names, compare_paths};
 pub use icon_plugin::{
-    BuiltinFileIconProvider, BuiltinIconPackPlugin, FileIconRegistryGlobal, render_tree_item_icon,
+    BuiltinFileIconProvider, BuiltinIconPackPlugin, FileIconRegistryGlobal, ThemePlugin, render_tree_item_icon,
     set_global_file_icon_registry,
 };
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
