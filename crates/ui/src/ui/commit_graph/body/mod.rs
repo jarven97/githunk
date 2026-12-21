@@ -21,12 +21,18 @@ pub struct CommitGraphBodyHost {
     pub on_toggle_commit_selection: GraphWindowOidFn,
     pub on_select_commit: GraphOidFn,
     pub on_scroll_offset_y: GraphOffsetYFn,
+    pub on_load_more: GraphActionFn,
     pub on_stash_changes: GraphActionFn,
     pub on_stage_all: GraphActionFn,
     pub on_unstage_all: GraphActionFn,
     pub on_discard_all: GraphWindowActionFn,
+    pub on_decorate_text: Option<crate::ui::commit_detail::TextDecoratorCallback>,
+    pub on_open_url: Option<crate::ui::commit_detail::OpenUrlCallback>,
     pub sidebar_host: crate::ui::sidebar::SidebarHost,
 }
+
+pub(super) const GRAPH_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
+pub(super) const GRAPH_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
 
 pub(super) const SCROLL_GESTURE_TIMEOUT: Duration = Duration::from_millis(120);
 pub(super) const SCROLL_AXIS_UNLOCK_RATIO: f32 = 1.9;
@@ -210,6 +216,7 @@ pub(super) struct CommitGraphBodyState {
     pub(super) visible_columns: Vec<CommitGraphColumn>,
     pub(super) raw_column_widths: [f32; 6],
     pub(super) column_widths: [f32; 6],
+    pub(super) history_loading: bool,
 }
 
 impl CommitGraphBodyState {
@@ -233,6 +240,7 @@ impl CommitGraphBodyState {
             && self.visible_columns == other.visible_columns
             && self.raw_column_widths.map(f32::to_bits) == other.raw_column_widths.map(f32::to_bits)
             && self.column_widths.map(f32::to_bits) == other.column_widths.map(f32::to_bits)
+            && self.history_loading == other.history_loading
     }
 }
 
@@ -278,6 +286,11 @@ pub struct CommitGraphBodyView {
     pub(super) scroll_handle: ScrollHandle,
     pub(super) horizontal_scroll: ScrollHandle,
     pub(super) hover: CommitGraphHover,
+    pub(super) tooltip_pending_target: Option<CommitGraphTooltipTarget>,
+    pub(super) tooltip_visible_target: Option<CommitGraphTooltipTarget>,
+    pub(super) tooltip_popup_hovered: bool,
+    pub(super) tooltip_show_task: Option<gpui_kit::Task<()>>,
+    pub(super) tooltip_hide_task: Option<gpui_kit::Task<()>>,
     pub(super) expanded_ref_stack: Option<ExpandedRefStack>,
     pub(super) ref_stack_menu_open: bool,
     pub(super) ref_stack_menu_sub: Option<gpui_kit::Subscription>,
@@ -302,6 +315,11 @@ impl CommitGraphBodyView {
             scroll_handle,
             horizontal_scroll,
             hover: CommitGraphHover::default(),
+            tooltip_pending_target: None,
+            tooltip_visible_target: None,
+            tooltip_popup_hovered: false,
+            tooltip_show_task: None,
+            tooltip_hide_task: None,
             expanded_ref_stack: None,
             ref_stack_menu_open: false,
             ref_stack_menu_sub: None,
@@ -322,11 +340,97 @@ impl CommitGraphBodyView {
         self.state.is_none() && self.tab.is_none()
     }
 
+    pub(super) fn clear_tooltip_state(&mut self) -> bool {
+        let had_visible = self.tooltip_visible_target.take().is_some();
+        self.tooltip_pending_target = None;
+        self.tooltip_popup_hovered = false;
+        self.tooltip_show_task = None;
+        self.tooltip_hide_task = None;
+        had_visible
+    }
+
+    pub(super) fn schedule_tooltip_hide(&mut self, cx: &mut Context<Self>) {
+        if self.tooltip_visible_target.is_none()
+            || self.tooltip_popup_hovered
+            || self.tooltip_hide_task.is_some()
+        {
+            return;
+        }
+        self.tooltip_hide_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(GRAPH_TOOLTIP_HIDE_DELAY)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.tooltip_hide_task = None;
+                if !view.tooltip_popup_hovered
+                    && view.tooltip_pending_target.is_none()
+                    && view.tooltip_visible_target.take().is_some()
+                {
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(super) fn sync_tooltip_target(
+        &mut self,
+        raw_target: Option<CommitGraphTooltipTarget>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if raw_target == self.tooltip_visible_target {
+            self.tooltip_hide_task = None;
+            self.tooltip_show_task = None;
+            self.tooltip_pending_target = None;
+            return false;
+        }
+        if let Some(target) = raw_target {
+            self.tooltip_hide_task = None;
+            if self.tooltip_visible_target.is_some() {
+                self.tooltip_show_task = None;
+                self.tooltip_pending_target = None;
+                self.tooltip_visible_target = Some(target);
+                return true;
+            }
+            if self.tooltip_pending_target == Some(target) {
+                return false;
+            }
+            self.tooltip_pending_target = Some(target);
+            self.tooltip_show_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(GRAPH_TOOLTIP_SHOW_DELAY)
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.tooltip_show_task = None;
+                    if view.tooltip_pending_target == Some(target) {
+                        view.tooltip_pending_target = None;
+                        view.tooltip_visible_target = Some(target);
+                        cx.notify();
+                    }
+                });
+            }));
+            return false;
+        }
+        self.tooltip_show_task = None;
+        self.tooltip_pending_target = None;
+        self.schedule_tooltip_hide(cx);
+        false
+    }
+
+    pub(super) fn set_tooltip_popup_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        self.tooltip_popup_hovered = hovered;
+        if hovered {
+            self.tooltip_hide_task = None;
+        } else {
+            self.schedule_tooltip_hide(cx);
+        }
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         let had_data = self.state.is_some() || self.tab.is_some();
         self.tab = None;
         self.state = None;
         self.hover = CommitGraphHover::default();
+        self.clear_tooltip_state();
         self.expanded_ref_stack = None;
         self.ref_stack_menu_open = false;
         self.ref_stack_menu_sub = None;
@@ -508,6 +612,7 @@ pub(super) fn sync_body(
         });
         if context_changed {
             view.hover = CommitGraphHover::default();
+            view.clear_tooltip_state();
             view.expanded_ref_stack = None;
             view.ref_stack_menu_open = false;
             view.ref_stack_menu_sub = None;

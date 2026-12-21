@@ -45,6 +45,23 @@ impl AppShell {
                 let commit_search_open = self.search_inputs.commit_search_open;
                 let bisect_banner = self.render_bisect_banner(&tab, cx);
                 let scroll_tab = tab.clone();
+                let mut graph_callbacks = host_adapter.commit_graph_callbacks();
+                let app_for_decorate = cx.weak_entity();
+                graph_callbacks.body_host.on_decorate_text =
+                    Some(std::rc::Rc::new(move |text, cx| {
+                        app_for_decorate
+                            .upgrade()
+                            .map(|app| app.read(cx).decorate_text(text, cx))
+                            .unwrap_or_default()
+                    }));
+                let app_for_open = cx.weak_entity();
+                graph_callbacks.body_host.on_open_url = Some(std::rc::Rc::new(move |url, cx| {
+                    if let Some(app) = app_for_open.upgrade()
+                        && let Err(err) = app.read(cx).host.open_url(&url)
+                    {
+                        log::warn!("failed to open autolink url {url}: {err}");
+                    }
+                }));
                 let rendered = ui::render_commit_graph(
                     ui::CommitGraphProps {
                         tab,
@@ -65,7 +82,7 @@ impl AppShell {
                         author_filter,
                         bisect_banner,
                     },
-                    host_adapter.commit_graph_callbacks(),
+                    graph_callbacks,
                     window,
                     cx,
                 )

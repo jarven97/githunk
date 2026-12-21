@@ -218,11 +218,14 @@ struct CommitGraphTooltipState {
     max_width: gpui_kit::Pixels,
 }
 
+pub(super) type TooltipHoverCallback = Rc<dyn Fn(bool, &mut gpui_kit::App)>;
+
 pub(super) fn commit_graph_tooltip_overlay(
     tooltip: &CommitGraphTooltip,
     tab_id: u64,
     max_width: gpui_kit::Pixels,
     max_height: gpui_kit::Pixels,
+    on_popup_hover: TooltipHoverCallback,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) -> AnyElement {
@@ -282,6 +285,9 @@ pub(super) fn commit_graph_tooltip_overlay(
                 .aria_label(tooltip.text.clone())
                 .max_h(max_height)
                 .overflow_y_scroll()
+                .on_hover(move |hovered, _, cx| {
+                    on_popup_hover(*hovered, cx);
+                })
                 .child(content),
         ),
     )

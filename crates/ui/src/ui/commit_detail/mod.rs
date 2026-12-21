@@ -40,6 +40,8 @@ pub type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type CommitDecorateTextCallback =
     Rc<dyn Fn(&str, &App) -> Vec<githunk_plugin_api::TextDecoration>>;
 pub type CommitOpenUrlCallback = Rc<dyn Fn(String, &mut App)>;
+pub type TextDecoratorCallback = CommitDecorateTextCallback;
+pub type OpenUrlCallback = CommitOpenUrlCallback;
 
 pub struct CommitDetailProps {
     pub tab: Entity<RepoTab>,

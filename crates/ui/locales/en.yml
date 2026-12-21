@@ -433,6 +433,8 @@ submodule_dialog.commit_message_required: Enter a commit message.
 submodule_dialog.commit_submit: Commit
 graph.no_commits: No commits yet
 graph.loading_history: Loading history…
+graph.loading_more: Loading more…
+graph.load_more: Load More
 graph.history_not_loaded: Commit history is not loaded
 graph.search_commits: "Search commits (since: until: author: no-merges)"
 graph.search_empty: 0 of 0
@@ -926,6 +928,7 @@ command_palette.tooltip: "Command Palette (Cmd/Ctrl+Shift+P) · File Search (Cmd
 command_palette.placeholder: "Search files, or type > for commands, branches, worktrees, repos…"
 command_palette.empty: No matching results
 command_palette.count: "%{count} results"
+command_palette.connecting: Connecting…
 command_palette.hints: "> Commands & Branches · File name · ↑↓ · ↵ · Esc"
 command_palette.mode.commands: Commands
 command_palette.mode.files: Files

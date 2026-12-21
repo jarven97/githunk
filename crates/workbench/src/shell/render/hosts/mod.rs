@@ -78,6 +78,14 @@ impl githunk_ui::WorkspaceHost for WorkbenchWorkspaceHost {
             .ok();
     }
 
+    fn load_more_history(&self, cx: &mut App) {
+        self.app
+            .update(cx, |app, cx| {
+                app.load_more_history(cx);
+            })
+            .ok();
+    }
+
     fn stash_changes(&self, cx: &mut App) {
         self.app
             .update(cx, |app, cx| app.stash_changes(false, cx))

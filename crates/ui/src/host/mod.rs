@@ -56,6 +56,8 @@ pub trait WorkspaceHost: 'static {
 
     fn on_graph_scroll_offset_y(&self, _offset_y: f32, _cx: &mut App) {}
 
+    fn load_more_history(&self, _cx: &mut App) {}
+
     fn stash_changes(&self, _cx: &mut App) {}
 
     fn stage_all(&self, cx: &mut App);

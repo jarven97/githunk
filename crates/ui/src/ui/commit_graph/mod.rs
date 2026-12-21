@@ -30,7 +30,9 @@ use gpui_kit::base::{Disableable, Selectable, TooltipPositioner};
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{
+    Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton, InputState,
+};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
@@ -401,6 +403,9 @@ pub fn render(
     let author_filter_active = tab.read(cx).commit_author_filter_active();
     let author_filter_matches = tab.read(cx).commit_author_match_oids();
     let loading = tab.read(cx).history_loading();
+    let history_truncated = history.as_ref().is_some_and(|h| h.truncated);
+    let has_commits = history.as_ref().is_some_and(|h| !h.commits.is_empty());
+    let on_load_more = callbacks.body_host.on_load_more.clone();
     let tab_loading = tab.read(cx).loading && tab.read(cx).snapshot.is_none() && history.is_none();
     let colors = cx.theme().colors;
     let author_filter = props.author_filter;
@@ -490,6 +495,7 @@ pub fn render(
                     visible_columns: visible_columns.clone(),
                     raw_column_widths,
                     column_widths,
+                    history_loading: loading,
                 },
                 window,
                 cx,
@@ -678,70 +684,86 @@ pub fn render(
         .on_action(move |_: &crate::actions::ClearCommitSearch, window, cx| {
             on_clear_search(window, cx);
         })
-        .child(
-            div()
-                .w(rems(12.5))
-                .flex_shrink_0()
-                .debug_selector(|| "commit-search-control".into())
-                .child(
-                    Input::new(props.commit_search_input)
-                        .id("commit-search-input")
-                        .aria_label(crate::t!("graph.search_commits").to_string())
-                        .prefix(Icon::new(AssetIconName::Search))
-                        .cleanable(true)
-                        .w_full(),
-                ),
-        )
         .child({
             let on_toggle_case = callbacks.on_set_search_options.clone();
-            Button::new("commit-search-case")
-                .label("Aa")
-                .small()
-                .when(search_options.case_sensitive, |b| b.secondary())
-                .when(!search_options.case_sensitive, |b| b.ghost())
-                .toggled(search_options.case_sensitive)
-                .tooltip(crate::t!("diff.search_match_case").to_string())
-                .debug_selector(|| "commit-search-case".into())
-                .on_click(move |_, _, cx| {
-                    let mut next = search_options;
-                    next.case_sensitive = !next.case_sensitive;
-                    on_toggle_case(next, cx);
-                })
-        })
-        .child({
             let on_toggle_word = callbacks.on_set_search_options.clone();
-            Button::new("commit-search-word")
-                .label("ab")
-                .small()
-                .when(search_options.whole_word, |b| b.secondary())
-                .when(!search_options.whole_word, |b| b.ghost())
-                .toggled(search_options.whole_word)
-                .tooltip(crate::t!("diff.search_whole_word").to_string())
-                .debug_selector(|| "commit-search-word".into())
-                .on_click(move |_, _, cx| {
-                    let mut next = search_options;
-                    next.whole_word = !next.whole_word;
-                    on_toggle_word(next, cx);
-                })
-        })
-        .child({
             let on_toggle_regex = callbacks.on_set_search_options.clone();
             let regex_tooltip = search_error
                 .clone()
                 .unwrap_or_else(|| crate::t!("diff.search_regex").to_string());
-            Button::new("commit-search-regex")
-                .label(".*")
-                .small()
-                .when(search_options.regex, |b| b.secondary())
-                .when(!search_options.regex, |b| b.ghost())
-                .toggled(search_options.regex)
-                .tooltip(regex_tooltip)
-                .debug_selector(|| "commit-search-regex".into())
-                .on_click(move |_, _, cx| {
-                    let mut next = search_options;
-                    next.regex = !next.regex;
-                    on_toggle_regex(next, cx);
-                })
+            div()
+                .w(rems(18.0))
+                .flex_shrink_0()
+                .debug_selector(|| "commit-search-control".into())
+                .child(
+                    InputGroup::new("commit-search-group")
+                        .invalid(search_error.is_some())
+                        .addon(
+                            InputGroupAddon::new("commit-search-icon")
+                                .align(InputGroupAddonAlignment::InlineStart)
+                                .child(
+                                    Icon::new(AssetIconName::Search)
+                                        .size_3p5()
+                                        .text_color(colors.muted_foreground),
+                                ),
+                        )
+                        .input(
+                            Input::new(props.commit_search_input)
+                                .id("commit-search-input")
+                                .aria_label(crate::t!("graph.search_commits").to_string())
+                                .cleanable(true),
+                        )
+                        .addon(
+                            InputGroupAddon::new("commit-search-options")
+                                .align(InputGroupAddonAlignment::InlineEnd)
+                                .gap_0p5()
+                                .child(
+                                    InputGroupButton::new("commit-search-case")
+                                        .label("Aa")
+                                        .px_1p5()
+                                        .when(search_options.case_sensitive, |b| b.secondary())
+                                        .when(!search_options.case_sensitive, |b| b.ghost())
+                                        .selected(search_options.case_sensitive)
+                                        .tooltip(crate::t!("diff.search_match_case").to_string())
+                                        .debug_selector(|| "commit-search-case".into())
+                                        .on_click(move |_, _, cx| {
+                                            let mut next = search_options;
+                                            next.case_sensitive = !next.case_sensitive;
+                                            on_toggle_case(next, cx);
+                                        }),
+                                )
+                                .child(
+                                    InputGroupButton::new("commit-search-word")
+                                        .label("ab")
+                                        .px_1p5()
+                                        .when(search_options.whole_word, |b| b.secondary())
+                                        .when(!search_options.whole_word, |b| b.ghost())
+                                        .selected(search_options.whole_word)
+                                        .tooltip(crate::t!("diff.search_whole_word").to_string())
+                                        .debug_selector(|| "commit-search-word".into())
+                                        .on_click(move |_, _, cx| {
+                                            let mut next = search_options;
+                                            next.whole_word = !next.whole_word;
+                                            on_toggle_word(next, cx);
+                                        }),
+                                )
+                                .child(
+                                    InputGroupButton::new("commit-search-regex")
+                                        .label(".*")
+                                        .px_1p5()
+                                        .when(search_options.regex, |b| b.secondary())
+                                        .when(!search_options.regex, |b| b.ghost())
+                                        .selected(search_options.regex)
+                                        .tooltip(regex_tooltip)
+                                        .debug_selector(|| "commit-search-regex".into())
+                                        .on_click(move |_, _, cx| {
+                                            let mut next = search_options;
+                                            next.regex = !next.regex;
+                                            on_toggle_regex(next, cx);
+                                        }),
+                                ),
+                        ),
+                )
         })
         .child(
             div()
@@ -822,52 +844,99 @@ pub fn render(
                 on_clear_visibility(cx);
             });
         div()
+            .id("graph-solo-banner")
+            .debug_selector(|| "graph-solo-banner".into())
+            .test_support()
+            .occlude()
+            .max_w(relative(0.85))
+            .flex()
+            .items_center()
+            .gap_2()
+            .h_7()
+            .pl_3()
+            .pr_1p5()
+            .rounded_full()
+            .bg(colors.popover.opacity(0.96))
+            .border_1()
+            .border_color(accent_color.opacity(0.45))
+            .shadow_lg()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(
+                Icon::new(icon)
+                    .size_3p5()
+                    .flex_shrink_0()
+                    .text_color(accent_color),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(colors.popover_foreground)
+                    .child(text),
+            )
+            .child(exit.flex_shrink_0())
+            .into_any_element()
+    });
+
+    let loading_banner = (!tab_loading && has_commits && (loading || history_truncated)).then(|| {
+        let pill = div()
+            .id("graph-loading-more-banner")
+            .debug_selector(|| "graph-loading-more-banner".into())
+            .test_support()
+            .occlude()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .h_7()
+            .rounded_full()
+            .bg(colors.popover.opacity(0.96))
+            .border_1()
+            .border_color(colors.border.opacity(0.75))
+            .shadow_lg()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            });
+        if loading {
+            pill.px_3()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(colors.muted_foreground)
+                .child(crate::t!("graph.loading_more").to_string())
+                .into_any_element()
+        } else {
+            pill.px_1p5()
+                .child(
+                    Button::new("commit-graph-load-more")
+                        .label(crate::t!("graph.load_more").to_string())
+                        .ghost()
+                        .xsmall()
+                        .rounded_full()
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            on_load_more(cx);
+                        }),
+                )
+                .into_any_element()
+        }
+    });
+
+    let bottom_banners = (solo_banner.is_some() || loading_banner.is_some()).then(|| {
+        div()
             .absolute()
             .bottom_3()
             .left_0()
             .right_0()
             .px_3()
             .flex()
+            .items_center()
             .justify_center()
-            .child(
-                div()
-                    .id("graph-solo-banner")
-                    .debug_selector(|| "graph-solo-banner".into())
-                    .test_support()
-                    .occlude()
-                    .max_w(relative(0.85))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h_7()
-                    .pl_3()
-                    .pr_1p5()
-                    .rounded_full()
-                    .bg(colors.popover.opacity(0.96))
-                    .border_1()
-                    .border_color(accent_color.opacity(0.45))
-                    .shadow_lg()
-                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation()
-                    })
-                    .child(
-                        Icon::new(icon)
-                            .size_3p5()
-                            .flex_shrink_0()
-                            .text_color(accent_color),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(colors.popover_foreground)
-                            .child(text),
-                    )
-                    .child(exit.flex_shrink_0()),
-            )
-            .into_any_element()
+            .gap_2()
+            .children(solo_banner)
+            .children(loading_banner)
     });
 
     div()
@@ -880,6 +949,6 @@ pub fn render(
         .debug_selector(|| "commit-history-view".into())
         .children(props.bisect_banner)
         .child(content)
-        .children(solo_banner)
+        .children(bottom_banners)
         .when(props.commit_search_open, |this| this.child(search_overlay))
 }

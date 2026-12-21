@@ -91,3 +91,127 @@ fn column_header_labels_align_vertically_across_all_columns(cx: &mut gpui_kit::T
         );
     }
 }
+
+#[gpui_kit::test]
+fn subject_autolinks_split_runs_and_measure_clickable_spans(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::prelude::*;
+    use gpui_kit::{Context, Render, Window, div, px};
+
+    struct EmptyHarness;
+    impl Render for EmptyHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let (_view, vcx) = cx.add_window_view(|_, _| EmptyHarness);
+    vcx.run_until_parked();
+
+    let text = "fix: resolve issue #123 and !9";
+    let issue_start = text.find("#123").unwrap();
+    let mr_start = text.find("!9").unwrap();
+    let host = ["github", "com"].join(".");
+    let decorations = vec![
+        githunk_plugin_api::TextDecoration {
+            range: issue_start..issue_start + 4,
+            label: "Open #123".into(),
+            url: Some(format!("https://{host}/org/repo/issues/123")),
+            command_id: None,
+        },
+        githunk_plugin_api::TextDecoration {
+            range: mr_start..mr_start + 2,
+            label: "Open !9".into(),
+            url: Some(format!("https://{host}/org/repo/merge_requests/9")),
+            command_id: None,
+        },
+        // Non-URL decoration must not produce a clickable span or underline.
+        githunk_plugin_api::TextDecoration {
+            range: 0..3,
+            label: "prefix".into(),
+            url: None,
+            command_id: None,
+        },
+    ];
+
+    vcx.update(|window, cx| {
+        let colors = cx.theme().colors;
+        let (fitted, spans) = text_cache::fit_text_styled(
+            text,
+            px(600.0),
+            px(14.0),
+            colors.foreground,
+            gpui_kit::FontWeight::MEDIUM,
+            &[],
+            None,
+            &decorations,
+            colors.primary,
+            window,
+        );
+        assert!(!fitted.truncated);
+        assert_eq!(spans.len(), 2);
+        assert!(spans[0].url.ends_with("/issues/123"));
+        assert!(spans[1].url.ends_with("/merge_requests/9"));
+        assert!(spans[0].x_end > spans[0].x_start);
+        assert!(spans[1].x_start > spans[0].x_end);
+    });
+}
+
+#[gpui_kit::test]
+fn graph_tooltip_respects_show_delay_and_hoverable_popup_persistence(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::ScrollHandle;
+
+    cx.update(gpui_kit::init);
+    let view = cx.new(|_| CommitGraphBodyView::new(ScrollHandle::new(), ScrollHandle::new()));
+    let target = CommitGraphTooltipTarget {
+        commit: HoveredCommit {
+            oid: [7u8; 20],
+            index: 0,
+        },
+        visual_index: 0,
+        column: CommitGraphTooltipColumn::Subject,
+    };
+
+    // Entering a target schedules delayed display and must not appear immediately.
+    view.update(cx, |view, cx| {
+        let immediate = view.sync_tooltip_target(Some(target), cx);
+        assert!(!immediate);
+        assert_eq!(view.tooltip_pending_target, Some(target));
+        assert_eq!(view.tooltip_visible_target, None);
+    });
+
+    // Advance past GRAPH_TOOLTIP_SHOW_DELAY (500ms) -> tooltip becomes visible.
+    cx.executor().advance_clock(Duration::from_millis(550));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.tooltip_visible_target, Some(target));
+        assert_eq!(view.tooltip_pending_target, None);
+    });
+
+    // Leaving the cell starts hide timer, but hovering the popup cancels dismissal.
+    view.update(cx, |view, cx| {
+        view.sync_tooltip_target(None, cx);
+        view.set_tooltip_popup_hovered(true, cx);
+    });
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.tooltip_visible_target,
+            Some(target),
+            "hovering tooltip popup must keep it visible"
+        );
+    });
+
+    // Leaving the popup dismisses after GRAPH_TOOLTIP_HIDE_DELAY (500ms).
+    view.update(cx, |view, cx| {
+        view.set_tooltip_popup_hovered(false, cx);
+    });
+    cx.executor().advance_clock(Duration::from_millis(550));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.tooltip_visible_target, None);
+    });
+}

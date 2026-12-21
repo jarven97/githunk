@@ -20,6 +20,8 @@ pub(super) struct CommitTextEpoch {
     pub(super) muted_fg_bits: [u32; 4],
     pub(super) highlight_fg_bits: [u32; 4],
     pub(super) warning_bits: [u32; 4],
+    pub(super) primary_bits: [u32; 4],
+    pub(super) has_decorator: bool,
     pub(super) palette_hash: u64,
     pub(super) author_filter_active: bool,
     pub(super) search_query: SharedString,
@@ -143,6 +145,7 @@ impl CommitTextCache {
         author_filter_active: bool,
         search_query: &SharedString,
         search_options: githunk_core::SearchOptions,
+        has_decorator: bool,
     ) {
         let palette_hash = lane_palette_hash(colors);
         let locale = rust_i18n::locale();
@@ -153,6 +156,7 @@ impl CommitTextCache {
         let muted_fg_bits = hsla_bits(colors.muted_foreground);
         let highlight_fg_bits = hsla_bits(colors.list_highlight_foreground);
         let warning_bits = hsla_bits(colors.warning);
+        let primary_bits = hsla_bits(colors.primary);
         let history_matches = self
             .history
             .as_ref()
@@ -182,6 +186,8 @@ impl CommitTextCache {
             && current.muted_fg_bits == muted_fg_bits
             && current.highlight_fg_bits == highlight_fg_bits
             && current.warning_bits == warning_bits
+            && current.primary_bits == primary_bits
+            && current.has_decorator == has_decorator
             && current.palette_hash == palette_hash
             && current.author_filter_active == author_filter_active
             && &current.search_query == search_query
@@ -200,6 +206,8 @@ impl CommitTextCache {
             muted_fg_bits,
             highlight_fg_bits,
             warning_bits,
+            primary_bits,
+            has_decorator,
             palette_hash,
             author_filter_active,
             search_query: search_query.clone(),
@@ -306,7 +314,9 @@ impl CommitTextCache {
         is_dimmed: bool,
         search_query: &str,
         search_options: githunk_core::SearchOptions,
+        on_decorate_text: Option<&crate::ui::commit_detail::TextDecoratorCallback>,
         window: &mut gpui_kit::Window,
+        cx: &gpui_kit::App,
     ) -> Rc<PreparedCommitText> {
         let key = CommitTextRowKey {
             index,
@@ -331,7 +341,9 @@ impl CommitTextCache {
             is_dimmed,
             search_query,
             search_options,
+            on_decorate_text,
             window,
+            cx,
         ));
         self.rows.put(key, Rc::clone(&fitted));
         fitted
@@ -355,7 +367,9 @@ impl CommitTextCache {
         is_dimmed: bool,
         search_query: &SharedString,
         search_options: githunk_core::SearchOptions,
+        on_decorate_text: Option<&crate::ui::commit_detail::TextDecoratorCallback>,
         window: &mut gpui_kit::Window,
+        cx: &gpui_kit::App,
     ) -> Rc<PreparedCommitText> {
         self.sync_epoch(
             commits,
@@ -367,6 +381,7 @@ impl CommitTextCache {
             author_filter_active,
             search_query,
             search_options,
+            on_decorate_text.is_some(),
         );
         self.get_or_fit_synced(
             commits,
@@ -383,7 +398,9 @@ impl CommitTextCache {
             is_dimmed,
             search_query.as_ref(),
             search_options,
+            on_decorate_text,
             window,
+            cx,
         )
     }
 
@@ -532,6 +549,28 @@ impl CommitTextCacheHandle {
         let cache = self.0.borrow();
         let tip_index = cache.branch_owners.get(commit_index).copied().flatten()?;
         commits.commits.get(tip_index).map(|commit| commit.oid)
+    }
+
+    pub(super) fn subject_link_at_x(
+        &self,
+        commit_index: usize,
+        x_in_col: gpui_kit::Pixels,
+    ) -> Option<String> {
+        let cache = self.0.borrow();
+        for (key, prepared) in cache.rows.iter() {
+            if key.index != commit_index {
+                continue;
+            }
+            if let Some(span) = prepared
+                .subject_links
+                .iter()
+                .find(|span| x_in_col >= span.x_start && x_in_col <= span.x_end)
+            {
+                return Some(span.url.clone());
+            }
+            break;
+        }
+        None
     }
 }
 

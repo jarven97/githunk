@@ -238,6 +238,10 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |offset, cx| h.on_graph_scroll_offset_y(offset, cx)
             }),
+            on_load_more: Rc::new({
+                let h = Rc::clone(h);
+                move |cx| h.load_more_history(cx)
+            }),
             on_stash_changes: Rc::new({
                 let h = Rc::clone(h);
                 move |cx| h.stash_changes(cx)
@@ -254,6 +258,8 @@ impl WorkspaceHostAdapter {
                 let h = Rc::clone(h);
                 move |window, cx| h.discard_all(window, cx)
             }),
+            on_decorate_text: None,
+            on_open_url: None,
             sidebar_host: self.sidebar_host(),
         }
     }

@@ -397,6 +397,7 @@ pub(crate) fn paint_history(
     column_widths: [f32; 6],
     lane_step: gpui_kit::Pixels,
     text_cache: &CommitTextCacheHandle,
+    on_decorate_text: Option<&crate::ui::commit_detail::TextDecoratorCallback>,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::App,
 ) {
@@ -597,6 +598,7 @@ pub(crate) fn paint_history(
         author_filter_active,
         search_query,
         search_options,
+        on_decorate_text.is_some(),
     );
 
     // Collect HEAD branch connector lines when Ref sits immediately to the
@@ -655,7 +657,9 @@ pub(crate) fn paint_history(
                 visuals.opacity < 1.0,
                 search_query.as_ref(),
                 search_options,
+                on_decorate_text,
                 window,
+                cx,
             );
             if let Some(slot) = &text.refs {
                 let slot_width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
@@ -819,7 +823,9 @@ pub(crate) fn paint_history(
             visuals.opacity < 1.0,
             search_query.as_ref(),
             search_options,
+            on_decorate_text,
             window,
+            cx,
         );
         if let Some(refs_left) = refs_left {
             if let Some(slot) = &text.refs {

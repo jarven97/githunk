@@ -433,6 +433,8 @@ submodule_dialog.commit_message_required: 请输入提交说明。
 submodule_dialog.commit_submit: 提交
 graph.no_commits: 暂无提交
 graph.loading_history: 正在加载历史…
+graph.loading_more: 正在加载更多…
+graph.load_more: 加载更多
 graph.history_not_loaded: 提交历史尚未加载
 graph.search_commits: "搜索提交（since: until: author: no-merges）"
 graph.search_empty: 0/0
@@ -926,6 +928,7 @@ command_palette.tooltip: "命令面板（Cmd/Ctrl+Shift+P）· 文件搜索（Cm
 command_palette.placeholder: "输入文件名搜索文件，或以 > 开头搜索命令、分支、工作树、仓库…"
 command_palette.empty: 没有匹配的结果
 command_palette.count: "%{count} 项结果"
+command_palette.connecting: 正在连接…
 command_palette.hints: "> 命令与分支 · 文件名 · ↑↓ · ↵ · Esc"
 command_palette.mode.commands: 命令
 command_palette.mode.files: 文件
