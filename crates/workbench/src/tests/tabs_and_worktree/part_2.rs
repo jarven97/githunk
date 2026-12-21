@@ -274,7 +274,7 @@ fn auto_refresh_setting_updates_persists_and_restarts_timer(cx: &mut gpui_kit::T
     ));
     app.update(cx, |app, cx| {
         app.settings_form.settings_path = Some(settings_path.clone());
-        app.open_settings(cx);
+        app.open_settings_section(crate::SettingsSection::Repository, cx);
     });
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2200.)));
     cx.run_until_parked();

@@ -546,6 +546,10 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
         cx.notify();
     });
     cx.update(|window, cx| window.render_frame(cx));
+    let tab_bounds = cx.update(|window, _| window.find(("repo-tab", 1_u64)).bounds());
+    cx.simulate_mouse_move(tab_bounds.center(), None, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
     cx.update(|window, cx| window.click(("close-app-tab", 1_u64), cx));
     with_app(cx, |cx| {
         let app = app.read(cx);

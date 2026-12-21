@@ -175,17 +175,17 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
         });
     };
 
-    // 1. On Welcome tab (no open repository), Console and its status-bar toggle are hidden.
+    // 1. On Welcome tab (no open repository), status-bar Console toggle is available and Console is initially closed.
     let (app, cx) = mount_empty(cx);
     draw_frames(cx);
-    assert_eq!(
-        cx.debug_bounds("status-bar-log-toggle"),
-        None,
-        "status bar log toggle should be hidden on Welcome tab"
+    assert!(
+        cx.debug_bounds("status-bar-log-toggle").is_some(),
+        "status bar log toggle should be visible on Welcome tab"
     );
     assert_eq!(cx.debug_bounds("log-panel"), None);
+    assert_eq!(cx.debug_bounds("non-repo-bottom-log-panel"), None);
 
-    // 2. Open two repositories, open Console, verify Welcome/Settings hide it,
+    // 2. Open two repositories, open Console, verify Welcome/Settings switch to the non-repo console panel,
     // switch bottom panel tabs, verify App Log timings/filters,
     // and confirm Terminal sessions are isolated per repository tab and cleaned on close.
     let repo_a = test_repo();
@@ -210,16 +210,16 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     assert!(cx.debug_bounds("log-panel").is_some());
 
-    // Switching to Settings or Welcome hides Console even while it remains open for repo tabs.
+    // Switching to Settings or Welcome keeps the status-bar toggle and renders the non-repo console panel.
     app.update(cx, |app, cx| app.open_settings(cx));
     draw_frames(cx);
-    assert_eq!(cx.debug_bounds("log-panel"), None);
-    assert_eq!(cx.debug_bounds("status-bar-log-toggle"), None);
+    assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
+    assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
 
     app.update(cx, |app, cx| app.open_hub(cx));
     draw_frames(cx);
-    assert_eq!(cx.debug_bounds("log-panel"), None);
-    assert_eq!(cx.debug_bounds("status-bar-log-toggle"), None);
+    assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
+    assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
 
     let tab_b_index_initial = with_app(cx, |cx| {
         app.read(cx)

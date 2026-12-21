@@ -237,6 +237,19 @@ pub(super) fn run_hub_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
             .try_find(("close-app-tab", AppTabId::Hub.key()))
             .is_none()
     }));
+    cx.update(|window, cx| window.render_frame(cx));
+    let settings_tab_bounds = cx.update(|window, _| {
+        window
+            .find(("tool-tab", AppTabId::Settings.key()))
+            .bounds()
+    });
+    cx.simulate_mouse_move(
+        settings_tab_bounds.center(),
+        None,
+        gpui_kit::Modifiers::default(),
+    );
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
     cx.update(|window, cx| window.click(("close-app-tab", AppTabId::Settings.key()), cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.click(("repo-tab", 1_u64), cx));
