@@ -83,7 +83,8 @@ pub use settings::{
     ActivityCacheSettingsProps, AuthorAliasGroupRowProps, AuthorAliasesCallbacks,
     BranchGroupingCallbacks, BranchGroupingRuleRowProps, CliInstallStatusView,
     CliSettingsCallbacks, CliSettingsProps, LogSettingsCallbacks, LogSettingsProps,
-    PluginSettingsPageHeaderRenderer, SettingsCallbacks, SettingsProps, StartupSettingsCallbacks,
+    PluginManagerItemProps, PluginManagerStatus, PluginSettingsPageHeaderRenderer,
+    SettingsCallbacks, SettingsProps, StartupSettingsCallbacks,
     StartupSettingsProps, render as render_settings,
 };
 pub use workspace_dialog::open_workspace_dialog;

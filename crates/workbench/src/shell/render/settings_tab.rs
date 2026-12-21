@@ -130,6 +130,35 @@ impl AppShell {
                     Some((render)(&read_ctx, window, cx))
                 }));
         }
+        let plugins_list: Vec<ui::PluginManagerItemProps> = self
+            .plugins
+            .plugin_entries()
+            .into_iter()
+            .map(|(plugin, manifest, status)| {
+                let ui_status = match status {
+                    crate::plugin::PluginStatus::Active => ui::PluginManagerStatus::Active,
+                    crate::plugin::PluginStatus::Mounted => ui::PluginManagerStatus::Lazy,
+                    crate::plugin::PluginStatus::Disabled => ui::PluginManagerStatus::Disabled,
+                    crate::plugin::PluginStatus::Failed(err) => {
+                        ui::PluginManagerStatus::Failed(err)
+                    }
+                    crate::plugin::PluginStatus::Registered
+                    | crate::plugin::PluginStatus::Unmounted => ui::PluginManagerStatus::Disabled,
+                };
+                let enabled = !matches!(
+                    ui_status,
+                    ui::PluginManagerStatus::Disabled | ui::PluginManagerStatus::Failed(_)
+                );
+                ui::PluginManagerItemProps {
+                    id: manifest.id,
+                    name: plugin.display_name(),
+                    version: manifest.version,
+                    toggleable: manifest.toggleable,
+                    enabled,
+                    status: ui_status,
+                }
+            })
+            .collect();
         ui::render_settings(
             ui::SettingsProps {
                 settings_state: self
@@ -178,6 +207,7 @@ impl AppShell {
                 plugin_settings_values: &self.settings_form.settings.plugins,
                 plugin_text_inputs: &self.settings_form.plugin_text_inputs,
                 plugin_textarea_inputs: &self.settings_form.plugin_textarea_inputs,
+                plugins: plugins_list,
             },
             ui::SettingsCallbacks {
                 on_set_theme: std::rc::Rc::new({
@@ -395,6 +425,15 @@ impl AppShell {
                     move |plugin_id, key, value, cx| {
                         app.update(cx, |app, cx| {
                             app.set_plugin_setting(&plugin_id, &key, value, cx)
+                        })
+                        .ok();
+                    }
+                })),
+                on_set_plugin_enabled: Some(std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |plugin_id, enabled, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_plugin_enabled(&plugin_id, enabled, cx)
                         })
                         .ok();
                     }

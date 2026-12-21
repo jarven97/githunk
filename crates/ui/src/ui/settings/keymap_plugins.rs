@@ -338,6 +338,7 @@ pub(super) fn build_keymap_and_plugin_pages(
     );
 
     let plugin_pages = super::plugin_sections::build_plugin_pages(&props, &callbacks);
+    let plugins_manager_page = build_plugins_manager_page(&props, &callbacks);
 
     let mut settings_widget = Settings::new("githunk-settings")
         .state(props.settings_state)
@@ -346,11 +347,166 @@ pub(super) fn build_keymap_and_plugin_pages(
         .with_group_variant(GroupBoxVariant::Normal)
         .page(general_page)
         .page(repository_page)
-        .page(activity_page);
+        .page(activity_page)
+        .page(plugins_manager_page);
     for page in plugin_pages {
         settings_widget = settings_widget.page(page);
     }
     settings_widget = settings_widget.page(shortcuts_page);
 
     settings_widget
+}
+
+
+fn build_plugins_manager_page(
+    props: &SettingsProps<'_>,
+    callbacks: &SettingsCallbacks,
+) -> SettingPage {
+    let is_zh = crate::i18n::current().to_ascii_lowercase().starts_with("zh");
+    let title = if is_zh { "插件" } else { "Plugins" };
+    let desc = if is_zh {
+        "启用或停用可选插件。停用后将卸载其运行态视图、事件监听与后台任务。"
+    } else {
+        "Enable or disable optional plugins. Disabled plugins release their runtime views and event listeners."
+    };
+
+    let mut optional_group = SettingGroup::new().title(if is_zh {
+        "可选插件"
+    } else {
+        "Optional Plugins"
+    });
+    let mut core_group = SettingGroup::new()
+        .title(if is_zh {
+            "核心内置"
+        } else {
+            "Core Built-in"
+        })
+        .pb_12();
+
+    let mut has_optional = false;
+    let mut has_core = false;
+
+    for item in &props.plugins {
+        let pid = item.id.to_owned();
+        let name = item.name.clone();
+        let version = item.version;
+        let enabled = item.enabled;
+        let toggleable = item.toggleable;
+        let status_label = match &item.status {
+            PluginManagerStatus::Active => if is_zh { "运行中" } else { "Active" }.to_owned(),
+            PluginManagerStatus::Lazy => if is_zh { "按需加载" } else { "On demand" }.to_owned(),
+            PluginManagerStatus::Disabled => if is_zh { "已停用" } else { "Disabled" }.to_owned(),
+            PluginManagerStatus::Failed(err) => {
+                if is_zh {
+                    format!("异常: {err}")
+                } else {
+                    format!("Failed: {err}")
+                }
+            }
+        };
+        let status_is_active = matches!(item.status, PluginManagerStatus::Active | PluginManagerStatus::Lazy);
+        let on_toggle = callbacks.on_set_plugin_enabled.clone();
+        let keywords = vec![
+            name.clone(),
+            pid.clone(),
+            "plugin".to_owned(),
+            "plugins".to_owned(),
+            "extension".to_owned(),
+            "插件".to_owned(),
+        ];
+
+        let row_item = SettingItem::render(move |_, _, cx| {
+            let colors = cx.theme().colors;
+            let pid_cb = pid.clone();
+            let on_toggle = on_toggle.clone();
+            let control = if toggleable {
+                gpui_kit::component::switch::Switch::new(ElementId::Name(
+                    format!("settings-plugin-toggle-{pid}").into(),
+                ))
+                .checked(enabled)
+                .on_click(move |next, _, cx| {
+                    if let Some(cb) = &on_toggle {
+                        cb(pid_cb.clone(), *next, cx);
+                    }
+                })
+                .into_any_element()
+            } else {
+                Tag::secondary()
+                    .small()
+                    .child(if is_zh { "核心" } else { "Core" })
+                    .into_any_element()
+            };
+
+            h_flex()
+                .id(ElementId::Name(format!("settings-plugin-row-{pid}").into()))
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(format!("v{version}")),
+                                )
+                                .child(
+                                    Tag::secondary()
+                                        .small()
+                                        .text_color(if status_is_active {
+                                            colors.foreground
+                                        } else {
+                                            colors.muted_foreground
+                                        })
+                                        .child(status_label.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(pid.clone()),
+                        ),
+                )
+                .child(div().flex_shrink_0().child(control))
+                .into_any_element()
+        })
+        .keywords(keywords);
+
+        if item.toggleable {
+            has_optional = true;
+            optional_group = optional_group.item(row_item);
+        } else {
+            has_core = true;
+            core_group = core_group.item(row_item);
+        }
+    }
+
+    let mut page = SettingPage::new(title)
+        .description(desc)
+        .icon(Icon::new(AssetIconName::LayoutDashboard))
+        .default_open(true)
+        .resettable(false);
+    if has_optional {
+        page = page.group(optional_group);
+    }
+    if has_core {
+        page = page.group(core_group);
+    }
+    page
 }

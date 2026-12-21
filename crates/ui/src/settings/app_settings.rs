@@ -252,6 +252,8 @@ pub struct AppSettings {
     pub window_bounds: Option<SavedWindowBounds>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_icon_theme: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub disabled_plugins: std::collections::BTreeSet<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
 }
@@ -318,6 +320,8 @@ pub(super) struct AppSettingsWire {
     #[serde(default)]
     file_icon_theme: Option<String>,
     #[serde(default)]
+    disabled_plugins: std::collections::BTreeSet<String>,
+    #[serde(default)]
     plugins: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
@@ -377,6 +381,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .file_icon_theme
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty()),
+            disabled_plugins: wire.disabled_plugins,
             plugins: wire.plugins,
         })
     }
@@ -415,6 +420,7 @@ impl Default for AppSettings {
             code_diff_font_size: CODE_DIFF_FONT_SIZE_DEFAULT,
             window_bounds: None,
             file_icon_theme: None,
+            disabled_plugins: std::collections::BTreeSet::new(),
             plugins: std::collections::BTreeMap::new(),
         }
     }

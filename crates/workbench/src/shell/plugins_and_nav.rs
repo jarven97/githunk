@@ -74,6 +74,8 @@ impl AppShell {
         self.plugins
             .settings_store()
             .replace_all(self.settings_form.settings.plugins.clone());
+        self.plugins
+            .set_disabled_plugins(self.settings_form.settings.disabled_plugins.iter().cloned());
         self.plugins.set_locale(&i18n::current());
         self.sync_review_settings_from_plugin_store();
         match self.plugins.mount_all(cx) {
@@ -170,6 +172,65 @@ impl AppShell {
             cx,
         );
         cx.notify();
+    }
+
+    /// Enables or disables a plugin at runtime, persisting the preference,
+    /// invoking `on_activate` / `on_deactivate`, updating global icon and
+    /// keybinding registries, and broadcasting the transition event.
+    pub fn set_plugin_enabled(
+        &mut self,
+        plugin_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if enabled {
+            self.settings_form.settings.disabled_plugins.remove(plugin_id);
+            if let Err(err) = self.plugins.activate_plugin(plugin_id, cx) {
+                log::warn!("failed to activate plugin '{plugin_id}': {err}");
+            }
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::PluginActivated {
+                    plugin_id: plugin_id.to_owned(),
+                },
+                cx,
+            );
+        } else {
+            self.settings_form
+                .settings
+                .disabled_plugins
+                .insert(plugin_id.to_owned());
+            self.plugins.deactivate_plugin(plugin_id, cx);
+            if plugin_id == "activity" && self.tab_state.hub_section == HubSection::Activity {
+                self.tab_state.hub_section = HubSection::Workspaces;
+            }
+            if plugin_id == "terminal"
+                && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            {
+                self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
+                self.bottom_panel.log_panel_open = false;
+            }
+            self.emit_plugin_event(
+                crate::plugin::WorkbenchEvent::PluginDeactivated {
+                    plugin_id: plugin_id.to_owned(),
+                },
+                cx,
+            );
+        }
+        githunk_file_tree::set_global_file_icon_registry(
+            Rc::new(self.plugins.file_icons().clone()),
+            cx,
+        );
+        self.reapply_all_keybindings(cx);
+        self.save_settings();
+        cx.notify();
+    }
+
+    /// Returns `true` if `plugin_id` is currently enabled (not in `Disabled` state).
+    pub fn is_plugin_active_or_lazy(&self, plugin_id: &str) -> bool {
+        matches!(
+            self.plugins.status(plugin_id),
+            Some(crate::plugin::PluginStatus::Active | crate::plugin::PluginStatus::Mounted)
+        )
     }
 
     /// Unmounts all mounted plugins in reverse registration order.
@@ -785,6 +846,13 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         let app = self.app.clone();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| app.refresh_pet_activity_summary(cx));
+        });
+    }
+
+    fn set_plugin_enabled(&self, plugin_id: &'static str, enabled: bool, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.set_plugin_enabled(plugin_id, enabled, cx));
         });
     }
 }

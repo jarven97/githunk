@@ -71,6 +71,24 @@ pub struct ActivityCacheSettingsProps {
     pub total_bytes: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginManagerStatus {
+    Active,
+    Lazy,
+    Disabled,
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct PluginManagerItemProps {
+    pub id: &'static str,
+    pub name: String,
+    pub version: &'static str,
+    pub toggleable: bool,
+    pub enabled: bool,
+    pub status: PluginManagerStatus,
+}
+
 pub struct SettingsProps<'a> {
     pub settings_state: &'a Entity<SettingsState>,
     pub current_theme: ThemePreference,
@@ -94,6 +112,7 @@ pub struct SettingsProps<'a> {
     pub plugin_text_inputs: &'a HashMap<(String, String), Entity<InputState>>,
     pub plugin_textarea_inputs:
         &'a HashMap<(String, String), Entity<gpui_kit::component::input::TextareaState>>,
+    pub plugins: Vec<PluginManagerItemProps>,
 }
 
 pub type PluginSettingsPageHeaderRenderer =
@@ -112,6 +131,7 @@ pub type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
 pub type StartRecordKeymapCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub type SetPluginSettingCallback = Rc<dyn Fn(String, String, serde_json::Value, &mut App)>;
+pub type SetPluginEnabledCallback = Rc<dyn Fn(String, bool, &mut App)>;
 
 pub struct StartupSettingsCallbacks {
     pub on_set_launch_at_login: SetBoolCallback,
@@ -164,6 +184,7 @@ pub struct SettingsCallbacks {
     pub on_reset_keymap_action: RemoveItemCallback,
     pub on_reset_all_keymaps: AppActionCallback,
     pub on_set_plugin_setting: Option<SetPluginSettingCallback>,
+    pub on_set_plugin_enabled: Option<SetPluginEnabledCallback>,
     pub on_reset_defaults: WindowActionCallback,
 }
 
