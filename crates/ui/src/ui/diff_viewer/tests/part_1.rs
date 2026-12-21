@@ -27,44 +27,44 @@ fn first_diff_change_position_locates_first_hunk_in_full_context_patch() {
     };
     let files = DiffFile::parse(source).unwrap();
     let pos =
-        super::first_diff_change_position(source, &files).expect("should locate first change");
+        super::super::first_diff_change_position(source, &files).expect("should locate first change");
     assert_eq!(pos.path(), "src/demo.rs");
     assert_eq!(pos.line(), 20);
 }
 
 #[test]
 fn vertical_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
-    let top = super::px(50.0);
-    let bottom = super::px(450.0);
+    let top = super::super::px(50.0);
+    let bottom = super::super::px(450.0);
 
     // Inside dead zone: no scrolling.
     assert_eq!(
-        super::compute_vertical_auto_scroll_delta(super::px(250.0), top, bottom),
+        super::super::compute_vertical_auto_scroll_delta(super::super::px(250.0), top, bottom),
         None
     );
 
     // Near / past bottom edge: positive delta (scroll down) that increases with distance.
-    let near_bottom = super::compute_vertical_auto_scroll_delta(super::px(440.0), top, bottom)
+    let near_bottom = super::super::compute_vertical_auto_scroll_delta(super::super::px(440.0), top, bottom)
         .expect("near bottom edge triggers scroll down");
-    let far_bottom = super::compute_vertical_auto_scroll_delta(super::px(520.0), top, bottom)
+    let far_bottom = super::super::compute_vertical_auto_scroll_delta(super::super::px(520.0), top, bottom)
         .expect("past bottom edge triggers faster scroll down");
-    assert!(near_bottom > super::px(0.0));
+    assert!(near_bottom > super::super::px(0.0));
     assert!(far_bottom > near_bottom);
 
     // Near / past top edge: negative delta (scroll up) that increases in magnitude with distance.
-    let near_top = super::compute_vertical_auto_scroll_delta(super::px(60.0), top, bottom)
+    let near_top = super::super::compute_vertical_auto_scroll_delta(super::super::px(60.0), top, bottom)
         .expect("near top edge triggers scroll up");
-    let far_top = super::compute_vertical_auto_scroll_delta(super::px(-20.0), top, bottom)
+    let far_top = super::super::compute_vertical_auto_scroll_delta(super::super::px(-20.0), top, bottom)
         .expect("past top edge triggers faster scroll up");
-    assert!(near_top < super::px(0.0));
+    assert!(near_top < super::super::px(0.0));
     assert!(far_top < near_top);
 
     // Too short viewport: disabled safely.
     assert_eq!(
-        super::compute_vertical_auto_scroll_delta(
-            super::px(60.0),
-            super::px(50.0),
-            super::px(90.0),
+        super::super::compute_vertical_auto_scroll_delta(
+            super::super::px(60.0),
+            super::super::px(50.0),
+            super::super::px(90.0),
         ),
         None
     );
@@ -72,37 +72,37 @@ fn vertical_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
 
 #[test]
 fn horizontal_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
-    let left = super::px(100.0);
-    let right = super::px(500.0);
+    let left = super::super::px(100.0);
+    let right = super::super::px(500.0);
 
     // Inside dead zone: no scrolling.
     assert_eq!(
-        super::compute_horizontal_auto_scroll_delta(super::px(250.0), left, right),
+        super::super::compute_horizontal_auto_scroll_delta(super::super::px(250.0), left, right),
         None
     );
 
     // Near / past right edge: positive delta that increases with distance.
-    let near_right = super::compute_horizontal_auto_scroll_delta(super::px(490.0), left, right)
+    let near_right = super::super::compute_horizontal_auto_scroll_delta(super::super::px(490.0), left, right)
         .expect("near right edge triggers scroll right");
-    let far_right = super::compute_horizontal_auto_scroll_delta(super::px(560.0), left, right)
+    let far_right = super::super::compute_horizontal_auto_scroll_delta(super::super::px(560.0), left, right)
         .expect("past right edge triggers faster scroll right");
-    assert!(near_right > super::px(0.0));
+    assert!(near_right > super::super::px(0.0));
     assert!(far_right > near_right);
 
     // Near / past left edge: negative delta that increases in magnitude with distance.
-    let near_left = super::compute_horizontal_auto_scroll_delta(super::px(120.0), left, right)
+    let near_left = super::super::compute_horizontal_auto_scroll_delta(super::super::px(120.0), left, right)
         .expect("near left edge triggers scroll left");
-    let far_left = super::compute_horizontal_auto_scroll_delta(super::px(40.0), left, right)
+    let far_left = super::super::compute_horizontal_auto_scroll_delta(super::super::px(40.0), left, right)
         .expect("past left edge triggers faster scroll left");
-    assert!(near_left < super::px(0.0));
+    assert!(near_left < super::super::px(0.0));
     assert!(far_left < near_left);
 
     // Too narrow pane: disabled safely.
     assert_eq!(
-        super::compute_horizontal_auto_scroll_delta(
-            super::px(110.0),
-            super::px(100.0),
-            super::px(140.0),
+        super::super::compute_horizontal_auto_scroll_delta(
+            super::super::px(110.0),
+            super::super::px(100.0),
+            super::super::px(140.0),
         ),
         None
     );
@@ -172,48 +172,48 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use super::ActiveTheme as _;
+            use super::super::ActiveTheme as _;
             let colors = cx.theme().colors;
             let body = match self.0 {
-                ResourceFixture::Submodule => super::render_submodule_diff(
+                ResourceFixture::Submodule => super::super::render_submodule_diff(
                     Some(Path::new("vendor/lib")),
-                    &super::SubmoduleDiff {
+                    &super::super::SubmoduleDiff {
                         before_oid: Some("1111111".into()),
                         after_oid: Some("2222222".into()),
                         dirty: true,
                     },
                     true,
                     false,
-                    super::Rc::new(|_, _, _| {}),
+                    super::super::Rc::new(|_, _, _| {}),
                     colors,
                 ),
-                ResourceFixture::Image => super::render_image_diff_view(
-                    &super::ImageDiff {
+                ResourceFixture::Image => super::super::render_image_diff_view(
+                    &super::super::ImageDiff {
                         before: None,
                         after: None,
                     },
-                    &super::ImageViewState::default(),
-                    super::ImageViewCallbacks {
-                        on_zoom_in: super::Rc::new(|_, _| {}),
-                        on_zoom_out: super::Rc::new(|_, _| {}),
-                        on_reset: super::Rc::new(|_, _| {}),
-                        on_wheel_zoom: super::Rc::new(|_, _, _| {}),
-                        on_pinch_zoom: super::Rc::new(|_, _, _| {}),
-                        on_drag_start: super::Rc::new(|_, _, _, _| {}),
-                        on_drag_move: super::Rc::new(|_, _, _, _| {}),
-                        on_drag_end: super::Rc::new(|_, _| {}),
+                    &super::super::ImageViewState::default(),
+                    super::super::ImageViewCallbacks {
+                        on_zoom_in: super::super::Rc::new(|_, _| {}),
+                        on_zoom_out: super::super::Rc::new(|_, _| {}),
+                        on_reset: super::super::Rc::new(|_, _| {}),
+                        on_wheel_zoom: super::super::Rc::new(|_, _, _| {}),
+                        on_pinch_zoom: super::super::Rc::new(|_, _, _| {}),
+                        on_drag_start: super::super::Rc::new(|_, _, _, _| {}),
+                        on_drag_move: super::super::Rc::new(|_, _, _, _| {}),
+                        on_drag_end: super::super::Rc::new(|_, _| {}),
                     },
                     colors,
                 ),
                 ResourceFixture::Markdown => {
-                    let before = super::Arc::new("# Old Title\n\nOld body".to_owned());
-                    let after = super::Arc::new("# New Title\n\nNew body".to_owned());
-                    super::render_markdown_preview(Some(&before), Some(&after), None, colors)
+                    let before = super::super::Arc::new("# Old Title\n\nOld body".to_owned());
+                    let after = super::super::Arc::new("# New Title\n\nNew body".to_owned());
+                    super::super::render_markdown_preview(Some(&before), Some(&after), None, colors)
                 }
             };
             div()
-                .w(super::px(900.0))
-                .h(super::px(500.0))
+                .w(super::super::px(900.0))
+                .h(super::super::px(500.0))
                 .flex()
                 .child(body)
         }
@@ -246,11 +246,11 @@ fn resource_diffs_render_side_by_side_before_and_after_panes(cx: &mut gpui_kit::
             .debug_bounds(after_sel)
             .unwrap_or_else(|| panic!("missing {after_sel}"));
         assert!(
-            before.right() <= after.left() + super::px(1.0),
+            before.right() <= after.left() + super::super::px(1.0),
             "{before_sel} ({before:?}) must be to the left of {after_sel} ({after:?})"
         );
         assert!(
-            (before.origin.y - after.origin.y).abs() <= super::px(1.0),
+            (before.origin.y - after.origin.y).abs() <= super::super::px(1.0),
             "{before_sel} and {after_sel} must align horizontally"
         );
     }
@@ -274,8 +274,8 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                 .w(px(800.0))
                 .h(px(400.0))
                 .flex()
-                .child(super::render_diff(
-                    super::DiffViewerProps {
+                .child(super::super::render_diff(
+                    super::super::DiffViewerProps {
                         selected_path: Some(std::path::PathBuf::from("a.rs")),
                         old_path: None,
                         has_diff: true,
@@ -307,15 +307,15 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                         decorations: Vec::new(),
                         selected_range: None,
                         search_overlays: Vec::new(),
-                        image_view: super::ImageViewState::default(),
+                        image_view: super::super::ImageViewState::default(),
                         review: None,
                         blame: None,
                         file_history: None,
                         conflict: None,
                     },
-                    super::DiffViewerCallbacks {
-                        on_set_mode: super::Rc::new(|_, _, _, _| {}),
-                        on_set_split_ratio: super::Rc::new(move |ratio, persist, _, cx| {
+                    super::super::DiffViewerCallbacks {
+                        on_set_mode: super::super::Rc::new(|_, _, _, _| {}),
+                        on_set_split_ratio: super::super::Rc::new(move |ratio, persist, _, cx| {
                             entity
                                 .update(cx, |this, cx| {
                                     this.split_ratio = ratio;
@@ -326,32 +326,32 @@ fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestApp
                                 })
                                 .ok();
                         }),
-                        on_toggle_markdown_preview: super::Rc::new(|_, _, _| {}),
-                        on_toggle_full_context: super::Rc::new(|_, _, _| {}),
-                        on_set_inline_mode: super::Rc::new(|_, _, _, _| {}),
-                        on_toggle_search: super::Rc::new(|_, _, _| {}),
-                        on_text_hover: super::Rc::new(|_, _, _| {}),
-                        on_line_click: super::Rc::new(|_, _, _| {}),
-                        pointer: super::CodePointerCallbacks::default(),
-                        on_copy_patch: super::Rc::new(|_, _, _| {}),
-                        on_enter_submodule: super::Rc::new(|_, _, _| {}),
-                        on_resolve_submodule_conflict: super::Rc::new(|_, _, _, _| {}),
-                        on_stage_selected: super::Rc::new(|_, _, _| {}),
-                        on_select_hunk: super::Rc::new(|_, _, _| {}),
-                        on_stage_patch: super::Rc::new(|_, _, _| {}),
-                        on_unstage_patch: super::Rc::new(|_, _, _| {}),
-                        on_discard_patch: super::Rc::new(|_, _, _| {}),
-                        on_save_resolved: super::Rc::new(|_, _, _, _| {}),
-                        on_close: super::Rc::new(|_, _, _| {}),
-                        image_view: super::ImageViewCallbacks {
-                            on_zoom_in: super::Rc::new(|_, _| {}),
-                            on_zoom_out: super::Rc::new(|_, _| {}),
-                            on_reset: super::Rc::new(|_, _| {}),
-                            on_wheel_zoom: super::Rc::new(|_, _, _| {}),
-                            on_pinch_zoom: super::Rc::new(|_, _, _| {}),
-                            on_drag_start: super::Rc::new(|_, _, _, _| {}),
-                            on_drag_move: super::Rc::new(|_, _, _, _| {}),
-                            on_drag_end: super::Rc::new(|_, _| {}),
+                        on_toggle_markdown_preview: super::super::Rc::new(|_, _, _| {}),
+                        on_toggle_full_context: super::super::Rc::new(|_, _, _| {}),
+                        on_set_inline_mode: super::super::Rc::new(|_, _, _, _| {}),
+                        on_toggle_search: super::super::Rc::new(|_, _, _| {}),
+                        on_text_hover: super::super::Rc::new(|_, _, _| {}),
+                        on_line_click: super::super::Rc::new(|_, _, _| {}),
+                        pointer: super::super::CodePointerCallbacks::default(),
+                        on_copy_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_enter_submodule: super::super::Rc::new(|_, _, _| {}),
+                        on_resolve_submodule_conflict: super::super::Rc::new(|_, _, _, _| {}),
+                        on_stage_selected: super::super::Rc::new(|_, _, _| {}),
+                        on_select_hunk: super::super::Rc::new(|_, _, _| {}),
+                        on_stage_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_unstage_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_discard_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_save_resolved: super::super::Rc::new(|_, _, _, _| {}),
+                        on_close: super::super::Rc::new(|_, _, _| {}),
+                        image_view: super::super::ImageViewCallbacks {
+                            on_zoom_in: super::super::Rc::new(|_, _| {}),
+                            on_zoom_out: super::super::Rc::new(|_, _| {}),
+                            on_reset: super::super::Rc::new(|_, _| {}),
+                            on_wheel_zoom: super::super::Rc::new(|_, _, _| {}),
+                            on_pinch_zoom: super::super::Rc::new(|_, _, _| {}),
+                            on_drag_start: super::super::Rc::new(|_, _, _, _| {}),
+                            on_drag_move: super::super::Rc::new(|_, _, _, _| {}),
+                            on_drag_end: super::super::Rc::new(|_, _| {}),
                         },
                         on_request_redraw: None,
                     },
@@ -426,27 +426,27 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
     struct Harness {
         diff_state: Entity<DiffState>,
         blame_enabled: bool,
-        expanded_line: Option<super::DiffLinePosition>,
+        expanded_line: Option<super::super::DiffLinePosition>,
         opened_commit: Option<[u8; 20]>,
-        file_blame: super::Arc<githunk_core::FileBlame>,
+        file_blame: super::super::Arc<githunk_core::FileBlame>,
         scroll_handle: gpui_kit::UniformListScrollHandle,
     }
 
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let entity = cx.weak_entity();
-            let blame = super::BlameViewLayer {
+            let blame = super::super::BlameViewLayer {
                 enabled: self.blame_enabled,
                 loading: false,
                 error: None,
-                file_blame: Some(super::Arc::clone(&self.file_blame)),
+                file_blame: Some(super::super::Arc::clone(&self.file_blame)),
                 expanded_line: self.expanded_line.clone(),
                 cursor_line: self.expanded_line.as_ref().map(|pos| pos.line()),
                 focus_handle: None,
                 rev_override: None,
                 can_go_back: false,
                 scroll_handle: self.scroll_handle.clone(),
-                on_toggle: super::Rc::new({
+                on_toggle: super::super::Rc::new({
                     let entity = entity.clone();
                     move |_, _, cx| {
                         entity
@@ -460,7 +460,7 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                             .ok();
                     }
                 }),
-                on_toggle_line: super::Rc::new({
+                on_toggle_line: super::super::Rc::new({
                     let entity = entity.clone();
                     move |pos, _, cx| {
                         entity
@@ -476,7 +476,7 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                     }
                 }),
                 on_click_code_line: None,
-                on_close_detail: super::Rc::new({
+                on_close_detail: super::super::Rc::new({
                     let entity = entity.clone();
                     move |_, cx| {
                         entity
@@ -487,7 +487,7 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                             .ok();
                     }
                 }),
-                on_open_commit: super::Rc::new(move |oid, _, cx| {
+                on_open_commit: super::super::Rc::new(move |oid, _, cx| {
                     entity
                         .update(cx, |this, cx| {
                             this.opened_commit = Some(oid);
@@ -495,9 +495,9 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         })
                         .ok();
                 }),
-                on_annotate_previous: super::Rc::new(|_, _, _, _| {}),
-                on_blame_back: super::Rc::new(|_, _| {}),
-                on_blame_reset: super::Rc::new(|_, _| {}),
+                on_annotate_previous: super::super::Rc::new(|_, _, _, _| {}),
+                on_blame_back: super::super::Rc::new(|_, _| {}),
+                on_blame_reset: super::super::Rc::new(|_, _| {}),
                 on_row_context_menu: None,
             };
             let mock_search_overlay = div()
@@ -512,8 +512,8 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                 .w(px(800.0))
                 .h(px(300.0))
                 .flex()
-                .child(super::render_diff(
-                    super::DiffViewerProps {
+                .child(super::super::render_diff(
+                    super::super::DiffViewerProps {
                         selected_path: Some(std::path::PathBuf::from("a.rs")),
                         old_path: None,
                         has_diff: true,
@@ -545,41 +545,41 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
                         decorations: Vec::new(),
                         selected_range: None,
                         search_overlays: vec![mock_search_overlay],
-                        image_view: super::ImageViewState::default(),
+                        image_view: super::super::ImageViewState::default(),
                         review: None,
                         blame: Some(blame),
                         file_history: None,
                         conflict: None,
                     },
-                    super::DiffViewerCallbacks {
-                        on_set_mode: super::Rc::new(|_, _, _, _| {}),
-                        on_set_split_ratio: super::Rc::new(|_, _, _, _| {}),
-                        on_toggle_markdown_preview: super::Rc::new(|_, _, _| {}),
-                        on_toggle_full_context: super::Rc::new(|_, _, _| {}),
-                        on_set_inline_mode: super::Rc::new(|_, _, _, _| {}),
-                        on_toggle_search: super::Rc::new(|_, _, _| {}),
-                        on_text_hover: super::Rc::new(|_, _, _| {}),
-                        on_line_click: super::Rc::new(|_, _, _| {}),
-                        pointer: super::CodePointerCallbacks::default(),
-                        on_copy_patch: super::Rc::new(|_, _, _| {}),
-                        on_enter_submodule: super::Rc::new(|_, _, _| {}),
-                        on_resolve_submodule_conflict: super::Rc::new(|_, _, _, _| {}),
-                        on_stage_selected: super::Rc::new(|_, _, _| {}),
-                        on_select_hunk: super::Rc::new(|_, _, _| {}),
-                        on_stage_patch: super::Rc::new(|_, _, _| {}),
-                        on_unstage_patch: super::Rc::new(|_, _, _| {}),
-                        on_discard_patch: super::Rc::new(|_, _, _| {}),
-                        on_save_resolved: super::Rc::new(|_, _, _, _| {}),
-                        on_close: super::Rc::new(|_, _, _| {}),
-                        image_view: super::ImageViewCallbacks {
-                            on_zoom_in: super::Rc::new(|_, _| {}),
-                            on_zoom_out: super::Rc::new(|_, _| {}),
-                            on_reset: super::Rc::new(|_, _| {}),
-                            on_wheel_zoom: super::Rc::new(|_, _, _| {}),
-                            on_pinch_zoom: super::Rc::new(|_, _, _| {}),
-                            on_drag_start: super::Rc::new(|_, _, _, _| {}),
-                            on_drag_move: super::Rc::new(|_, _, _, _| {}),
-                            on_drag_end: super::Rc::new(|_, _| {}),
+                    super::super::DiffViewerCallbacks {
+                        on_set_mode: super::super::Rc::new(|_, _, _, _| {}),
+                        on_set_split_ratio: super::super::Rc::new(|_, _, _, _| {}),
+                        on_toggle_markdown_preview: super::super::Rc::new(|_, _, _| {}),
+                        on_toggle_full_context: super::super::Rc::new(|_, _, _| {}),
+                        on_set_inline_mode: super::super::Rc::new(|_, _, _, _| {}),
+                        on_toggle_search: super::super::Rc::new(|_, _, _| {}),
+                        on_text_hover: super::super::Rc::new(|_, _, _| {}),
+                        on_line_click: super::super::Rc::new(|_, _, _| {}),
+                        pointer: super::super::CodePointerCallbacks::default(),
+                        on_copy_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_enter_submodule: super::super::Rc::new(|_, _, _| {}),
+                        on_resolve_submodule_conflict: super::super::Rc::new(|_, _, _, _| {}),
+                        on_stage_selected: super::super::Rc::new(|_, _, _| {}),
+                        on_select_hunk: super::super::Rc::new(|_, _, _| {}),
+                        on_stage_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_unstage_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_discard_patch: super::super::Rc::new(|_, _, _| {}),
+                        on_save_resolved: super::super::Rc::new(|_, _, _, _| {}),
+                        on_close: super::super::Rc::new(|_, _, _| {}),
+                        image_view: super::super::ImageViewCallbacks {
+                            on_zoom_in: super::super::Rc::new(|_, _| {}),
+                            on_zoom_out: super::super::Rc::new(|_, _| {}),
+                            on_reset: super::super::Rc::new(|_, _| {}),
+                            on_wheel_zoom: super::super::Rc::new(|_, _, _| {}),
+                            on_pinch_zoom: super::super::Rc::new(|_, _, _| {}),
+                            on_drag_start: super::super::Rc::new(|_, _, _, _| {}),
+                            on_drag_move: super::super::Rc::new(|_, _, _, _| {}),
+                            on_drag_end: super::super::Rc::new(|_, _| {}),
                         },
                         on_request_redraw: None,
                     },
@@ -607,13 +607,13 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
             content: format!("let line_{line} = {line};"),
         })
         .collect();
-    let file_blame = super::Arc::new(githunk_core::FileBlame {
+    let file_blame = super::super::Arc::new(githunk_core::FileBlame {
         lines,
         min_time: 1_700_000_000,
         max_time: 1_700_000_000,
     });
     let scroll_handle = gpui_kit::UniformListScrollHandle::new();
-    let expanded = super::DiffLinePosition::new("a.rs", super::DiffSide::Modified, 1);
+    let expanded = super::super::DiffLinePosition::new("a.rs", super::super::DiffSide::Modified, 1);
     let (view, vcx) = cx.add_window_view({
         let scroll_handle = scroll_handle.clone();
         move |_, _| Harness {
@@ -675,343 +675,3 @@ fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
     assert_eq!(opened, Some(oid));
 }
 
-#[test]
-fn bottom_spacer_matches_vscode_viewport_minus_one_row() {
-    use gpui_kit::px;
-    assert_eq!(
-        super::compute_bottom_spacer_height(px(600.0), px(20.0)),
-        px(580.0)
-    );
-    assert_eq!(
-        super::compute_bottom_spacer_height(px(16.0), px(20.0)),
-        px(0.0)
-    );
-    assert_eq!(super::compute_bottom_spacer_rows(px(600.0), px(20.0)), 29);
-    assert_eq!(super::compute_bottom_spacer_rows(px(615.0), px(20.0)), 29);
-    assert_eq!(super::compute_bottom_spacer_rows(px(20.0), px(20.0)), 0);
-    assert_eq!(super::compute_bottom_spacer_rows(px(10.0), px(20.0)), 0);
-}
-
-#[test]
-fn bottom_spacer_border_mask_x_range_excludes_vertical_scrollbar_track() {
-    use gpui_kit::px;
-    let sb = gpui_kit::component::scroll::Scrollbar::width();
-
-    // Full-width (Unified / File Preview) and Split right-pane spacers stop
-    // before the vertical scrollbar track so the thumb is never bisected.
-    assert_eq!(
-        super::bottom_spacer_border_mask_x_range(px(0.0), px(900.0), px(0.0), px(900.0), sb),
-        Some((px(0.0), px(900.0) - sb))
-    );
-    assert_eq!(
-        super::bottom_spacer_border_mask_x_range(px(450.0), px(900.0), px(0.0), px(900.0), sb),
-        Some((px(450.0), px(900.0) - sb))
-    );
-
-    // Split left-pane spacer is already left of the scrollbar and stays intact.
-    assert_eq!(
-        super::bottom_spacer_border_mask_x_range(px(0.0), px(449.0), px(0.0), px(900.0), sb),
-        Some((px(0.0), px(449.0)))
-    );
-
-    // Very narrow viewport produces no mask quad.
-    assert_eq!(
-        super::bottom_spacer_border_mask_x_range(px(0.0), sb, px(0.0), sb, sb),
-        None
-    );
-}
-
-#[test]
-fn split_empty_side_matches_added_and_deleted_single_file_split_diffs() {
-    let added_diff = githunk_core::diff_engine::diff_blobs_with_presence(
-        Path::new("src/new_file.rs"),
-        None,
-        Some(b"fn hello() {}\n".as_slice()),
-    )
-    .unwrap();
-    let added_files = DiffFile::parse(&added_diff.patch).unwrap();
-    assert_eq!(
-        super::split_empty_side(DiffMode::Split, &added_files),
-        Some(super::SplitEmptySide::Left)
-    );
-    assert_eq!(
-        super::split_empty_side(DiffMode::Unified, &added_files),
-        None
-    );
-
-    let deleted_diff = githunk_core::diff_engine::diff_blobs_with_presence(
-        Path::new("src/old_file.rs"),
-        Some(b"fn goodbye() {}\n".as_slice()),
-        None,
-    )
-    .unwrap();
-    let deleted_files = DiffFile::parse(&deleted_diff.patch).unwrap();
-    assert_eq!(
-        super::split_empty_side(DiffMode::Split, &deleted_files),
-        Some(super::SplitEmptySide::Right)
-    );
-    assert_eq!(
-        super::split_empty_side(DiffMode::Unified, &deleted_files),
-        None
-    );
-
-    let modified_diff =
-        githunk_git_core::diff_contents(Path::new("src/existing.rs"), b"old\n", b"new\n").unwrap();
-    let modified_files = DiffFile::parse(&modified_diff.patch).unwrap();
-    assert_eq!(
-        super::split_empty_side(DiffMode::Split, &modified_files),
-        None
-    );
-}
-
-#[test]
-fn overview_marker_fractions_account_for_bottom_spacer_rows() {
-    let (top_without_spacer, height_without_spacer) =
-        super::compute_overview_marker_fractions(29, 30, 30, 0.0);
-    let (top_with_spacer, height_with_spacer) =
-        super::compute_overview_marker_fractions(29, 30, 30, 29.0);
-
-    assert!((top_without_spacer - (29.0 / 30.0)).abs() < 1e-5);
-    assert!((height_without_spacer - (1.0 / 30.0)).abs() < 1e-5);
-
-    assert!((top_with_spacer - (29.0 / 59.0)).abs() < 1e-5);
-    assert!((height_with_spacer - (1.0 / 59.0)).abs() < 1e-5);
-    assert!(top_with_spacer < top_without_spacer);
-
-    // Negative or zero denominators are handled safely.
-    assert_eq!(
-        super::compute_overview_marker_fractions(0, 1, 0, 0.0),
-        (0.0, 0.0)
-    );
-    let (top_neg, height_neg) = super::compute_overview_marker_fractions(5, 10, 20, -10.0);
-    assert!((top_neg - 0.25).abs() < 1e-5);
-    assert!((height_neg - 0.25).abs() < 1e-5);
-}
-
-#[test]
-fn overview_marker_opacity_is_translucent() {
-    let opacity = std::hint::black_box(super::DIFF_OVERVIEW_MARKER_OPACITY);
-    assert!(
-        opacity > 0.2 && opacity <= 0.5,
-        "overview marker opacity should be subtly translucent, got {opacity}",
-    );
-}
-
-#[test]
-fn split_divider_seam_x_aligns_with_left_pane_right_border() {
-    use gpui_kit::px;
-    assert_eq!(
-        super::split_divider_seam_x(px(10.0), px(800.0), 0.5),
-        Some(px(409.0))
-    );
-    assert_eq!(super::split_divider_seam_x(px(0.0), px(1.0), 0.5), None);
-}
-
-#[test]
-fn bottom_spacer_opposite_pane_x_range_excludes_seam_and_scrollbar() {
-    use gpui_kit::px;
-    let sb = px(12.0);
-    assert_eq!(
-        super::bottom_spacer_opposite_pane_x_range(
-            super::SplitEmptySide::Left,
-            px(409.0),
-            px(10.0),
-            px(810.0),
-            sb,
-        ),
-        Some((px(10.0), px(409.0)))
-    );
-    assert_eq!(
-        super::bottom_spacer_opposite_pane_x_range(
-            super::SplitEmptySide::Right,
-            px(409.0),
-            px(10.0),
-            px(810.0),
-            sb,
-        ),
-        Some((px(410.0), px(798.0)))
-    );
-    assert_eq!(
-        super::bottom_spacer_opposite_pane_x_range(
-            super::SplitEmptySide::Left,
-            px(10.0),
-            px(10.0),
-            px(810.0),
-            sb,
-        ),
-        None
-    );
-    assert_eq!(
-        super::bottom_spacer_opposite_pane_x_range(
-            super::SplitEmptySide::Right,
-            px(798.0),
-            px(10.0),
-            px(810.0),
-            sb,
-        ),
-        None
-    );
-}
-
-#[test]
-fn split_bottom_spacer_empty_opposite_side_detects_unpaired_trailing_lines() {
-    // Trailing pure additions (D=0, A=3): left cell stretches gray.
-    let trailing_add_patch = concat!(
-        "diff --git a/.cargo/config.toml b/.cargo/config.toml\n",
-        "--- a/.cargo/config.toml\n",
-        "+++ b/.cargo/config.toml\n",
-        "@@ -7,3 +7,6 @@\n",
-        " \n",
-        " [target.wasm32-unknown-unknown]\n",
-        " rustflags = []\n",
-        "+\n",
-        "+[env]\n",
-        "+MACOSX_DEPLOYMENT_TARGET = \"13.0\"\n",
-    );
-    let files = DiffFile::parse(trailing_add_patch).unwrap();
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Split,
-            &files,
-            Some(trailing_add_patch),
-        ),
-        Some(super::SplitEmptySide::Left)
-    );
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Unified,
-            &files,
-            Some(trailing_add_patch),
-        ),
-        None
-    );
-
-    // Trailing mixed change run with A > D (D=1, A=3): last addition is unpaired on left.
-    let more_adds_patch = concat!(
-        "diff --git a/a.rs b/a.rs\n",
-        "--- a/a.rs\n",
-        "+++ b/a.rs\n",
-        "@@ -1,2 +1,4 @@\n",
-        " ctx\n",
-        "-old\n",
-        "+new1\n",
-        "+new2\n",
-        "+new3\n",
-    );
-    let files = DiffFile::parse(more_adds_patch).unwrap();
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Split,
-            &files,
-            Some(more_adds_patch),
-        ),
-        Some(super::SplitEmptySide::Left)
-    );
-
-    // Trailing pure deletions (D=2, A=0): right cell stretches gray.
-    let trailing_del_patch = concat!(
-        "diff --git a/a.rs b/a.rs\n",
-        "--- a/a.rs\n",
-        "+++ b/a.rs\n",
-        "@@ -1,3 +1,1 @@\n",
-        " ctx\n",
-        "-old1\n",
-        "-old2\n",
-    );
-    let files = DiffFile::parse(trailing_del_patch).unwrap();
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Split,
-            &files,
-            Some(trailing_del_patch),
-        ),
-        Some(super::SplitEmptySide::Right)
-    );
-
-    // Trailing mixed change run with D >= A > 0: last source line is paired with a deletion.
-    for patch in [
-        concat!(
-            "diff --git a/a.rs b/a.rs\n",
-            "--- a/a.rs\n",
-            "+++ b/a.rs\n",
-            "@@ -1,3 +1,2 @@\n",
-            " ctx\n",
-            "-old1\n",
-            "-old2\n",
-            "+new1\n",
-        ),
-        concat!(
-            "diff --git a/a.rs b/a.rs\n",
-            "--- a/a.rs\n",
-            "+++ b/a.rs\n",
-            "@@ -1,3 +1,3 @@\n",
-            " ctx\n",
-            "-old1\n",
-            "-old2\n",
-            "+new1\n",
-            "+new2\n",
-        ),
-    ] {
-        let files = DiffFile::parse(patch).unwrap();
-        assert_eq!(
-            super::split_bottom_spacer_empty_opposite_side(
-                DiffMode::Split,
-                &files,
-                Some(patch),
-            ),
-            None
-        );
-    }
-
-    // Trailing context line is paired on both sides.
-    let trailing_ctx_patch = concat!(
-        "diff --git a/a.rs b/a.rs\n",
-        "--- a/a.rs\n",
-        "+++ b/a.rs\n",
-        "@@ -1,2 +1,3 @@\n",
-        "+added\n",
-        " ctx1\n",
-        " ctx2\n",
-    );
-    let files = DiffFile::parse(trailing_ctx_patch).unwrap();
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Split,
-            &files,
-            Some(trailing_ctx_patch),
-        ),
-        None
-    );
-
-    // Trailing no-newline marker does not hide the unpaired change run.
-    let no_newline_patch = concat!(
-        "diff --git a/a.rs b/a.rs\n",
-        "--- a/a.rs\n",
-        "+++ b/a.rs\n",
-        "@@ -1,1 +1,2 @@\n",
-        " ctx\n",
-        "+added\n",
-        "\\ No newline at end of file\n",
-    );
-    let files = DiffFile::parse(no_newline_patch).unwrap();
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Split,
-            &files,
-            Some(no_newline_patch),
-        ),
-        Some(super::SplitEmptySide::Left)
-    );
-
-    // Multi-file patch inspects only the last file's trailing hunk.
-    let multi_file_patch = format!("{trailing_add_patch}{trailing_del_patch}");
-    let files = DiffFile::parse(&multi_file_patch).unwrap();
-    assert_eq!(
-        super::split_bottom_spacer_empty_opposite_side(
-            DiffMode::Split,
-            &files,
-            Some(&multi_file_patch),
-        ),
-        Some(super::SplitEmptySide::Right)
-    );
-}

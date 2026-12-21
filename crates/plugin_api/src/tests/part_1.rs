@@ -1,0 +1,442 @@
+use super::*;
+use gpui_kit::assets::IconName;
+use std::cell::Cell;
+
+struct DepPlugin {
+    id: &'static str,
+    deps: &'static [&'static str],
+    fail_mount: bool,
+    events_seen: Rc<Cell<usize>>,
+}
+
+impl WorkbenchPlugin for DepPlugin {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn display_name(&self) -> String {
+        self.id.to_owned()
+    }
+
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: self.id,
+            display_name: self.id,
+            version: "1.0.0",
+            dependencies: self.deps,
+            activation: ActivationPolicy::Startup,
+            toggleable: false,
+        }
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        if self.fail_mount {
+            return Err(PluginError::MountFailed("boom".into()));
+        }
+        registrar.register_command(CommandSpec {
+            id: format!("{}.run", self.id),
+            category: "Test".into(),
+            label: format!("Run {}", self.id),
+            detail: None,
+            icon: IconName::Globe,
+            icon_path: None,
+            keywords: vec![self.id.into()],
+            disabled: false,
+            default_keybinding: Some(
+                KeybindingSpec::new("cmd-shift-k", KeybindingContext::ActiveRepo)
+                    .with_non_macos("ctrl-shift-k"),
+            ),
+        });
+        Ok(())
+    }
+
+    fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
+        self.events_seen.set(self.events_seen.get() + 1);
+    }
+}
+
+#[test]
+fn plugin_host_topological_sort_detects_cycles_and_missing_deps() {
+    let mut host = PluginHost::new();
+    host.register(Rc::new(DepPlugin {
+        id: "child",
+        deps: &["parent"],
+        fail_mount: false,
+        events_seen: Rc::new(Cell::new(0)),
+    }));
+    host.register(Rc::new(DepPlugin {
+        id: "parent",
+        deps: &[],
+        fail_mount: false,
+        events_seen: Rc::new(Cell::new(0)),
+    }));
+    let order = host.resolve_load_order().expect("valid DAG");
+    assert_eq!(order, vec!["parent", "child"]);
+
+    // Missing dependency
+    let mut missing = PluginHost::new();
+    missing.register(Rc::new(DepPlugin {
+        id: "orphan",
+        deps: &["nonexistent"],
+        fail_mount: false,
+        events_seen: Rc::new(Cell::new(0)),
+    }));
+    assert!(matches!(
+        missing.resolve_load_order(),
+        Err(PluginError::MissingDependency("nonexistent"))
+    ));
+
+    // Cycle detection
+    let mut cyclic = PluginHost::new();
+    cyclic.register(Rc::new(DepPlugin {
+        id: "a",
+        deps: &["b"],
+        fail_mount: false,
+        events_seen: Rc::new(Cell::new(0)),
+    }));
+    cyclic.register(Rc::new(DepPlugin {
+        id: "b",
+        deps: &["a"],
+        fail_mount: false,
+        events_seen: Rc::new(Cell::new(0)),
+    }));
+    assert!(matches!(
+        cyclic.resolve_load_order(),
+        Err(PluginError::CyclicDependency(_))
+    ));
+}
+
+#[test]
+fn service_registry_and_plugin_settings_store_isolate_correctly() {
+    #[derive(Debug, PartialEq, Eq)]
+    struct SharedForgeContext {
+        repo_slug: String,
+    }
+
+    struct SharedForgeKey;
+    impl ServiceKey for SharedForgeKey {
+        type Service = SharedForgeContext;
+    }
+
+    let services = ServiceRegistry::new();
+    assert!(!services.has::<SharedForgeKey>());
+    services.provide::<SharedForgeKey>(Rc::new(SharedForgeContext {
+        repo_slug: "jarven97/githunk".into(),
+    }));
+    assert!(services.has::<SharedForgeKey>());
+    assert_eq!(
+        services.get::<SharedForgeKey>().unwrap().repo_slug,
+        "jarven97/githunk"
+    );
+
+    let settings = PluginSettingsStore::default();
+    settings.set("pet", "quiet", serde_json::json!(true));
+    settings.set("forge", "quiet", serde_json::json!(false));
+    assert_eq!(settings.get("pet", "quiet"), Some(serde_json::json!(true)));
+    assert_eq!(
+        settings.get("forge", "quiet"),
+        Some(serde_json::json!(false))
+    );
+    assert_eq!(
+        plugin_secret_key("forge", "github.com"),
+        "plugin:forge:github.com"
+    );
+}
+
+#[test]
+fn file_icon_registry_caches_and_resolves_json_theme_priorities() {
+    let json = r#"{
+        "id": "demo-theme",
+        "name": "Demo Theme",
+        "iconDefinitions": {
+            "_file": { "iconPath": "./icons/file.svg" },
+            "_folder": { "iconPath": "./icons/folder.svg" },
+            "_folder_open": { "iconPath": "./icons/folder-open.svg" },
+            "_rust": { "iconPath": "./icons/rust.svg" },
+            "_cargo": { "iconPath": "./icons/cargo.svg" },
+            "_ci": { "iconPath": "./icons/ci.svg" },
+            "_rust_light": { "iconPath": "./icons/rust-light.svg" }
+        },
+        "file": "_file",
+        "folder": "_folder",
+        "folderExpanded": "_folder_open",
+        "filePaths": { ".github/workflows/ci.yml": "_ci" },
+        "fileNames": { "cargo.toml": "_cargo" },
+        "fileExtensions": { "rs": "_rust" },
+        "light": {
+            "fileExtensions": { "rs": "_rust_light" }
+        }
+    }"#;
+
+    let provider =
+        JsonFileIconThemeProvider::from_json("demo-theme", json, "/themes/demo").expect("json");
+    let mut registry = FileIconRegistry::new();
+    registry.register(Rc::new(provider));
+
+    // 1. Exact relative path beats everything
+    let ci = registry.resolve(&FileIconQuery::for_file(".github/workflows/ci.yml"), true);
+    assert_eq!(
+        ci,
+        Some(ResolvedFileIcon::SvgAsset {
+            path: "/themes/demo/icons/ci.svg".into(),
+            tint: None,
+        })
+    );
+
+    // 2. Exact filename beats extension
+    let cargo = registry.resolve(&FileIconQuery::for_file("crates/app/Cargo.toml"), true);
+    assert_eq!(
+        cargo,
+        Some(ResolvedFileIcon::SvgAsset {
+            path: "/themes/demo/icons/cargo.svg".into(),
+            tint: None,
+        })
+    );
+
+    // 3. Extension dark vs light override
+    let rs_dark = registry.resolve(&FileIconQuery::for_file("src/main.rs"), true);
+    assert_eq!(
+        rs_dark,
+        Some(ResolvedFileIcon::SvgAsset {
+            path: "/themes/demo/icons/rust.svg".into(),
+            tint: None,
+        })
+    );
+    let rs_light = registry.resolve(&FileIconQuery::for_file("src/main.rs"), false);
+    assert_eq!(
+        rs_light,
+        Some(ResolvedFileIcon::SvgAsset {
+            path: "/themes/demo/icons/rust-light.svg".into(),
+            tint: None,
+        })
+    );
+
+    // 4. Directory collapsed vs expanded + cache invalidation
+    let dir_closed = registry.resolve(&FileIconQuery::for_dir("src", false), true);
+    assert_eq!(
+        dir_closed,
+        Some(ResolvedFileIcon::SvgAsset {
+            path: "/themes/demo/icons/folder.svg".into(),
+            tint: None,
+        })
+    );
+    let dir_open = registry.resolve(&FileIconQuery::for_dir("src", true), true);
+    assert_eq!(
+        dir_open,
+        Some(ResolvedFileIcon::SvgAsset {
+            path: "/themes/demo/icons/folder-open.svg".into(),
+            tint: None,
+        })
+    );
+    assert!(registry.cache_len() >= 6);
+    registry.invalidate_cache();
+    assert_eq!(registry.cache_len(), 0);
+}
+
+#[test]
+fn keybinding_spec_selects_platform_keystroke() {
+    let kb = KeybindingSpec::new("cmd-shift-g", KeybindingContext::ActiveRepo)
+        .with_non_macos("ctrl-shift-g");
+    assert_eq!(kb.effective_keystroke(true), "cmd-shift-g");
+    assert_eq!(kb.effective_keystroke(false), "ctrl-shift-g");
+}
+
+#[test]
+fn event_bus_records_bounded_history_and_typed_command_markers() {
+    struct DemoCmd;
+    impl CommandMarker for DemoCmd {
+        const ID: &'static str = "demo.action";
+    }
+
+    let spec =
+        CommandSpec::for_marker::<DemoCmd>("Demo", "Run Demo", gpui_kit::assets::IconName::Globe)
+            .with_default_keybinding(KeybindingSpec::new("cmd-k", KeybindingContext::Global));
+
+    let mut bus = CommandBus::new();
+    bus.register(spec);
+    assert_eq!(bus.get(DemoCmd::ID).unwrap().label, "Run Demo");
+    assert_eq!(bus.keybindings().len(), 1);
+    assert_eq!(bus.keybindings()[0].0, DemoCmd::ID);
+
+    let mut event_bus = EventBus::new(16);
+    event_bus.record(WorkbenchEvent::Committed {
+        origin: RepoOrigin::Local,
+        worktree_path: PathBuf::from("/tmp/repo"),
+        summary: "feat: microkernel".into(),
+    });
+    event_bus.record(WorkbenchEvent::Pushed {
+        origin: RepoOrigin::Local,
+        worktree_path: PathBuf::from("/tmp/repo"),
+    });
+    assert_eq!(event_bus.recent().len(), 2);
+}
+
+struct LifecycleSpyPlugin {
+    id: &'static str,
+    activation: ActivationPolicy,
+    events: Rc<std::cell::RefCell<Vec<&'static str>>>,
+    unmounted: Rc<std::cell::RefCell<Vec<&'static str>>>,
+    dynamic_label: Option<&'static str>,
+}
+
+impl WorkbenchPlugin for LifecycleSpyPlugin {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+    fn display_name(&self) -> String {
+        self.id.to_owned()
+    }
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: self.id,
+            display_name: self.id,
+            version: "0.1.0",
+            dependencies: &[],
+            activation: self.activation,
+            toggleable: false,
+        }
+    }
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        struct SharedCmd;
+        impl CommandMarker for SharedCmd {
+            const ID: &'static str = "shared.cmd";
+        }
+        if self.dynamic_label.is_some() {
+            registrar.register_command(CommandSpec::for_marker::<SharedCmd>(
+                "Test",
+                "Static Label",
+                gpui_kit::assets::IconName::Globe,
+            ));
+        }
+        Ok(())
+    }
+    fn on_unmount(&self, _cx: &mut App) {
+        self.unmounted.borrow_mut().push(self.id);
+    }
+    fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
+        self.events.borrow_mut().push(self.id);
+    }
+    fn commands(&self, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        struct SharedCmd;
+        impl CommandMarker for SharedCmd {
+            const ID: &'static str = "shared.cmd";
+        }
+        match self.dynamic_label {
+            Some(label) => vec![CommandSpec::for_marker::<SharedCmd>(
+                "Test",
+                label,
+                gpui_kit::assets::IconName::Globe,
+            )],
+            None => Vec::new(),
+        }
+    }
+}
+
+pub(super) fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
+    let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
+        RepoOrigin::Local,
+    ));
+    PluginContext {
+        active_repo: None,
+        host: std::sync::Arc::new(githunk_platform::NoopAppHost),
+        router,
+        services: Rc::clone(host.services()),
+        settings: host.settings_store().scoped("test"),
+        reviews_dir: PathBuf::from("/tmp/reviews"),
+        open_repository: Rc::new(|_, _, _| {}),
+        refresh_active_tab: Rc::new(|_| {}),
+        notify: Rc::new(|_| {}),
+        open_sidebar_view: Rc::new(|_, _, _| {}),
+        open_clone_dialog: Rc::new(|_, _, _| {}),
+        nav: Rc::new(NoopShellNavigator),
+    }
+}
+
+#[gpui_kit::test]
+fn plugin_lifecycle_enforces_active_events_lazy_activation_and_reverse_unmount(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let unmounted = Rc::new(std::cell::RefCell::new(Vec::new()));
+
+    let mut host = PluginHost::new();
+    host.register(Rc::new(LifecycleSpyPlugin {
+        id: "p.view",
+        activation: ActivationPolicy::OnViewOpen("terminal"),
+        events: Rc::clone(&events),
+        unmounted: Rc::clone(&unmounted),
+        dynamic_label: Some("Dynamic Override"),
+    }));
+    host.register(Rc::new(LifecycleSpyPlugin {
+        id: "p.origin",
+        activation: ActivationPolicy::OnOriginKind("remote_web"),
+        events: Rc::clone(&events),
+        unmounted: Rc::clone(&unmounted),
+        dynamic_label: None,
+    }));
+
+    // Registered (unmounted) plugins must NOT receive events.
+    let ctx = dummy_plugin_context(&host);
+    cx.update(|cx| {
+        host.emit_event(
+            WorkbenchEvent::RepoOpened {
+                origin: RepoOrigin::Local,
+                worktree_path: PathBuf::from("/tmp/a"),
+            },
+            &ctx,
+            cx,
+        );
+    });
+    assert!(events.borrow().is_empty());
+
+    // Mount puts lazy plugins into Mounted state (still inactive).
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+    });
+    assert_eq!(host.status("p.view"), Some(&PluginStatus::Mounted));
+    assert_eq!(host.status("p.origin"), Some(&PluginStatus::Mounted));
+
+    // Opening the "terminal" view activates p.view.
+    host.notify_view_opened("terminal");
+    assert_eq!(host.status("p.view"), Some(&PluginStatus::Active));
+    assert_eq!(host.status("p.origin"), Some(&PluginStatus::Mounted));
+
+    // Opening a RemoteWeb repo activates p.origin via origin.kind_id().
+    cx.update(|cx| {
+        host.emit_event(
+            WorkbenchEvent::RepoOpened {
+                origin: RepoOrigin::RemoteWeb {
+                    endpoint: "remote-web".into(),
+                },
+                worktree_path: PathBuf::from("/tmp/b"),
+            },
+            &ctx,
+            cx,
+        );
+    });
+    assert_eq!(host.status("p.origin"), Some(&PluginStatus::Active));
+    assert_eq!(*events.borrow(), vec!["p.view", "p.origin"]);
+
+    // collect_commands overrides static command with dynamic command in O(N).
+    let read_ctx = ctx.read();
+    let cmds = host.collect_commands(&read_ctx);
+    assert_eq!(cmds.len(), 1);
+    assert_eq!(cmds[0].label, "Dynamic Override");
+
+    // unmount_all invokes plugins in reverse order.
+    cx.update(|cx| {
+        host.unmount_all(cx);
+    });
+    assert_eq!(*unmounted.borrow(), vec!["p.origin", "p.view"]);
+    assert_eq!(host.status("p.view"), Some(&PluginStatus::Unmounted));
+    assert_eq!(host.status("p.origin"), Some(&PluginStatus::Unmounted));
+}
+
