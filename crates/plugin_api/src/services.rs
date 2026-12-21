@@ -26,6 +26,7 @@ pub trait ServiceKey: 'static {
 #[derive(Default)]
 pub struct ServiceRegistry {
     services: RefCell<HashMap<TypeId, Box<dyn Any>>>,
+    owners: RefCell<HashMap<TypeId, &'static str>>,
 }
 
 impl ServiceRegistry {
@@ -35,9 +36,21 @@ impl ServiceRegistry {
 
     /// Registers or replaces the service bound to [`ServiceKey`] `K`.
     pub fn provide<K: ServiceKey>(&self, service: Rc<K::Service>) {
+        let type_id = TypeId::of::<K>();
         self.services
             .borrow_mut()
-            .insert(TypeId::of::<K>(), Box::new(service));
+            .insert(type_id, Box::new(service));
+        self.owners.borrow_mut().remove(&type_id);
+    }
+
+    /// Registers or replaces the service bound to [`ServiceKey`] `K` and
+    /// attributes ownership to `owner` so it can be reclaimed on deactivation.
+    pub fn provide_owned<K: ServiceKey>(&self, owner: &'static str, service: Rc<K::Service>) {
+        let type_id = TypeId::of::<K>();
+        self.services
+            .borrow_mut()
+            .insert(type_id, Box::new(service));
+        self.owners.borrow_mut().insert(type_id, owner);
     }
 
     /// Looks up the service bound to [`ServiceKey`] `K`.
@@ -54,10 +67,29 @@ impl ServiceRegistry {
     }
 
     pub fn remove<K: ServiceKey>(&self) -> bool {
-        self.services
-            .borrow_mut()
-            .remove(&TypeId::of::<K>())
-            .is_some()
+        let type_id = TypeId::of::<K>();
+        self.owners.borrow_mut().remove(&type_id);
+        self.services.borrow_mut().remove(&type_id).is_some()
+    }
+
+    /// Removes all services owned by `owner`, returning how many were dropped.
+    pub fn remove_by_owner(&self, owner: &str) -> usize {
+        let ids: Vec<TypeId> = self
+            .owners
+            .borrow()
+            .iter()
+            .filter_map(|(id, o)| (*o == owner).then_some(*id))
+            .collect();
+        let mut services = self.services.borrow_mut();
+        let mut owners = self.owners.borrow_mut();
+        let mut removed = 0;
+        for id in ids {
+            owners.remove(&id);
+            if services.remove(&id).is_some() {
+                removed += 1;
+            }
+        }
+        removed
     }
 }
 

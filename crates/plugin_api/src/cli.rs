@@ -200,6 +200,10 @@ pub trait ShellNavigator {
 
     /// Triggers an asynchronous refresh of the shared user activity summary.
     fn refresh_activity_summary(&self, _cx: &mut App) {}
+
+    /// Enables or disables a toggleable plugin at runtime, persisting the
+    /// preference and running its `on_activate` / `on_deactivate` hook.
+    fn set_plugin_enabled(&self, _plugin_id: &'static str, _enabled: bool, _cx: &mut App) {}
 }
 
 /// Service wrapper exposing [`ShellNavigator`] through [`crate::ServiceRegistry`].

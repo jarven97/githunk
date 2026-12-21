@@ -25,6 +25,7 @@ impl WorkbenchPlugin for DepPlugin {
             version: "1.0.0",
             dependencies: self.deps,
             activation: ActivationPolicy::Startup,
+            toggleable: false,
         }
     }
 
@@ -296,6 +297,7 @@ impl WorkbenchPlugin for LifecycleSpyPlugin {
             version: "0.1.0",
             dependencies: &[],
             activation: self.activation,
+            toggleable: false,
         }
     }
     fn on_mount(
@@ -487,6 +489,7 @@ impl WorkbenchPlugin for EchoCliPlugin {
             version: "0.1.0",
             dependencies: &[],
             activation: ActivationPolicy::OnCliCommand("echo"),
+            toggleable: false,
         }
     }
     fn cli_commands(&self) -> &'static [CliCommandSpec] {
@@ -733,4 +736,228 @@ fn plugin_host_broadcasts_locale_and_syncs_newly_mounted_plugins(
     host.set_locale("en");
     assert_eq!(seen_a.borrow().last().map(String::as_str), Some("en"));
     assert_eq!(seen_b.borrow().last().map(String::as_str), Some("en"));
+}
+
+
+use gpui_kit::IntoElement as _;
+use std::cell::RefCell;
+
+struct ToggleService;
+struct ToggleServiceKey;
+impl ServiceKey for ToggleServiceKey {
+    type Service = ToggleService;
+}
+
+struct ToggleTestCommand;
+impl CommandMarker for ToggleTestCommand {
+    const ID: &'static str = "toggle.runtime_cmd";
+}
+
+struct ToggleTestStaticCommand;
+impl CommandMarker for ToggleTestStaticCommand {
+    const ID: &'static str = "toggle.static_cmd";
+}
+
+struct ToggleTestIconProvider;
+impl FileIconProvider for ToggleTestIconProvider {
+    fn id(&self) -> &'static str {
+        "toggle.icons"
+    }
+    fn display_name(&self) -> &str {
+        "Toggle Icons"
+    }
+    fn resolve(&self, _query: &FileIconQuery<'_>, _is_dark: bool) -> Option<ResolvedFileIcon> {
+        Some(ResolvedFileIcon::Builtin {
+            icon: IconName::FileCode,
+            color: None,
+        })
+    }
+}
+
+struct ToggleablePlugin {
+    id: &'static str,
+    deps: &'static [&'static str],
+    log: Rc<RefCell<Vec<&'static str>>>,
+    events_seen: Rc<RefCell<usize>>,
+}
+
+impl WorkbenchPlugin for ToggleablePlugin {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn display_name(&self) -> String {
+        self.id.to_owned()
+    }
+
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: self.id,
+            display_name: self.id,
+            version: "1.0.0",
+            dependencies: self.deps,
+            activation: ActivationPolicy::Startup,
+            toggleable: true,
+        }
+    }
+
+    fn should_activate(&self, settings: &PluginSettingsStore) -> bool {
+        settings
+            .get(self.id, "enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        self.log.borrow_mut().push("mount");
+        registrar.register_command(CommandSpec::for_marker::<ToggleTestStaticCommand>(
+            "Toggle",
+            "Static Wake",
+            IconName::Sparkles,
+        ));
+        Ok(())
+    }
+
+    fn on_activate(
+        &self,
+        registrar: &mut ActivePluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        self.log.borrow_mut().push("activate");
+        registrar.provide_service::<ToggleServiceKey>(Rc::new(ToggleService));
+        registrar.register_command(CommandSpec::for_marker::<ToggleTestCommand>(
+            "Toggle",
+            "Runtime Cmd",
+            IconName::Activity,
+        ));
+        registrar.register_file_icon_provider(Rc::new(ToggleTestIconProvider));
+        registrar.register_view(ViewContribution {
+            id: "toggle.status_bar",
+            plugin_id: self.id,
+            slot: ViewSlot::StatusBarWidget,
+            title: "Toggle".to_owned(),
+            icon: IconName::Activity,
+            order: 0,
+            render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+        });
+        registrar.register_view(ViewContribution {
+            id: "toggle.settings_header",
+            plugin_id: self.id,
+            slot: ViewSlot::SettingsPageHeader { page_id: self.id },
+            title: "Toggle Header".to_owned(),
+            icon: IconName::Activity,
+            order: 0,
+            render: Rc::new(|_, _, _| gpui_kit::div().into_any_element()),
+        });
+        Ok(())
+    }
+
+    fn on_deactivate(&self, _cx: &mut App) {
+        self.log.borrow_mut().push("deactivate");
+    }
+
+    fn on_event(&self, _event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {
+        *self.events_seen.borrow_mut() += 1;
+    }
+}
+
+#[gpui_kit::test]
+fn activate_deactivate_reclaims_runtime_resources_and_short_circuits_events(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let events_seen = Rc::new(RefCell::new(0));
+    let mut host = PluginHost::new();
+    host.register(Rc::new(ToggleablePlugin {
+        id: "p.toggle",
+        deps: &[],
+        log: Rc::clone(&log),
+        events_seen: Rc::clone(&events_seen),
+    }));
+
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+    });
+    assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Active));
+    assert_eq!(*log.borrow(), vec!["mount", "activate"]);
+    assert!(host.services().has::<ToggleServiceKey>());
+    assert!(host.command_bus().get(ToggleTestCommand::ID).is_some());
+    assert!(host.command_bus().get(ToggleTestStaticCommand::ID).is_some());
+    assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
+    assert_eq!(host.file_icons().providers().len(), 1);
+
+    let dummy_host: Arc<dyn githunk_platform::AppHost> = Arc::new(githunk_platform::NoopAppHost);
+    let router: Rc<dyn BackendRouter> = Rc::new(githunk_backend::CompositeBackendRouter::new(
+        RepoOrigin::Local,
+    ));
+    let ctx = PluginContext {
+        active_repo: None,
+        host: dummy_host,
+        router,
+        services: Rc::clone(host.services()),
+        settings: Rc::clone(host.settings_store()),
+        reviews_dir: std::path::PathBuf::new(),
+        open_repository: Rc::new(|_, _, _| {}),
+        refresh_active_tab: Rc::new(|_| {}),
+        notify: Rc::new(|_| {}),
+        open_sidebar_view: Rc::new(|_, _, _| {}),
+        open_clone_dialog: Rc::new(|_, _, _| {}),
+        nav: Rc::new(NoopShellNavigator),
+    };
+
+    cx.update(|cx| {
+        host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
+        assert_eq!(*events_seen.borrow(), 1);
+
+        assert!(host.deactivate_plugin("p.toggle", cx));
+        assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Disabled));
+        assert!(!host.services().has::<ToggleServiceKey>());
+        assert!(host.command_bus().get(ToggleTestCommand::ID).is_none());
+        assert!(host.command_bus().get(ToggleTestStaticCommand::ID).is_some());
+        assert!(host.views_for_slot(ViewSlot::StatusBarWidget).is_empty());
+        assert_eq!(host.settings_page_header_views().len(), 1);
+        assert!(host.file_icons().providers().is_empty());
+
+        host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
+        assert_eq!(*events_seen.borrow(), 1);
+
+        assert!(host.activate_plugin("p.toggle", cx).unwrap());
+        assert_eq!(host.status("p.toggle"), Some(&PluginStatus::Active));
+        assert!(host.services().has::<ToggleServiceKey>());
+        assert!(host.command_bus().get(ToggleTestCommand::ID).is_some());
+        assert_eq!(host.views_for_slot(ViewSlot::StatusBarWidget).len(), 1);
+        assert_eq!(host.file_icons().providers().len(), 1);
+
+        host.emit_event(WorkbenchEvent::TypingPulse, &ctx, cx);
+        assert_eq!(*events_seen.borrow(), 2);
+    });
+    assert_eq!(
+        *log.borrow(),
+        vec!["mount", "activate", "deactivate", "activate"]
+    );
+}
+
+#[gpui_kit::test]
+fn should_activate_false_skips_activation_on_mount(cx: &mut gpui_kit::TestAppContext) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut host = PluginHost::new();
+    host.settings_store()
+        .set("p.cond", "enabled", serde_json::Value::Bool(false));
+    host.register(Rc::new(ToggleablePlugin {
+        id: "p.cond",
+        deps: &[],
+        log: Rc::clone(&log),
+        events_seen: Rc::new(RefCell::new(0)),
+    }));
+
+    cx.update(|cx| {
+        host.mount_all(cx).unwrap();
+    });
+    assert_eq!(host.status("p.cond"), Some(&PluginStatus::Disabled));
+    assert_eq!(*log.borrow(), vec!["mount"]);
+    assert!(!host.services().has::<ToggleServiceKey>());
 }

@@ -93,6 +93,7 @@ struct IconCacheKey {
 /// hot-path lookup cache.
 pub struct FileIconRegistry {
     providers: Vec<Rc<dyn FileIconProvider>>,
+    owners: HashMap<String, &'static str>,
     active_provider_id: Option<String>,
     cache: RefCell<HashMap<IconCacheKey, Option<ResolvedFileIcon>>>,
 }
@@ -107,6 +108,7 @@ impl Clone for FileIconRegistry {
     fn clone(&self) -> Self {
         Self {
             providers: self.providers.clone(),
+            owners: self.owners.clone(),
             active_provider_id: self.active_provider_id.clone(),
             cache: RefCell::new(HashMap::new()),
         }
@@ -117,6 +119,7 @@ impl FileIconRegistry {
     pub fn new() -> Self {
         Self {
             providers: Vec::new(),
+            owners: HashMap::new(),
             active_provider_id: None,
             cache: RefCell::new(HashMap::new()),
         }
@@ -129,10 +132,43 @@ impl FileIconRegistry {
         } else {
             self.providers.push(provider);
         }
+        self.owners.remove(id);
         if self.active_provider_id.is_none() {
             self.active_provider_id = Some(id.to_owned());
         }
         self.invalidate_cache();
+    }
+
+    /// Registers a provider attributed to `owner` so it can be removed when
+    /// the owning plugin deactivates.
+    pub fn register_owned(&mut self, owner: &'static str, provider: Rc<dyn FileIconProvider>) {
+        let id = provider.id();
+        self.register(provider);
+        self.owners.insert(id.to_owned(), owner);
+    }
+
+    /// Removes all providers owned by `owner`, invalidating the lookup cache
+    /// and falling back `active_provider_id` to the first remaining provider.
+    pub fn unregister_by_owner(&mut self, owner: &str) -> usize {
+        let mut removed = 0;
+        self.providers.retain(|p| {
+            let id = p.id();
+            let drop_it = self.owners.get(id).is_some_and(|o| *o == owner);
+            if drop_it {
+                self.owners.remove(id);
+                removed += 1;
+            }
+            !drop_it
+        });
+        if removed > 0 {
+            if let Some(active) = &self.active_provider_id
+                && !self.providers.iter().any(|p| p.id() == active)
+            {
+                self.active_provider_id = self.providers.first().map(|p| p.id().to_owned());
+            }
+            self.invalidate_cache();
+        }
+        removed
     }
 
     pub fn set_active_provider(&mut self, id: &str) -> bool {

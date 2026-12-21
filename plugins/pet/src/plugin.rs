@@ -543,6 +543,7 @@ impl WorkbenchPlugin for PetPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
+            toggleable: false,
         }
     }
 

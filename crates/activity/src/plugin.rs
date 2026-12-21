@@ -56,6 +56,7 @@ impl WorkbenchPlugin for ActivityPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
+            toggleable: false,
         }
     }
 

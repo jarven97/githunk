@@ -182,6 +182,12 @@ pub enum WorkbenchEvent {
         key: String,
         value: serde_json::Value,
     },
+    PluginActivated {
+        plugin_id: String,
+    },
+    PluginDeactivated {
+        plugin_id: String,
+    },
     BusyStateChanged {
         busy: bool,
         label: Option<String>,

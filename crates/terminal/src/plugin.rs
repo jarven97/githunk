@@ -67,6 +67,7 @@ impl WorkbenchPlugin for TerminalPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::OnViewOpen("terminal"),
+            toggleable: false,
         }
     }
 

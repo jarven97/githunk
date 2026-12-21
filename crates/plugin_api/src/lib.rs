@@ -69,6 +69,7 @@ pub struct PluginManifest {
     pub version: &'static str,
     pub dependencies: &'static [&'static str],
     pub activation: ActivationPolicy,
+    pub toggleable: bool,
 }
 
 impl PluginManifest {
@@ -79,7 +80,13 @@ impl PluginManifest {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
+            toggleable: false,
         }
+    }
+
+    pub fn with_toggleable(mut self, toggleable: bool) -> Self {
+        self.toggleable = toggleable;
+        self
     }
 }
 
@@ -93,6 +100,8 @@ pub enum PluginError {
     CyclicDependency(&'static str),
     #[error("plugin mount failed: {0}")]
     MountFailed(String),
+    #[error("plugin activation failed: {0}")]
+    ActivateFailed(String),
 }
 
 /// Runtime lifecycle state of a registered plugin.
@@ -101,6 +110,7 @@ pub enum PluginStatus {
     Registered,
     Mounted,
     Active,
+    Disabled,
     Failed(String),
     Unmounted,
 }
@@ -246,7 +256,7 @@ impl<'a> PluginRegistrar<'a> {
     }
 
     pub fn register_command(&mut self, spec: CommandSpec) {
-        self.commands.register(spec);
+        self.commands.register_owned(self.plugin_id, spec);
     }
 
     pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
@@ -274,7 +284,7 @@ impl<'a> PluginRegistrar<'a> {
     }
 
     pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
-        self.file_icons.register(provider);
+        self.file_icons.register_owned(self.plugin_id, provider);
     }
 
     pub fn register_settings_section(&mut self, section: SettingsSectionSpec) {
@@ -286,8 +296,63 @@ impl<'a> PluginRegistrar<'a> {
     }
 }
 
+/// Registrar passed to [`WorkbenchPlugin::on_activate`]. Every command,
+/// shortcut, view, file icon provider, and service registered here is tagged
+/// with `plugin_id` and automatically reclaimed when the plugin deactivates.
+pub struct ActivePluginRegistrar<'a> {
+    plugin_id: &'static str,
+    commands: &'a mut CommandBus,
+    shortcuts: &'a mut Vec<PluginShortcutSpec>,
+    views: &'a mut Vec<ViewContribution>,
+    file_icons: &'a mut FileIconRegistry,
+    settings_store: &'a Rc<PluginSettingsStore>,
+    services: &'a Rc<ServiceRegistry>,
+}
+
+impl<'a> ActivePluginRegistrar<'a> {
+    pub fn plugin_id(&self) -> &'static str {
+        self.plugin_id
+    }
+
+    pub fn settings(&self) -> &Rc<PluginSettingsStore> {
+        self.settings_store
+    }
+
+    pub fn services(&self) -> &Rc<ServiceRegistry> {
+        self.services
+    }
+
+    pub fn register_command(&mut self, spec: CommandSpec) {
+        self.commands.register_runtime(self.plugin_id, spec);
+    }
+
+    pub fn register_shortcut(&mut self, spec: PluginShortcutSpec) {
+        if let Some(existing) = self
+            .shortcuts
+            .iter_mut()
+            .find(|s| s.command_id == spec.command_id)
+        {
+            *existing = spec;
+        } else {
+            self.shortcuts.push(spec);
+        }
+    }
+
+    pub fn register_view(&mut self, view: ViewContribution) {
+        self.views.push(view);
+    }
+
+    pub fn register_file_icon_provider(&mut self, provider: Rc<dyn FileIconProvider>) {
+        self.file_icons.register_owned(self.plugin_id, provider);
+    }
+
+    pub fn provide_service<K: ServiceKey>(&mut self, service: Rc<K::Service>) {
+        self.services.provide_owned::<K>(self.plugin_id, service);
+    }
+}
+
 /// Unified microkernel plugin contract implemented by both built-in modules
-/// (Terminal, Pet, Activity, LogPanel, BuiltinIconPack) and external extensions
+/// (Terminal, Pet, Activity, LogPanel, ThemePlugin) and external extensions
 /// (Remote-SSH, Forge GitHub/GitLab, AI Review).
 pub trait WorkbenchPlugin: 'static {
     fn id(&self) -> &'static str;
@@ -299,6 +364,9 @@ pub trait WorkbenchPlugin: 'static {
     }
 
     /// Static mount hook executed once in dependency topological order.
+    ///
+    /// Use this for lightweight declarations that must stay visible even when
+    /// the plugin is disabled (e.g. settings pages and wake-up commands).
     fn on_mount(
         &self,
         _registrar: &mut PluginRegistrar<'_>,
@@ -306,6 +374,30 @@ pub trait WorkbenchPlugin: 'static {
     ) -> Result<(), PluginError> {
         Ok(())
     }
+
+    /// Declarative condition checked after settings are loaded (analogous to
+    /// Vite's `apply`). Returning `false` keeps the plugin in `Disabled` state
+    /// without invoking [`Self::on_activate`].
+    fn should_activate(&self, _settings: &PluginSettingsStore) -> bool {
+        true
+    }
+
+    /// Runtime activation hook invoked on startup (when enabled and
+    /// [`Self::should_activate`] returns `true`), on lazy trigger, or when the
+    /// user re-enables the plugin in settings.
+    fn on_activate(
+        &self,
+        _registrar: &mut ActivePluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
+        Ok(())
+    }
+
+    /// Runtime deactivation hook invoked when the plugin is disabled in
+    /// settings or before unmounting at shutdown. Release owned GPUI entities
+    /// and subscriptions here; host-registered runtime items are reclaimed
+    /// automatically.
+    fn on_deactivate(&self, _cx: &mut App) {}
 
     /// Cleanup hook invoked when the host unmounts plugins.
     fn on_unmount(&self, _cx: &mut App) {}

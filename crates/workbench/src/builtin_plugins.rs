@@ -52,6 +52,7 @@ impl WorkbenchPlugin for LogPanelPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
+            toggleable: false,
         }
     }
 

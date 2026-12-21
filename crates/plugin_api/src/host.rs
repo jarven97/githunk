@@ -12,13 +12,17 @@ struct RegisteredPlugin {
 }
 
 /// Microkernel plugin host owning lifecycle ordering, fault isolation,
-/// command/view/icon/settings registries, event bus, and cross-plugin services.
+/// hot activate/deactivate, command/view/icon/settings registries, event bus,
+/// and cross-plugin services.
 pub struct PluginHost {
     entries: Vec<RegisteredPlugin>,
+    disabled_plugins: HashSet<String>,
     command_bus: CommandBus,
     shortcuts: Vec<PluginShortcutSpec>,
+    runtime_shortcut_ids: HashSet<String>,
     cli_registry: CliCommandRegistry,
     views: Vec<ViewContribution>,
+    runtime_view_ids: HashSet<&'static str>,
     file_icons: FileIconRegistry,
     settings_sections: Vec<SettingsSectionSpec>,
     settings_store: Rc<PluginSettingsStore>,
@@ -37,10 +41,13 @@ impl PluginHost {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            disabled_plugins: HashSet::new(),
             command_bus: CommandBus::new(),
             shortcuts: Vec::new(),
+            runtime_shortcut_ids: HashSet::new(),
             cli_registry: CliCommandRegistry::new(),
             views: Vec::new(),
+            runtime_view_ids: HashSet::new(),
             file_icons: FileIconRegistry::new(),
             settings_sections: Vec::new(),
             settings_store: Rc::new(PluginSettingsStore::default()),
@@ -48,6 +55,24 @@ impl PluginHost {
             event_bus: EventBus::new(128),
             current_locale: "en".to_owned(),
         }
+    }
+
+    /// Configures the initial set of user-disabled plugin IDs before mounting.
+    pub fn set_disabled_plugins(&mut self, disabled: impl IntoIterator<Item = String>) {
+        self.disabled_plugins = disabled.into_iter().collect();
+    }
+
+    /// Returns `true` if `id` is currently marked disabled by the user.
+    pub fn is_plugin_disabled(&self, id: &str) -> bool {
+        self.disabled_plugins.contains(id)
+    }
+
+    /// Returns a snapshot of all registered plugin manifests and statuses.
+    pub fn plugin_entries(&self) -> Vec<(Rc<dyn WorkbenchPlugin>, PluginManifest, PluginStatus)> {
+        self.entries
+            .iter()
+            .map(|e| (Rc::clone(&e.plugin), e.manifest.clone(), e.status.clone()))
+            .collect()
     }
 
     /// Updates the host locale and broadcasts it to every registered plugin.
@@ -140,6 +165,13 @@ impl PluginHost {
         &self.event_bus
     }
 
+    fn is_entry_callable(status: &PluginStatus) -> bool {
+        !matches!(
+            status,
+            PluginStatus::Failed(_) | PluginStatus::Unmounted | PluginStatus::Disabled
+        )
+    }
+
     /// Returns registered plugin IDs ordered by dependency topology. Returns an
     /// error if a declared dependency is missing or cyclic.
     pub fn resolve_load_order(&self) -> Result<Vec<&'static str>, PluginError> {
@@ -190,8 +222,10 @@ impl PluginHost {
         Ok(order)
     }
 
-    /// Mounts all unmounted plugins in topological dependency order with fault
-    /// isolation, returning any newly registered [`OriginBackendProvider`]s.
+    /// Mounts all unmounted plugins in two phases:
+    /// 1. Static `on_mount` in topological order (settings pages, wake commands).
+    /// 2. Runtime `on_activate` for `Startup` plugins that are not disabled and
+    ///    pass [`WorkbenchPlugin::should_activate`].
     pub fn mount_all(
         &mut self,
         cx: &mut App,
@@ -199,8 +233,8 @@ impl PluginHost {
         let order = self.resolve_load_order()?;
         let mut new_backends = Vec::new();
 
-        for id in order {
-            let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
+        for id in &order {
+            let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == *id) else {
                 continue;
             };
             if self.entries[idx].status != PluginStatus::Registered {
@@ -226,7 +260,6 @@ impl PluginHost {
 
             let plugin = Rc::clone(&self.entries[idx].plugin);
             plugin.set_locale(&self.current_locale);
-            let activation = self.entries[idx].manifest.activation;
             if let Some(provider) = plugin.origin_backend() {
                 new_backends.push(provider);
             }
@@ -248,10 +281,7 @@ impl PluginHost {
             };
             match plugin.on_mount(&mut registrar, cx) {
                 Ok(()) => {
-                    self.entries[idx].status = match activation {
-                        ActivationPolicy::Startup => PluginStatus::Active,
-                        _ => PluginStatus::Mounted,
-                    };
+                    self.entries[idx].status = PluginStatus::Mounted;
                 }
                 Err(err) => {
                     log::warn!("plugin '{id}' failed to mount: {err}");
@@ -259,6 +289,29 @@ impl PluginHost {
                 }
             }
         }
+
+        // Phase 2: activate eligible Startup plugins (and mark disabled ones).
+        for id in order {
+            let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
+                continue;
+            };
+            if self.entries[idx].status != PluginStatus::Mounted {
+                continue;
+            }
+            let user_disabled =
+                self.entries[idx].manifest.toggleable && self.disabled_plugins.contains(id);
+            let should_apply = self.entries[idx].plugin.should_activate(&self.settings_store);
+            if user_disabled || !should_apply {
+                self.entries[idx].status = PluginStatus::Disabled;
+                continue;
+            }
+            if self.entries[idx].manifest.activation == ActivationPolicy::Startup
+                && let Err(err) = self.activate_plugin_internal(id, cx)
+            {
+                log::warn!("plugin '{id}' failed to activate: {err}");
+            }
+        }
+
         self.views.sort_by_key(|v| v.order);
         Ok(new_backends)
     }
@@ -280,6 +333,7 @@ impl PluginHost {
         let plugin = Rc::clone(&self.entries[idx].plugin);
         plugin.set_locale(&self.current_locale);
         let activation = self.entries[idx].manifest.activation;
+        let toggleable = self.entries[idx].manifest.toggleable;
         if let Some(provider) = plugin.origin_backend() {
             new_backends.push(provider);
         }
@@ -300,10 +354,16 @@ impl PluginHost {
         };
         match plugin.on_mount(&mut registrar, cx) {
             Ok(()) => {
-                self.entries[idx].status = match activation {
-                    ActivationPolicy::Startup => PluginStatus::Active,
-                    _ => PluginStatus::Mounted,
-                };
+                self.entries[idx].status = PluginStatus::Mounted;
+                let user_disabled = toggleable && self.disabled_plugins.contains(id);
+                let should_apply = plugin.should_activate(&self.settings_store);
+                if user_disabled || !should_apply {
+                    self.entries[idx].status = PluginStatus::Disabled;
+                } else if activation == ActivationPolicy::Startup
+                    && let Err(err) = self.activate_plugin_internal(id, cx)
+                {
+                    log::warn!("plugin '{id}' failed to activate: {err}");
+                }
             }
             Err(err) => {
                 log::warn!("plugin '{id}' failed to mount: {err}");
@@ -314,12 +374,202 @@ impl PluginHost {
         new_backends
     }
 
-    /// Unmounts all plugins in reverse registration order.
+    fn activate_plugin_internal(
+        &mut self,
+        id: &'static str,
+        cx: &mut App,
+    ) -> Result<(), PluginError> {
+        let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
+            return Err(PluginError::MissingDependency(id));
+        };
+        if self.entries[idx].status == PluginStatus::Active {
+            return Ok(());
+        }
+        if matches!(
+            self.entries[idx].status,
+            PluginStatus::Failed(_) | PluginStatus::Unmounted | PluginStatus::Registered
+        ) {
+            return Ok(());
+        }
+
+        // Check that all declared dependencies are active.
+        let deps: Vec<&'static str> = self.entries[idx].manifest.dependencies.to_vec();
+        for dep in deps {
+            let dep_active = self
+                .entries
+                .iter()
+                .find(|e| e.plugin.id() == dep)
+                .is_some_and(|e| e.status == PluginStatus::Active);
+            if !dep_active {
+                return Err(PluginError::MissingDependency(dep));
+            }
+        }
+
+        let plugin = Rc::clone(&self.entries[idx].plugin);
+        let prev_view_ids: HashSet<&'static str> = self.views.iter().map(|v| v.id).collect();
+        let prev_shortcut_ids: HashSet<String> =
+            self.shortcuts.iter().map(|s| s.command_id.clone()).collect();
+
+        let mut registrar = ActivePluginRegistrar {
+            plugin_id: id,
+            commands: &mut self.command_bus,
+            shortcuts: &mut self.shortcuts,
+            views: &mut self.views,
+            file_icons: &mut self.file_icons,
+            settings_store: &self.settings_store,
+            services: &self.services,
+        };
+        match plugin.on_activate(&mut registrar, cx) {
+            Ok(()) => {
+                for view in &self.views {
+                    if view.plugin_id == id && !prev_view_ids.contains(view.id) {
+                        self.runtime_view_ids.insert(view.id);
+                    }
+                }
+                for shortcut in &self.shortcuts {
+                    if shortcut.plugin_id == id && !prev_shortcut_ids.contains(&shortcut.command_id)
+                    {
+                        self.runtime_shortcut_ids.insert(shortcut.command_id.clone());
+                    }
+                }
+                self.views.sort_by_key(|v| v.order);
+                self.entries[idx].status = PluginStatus::Active;
+                self.event_bus.record(WorkbenchEvent::PluginActivated {
+                    plugin_id: id.to_owned(),
+                });
+                Ok(())
+            }
+            Err(err) => {
+                self.entries[idx].status = PluginStatus::Failed(err.to_string());
+                Err(err)
+            }
+        }
+    }
+
+    /// Activates a mounted or disabled plugin at runtime (removing it from
+    /// `disabled_plugins`). Returns `Ok(true)` if the plugin transitioned to
+    /// `Active`, `Ok(false)` if it was already active or not found.
+    pub fn activate_plugin(&mut self, id: &str, cx: &mut App) -> Result<bool, PluginError> {
+        let Some(static_id) = self
+            .entries
+            .iter()
+            .find(|e| e.plugin.id() == id)
+            .map(|e| e.plugin.id())
+        else {
+            return Ok(false);
+        };
+        self.disabled_plugins.remove(id);
+        let was_active = self
+            .entries
+            .iter()
+            .find(|e| e.plugin.id() == static_id)
+            .is_some_and(|e| e.status == PluginStatus::Active);
+        if was_active {
+            return Ok(false);
+        }
+        self.activate_plugin_internal(static_id, cx)?;
+        Ok(true)
+    }
+
+    /// Deactivates a plugin at runtime (adding it to `disabled_plugins`),
+    /// cascading to any active dependent plugins, invoking `on_deactivate`,
+    /// and automatically reclaiming its runtime views, commands, shortcuts,
+    /// file icon providers, and services.
+    pub fn deactivate_plugin(&mut self, id: &str, cx: &mut App) -> bool {
+        let Some(static_id) = self
+            .entries
+            .iter()
+            .find(|e| e.plugin.id() == id)
+            .map(|e| e.plugin.id())
+        else {
+            return false;
+        };
+        self.disabled_plugins.insert(static_id.to_owned());
+
+        // Cascade deactivate active dependents first.
+        let dependents: Vec<&'static str> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                e.status == PluginStatus::Active && e.manifest.dependencies.contains(&static_id)
+            })
+            .map(|e| e.plugin.id())
+            .collect();
+        for dep in dependents {
+            self.deactivate_plugin(dep, cx);
+        }
+
+        let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == static_id) else {
+            return false;
+        };
+        let was_active = self.entries[idx].status == PluginStatus::Active;
+        if was_active {
+            let plugin = Rc::clone(&self.entries[idx].plugin);
+            plugin.on_deactivate(cx);
+        }
+
+        self.reclaim_runtime_resources(static_id);
+        if !matches!(
+            self.entries[idx].status,
+            PluginStatus::Failed(_) | PluginStatus::Unmounted
+        ) {
+            self.entries[idx].status = PluginStatus::Disabled;
+        }
+        if was_active {
+            self.event_bus.record(WorkbenchEvent::PluginDeactivated {
+                plugin_id: static_id.to_owned(),
+            });
+        }
+        was_active
+    }
+
+    fn reclaim_runtime_resources(&mut self, plugin_id: &'static str) {
+        self.command_bus.remove_runtime_by_owner(plugin_id);
+        self.services.remove_by_owner(plugin_id);
+        self.file_icons.unregister_by_owner(plugin_id);
+
+        let rt_views = &mut self.runtime_view_ids;
+        self.views.retain(|v| {
+            let drop_it = v.plugin_id == plugin_id
+                && rt_views.contains(v.id)
+                && !matches!(v.slot, ViewSlot::SettingsPageHeader { .. });
+            if drop_it {
+                rt_views.remove(v.id);
+            }
+            !drop_it
+        });
+
+        let rt_shortcuts = &mut self.runtime_shortcut_ids;
+        self.shortcuts.retain(|s| {
+            let drop_it = s.plugin_id == plugin_id && rt_shortcuts.contains(&s.command_id);
+            if drop_it {
+                rt_shortcuts.remove(&s.command_id);
+            }
+            !drop_it
+        });
+    }
+
+    /// Unmounts all plugins in reverse registration order, calling
+    /// `on_deactivate` on active plugins first.
     pub fn unmount_all(&mut self, cx: &mut App) {
-        for entry in self.entries.iter_mut().rev() {
-            if matches!(entry.status, PluginStatus::Mounted | PluginStatus::Active) {
-                entry.plugin.on_unmount(cx);
-                entry.status = PluginStatus::Unmounted;
+        let ids: Vec<&'static str> = self.entries.iter().rev().map(|e| e.plugin.id()).collect();
+        for id in ids {
+            let Some(idx) = self.entries.iter().position(|e| e.plugin.id() == id) else {
+                continue;
+            };
+            let status = self.entries[idx].status.clone();
+            if status == PluginStatus::Active {
+                let plugin = Rc::clone(&self.entries[idx].plugin);
+                plugin.on_deactivate(cx);
+                self.reclaim_runtime_resources(id);
+            }
+            if matches!(
+                status,
+                PluginStatus::Mounted | PluginStatus::Active | PluginStatus::Disabled
+            ) {
+                let plugin = Rc::clone(&self.entries[idx].plugin);
+                plugin.on_unmount(cx);
+                self.entries[idx].status = PluginStatus::Unmounted;
             }
         }
     }
@@ -330,12 +580,19 @@ impl PluginHost {
         // Lazily activate OnOriginKind plugins when a matching repo opens.
         if let WorkbenchEvent::RepoOpened { ref origin, .. } = event {
             let kind = origin.kind_id();
-            for entry in &mut self.entries {
-                if entry.status == PluginStatus::Mounted
-                    && entry.manifest.activation == ActivationPolicy::OnOriginKind(kind)
-                {
-                    entry.status = PluginStatus::Active;
-                }
+            let to_activate: Vec<&'static str> = self
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.status == PluginStatus::Mounted
+                        && e.manifest.activation == ActivationPolicy::OnOriginKind(kind)
+                        && !self.disabled_plugins.contains(e.plugin.id())
+                        && e.plugin.should_activate(&self.settings_store)
+                })
+                .map(|e| e.plugin.id())
+                .collect();
+            for id in to_activate {
+                let _ = self.activate_plugin_internal(id, cx);
             }
         }
 
@@ -351,7 +608,8 @@ impl PluginHost {
         }
     }
 
-    /// Collects static + dynamic commands across all non-failed plugins in O(N).
+    /// Collects static + dynamic commands across all callable (non-failed,
+    /// non-unmounted, non-disabled) plugins in O(N).
     pub fn collect_commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         let mut out: Vec<CommandSpec> = self.command_bus.all().to_vec();
         let mut index_by_id: HashMap<String, usize> = out
@@ -360,10 +618,7 @@ impl PluginHost {
             .map(|(idx, c)| (c.id.clone(), idx))
             .collect();
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             for cmd in entry.plugin.commands(ctx) {
@@ -387,10 +642,7 @@ impl PluginHost {
     ) -> Vec<UiItemContribution> {
         let mut out = Vec::new();
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             out.extend(entry.plugin.ui_items(slot, ctx));
@@ -418,10 +670,11 @@ impl PluginHost {
             .collect()
     }
 
-    /// Marks any `OnViewOpen(view_id)` plugin as active.
+    /// Marks any `OnViewOpen(view_id)` plugin as active (and invokes `on_activate` if `cx` is used).
     pub fn notify_view_opened(&mut self, view_id: &str) {
         for entry in &mut self.entries {
             if entry.status == PluginStatus::Mounted
+                && !self.disabled_plugins.contains(entry.plugin.id())
                 && matches!(entry.manifest.activation, ActivationPolicy::OnViewOpen(id) if id == view_id)
             {
                 entry.status = PluginStatus::Active;
@@ -429,8 +682,28 @@ impl PluginHost {
         }
     }
 
+    /// Activates any lazy `OnViewOpen(view_id)` plugin including invoking `on_activate`.
+    pub fn notify_view_opened_with_cx(&mut self, view_id: &str, cx: &mut App) {
+        let to_activate: Vec<&'static str> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                e.status == PluginStatus::Mounted
+                    && !self.disabled_plugins.contains(e.plugin.id())
+                    && matches!(e.manifest.activation, ActivationPolicy::OnViewOpen(id) if id == view_id)
+            })
+            .map(|e| e.plugin.id())
+            .collect();
+        for id in to_activate {
+            let _ = self.activate_plugin_internal(id, cx);
+        }
+    }
+
     /// Dispatches a command ID to plugins, activating any lazy `OnCommand`
     /// plugin matching `command_id`.
+    ///
+    /// Note: Disabled plugins still receive command dispatch if the command is
+    /// a static wake command registered during `on_mount` (e.g. `pet.wake`).
     pub fn dispatch_command(
         &mut self,
         command_id: &str,
@@ -438,12 +711,18 @@ impl PluginHost {
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
-        for entry in &mut self.entries {
-            if entry.status == PluginStatus::Mounted
-                && matches!(entry.manifest.activation, ActivationPolicy::OnCommand(id) if id == command_id)
-            {
-                entry.status = PluginStatus::Active;
-            }
+        let to_activate: Vec<&'static str> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                e.status == PluginStatus::Mounted
+                    && !self.disabled_plugins.contains(e.plugin.id())
+                    && matches!(e.manifest.activation, ActivationPolicy::OnCommand(id) if id == command_id)
+            })
+            .map(|e| e.plugin.id())
+            .collect();
+        for id in to_activate {
+            let _ = self.activate_plugin_internal(id, cx);
         }
         let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
             .entries
@@ -485,6 +764,7 @@ impl PluginHost {
             .unwrap_or(&invocation.command);
         for entry in &mut self.entries {
             if entry.status == PluginStatus::Mounted
+                && !self.disabled_plugins.contains(entry.plugin.id())
                 && matches!(
                     entry.manifest.activation,
                     ActivationPolicy::OnCliCommand(cmd) if cmd == canonical || cmd == invocation.command
@@ -505,7 +785,7 @@ impl PluginHost {
         let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
             .entries
             .iter()
-            .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
+            .filter(|e| Self::is_entry_callable(&e.status))
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         (normalized, candidates)
@@ -538,10 +818,7 @@ impl PluginHost {
         origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, Option<String>)> {
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             if let Some(icon) = entry.plugin.origin_tab_icon(origin) {
@@ -558,10 +835,7 @@ impl PluginHost {
         origin: &githunk_core::RepoOrigin,
     ) -> Option<(String, githunk_core::workspace::WorkspaceColor)> {
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             if let Some(ws) = entry
@@ -578,10 +852,7 @@ impl PluginHost {
     /// [`githunk_core::RepoOrigin`].
     pub fn origin_display_path(&self, origin: &githunk_core::RepoOrigin) -> Option<String> {
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             if let Some(path) = entry.plugin.origin_display_path(origin) {
@@ -595,10 +866,7 @@ impl PluginHost {
     pub fn decorate_text(&self, text: &str, ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
         let mut out = Vec::new();
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             out.extend(entry.plugin.decorate_text(text, ctx));
@@ -615,10 +883,7 @@ impl PluginHost {
     ) -> Vec<DiffGutterAnnotation> {
         let mut out = Vec::new();
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             out.extend(entry.plugin.diff_annotations(file_path, ctx));
@@ -634,10 +899,7 @@ impl PluginHost {
         ctx: &PluginReadContext<'_>,
     ) -> Option<DiffInlinePopoverSpec> {
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             if let Some(spec) = entry.plugin.active_diff_popover(file_path, ctx) {
@@ -657,10 +919,7 @@ impl PluginHost {
         cx: &mut App,
     ) -> Option<gpui_kit::AnyElement> {
         for entry in &self.entries {
-            if matches!(
-                entry.status,
-                PluginStatus::Failed(_) | PluginStatus::Unmounted
-            ) {
+            if !Self::is_entry_callable(&entry.status) {
                 continue;
             }
             if let Some(element) = entry
@@ -687,7 +946,7 @@ impl PluginHost {
         let candidates: Vec<Rc<dyn WorkbenchPlugin>> = self
             .entries
             .iter()
-            .filter(|e| !matches!(e.status, PluginStatus::Failed(_) | PluginStatus::Unmounted))
+            .filter(|e| Self::is_entry_callable(&e.status))
             .map(|e| Rc::clone(&e.plugin))
             .collect();
         for plugin in candidates {

@@ -77,6 +77,7 @@ impl WorkbenchPlugin for BuiltinIconPackPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
+            toggleable: false,
         }
     }
 

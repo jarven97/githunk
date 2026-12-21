@@ -68,6 +68,7 @@ impl WorkbenchPlugin for GitCliPlugin {
             version: env!("CARGO_PKG_VERSION"),
             activation: ActivationPolicy::Startup,
             dependencies: &[],
+            toggleable: false,
         }
     }
 

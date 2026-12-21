@@ -265,6 +265,7 @@ pub struct ViewContribution {
 pub struct CommandBus {
     commands: Vec<CommandSpec>,
     index_by_id: HashMap<String, usize>,
+    owners: HashMap<String, (&'static str, bool)>,
 }
 
 impl CommandBus {
@@ -273,13 +274,57 @@ impl CommandBus {
     }
 
     pub fn register(&mut self, spec: CommandSpec) {
-        if let Some(&idx) = self.index_by_id.get(&spec.id) {
+        self.insert_with_owner(spec, None);
+    }
+
+    /// Registers a static command attributed to `owner`.
+    pub fn register_owned(&mut self, owner: &'static str, spec: CommandSpec) {
+        self.insert_with_owner(spec, Some((owner, false)));
+    }
+
+    /// Registers a runtime command attributed to `owner` that will be removed
+    /// automatically when the plugin is deactivated.
+    pub fn register_runtime(&mut self, owner: &'static str, spec: CommandSpec) {
+        self.insert_with_owner(spec, Some((owner, true)));
+    }
+
+    fn insert_with_owner(&mut self, spec: CommandSpec, meta: Option<(&'static str, bool)>) {
+        let id = spec.id.clone();
+        if let Some(&idx) = self.index_by_id.get(&id) {
             self.commands[idx] = spec;
         } else {
             let idx = self.commands.len();
-            self.index_by_id.insert(spec.id.clone(), idx);
+            self.index_by_id.insert(id.clone(), idx);
             self.commands.push(spec);
         }
+        if let Some(m) = meta {
+            self.owners.insert(id, m);
+        } else {
+            self.owners.remove(&id);
+        }
+    }
+
+    /// Removes all runtime commands owned by `owner`, returning how many were removed.
+    pub fn remove_runtime_by_owner(&mut self, owner: &str) -> usize {
+        let mut removed = 0;
+        self.commands.retain(|cmd| {
+            let drop_it = self
+                .owners
+                .get(&cmd.id)
+                .is_some_and(|(o, is_runtime)| *o == owner && *is_runtime);
+            if drop_it {
+                self.owners.remove(&cmd.id);
+                removed += 1;
+            }
+            !drop_it
+        });
+        if removed > 0 {
+            self.index_by_id.clear();
+            for (idx, cmd) in self.commands.iter().enumerate() {
+                self.index_by_id.insert(cmd.id.clone(), idx);
+            }
+        }
+        removed
     }
 
     pub fn get(&self, id: &str) -> Option<&CommandSpec> {
