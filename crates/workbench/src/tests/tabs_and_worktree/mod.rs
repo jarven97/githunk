@@ -12,6 +12,8 @@ mod worktree_hub_and_remote;
 
 mod async_remote_and_folders;
 
+mod close_guard;
+
 #[derive(Clone, Copy, Debug, Default)]
 struct TestWebHost;
 

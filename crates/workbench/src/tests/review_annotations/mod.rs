@@ -36,7 +36,7 @@ fn make_annotation(
     }
 }
 
-fn review_commit_repo() -> TestRepo {
+pub(super) fn review_commit_repo() -> TestRepo {
     let mut repo = test_repo();
     let cli = GitCli::default();
     fs::create_dir_all(repo.path.join("src")).expect("create src dir");

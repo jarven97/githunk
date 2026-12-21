@@ -267,6 +267,14 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
             .unwrap_or_else(platform_host::load_startup_config);
         let app = cx.new(|cx| platform_host::new_desktop_app(startup, window, cx));
         let app_id = app.entity_id();
+        let app_for_close = app.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            app_for_close
+                .upgrade()
+                .is_none_or(|app| {
+                    app.update(cx, |app, cx| app.handle_window_should_close(window, cx))
+                })
+        });
         app.update(cx, |_, cx| {
             cx.observe_window_bounds(window, |app, window, _| {
                 let Some(next) = saved_bounds_from_window(window) else {
@@ -609,6 +617,24 @@ fn refresh_in_main_window(cx: &mut App) {
     });
 }
 
+fn request_quit_app(cx: &mut App) {
+    let target = cx.try_global::<MainWindowState>().and_then(|state| {
+        state
+            .window
+            .zip(state.app.clone())
+    });
+    if let Some((handle, app)) = target {
+        let updated = handle.update(cx, |_, window, cx| {
+            window.activate_window();
+            app.update(cx, |app, cx| app.request_quit_app(window, cx));
+        });
+        if updated.is_ok() {
+            return;
+        }
+    }
+    cx.quit();
+}
+
 fn main() {
     githunk_ui::set_extra_languages_hook(register_extra_languages);
     githunk_ui::set_commit_body_loader_hook(githunk_git_core::load_commit_body);
@@ -775,7 +801,7 @@ fn main() {
         cx.on_action(|_: &OpenSettings, cx| open_settings_in_main_window(cx));
         cx.on_action(|_: &OpenCommandPalette, cx| open_command_palette_in_main_window(cx));
         cx.on_action(|_: &CheckUpdates, cx| githunk_updater::check(true, cx));
-        cx.on_action(|_: &QuitApp, cx| cx.quit());
+        cx.on_action(|_: &QuitApp, cx| request_quit_app(cx));
 
         events::set_action_handler(cx, |action, cx| match action {
             events::AppAction::ActivateWindow => ensure_main_window(cx),
@@ -785,6 +811,7 @@ fn main() {
             }
             events::AppAction::OpenSettings => open_settings_in_main_window(cx),
             events::AppAction::Refresh => refresh_in_main_window(cx),
+            events::AppAction::QuitApp => request_quit_app(cx),
         });
         events::set_open_paths_handler(cx, open_paths_in_main_window);
         events::set_cli_invocation_handler(cx, execute_cli_invocation_in_main_window);

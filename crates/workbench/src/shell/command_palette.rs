@@ -494,20 +494,20 @@ impl AppShell {
             }
             CommandPaletteAction::CloseCurrentTab => {
                 if let Some(index) = self.tab_state.active_tab {
-                    self.close_tab(index, cx);
+                    self.request_close_tab(index, window, cx);
                 }
             }
             CommandPaletteAction::CloseOtherTabs => {
                 if let Some(id) = self.active_app_tab().map(|tab| tab.id) {
-                    self.close_other_tabs(id, cx);
+                    self.request_close_other_tabs(id, window, cx);
                 }
             }
             CommandPaletteAction::CloseTabsToRight => {
                 if let Some(id) = self.active_app_tab().map(|tab| tab.id) {
-                    self.close_tabs_to_right(id, cx);
+                    self.request_close_tabs_to_right(id, window, cx);
                 }
             }
-            CommandPaletteAction::CloseAllTabs => self.close_all_tabs(cx),
+            CommandPaletteAction::CloseAllTabs => self.request_close_all_tabs(window, cx),
             CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
             CommandPaletteAction::PluginCommand(id) => {
                 self.execute_plugin_command(&id, window, cx);

@@ -1,3 +1,4 @@
+mod close_guard;
 mod helpers;
 mod hub_fetch;
 mod lifecycle;
@@ -5,6 +6,7 @@ mod open_repo;
 mod tool_tabs;
 mod workspace_nav_and_apps;
 mod workspace_ops;
+pub use close_guard::{CloseGuardFindings, CloseTarget};
 pub use helpers::*;
 #[cfg(test)]
 mod tests;

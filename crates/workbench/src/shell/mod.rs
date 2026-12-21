@@ -176,6 +176,10 @@ pub struct TabState {
     pub hub_batch_pull_tasks: HashMap<String, Task<()>>,
     /// Monotonic generation for debounced `workspaces.json` saves.
     pub workspaces_save_generation: u64,
+    /// Set once the user confirms closing the window/app so `on_window_should_close` allows it.
+    pub close_window_confirmed: bool,
+    /// Prevents opening duplicate close-guard confirmation dialogs while a check or prompt is active.
+    pub close_guard_in_flight: bool,
 }
 
 pub struct StartupConfig {
@@ -227,6 +231,8 @@ impl TabState {
             hub_batch_pull_states: HashMap::new(),
             hub_batch_pull_tasks: HashMap::new(),
             workspaces_save_generation: 0,
+            close_window_confirmed: false,
+            close_guard_in_flight: false,
         }
     }
 }

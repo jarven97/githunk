@@ -23,6 +23,7 @@ pub(crate) enum AppAction {
     OpenRecentRepository(PathBuf),
     OpenSettings,
     Refresh,
+    QuitApp,
 }
 
 #[derive(Debug)]

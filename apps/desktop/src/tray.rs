@@ -121,7 +121,7 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
         TrayCommand::Refresh => events::perform_action(&AppAction::Refresh, cx),
         TrayCommand::Settings => events::perform_action(&AppAction::OpenSettings, cx),
         TrayCommand::CheckUpdates => githunk_updater::check(true, cx),
-        TrayCommand::Quit => cx.quit(),
+        TrayCommand::Quit => events::perform_action(&AppAction::QuitApp, cx),
     }
 }
 

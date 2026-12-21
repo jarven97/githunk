@@ -285,34 +285,39 @@ impl AppShell {
             },
             on_close_tab: {
                 let app = app.clone();
-                Rc::new(move |index, _, cx| {
-                    app.update(cx, |app, cx| app.close_tab(index, cx)).ok();
+                Rc::new(move |index, window, cx| {
+                    app.update(cx, |app, cx| app.request_close_tab(index, window, cx))
+                        .ok();
                 })
             },
             on_close_other_tabs: {
                 let app = app.clone();
-                Rc::new(move |id, _, cx| {
-                    app.update(cx, |app, cx| app.close_other_tabs(id, cx)).ok();
+                Rc::new(move |id, window, cx| {
+                    app.update(cx, |app, cx| app.request_close_other_tabs(id, window, cx))
+                        .ok();
                 })
             },
             on_close_tabs_to_right: {
                 let app = app.clone();
-                Rc::new(move |id, _, cx| {
-                    app.update(cx, |app, cx| app.close_tabs_to_right(id, cx))
-                        .ok();
+                Rc::new(move |id, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.request_close_tabs_to_right(id, window, cx)
+                    })
+                    .ok();
                 })
             },
             on_close_tabs_to_left: {
                 let app = app.clone();
-                Rc::new(move |id, _, cx| {
-                    app.update(cx, |app, cx| app.close_tabs_to_left(id, cx))
+                Rc::new(move |id, window, cx| {
+                    app.update(cx, |app, cx| app.request_close_tabs_to_left(id, window, cx))
                         .ok();
                 })
             },
             on_close_all_tabs: {
                 let app = app.clone();
-                Rc::new(move |_, cx| {
-                    app.update(cx, |app, cx| app.close_all_tabs(cx)).ok();
+                Rc::new(move |window, cx| {
+                    app.update(cx, |app, cx| app.request_close_all_tabs(window, cx))
+                        .ok();
                 })
             },
             app_tab_index: {
