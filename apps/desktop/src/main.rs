@@ -50,6 +50,7 @@ struct MainWindowState {
     opening: bool,
     pending: Vec<MainWindowReadyCallback>,
     _pet_window_manager: Option<Entity<pet_window::PetFloatingWindowManager>>,
+    _pet_lifecycle_sub: Option<Subscription>,
 }
 
 impl Global for MainWindowState {}
@@ -257,6 +258,8 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
     let build_timings_for_cb = build_timings.clone();
     let pet_parts = std::rc::Rc::new(std::cell::RefCell::new(None));
     let pet_parts_for_build = pet_parts.clone();
+    let drop_target_holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let drop_target_for_build = drop_target_holder.clone();
     let window_task = cx.open_window(options, move |window, cx| {
         let app_new_started = Instant::now();
         let startup = startup
@@ -278,28 +281,22 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
         });
         let app_new_ms = app_new_started.elapsed().as_millis() as u64;
         let root_started = Instant::now();
-        let (pet_controller, pet_overlay) = {
-            let app_ref = app.read(cx);
-            let pet = app_ref
-                .plugins
-                .services()
-                .get::<githunk_pet::PetRuntimeServiceKey>()
-                .expect("PetPlugin must be mounted on desktop");
-            (pet.controller.clone(), pet.roam_overlay.clone())
-        };
-        let context_menu_host =
-            cx.new(|_| pet_window::PetContextMenuHost::new(pet_controller.clone()));
-        *pet_parts_for_build.borrow_mut() = Some((
-            pet_controller.clone(),
-            pet_overlay.clone(),
-            context_menu_host.clone(),
-        ));
+        let initial_pet = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_pet::PetRuntimeServiceKey>()
+            .map(|pet| (pet.controller.clone(), pet.roam_overlay.clone()));
+        let initial_pet_parts = initial_pet.map(|(pet_controller, pet_overlay)| {
+            let context_menu_host =
+                cx.new(|_| pet_window::PetContextMenuHost::new(pet_controller.clone()));
+            (pet_controller, pet_overlay, context_menu_host)
+        });
+        *pet_parts_for_build.borrow_mut() = initial_pet_parts.clone();
         let app_for_drop = app.downgrade();
-        let drop_target = drag_drop::install_with_pet_overlay(
+        let drop_target = drag_drop::install_with_optional_pet_overlay(
             app.clone(),
-            pet_controller,
-            pet_overlay,
-            context_menu_host,
+            initial_pet_parts,
             window,
             cx,
             move |paths, cx| {
@@ -308,15 +305,24 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
                 }
             },
         );
+        *drop_target_for_build.borrow_mut() = Some(drop_target.clone());
         *app_view_for_build.borrow_mut() = Some(app);
         let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
         cx.observe_release(&root, move |_, cx| {
             if cx.has_global::<MainWindowState>() {
-                let state = cx.global_mut::<MainWindowState>();
-                if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
-                    state.window = None;
-                    state.app = None;
-                    state._pet_window_manager = None;
+                let old_manager = {
+                    let state = cx.global_mut::<MainWindowState>();
+                    if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
+                        state.window = None;
+                        state.app = None;
+                        state._pet_lifecycle_sub = None;
+                        state._pet_window_manager.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(mgr) = old_manager {
+                    mgr.update(cx, |mgr, cx| mgr.close_and_detach(cx));
                 }
             }
         })
@@ -334,19 +340,85 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
             .borrow_mut()
             .take()
             .expect("GitHunk window content was created");
-        let timings = build_timings.get();
-        let (pet_controller, pet_overlay, context_menu_host) = pet_parts
+        let drop_target = drop_target_holder
             .borrow_mut()
             .take()
-            .expect("GitHunk pet parts were created");
+            .expect("GitHunk drop target was created");
+        let timings = build_timings.get();
+        let initial_pet_parts = pet_parts.borrow_mut().take();
         cx.update(|cx| {
-            let pet_window_manager = pet_window::PetFloatingWindowManager::install(
-                handle,
-                pet_controller,
-                pet_overlay,
-                context_menu_host,
-                cx,
+            let pet_window_manager = initial_pet_parts.map(
+                |(pet_controller, pet_overlay, context_menu_host)| {
+                    pet_window::PetFloatingWindowManager::install(
+                        handle,
+                        pet_controller,
+                        pet_overlay,
+                        context_menu_host,
+                        cx,
+                    )
+                },
             );
+            let app_id = app.entity_id();
+            let drop_target_weak = drop_target.downgrade();
+            let pet_lifecycle_sub = cx.observe(&app, move |app, cx| {
+                let Some(drop_target) = drop_target_weak.upgrade() else {
+                    return;
+                };
+                let next_pet = app
+                    .read(cx)
+                    .plugins
+                    .services()
+                    .get::<githunk_pet::PetRuntimeServiceKey>()
+                    .map(|pet| (pet.controller.clone(), pet.roam_overlay.clone()));
+                let next_id = next_pet.as_ref().map(|(ctrl, _)| ctrl.entity_id());
+                if drop_target.read(cx).pet_controller_id() == next_id {
+                    return;
+                }
+                let old_manager = if cx.has_global::<MainWindowState>() {
+                    let state = cx.global_mut::<MainWindowState>();
+                    if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
+                        state._pet_window_manager.take()
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(mgr) = old_manager {
+                    mgr.update(cx, |mgr, cx| mgr.close_and_detach(cx));
+                }
+                match next_pet {
+                    Some((pet_controller, pet_overlay)) => {
+                        let context_menu_host = cx.new(|_| {
+                            pet_window::PetContextMenuHost::new(pet_controller.clone())
+                        });
+                        drop_target.update(cx, |dt, cx| {
+                            dt.attach_pet(
+                                pet_controller.clone(),
+                                pet_overlay.clone(),
+                                context_menu_host.clone(),
+                                cx,
+                            );
+                        });
+                        let new_manager = pet_window::PetFloatingWindowManager::install(
+                            handle,
+                            pet_controller,
+                            pet_overlay,
+                            context_menu_host,
+                            cx,
+                        );
+                        if cx.has_global::<MainWindowState>() {
+                            let state = cx.global_mut::<MainWindowState>();
+                            if state.app.as_ref().is_some_and(|a| a.entity_id() == app_id) {
+                                state._pet_window_manager = Some(new_manager);
+                            }
+                        }
+                    }
+                    None => {
+                        drop_target.update(cx, |dt, cx| dt.detach_pet(cx));
+                    }
+                }
+            });
             let pending = if cx.has_global::<MainWindowState>() {
                 std::mem::take(&mut cx.global_mut::<MainWindowState>().pending)
             } else {
@@ -357,7 +429,8 @@ fn create_main_window(startup: Option<StartupConfig>, cx: &mut App) -> Task<Main
                 app: Some(app.clone()),
                 opening: false,
                 pending,
-                _pet_window_manager: Some(pet_window_manager),
+                _pet_window_manager: pet_window_manager,
+                _pet_lifecycle_sub: Some(pet_lifecycle_sub),
             });
         });
         Ok((handle, app, timings))
@@ -434,12 +507,18 @@ fn with_main_window(
         cx.set_global(MainWindowState::default());
     }
     {
-        let state = cx.global_mut::<MainWindowState>();
-        state.window = None;
-        state.app = None;
-        state._pet_window_manager = None;
-        state.opening = true;
-        state.pending.push(Box::new(on_ready));
+        let old_manager = {
+            let state = cx.global_mut::<MainWindowState>();
+            state.window = None;
+            state.app = None;
+            state._pet_lifecycle_sub = None;
+            state.opening = true;
+            state.pending.push(Box::new(on_ready));
+            state._pet_window_manager.take()
+        };
+        if let Some(mgr) = old_manager {
+            mgr.update(cx, |mgr, cx| mgr.close_and_detach(cx));
+        }
     }
     let open_task = create_main_window(None, cx);
     cx.spawn(async move |cx| {

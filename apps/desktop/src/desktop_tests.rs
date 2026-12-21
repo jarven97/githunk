@@ -395,6 +395,96 @@ fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit
     cx.run_until_parked();
 }
 
+#[gpui_kit::test]
+fn desktop_starts_without_pet_plugin_and_dynamically_attaches_on_toggle(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let mut app_slot = None;
+    let (drop_target, cx) = cx.add_window_view(|window, cx| {
+        let mut settings = crate::settings::AppSettings::default();
+        settings
+            .disabled_plugins
+            .insert(githunk_pet::PetPlugin::ID.to_owned());
+        let app = cx.new(|cx| {
+            let mut app = crate::platform_host::new_desktop_app(
+                StartupConfig {
+                    settings,
+                    workspaces: crate::workspaces::WorkspaceStore::default(),
+                    keymap: crate::keymap::KeymapStore::default(),
+                },
+                window,
+                cx,
+            );
+            app.mount_plugins(cx);
+            app
+        });
+        assert!(
+            app.read(cx)
+                .plugins
+                .services()
+                .get::<githunk_pet::PetRuntimeServiceKey>()
+                .is_none(),
+            "disabled PetPlugin must not publish PetRuntimeService on startup"
+        );
+        app_slot = Some(app.clone());
+        crate::drag_drop::DropTarget::new(app, |_, _| {})
+    });
+    let app = app_slot.expect("GitHunk created with PetPlugin disabled");
+
+    // Rendering with no pet attached must not panic.
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|_, cx| {
+        assert!(drop_target.read(cx).pet_controller_id().is_none());
+    });
+
+    // Re-enabling PetPlugin at runtime activates its service and lets DropTarget attach it.
+    app.update(cx, |app, cx| {
+        app.set_plugin_enabled(githunk_pet::PetPlugin::ID, true, cx);
+    });
+    cx.update(|_, cx| {
+        let pet = app
+            .read(cx)
+            .plugins
+            .services()
+            .get::<githunk_pet::PetRuntimeServiceKey>()
+            .expect("re-enabled PetPlugin must register PetRuntimeService");
+        let controller = pet.controller.clone();
+        let overlay = pet.roam_overlay.clone();
+        let menu_host = cx.new(|_| crate::pet_window::PetContextMenuHost::new(controller.clone()));
+        drop_target.update(cx, |dt, cx| {
+            dt.attach_pet(controller.clone(), overlay, menu_host, cx);
+        });
+        assert_eq!(
+            drop_target.read(cx).pet_controller_id(),
+            Some(controller.entity_id())
+        );
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+
+    // Disabling PetPlugin again removes the service and cleanly detaches DropTarget.
+    app.update(cx, |app, cx| {
+        app.set_plugin_enabled(githunk_pet::PetPlugin::ID, false, cx);
+    });
+    cx.update(|_, cx| {
+        assert!(
+            app.read(cx)
+                .plugins
+                .services()
+                .get::<githunk_pet::PetRuntimeServiceKey>()
+                .is_none()
+        );
+        drop_target.update(cx, |dt, cx| dt.detach_pet(cx));
+        assert!(drop_target.read(cx).pet_controller_id().is_none());
+        assert!(!drop_target.read(cx).is_caching_content());
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+}
+
 #[cfg(feature = "plugin-remote")]
 #[gpui_kit::test]
 fn mixed_local_and_remote_ssh_tabs_coexist_with_same_path_and_independent_routing(

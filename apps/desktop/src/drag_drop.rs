@@ -36,8 +36,8 @@ pub(crate) struct DropTarget<V: Render> {
     on_drop: DropCallback,
 }
 
-/// Wraps `content` in a window-wide external-folder drop target and mounts the
-/// free-roam pet overlay as a sibling of `content`.
+/// Wraps `content` in a window-wide external-folder drop target and optionally
+/// mounts the free-roam pet overlay as a sibling of `content`.
 ///
 /// GPUI performs native drag registration when the window opens, including on
 /// macOS and Windows; no platform-specific setup or extra dependencies are needed.
@@ -46,22 +46,43 @@ pub(crate) struct DropTarget<V: Render> {
 ///
 /// Keep the returned entity alive as the window's root content. Install it before
 /// rendering the window, rather than from a later `update` or a render pass.
-pub(crate) fn install_with_pet_overlay<V: Render>(
+pub(crate) fn install_with_optional_pet_overlay<V: Render>(
     content: Entity<V>,
-    pet_controller: Entity<githunk_pet::PetController>,
-    pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
-    pet_context_menu_host: Entity<crate::pet_window::PetContextMenuHost>,
+    pet: Option<(
+        Entity<githunk_pet::PetController>,
+        Entity<githunk_pet::PetRoamOverlayView>,
+        Entity<crate::pet_window::PetContextMenuHost>,
+    )>,
     _window: &mut Window,
     cx: &mut App,
     on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
 ) -> Entity<DropTarget<V>> {
     cx.new(|cx| {
-        DropTarget::new_with_pet_overlay(content, pet_controller, pet_overlay, on_drop, cx)
-            .with_pet_context_menu_host(pet_context_menu_host)
+        let mut target = DropTarget::new(content, on_drop);
+        if let Some((pet_controller, pet_overlay, pet_context_menu_host)) = pet {
+            target.attach_pet(pet_controller, pet_overlay, pet_context_menu_host, cx);
+        }
+        target
     })
 }
 
 impl<V: Render> DropTarget<V> {
+    pub(crate) fn new(
+        content: Entity<V>,
+        on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
+    ) -> Self {
+        Self {
+            content,
+            pet_controller: None,
+            pet_overlay: None,
+            pet_context_menu_host: None,
+            cache_content: false,
+            _pet_overlay_sub: None,
+            on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn new_with_pet_overlay(
         content: Entity<V>,
         pet_controller: Entity<githunk_pet::PetController>,
@@ -88,11 +109,54 @@ impl<V: Render> DropTarget<V> {
         }
     }
 
+    pub(crate) fn pet_controller_id(&self) -> Option<gpui_kit::EntityId> {
+        self.pet_controller.as_ref().map(|c| c.entity_id())
+    }
+
+    pub(crate) fn attach_pet(
+        &mut self,
+        pet_controller: Entity<githunk_pet::PetController>,
+        pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+        pet_context_menu_host: Entity<crate::pet_window::PetContextMenuHost>,
+        cx: &mut Context<Self>,
+    ) {
+        let cache_content = pet_overlay.read(cx).is_active_in_main_window();
+        let pet_overlay_sub = cx.observe(&pet_overlay, |this, overlay, cx| {
+            let active = overlay.read(cx).is_active_in_main_window();
+            if this.cache_content != active {
+                this.cache_content = active;
+                cx.notify();
+            }
+        });
+        self.pet_controller = Some(pet_controller);
+        self.pet_overlay = Some(pet_overlay);
+        self.pet_context_menu_host = Some(pet_context_menu_host);
+        self.cache_content = cache_content;
+        self._pet_overlay_sub = Some(pet_overlay_sub);
+        cx.notify();
+    }
+
+    pub(crate) fn detach_pet(&mut self, cx: &mut Context<Self>) {
+        if self.pet_controller.is_none()
+            && self.pet_overlay.is_none()
+            && self.pet_context_menu_host.is_none()
+        {
+            return;
+        }
+        self.pet_controller = None;
+        self.pet_overlay = None;
+        self.pet_context_menu_host = None;
+        self.cache_content = false;
+        self._pet_overlay_sub = None;
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn is_caching_content(&self) -> bool {
         self.cache_content
     }
 
+    #[cfg(test)]
     pub(crate) fn with_pet_context_menu_host(
         mut self,
         host: Entity<crate::pet_window::PetContextMenuHost>,

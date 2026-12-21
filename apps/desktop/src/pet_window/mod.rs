@@ -116,6 +116,9 @@ pub(crate) struct PetFloatingWindowManager {
     /// test windows), so the pet stays in the in-window overlay instead of
     /// reopening a window on every tick.
     unsupported: bool,
+    /// Set when the pet plugin deactivates and this manager is torn down so
+    /// any in-flight open/sync tasks immediately close instead of re-showing.
+    detached: bool,
     last_frame: Option<(i32, i32, i32, i32)>,
     last_visible: bool,
     last_ignores_mouse: Option<bool>,
@@ -357,6 +360,7 @@ impl PetFloatingWindowManager {
                 pet_floating_view: None,
                 opening: false,
                 unsupported: false,
+                detached: false,
                 last_frame: None,
                 last_visible: false,
                 last_ignores_mouse: None,
@@ -375,6 +379,23 @@ impl PetFloatingWindowManager {
             manager.schedule_sync(cx);
             manager
         })
+    }
+
+    /// Tears down all observers and closes any live floating pet window so
+    /// disabling `PetPlugin` at runtime leaves no orphaned native popup.
+    pub(crate) fn close_and_detach(&mut self, cx: &mut Context<Self>) {
+        self.detached = true;
+        self._subscriptions.clear();
+        self.active_popup_menus.clear();
+        let pending = self.prepare_close_pet_window(cx);
+        if let Some(pending) = pending {
+            let weak = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                yield_once().await;
+                pending.apply_and_finish(&weak, cx);
+            })
+            .detach();
+        }
     }
 
     fn register_popup_menu(&mut self, menu: Entity<PopupMenu>, cx: &mut Context<Self>) {
@@ -462,6 +483,9 @@ impl PetFloatingWindowManager {
     }
 
     fn should_have_floating_window(&self, cx: &App) -> bool {
+        if self.detached {
+            return false;
+        }
         let ctrl = self.pet_controller.read(cx);
         ctrl.settings.species.is_visible()
             && ctrl.runtime.habitat == githunk_pet::PetHabitatMode::FreeRoam
