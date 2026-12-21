@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use githunk_core::workspace::WorkspaceColor;
 use githunk_plugin_api::{
-    ActiveRepoInfo, CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext,
-    PluginRegistrar, PluginSettingsStore, TextDecoration, UiItemContribution, UiSlot,
-    ViewContribution, ViewSlot, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, ActiveRepoInfo, CommandMarker, CommandSpec,
+    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginSettingsStore,
+    TextDecoration, UiItemContribution, UiSlot, ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 use githunk_plugin_forge_api::{
     AutolinkSpan, ForgeContextProvider, ForgeProvider, ForgeRegistry, ForgeRepoRef,
@@ -230,9 +230,20 @@ impl WorkbenchPlugin for ForgePlugin {
         t!("forge.display_name").to_string()
     }
 
-    fn on_mount(
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: Self::ID,
+            display_name: "Forge (GitHub / GitLab)",
+            version: env!("CARGO_PKG_VERSION"),
+            dependencies: &[],
+            activation: ActivationPolicy::Startup,
+            toggleable: true,
+        }
+    }
+
+    fn on_activate(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<ForgeContextKey>(self.context_service());
@@ -294,6 +305,12 @@ impl WorkbenchPlugin for ForgePlugin {
         }
 
         Ok(())
+    }
+
+    fn on_deactivate(&self, _cx: &mut App) {
+        self.pr_sidebar_view.borrow_mut().take();
+        self.issues_sidebar_view.borrow_mut().take();
+        self.account_repos_cache.borrow_mut().clear();
     }
 
     fn origin_backend(&self) -> Option<Rc<dyn githunk_backend::OriginBackendProvider>> {

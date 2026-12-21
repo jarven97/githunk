@@ -4,9 +4,9 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, PluginContext,
-    PluginError, PluginManifest, PluginReadContext, PluginRegistrar, WorkbenchEvent,
-    WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
+    KeybindingSpec, PluginContext, PluginError, PluginManifest, PluginReadContext,
+    WorkbenchEvent, WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -56,7 +56,7 @@ impl WorkbenchPlugin for ActivityPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
-            toggleable: false,
+            toggleable: true,
         }
     }
 
@@ -64,9 +64,9 @@ impl WorkbenchPlugin for ActivityPlugin {
         crate::set_locale(locale);
     }
 
-    fn on_mount(
+    fn on_activate(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.register_command(
@@ -87,6 +87,10 @@ impl WorkbenchPlugin for ActivityPlugin {
             ]),
         );
         Ok(())
+    }
+
+    fn on_deactivate(&self, _cx: &mut App) {
+        self.invalidated_repos.borrow_mut().clear();
     }
 
     fn on_event(&self, event: &WorkbenchEvent, _ctx: &PluginContext, _cx: &mut App) {

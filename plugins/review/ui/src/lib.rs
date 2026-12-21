@@ -3,9 +3,9 @@ rust_i18n::i18n!("locales", fallback = "en");
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandSpec, KeybindingContext, LocalizedText, PluginError, PluginManifest,
-    PluginRegistrar, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
-    SettingsPlacement, SettingsSectionSpec, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandSpec, KeybindingContext, LocalizedText,
+    PluginError, PluginManifest, PluginRegistrar, PluginShortcutSpec, SettingFieldKind,
+    SettingFieldSpec, SettingOption, SettingsPlacement, SettingsSectionSpec, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_PLUGIN_ID, ReviewAddCommentCommand,
@@ -77,7 +77,7 @@ impl WorkbenchPlugin for ReviewPlugin {
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
             activation: ActivationPolicy::Startup,
-            toggleable: false,
+            toggleable: true,
         }
     }
 
@@ -85,9 +85,9 @@ impl WorkbenchPlugin for ReviewPlugin {
         set_locale(locale);
     }
 
-    fn on_mount(
+    fn on_activate(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<ReviewStoreServiceKey>(Rc::clone(&self.store));
@@ -171,6 +171,14 @@ impl WorkbenchPlugin for ReviewPlugin {
             .with_context(KeybindingContext::Global),
         );
 
+        Ok(())
+    }
+
+    fn on_mount(
+        &self,
+        registrar: &mut PluginRegistrar<'_>,
+        _cx: &mut App,
+    ) -> Result<(), PluginError> {
         let page_placement = SettingsPlacement::Page {
             id: REVIEW_PLUGIN_ID.to_owned(),
             title: localized("page.title"),

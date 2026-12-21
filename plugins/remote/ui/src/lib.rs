@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use githunk_backend::{AsyncDeliveryRunner, OriginBackendProvider};
 use githunk_plugin_api::{
-    CommandMarker, CommandSpec, PluginContext, PluginError, PluginReadContext, PluginRegistrar,
-    UiItemContribution, UiSlot, WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, PluginContext,
+    PluginError, PluginManifest, PluginReadContext, UiItemContribution, UiSlot, WorkbenchPlugin,
 };
 use githunk_plugin_remote_api::{RemoteRegistry, RemoteSessionProvider, RemoteTransportProvider};
 use gpui_kit::assets::IconName as AssetIconName;
@@ -117,9 +117,20 @@ impl WorkbenchPlugin for SshRemotePlugin {
         t!("remote_ssh.display_name").to_string()
     }
 
-    fn on_mount(
+    fn manifest(&self) -> PluginManifest {
+        PluginManifest {
+            id: Self::ID,
+            display_name: "Remote (SSH / WebSocket)",
+            version: env!("CARGO_PKG_VERSION"),
+            dependencies: &[],
+            activation: ActivationPolicy::Startup,
+            toggleable: true,
+        }
+    }
+
+    fn on_activate(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         registrar.provide_service::<RemoteSessionKey>(self.session_service());

@@ -9,9 +9,9 @@
 use std::rc::Rc;
 
 use githunk_plugin_api::{
-    ActivationPolicy, CommandMarker, CommandSpec, KeybindingContext, KeybindingSpec, LocalizedText,
-    PluginError, PluginManifest, PluginReadContext, PluginRegistrar, PluginShortcutSpec,
-    WorkbenchPlugin,
+    ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, KeybindingContext,
+    KeybindingSpec, LocalizedText, PluginError, PluginManifest, PluginReadContext,
+    PluginShortcutSpec, WorkbenchPlugin,
 };
 use gpui_kit::App;
 use gpui_kit::assets::IconName;
@@ -66,8 +66,8 @@ impl WorkbenchPlugin for TerminalPlugin {
             display_name: "Integrated Terminal",
             version: env!("CARGO_PKG_VERSION"),
             dependencies: &[],
-            activation: ActivationPolicy::OnViewOpen("terminal"),
-            toggleable: false,
+            activation: ActivationPolicy::Startup,
+            toggleable: true,
         }
     }
 
@@ -75,9 +75,9 @@ impl WorkbenchPlugin for TerminalPlugin {
         crate::set_locale(locale);
     }
 
-    fn on_mount(
+    fn on_activate(
         &self,
-        registrar: &mut PluginRegistrar<'_>,
+        registrar: &mut ActivePluginRegistrar<'_>,
         _cx: &mut App,
     ) -> Result<(), PluginError> {
         if let Some(factory) = &self.backend_factory {
@@ -134,9 +134,7 @@ mod tests {
     fn terminal_plugin_declares_lazy_view_activation() {
         let plugin = TerminalPlugin::new();
         assert_eq!(plugin.id(), TerminalPlugin::ID);
-        assert_eq!(
-            plugin.manifest().activation,
-            ActivationPolicy::OnViewOpen("terminal")
-        );
+        assert_eq!(plugin.manifest().activation, ActivationPolicy::Startup);
+        assert!(plugin.manifest().toggleable);
     }
 }
