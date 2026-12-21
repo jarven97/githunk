@@ -50,6 +50,7 @@ impl WorkbenchPlugin for DepPlugin {
                 KeybindingSpec::new("cmd-shift-k", KeybindingContext::ActiveRepo)
                     .with_non_macos("ctrl-shift-k"),
             ),
+            async_keep_open: false,
         });
         Ok(())
     }
@@ -358,6 +359,7 @@ pub(super) fn dummy_plugin_context(host: &PluginHost) -> PluginContext {
         open_clone_dialog: Rc::new(|_, _, _| {}),
         nav: Rc::new(NoopShellNavigator),
         menu_context: PluginMenuContext::default(),
+        finish_command_palette: None,
     }
 }
 

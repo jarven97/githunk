@@ -2,17 +2,26 @@ use crate::accounts::ci_badge_label;
 use crate::review_dialog::{decision_label, open_push_review_dialog};
 use crate::{is_zh_locale, tr};
 use githunk_plugin_forge_api::{ForgeProvider, ForgeRepoRef, branch_name_for_issue};
-use gpui_kit::base::Disableable as _;
+use gpui_kit::base::{Disableable as _, SelectableText, TestSupportExt as _};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{
+    App, ClipboardItem, Context, FontWeight, InteractiveText, SharedString, StyledText, Window, div,
+    px,
+};
+use std::cell::Cell;
 use std::rc::Rc;
 
-use super::actions::render_state_badge;
+use super::actions::{render_mergeable_badge, render_state_badge, render_state_icon};
+use super::search_query::{ParsedForgeQuery, matches_issue_query, matches_pr_query};
 use super::*;
+
+fn selectable_text_block(id: String, text: String) -> SelectableText {
+    SelectableText::new(SharedString::from(id), text).in_paint_order()
+}
 
 impl ForgeSidebarPanelView {
     #[allow(clippy::too_many_arguments)]
@@ -24,6 +33,7 @@ impl ForgeSidebarPanelView {
         item_count: usize,
         matched_count: usize,
         search_query: &str,
+        parsed_query: &ParsedForgeQuery,
         colors: &gpui_kit::component::ThemeColor,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
@@ -37,67 +47,62 @@ impl ForgeSidebarPanelView {
                 .flex_col()
                 .gap_2()
                 .child(
-                    Input::new(&self.title_input)
-                        .small()
-                        .aria_label(tr("标题", "Title")),
+                    Input::new(&self.title_input).aria_label(tr("标题", "Title")),
                 );
             if self.mode == ForgeSidebarMode::PullRequests {
                 form = form
                     .child(
                         Input::new(&self.source_input)
-                            .small()
                             .aria_label(tr("源分支", "Source branch")),
                     )
                     .child(
                         Input::new(&self.target_input)
-                            .small()
                             .aria_label(tr("目标分支", "Target branch")),
                     );
             }
             form.child(
                 div().h(px(120.0)).child(
-                    Textarea::new(&self.body_input)
-                        .aria_label(tr("描述", "Description")),
+                    Textarea::new(&self.body_input).aria_label(tr("描述", "Description")),
                 ),
             )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .child(
-                            Button::new(SharedString::from(format!("{prefix}-submit-create")))
-                                .primary()
-                                .small()
-                                .disabled(self.loading)
-                                .label(match self.mode {
-                                    ForgeSidebarMode::PullRequests => {
-                                        tr("创建 PR / MR", "Create PR / MR")
-                                    }
-                                    ForgeSidebarMode::Issues => tr("创建 Issue", "Create Issue"),
-                                })
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.submit_create(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("{prefix}-cancel-create")))
-                                .ghost()
-                                .small()
-                                .label(tr("取消", "Cancel"))
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.creating = false;
-                                    view.error = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .into_any_element()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Button::new(SharedString::from(format!("{prefix}-submit-create")))
+                            .primary()
+                            .small()
+                            .disabled(self.loading)
+                            .label(match self.mode {
+                                ForgeSidebarMode::PullRequests => {
+                                    tr("创建 PR / MR", "Create PR / MR")
+                                }
+                                ForgeSidebarMode::Issues => tr("创建 Issue", "Create Issue"),
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.submit_create(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("{prefix}-cancel-create")))
+                            .ghost()
+                            .small()
+                            .label(tr("取消", "Cancel"))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.creating = false;
+                                view.error = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element()
         } else if self.detail_loading
             || self.selected_pr_detail.is_some()
             || self.selected_issue_detail.is_some()
         {
-            self.render_inline_detail_panel(prefix, colors, cx)
+            self.render_inline_detail_panel(prefix, provider, repo, colors, cx)
         } else if self.loading && item_count == 0 {
             div()
                 .flex_1()
@@ -128,7 +133,7 @@ impl ForgeSidebarPanelView {
                     ForgeSidebarMode::Issues => tr("暂无 Issue", "No Issues"),
                 })
                 .into_any_element()
-        } else if matched_count == 0 && !search_query.trim().is_empty() {
+        } else if matched_count == 0 && parsed_query.has_local_filters() {
             let query_preview = search_query.trim().to_owned();
             div()
                 .flex_1()
@@ -164,24 +169,22 @@ impl ForgeSidebarPanelView {
                         )
                         .when(self.has_more && !self.loading_more, |row| {
                             row.child(
-                                Button::new(SharedString::from(format!("{prefix}-empty-load-more")))
-                                    .ghost()
-                                    .xsmall()
-                                    .label(tr("加载更多", "Load More"))
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.load_more(cx);
-                                    })),
+                                Button::new(SharedString::from(format!(
+                                    "{prefix}-empty-load-more"
+                                )))
+                                .ghost()
+                                .xsmall()
+                                .label(tr("加载更多", "Load More"))
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.load_more(cx);
+                                })),
                             )
                         }),
                 )
                 .into_any_element()
         } else {
             let host_api = self.host.clone();
-            let remote_name_for_fetch = self
-                .selected_remote_name
-                .as_deref()
-                .unwrap_or("origin")
-                .to_owned();
+            let list_hover = colors.list_hover;
             let mut list = div()
                 .id(SharedString::from(format!("{prefix}-list-scroll")))
                 .flex_1()
@@ -201,160 +204,108 @@ impl ForgeSidebarPanelView {
                     for pr in self
                         .prs
                         .iter()
-                        .filter(|pr| matches_pr_search(pr, search_query))
+                        .filter(|pr| matches_pr_query(pr, parsed_query))
                     {
                         let number = pr.number;
                         let url = pr.url.clone();
-                        let refspec = provider.pr_fetch_refspec(number);
-                        let fetch_cmd =
-                            format!("git fetch {remote_name_for_fetch} {refspec}:pr-{number}");
                         let ci_label = ci_badge_label(pr.ci_state);
-                        let prov_rev = Rc::clone(provider);
-                        let repo_rev = repo.clone();
-                        let pr_for_review = pr.clone();
                         let host_open = host_api.clone();
+                        let title_text = format!("#{} {}", pr.number, pr.title);
+                        let title_len = title_text.len();
+                        let clicked_title = Rc::new(Cell::new(false));
+                        let clicked_title_card = Rc::clone(&clicked_title);
+                        let state_icon = render_state_icon(
+                            format!("{prefix}-pr-{number}-state"),
+                            true,
+                            pr.state,
+                            pr.is_draft,
+                            colors,
+                        );
+                        let author_chip = self.render_user_chip(
+                            format!("{prefix}-pr-{number}-author"),
+                            repo,
+                            &pr.author,
+                            px(16.0),
+                            false,
+                            colors,
+                            cx,
+                        );
 
                         list = list.child(
                             div()
-                                .p_2()
+                                .id(SharedString::from(format!("{prefix}-pr-card-{number}")))
+                                .test_support()
+                                .px_2()
+                                .py_1p5()
                                 .rounded_md()
                                 .border_1()
                                 .border_color(colors.border)
                                 .bg(colors.background.opacity(0.4))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(list_hover))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    if clicked_title_card.replace(false) {
+                                        return;
+                                    }
+                                    view.open_pr_detail(number, cx);
+                                }))
                                 .flex()
                                 .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.foreground)
-                                        .child(format!("#{} {}", pr.number, pr.title)),
+                                        .flex()
+                                        .items_start()
+                                        .gap_1p5()
+                                        .child(div().mt(px(2.5)).flex_shrink_0().child(state_icon))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.foreground)
+                                                .whitespace_normal()
+                                                .child(
+                                                    InteractiveText::new(
+                                                        SharedString::from(format!(
+                                                            "{prefix}-pr-{number}-title"
+                                                        )),
+                                                        StyledText::new(title_text),
+                                                    )
+                                                    .on_click(std::iter::once(0..title_len).collect(), move |_, _, _| {
+                                                        clicked_title.set(true);
+                                                        if let Some(host) = host_open.as_ref() {
+                                                            let _ = host.open_url(&url);
+                                                        }
+                                                    }),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     div()
+                                        .pl(px(20.0))
                                         .flex()
                                         .flex_wrap()
                                         .items_center()
                                         .gap_1p5()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(render_state_badge(pr.state, pr.is_draft, colors))
-                                        .when_some(ci_label, |el, ci| el.child(ci))
-                                        .child(format!("@{}", pr.author.login)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .truncate()
-                                        .text_color(colors.muted_foreground)
-                                        .child(format!(
-                                            "{} → {}",
-                                            pr.source_branch, pr.target_branch
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_1()
+                                        .child(author_chip)
                                         .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-fetch-{number}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Copy Fetch")
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    fetch_cmd.clone(),
-                                                ));
-                                                view.status =
-                                                    Some(if is_zh_locale() { format!("已复制 #{number} 拉取命令") } else { format!("Copied fetch command for #{number}") });
-                                                cx.notify();
-                                            })),
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(format!(
+                                                    "{} → {}",
+                                                    pr.source_branch, pr.target_branch
+                                                )),
                                         )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-review-{number}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Push Review")
-                                            .tooltip(tr("向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）", "Submit a review (Comment / Approve / Request Changes) to this PR / MR"))
-                                            .on_click(cx.listener(move |view, _, window, cx| {
-                                                let this_auth = cx.weak_entity();
-                                                #[allow(clippy::type_complexity)]
-let on_open_auth:
-                                                    Rc<dyn Fn(&mut Window, &mut App)> =
-                                                    Rc::new(move |window, cx| {
-                                                        let _ = this_auth.update(cx, |v, cx| {
-                                                            v.open_auth(window, cx);
-                                                        });
-                                                    });
-                                                let this_done = cx.weak_entity();
-                                                #[allow(clippy::type_complexity)]
-let on_submitted: Rc<
-                                                    dyn Fn(
-                                                        u64,
-                                                        githunk_plugin_forge_api::ReviewDecision,
-                                                        &mut App,
-                                                    ),
-                                                > = Rc::new(move |pr_num, decision, cx| {
-                                                    let _ = this_done.update(cx, |v, cx| {
-                                                        v.status = Some(if is_zh_locale() {
-                                                            format!(
-                                                                "已向 #{pr_num} 提交评审（{}）",
-                                                                decision_label(decision)
-                                                            )
-                                                        } else {
-                                                            format!(
-                                                                "Submitted review to #{pr_num} ({})",
-                                                                decision_label(decision)
-                                                            )
-                                                        });
-                                                        v.error = None;
-                                                        v.error_needs_auth = false;
-                                                        cx.notify();
-                                                    });
-                                                });
-                                                open_push_review_dialog(
-                                                    Rc::clone(&prov_rev),
-                                                    repo_rev.clone(),
-                                                    pr_for_review.clone(),
-                                                    view.authenticated,
-                                                    on_open_auth,
-                                                    on_submitted,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-detail-{number}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label(tr("详情", "Details"))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.open_pr_detail(number, cx);
-                                            })),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-open-{number}"
-                                            )))
-                                            .secondary()
-                                            .xsmall()
-                                            .label(tr("打开", "Open"))
-                                            .on_click(move |_, _, _| {
-                                                if let Some(host) = host_open.as_ref() {
-                                                    let _ = host.open_url(&url);
-                                                }
-                                            }),
-                                        ),
+                                        .when_some(ci_label, |el, ci| {
+                                            el.child(div().text_xs().child(ci))
+                                        }),
                                 ),
                         );
                     }
@@ -363,92 +314,93 @@ let on_submitted: Rc<
                     for issue in self
                         .issues
                         .iter()
-                        .filter(|issue| matches_issue_search(issue, search_query))
+                        .filter(|issue| matches_issue_query(issue, parsed_query))
                     {
                         let number = issue.number;
                         let url = issue.url.clone();
-                        let branch_cmd = format!(
-                            "git checkout -b {}",
-                            branch_name_for_issue(number, &issue.title, "issue")
-                        );
                         let host_open = host_api.clone();
+                        let title_text = format!("#{} {}", issue.number, issue.title);
+                        let title_len = title_text.len();
+                        let clicked_title = Rc::new(Cell::new(false));
+                        let clicked_title_card = Rc::clone(&clicked_title);
+                        let state_icon = render_state_icon(
+                            format!("{prefix}-issue-{number}-state"),
+                            false,
+                            issue.state,
+                            false,
+                            colors,
+                        );
+                        let author_chip = self.render_user_chip(
+                            format!("{prefix}-issue-{number}-author"),
+                            repo,
+                            &issue.author,
+                            px(16.0),
+                            false,
+                            colors,
+                            cx,
+                        );
 
                         list = list.child(
                             div()
-                                .p_2()
+                                .id(SharedString::from(format!("{prefix}-issue-card-{number}")))
+                                .test_support()
+                                .px_2()
+                                .py_1p5()
                                 .rounded_md()
                                 .border_1()
                                 .border_color(colors.border)
                                 .bg(colors.background.opacity(0.4))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(list_hover))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    if clicked_title_card.replace(false) {
+                                        return;
+                                    }
+                                    view.open_issue_detail(number, cx);
+                                }))
                                 .flex()
                                 .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(colors.foreground)
-                                        .child(format!("#{} {}", issue.number, issue.title)),
+                                        .flex()
+                                        .items_start()
+                                        .gap_1p5()
+                                        .child(div().mt(px(2.5)).flex_shrink_0().child(state_icon))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(colors.foreground)
+                                                .whitespace_normal()
+                                                .child(
+                                                    InteractiveText::new(
+                                                        SharedString::from(format!(
+                                                            "{prefix}-issue-{number}-title"
+                                                        )),
+                                                        StyledText::new(title_text),
+                                                    )
+                                                    .on_click(std::iter::once(0..title_len).collect(), move |_, _, _| {
+                                                        clicked_title.set(true);
+                                                        if let Some(host) = host_open.as_ref() {
+                                                            let _ = host.open_url(&url);
+                                                        }
+                                                    }),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     div()
+                                        .pl(px(20.0))
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .gap_1p5()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(render_state_badge(issue.state, false, colors))
-                                        .child(format!("@{}", issue.author.login)),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-branch-{number}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label("Copy Branch")
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    branch_cmd.clone(),
-                                                ));
-                                                view.status = Some(if is_zh_locale() {
-                                                    format!("已复制 #{number} 分支命令")
-                                                } else {
-                                                    format!("Copied branch command for #{number}")
-                                                });
-                                                cx.notify();
-                                            })),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-detail-{number}"
-                                            )))
-                                            .ghost()
-                                            .xsmall()
-                                            .label(tr("详情", "Details"))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                view.open_issue_detail(number, cx);
-                                            })),
-                                        )
-                                        .child(
-                                            Button::new(SharedString::from(format!(
-                                                "{prefix}-open-{number}"
-                                            )))
-                                            .secondary()
-                                            .xsmall()
-                                            .label(tr("打开", "Open"))
-                                            .on_click(move |_, _, _| {
-                                                if let Some(host) = host_open.as_ref() {
-                                                    let _ = host.open_url(&url);
-                                                }
-                                            }),
-                                        ),
+                                        .child(author_chip),
                                 ),
                         );
                     }
@@ -512,6 +464,8 @@ impl ForgeSidebarPanelView {
     pub(super) fn render_inline_detail_panel(
         &self,
         prefix: &str,
+        provider: &Rc<dyn ForgeProvider>,
+        repo: &ForgeRepoRef,
         colors: &gpui_kit::component::ThemeColor,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
@@ -552,34 +506,117 @@ impl ForgeSidebarPanelView {
             .gap_2();
 
         if let Some(detail) = &self.selected_pr_detail {
+            let number = detail.summary.number;
             let url = detail.summary.url.clone();
+            let prov_rev = Rc::clone(provider);
+            let repo_rev = repo.clone();
+            let pr_for_review = detail.summary.clone();
             let header_row = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_1()
                 .child(back_btn)
                 .child(
-                    Button::new(SharedString::from(format!("{prefix}-detail-open-pr")))
-                        .secondary()
-                        .xsmall()
-                        .label(tr("在浏览器打开", "Open in Browser"))
-                        .on_click(move |_, _, _| {
-                            if let Some(host) = host_api.as_ref() {
-                                let _ = host.open_url(&url);
-                            }
-                        }),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-detail-review-pr")))
+                                .ghost()
+                                .xsmall()
+                                .label("Push Review")
+                                .tooltip(tr(
+                                    "向远端 PR / MR 提交代码评审（评论 / 批准 / 请求修改）",
+                                    "Submit a review (Comment / Approve / Request Changes) to this PR / MR",
+                                ))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    let this_auth = cx.weak_entity();
+                                    #[allow(clippy::type_complexity)]
+                                    let on_open_auth: Rc<dyn Fn(&mut Window, &mut App)> =
+                                        Rc::new(move |window, cx| {
+                                            let _ = this_auth.update(cx, |v, cx| {
+                                                v.open_auth(window, cx);
+                                            });
+                                        });
+                                    let this_done = cx.weak_entity();
+                                    #[allow(clippy::type_complexity)]
+                                    let on_submitted: Rc<
+                                        dyn Fn(
+                                            u64,
+                                            githunk_plugin_forge_api::ReviewDecision,
+                                            &mut App,
+                                        ),
+                                    > = Rc::new(move |pr_num, decision, cx| {
+                                        let _ = this_done.update(cx, |v, cx| {
+                                            v.status = Some(if is_zh_locale() {
+                                                format!(
+                                                    "已向 #{pr_num} 提交评审（{}）",
+                                                    decision_label(decision)
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Submitted review to #{pr_num} ({})",
+                                                    decision_label(decision)
+                                                )
+                                            });
+                                            v.error = None;
+                                            v.error_needs_auth = false;
+                                            cx.notify();
+                                        });
+                                    });
+                                    open_push_review_dialog(
+                                        Rc::clone(&prov_rev),
+                                        repo_rev.clone(),
+                                        pr_for_review.clone(),
+                                        view.authenticated,
+                                        on_open_auth,
+                                        on_submitted,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-detail-open-pr")))
+                                .secondary()
+                                .xsmall()
+                                .label(tr("在浏览器打开", "Open in Browser"))
+                                .on_click(move |_, _, _| {
+                                    if let Some(host) = host_api.as_ref() {
+                                        let _ = host.open_url(&url);
+                                    }
+                                }),
+                        ),
                 );
+            let author_chip = self.render_user_chip(
+                format!("{prefix}-detail-pr-{number}-author"),
+                repo,
+                &detail.summary.author,
+                px(18.0),
+                true,
+                colors,
+                cx,
+            );
+            let body_text = if detail.body.trim().is_empty() {
+                tr("（无描述）", "(No description)").to_owned()
+            } else {
+                detail.body.clone()
+            };
             content = content
                 .child(header_row)
                 .child(
                     div()
-                        .text_sm()
+                        .cursor_text()
+                        .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .child(format!(
-                            "#{} {}",
-                            detail.summary.number, detail.summary.title
+                        .whitespace_normal()
+                        .child(selectable_text_block(
+                            format!("{prefix}-detail-pr-{number}-title"),
+                            format!("#{} {}", detail.summary.number, detail.summary.title),
                         )),
                 )
                 .child(
@@ -591,21 +628,21 @@ impl ForgeSidebarPanelView {
                         .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(render_state_badge(
+                            true,
                             detail.summary.state,
                             detail.summary.is_draft,
                             colors,
                         ))
-                        .child(format!("@{}", detail.summary.author.login))
-                        .child(format!(
-                            "{} → {}",
-                            detail.summary.source_branch, detail.summary.target_branch
-                        ))
+                        .child(author_chip)
+                        .child(div().cursor_text().child(selectable_text_block(
+                            format!("{prefix}-detail-pr-{number}-branch"),
+                            format!(
+                                "{} → {}",
+                                detail.summary.source_branch, detail.summary.target_branch
+                            ),
+                        )))
                         .when_some(detail.mergeable, |row, mergeable| {
-                            row.child(if mergeable {
-                                tr("可合并", "Mergeable")
-                            } else {
-                                tr("存在冲突", "Conflicts")
-                            })
+                            row.child(render_mergeable_badge(mergeable, colors))
                         }),
                 )
                 .child(
@@ -615,14 +652,14 @@ impl ForgeSidebarPanelView {
                         .border_1()
                         .border_color(colors.sidebar_border)
                         .bg(colors.background.opacity(0.45))
-                        .text_xs()
+                        .cursor_text()
+                        .text_sm()
                         .text_color(colors.foreground)
                         .whitespace_normal()
-                        .child(if detail.body.trim().is_empty() {
-                            tr("（无描述）", "(No description)").to_owned()
-                        } else {
-                            detail.body.clone()
-                        }),
+                        .child(selectable_text_block(
+                            format!("{prefix}-detail-pr-{number}-body"),
+                            body_text,
+                        )),
                 );
             if !detail.comments.is_empty() {
                 content = content.child(
@@ -636,7 +673,16 @@ impl ForgeSidebarPanelView {
                             format!("Comments ({})", detail.comments.len())
                         }),
                 );
-                for comment in &detail.comments {
+                for (idx, comment) in detail.comments.iter().enumerate() {
+                    let comment_author = self.render_user_chip(
+                        format!("{prefix}-detail-pr-{number}-comment-{idx}-author"),
+                        repo,
+                        &comment.author,
+                        px(18.0),
+                        true,
+                        colors,
+                        cx,
+                    );
                     content = content.child(
                         div()
                             .p_2()
@@ -646,52 +692,97 @@ impl ForgeSidebarPanelView {
                             .flex()
                             .flex_col()
                             .gap_1()
+                            .child(comment_author)
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(colors.muted_foreground)
-                                    .child(format!("@{}", comment.author.login)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
+                                    .cursor_text()
+                                    .text_sm()
                                     .text_color(colors.foreground)
                                     .whitespace_normal()
-                                    .child(comment.body.clone()),
+                                    .child(selectable_text_block(
+                                        format!("{prefix}-detail-pr-{number}-comment-{idx}-body"),
+                                        comment.body.clone(),
+                                    )),
                             ),
                     );
                 }
             }
         } else if let Some(detail) = &self.selected_issue_detail {
+            let number = detail.summary.number;
             let url = detail.summary.url.clone();
+            let branch_cmd = format!(
+                "git checkout -b {}",
+                branch_name_for_issue(number, &detail.summary.title, "issue")
+            );
             let header_row = div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_1()
                 .child(back_btn)
                 .child(
-                    Button::new(SharedString::from(format!("{prefix}-detail-open-issue")))
-                        .secondary()
-                        .xsmall()
-                        .label(tr("在浏览器打开", "Open in Browser"))
-                        .on_click(move |_, _, _| {
-                            if let Some(host) = host_api.as_ref() {
-                                let _ = host.open_url(&url);
-                            }
-                        }),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "{prefix}-detail-branch-issue"
+                            )))
+                            .ghost()
+                            .xsmall()
+                            .label("Copy Branch")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    branch_cmd.clone(),
+                                ));
+                                view.status = Some(if is_zh_locale() {
+                                    format!("已复制 #{number} 分支命令")
+                                } else {
+                                    format!("Copied branch command for #{number}")
+                                });
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-detail-open-issue")))
+                                .secondary()
+                                .xsmall()
+                                .label(tr("在浏览器打开", "Open in Browser"))
+                                .on_click(move |_, _, _| {
+                                    if let Some(host) = host_api.as_ref() {
+                                        let _ = host.open_url(&url);
+                                    }
+                                }),
+                        ),
                 );
+            let author_chip = self.render_user_chip(
+                format!("{prefix}-detail-issue-{number}-author"),
+                repo,
+                &detail.summary.author,
+                px(18.0),
+                true,
+                colors,
+                cx,
+            );
+            let body_text = if detail.body.trim().is_empty() {
+                tr("（无描述）", "(No description)").to_owned()
+            } else {
+                detail.body.clone()
+            };
             content = content
                 .child(header_row)
                 .child(
                     div()
-                        .text_sm()
+                        .cursor_text()
+                        .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .child(format!(
-                            "#{} {}",
-                            detail.summary.number, detail.summary.title
+                        .whitespace_normal()
+                        .child(selectable_text_block(
+                            format!("{prefix}-detail-issue-{number}-title"),
+                            format!("#{} {}", detail.summary.number, detail.summary.title),
                         )),
                 )
                 .child(
@@ -702,8 +793,13 @@ impl ForgeSidebarPanelView {
                         .gap_1p5()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(render_state_badge(detail.summary.state, false, colors))
-                        .child(format!("@{}", detail.summary.author.login)),
+                        .child(render_state_badge(
+                            false,
+                            detail.summary.state,
+                            false,
+                            colors,
+                        ))
+                        .child(author_chip),
                 )
                 .child(
                     div()
@@ -712,14 +808,14 @@ impl ForgeSidebarPanelView {
                         .border_1()
                         .border_color(colors.sidebar_border)
                         .bg(colors.background.opacity(0.45))
-                        .text_xs()
+                        .cursor_text()
+                        .text_sm()
                         .text_color(colors.foreground)
                         .whitespace_normal()
-                        .child(if detail.body.trim().is_empty() {
-                            tr("（无描述）", "(No description)").to_owned()
-                        } else {
-                            detail.body.clone()
-                        }),
+                        .child(selectable_text_block(
+                            format!("{prefix}-detail-issue-{number}-body"),
+                            body_text,
+                        )),
                 );
             if !detail.comments.is_empty() {
                 content = content.child(
@@ -733,7 +829,16 @@ impl ForgeSidebarPanelView {
                             format!("Comments ({})", detail.comments.len())
                         }),
                 );
-                for comment in &detail.comments {
+                for (idx, comment) in detail.comments.iter().enumerate() {
+                    let comment_author = self.render_user_chip(
+                        format!("{prefix}-detail-issue-{number}-comment-{idx}-author"),
+                        repo,
+                        &comment.author,
+                        px(18.0),
+                        true,
+                        colors,
+                        cx,
+                    );
                     content = content.child(
                         div()
                             .p_2()
@@ -743,19 +848,19 @@ impl ForgeSidebarPanelView {
                             .flex()
                             .flex_col()
                             .gap_1()
+                            .child(comment_author)
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(colors.muted_foreground)
-                                    .child(format!("@{}", comment.author.login)),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
+                                    .cursor_text()
+                                    .text_sm()
                                     .text_color(colors.foreground)
                                     .whitespace_normal()
-                                    .child(comment.body.clone()),
+                                    .child(selectable_text_block(
+                                        format!(
+                                            "{prefix}-detail-issue-{number}-comment-{idx}-body"
+                                        ),
+                                        comment.body.clone(),
+                                    )),
                             ),
                     );
                 }

@@ -217,6 +217,7 @@ pub struct PluginCommandItem {
     pub icon_path: Option<String>,
     pub keywords: Vec<String>,
     pub disabled: bool,
+    pub async_keep_open: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -294,6 +295,7 @@ struct PaletteEntry {
     search: Option<Arc<PaletteEntrySearchIndex>>,
     checked: bool,
     disabled: bool,
+    async_keep_open: bool,
     priority_bonus: i32,
     action: CommandPaletteAction,
 }
@@ -421,6 +423,13 @@ impl FilteredCommandPalette {
         }
     }
 
+    pub fn row_keeps_palette_open(&self, row: usize) -> bool {
+        matches!(
+            self.rows.get(row),
+            Some(PaletteRow::Item(item)) if !item.entry.disabled && item.entry.async_keep_open
+        )
+    }
+
     pub fn action_at(&self, index: IndexPath) -> Option<CommandPaletteAction> {
         self.groups
             .get(index.section)
@@ -491,6 +500,7 @@ impl LazyBranchCatalog {
             search: None,
             checked: is_current,
             disabled: self.repo_busy || is_current,
+            async_keep_open: false,
             priority_bonus: 0,
             action,
         }
@@ -512,6 +522,7 @@ impl LazyBranchCatalog {
             search: None,
             checked: false,
             disabled: self.repo_busy,
+            async_keep_open: false,
             priority_bonus: 0,
             action,
         }
@@ -704,6 +715,7 @@ impl LazyFileCatalog {
             search: None,
             checked: false,
             disabled: false,
+            async_keep_open: false,
             priority_bonus: 0,
             action,
         }

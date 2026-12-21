@@ -30,6 +30,9 @@ impl AppShell {
                 } else {
                     window.close_dialog(cx);
                 }
+                if !inline_overlay && window.focused(cx).is_none() && !window.has_active_dialog(cx) {
+                    self.focus_handle.focus(window, cx);
+                }
                 cx.notify();
             } else {
                 self.command_palette_is_commands = is_commands;
@@ -91,7 +94,10 @@ impl AppShell {
                                 app.command_palette_open = false;
                                 app.command_palette_dialog_id = None;
                                 app.command_palette_view = None;
-                                if target_id.is_none() {
+                                if target_id.is_none()
+                                    || (window.focused(cx).is_none()
+                                        && !window.has_active_dialog(cx))
+                                {
                                     app.focus_handle.focus(window, cx);
                                 }
                                 cx.notify();

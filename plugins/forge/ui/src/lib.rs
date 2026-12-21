@@ -545,7 +545,8 @@ impl WorkbenchPlugin for ForgePlugin {
             repo_ref.host,
             provider.id().to_owned(),
             provider.display_name().to_owned(),
-        ]);
+        ])
+        .with_async_keep_open(true);
         if let Some(icon_path) = provider_icon_path(provider.id()) {
             spec = spec.with_icon_path(icon_path);
         }
@@ -803,6 +804,7 @@ impl WorkbenchPlugin for ForgePlugin {
                     Rc::clone(&self.account_repos_cache),
                     Rc::clone(&ctx.router),
                     Rc::clone(&ctx.open_repository),
+                    ctx.finish_command_palette,
                     window,
                     cx,
                 );

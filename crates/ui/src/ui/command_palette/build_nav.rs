@@ -140,6 +140,7 @@ fn push_navigation_group(
             CommandPaletteAction::PluginCommand(cmd.id.clone()),
         );
         item.icon_path = cmd.icon_path.clone().map(SharedString::from);
+        item.async_keep_open = cmd.async_keep_open;
         nav_items.push(item);
     }
 
@@ -184,6 +185,7 @@ fn push_navigation_group(
             search: Some(search),
             checked: false,
             disabled: !has_repo,
+            async_keep_open: false,
             priority_bonus: if app.is_default { 8 } else { 0 },
             action,
         });

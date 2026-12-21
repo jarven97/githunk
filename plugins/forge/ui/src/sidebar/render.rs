@@ -1,14 +1,14 @@
 use crate::accounts::{ci_badge_label, match_reason_label};
 use crate::provider_icon_path;
 use crate::{is_zh_locale, tr};
-use githunk_plugin_forge_api::{CiState, ForgeAccountRecord, ForgeStateFilter};
+use githunk_plugin_forge_api::{CiState, ForgeAccountRecord};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{InlineTokenClickEvent, Input};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, FontWeight, Render, SharedString, Window, div, px};
 
@@ -376,7 +376,8 @@ impl Render for ForgeSidebarPanelView {
         };
 
         let search_query = self.search_query(cx);
-        let search_active = !search_query.trim().is_empty();
+        let parsed_query = search_query::parse_forge_query(self.mode, &search_query);
+        let search_active = parsed_query.has_local_filters();
         let total_count = match self.mode {
             ForgeSidebarMode::PullRequests => self.prs.len(),
             ForgeSidebarMode::Issues => self.issues.len(),
@@ -386,12 +387,12 @@ impl Render for ForgeSidebarPanelView {
                 ForgeSidebarMode::PullRequests => self
                     .prs
                     .iter()
-                    .filter(|pr| matches_pr_search(pr, &search_query))
+                    .filter(|pr| search_query::matches_pr_query(pr, &parsed_query))
                     .count(),
                 ForgeSidebarMode::Issues => self
                     .issues
                     .iter()
-                    .filter(|issue| matches_issue_search(issue, &search_query))
+                    .filter(|issue| search_query::matches_issue_query(issue, &parsed_query))
                     .count(),
             }
         } else {
@@ -410,94 +411,54 @@ impl Render for ForgeSidebarPanelView {
             format!("{total_count}")
         };
 
-        let filter_bar = div()
-            .flex_none()
-            .px_2()
-            .py_1p5()
-            .border_b_1()
-            .border_color(colors.sidebar_border)
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_1()
-            .child(
-                div().flex().items_center().gap_1().children(
-                    [
-                        (ForgeStateFilter::Open, "Open"),
-                        (ForgeStateFilter::Closed, "Closed"),
-                        (ForgeStateFilter::All, "All"),
-                    ]
-                    .into_iter()
-                    .map(|(f, label)| {
-                        let btn =
-                            Button::new(SharedString::from(format!("{prefix}-filter-{label}")))
-                                .xsmall()
-                                .label(label)
-                                .aria_selected(self.filter == f);
-                        let btn = if self.filter == f {
-                            btn.primary()
-                        } else {
-                            btn.ghost()
-                        };
-                        btn.on_click(cx.listener(move |view, _, _, cx| {
-                            if view.filter != f || view.error.is_some() {
-                                let force = view.filter == f && view.error.is_some();
-                                view.filter = f;
-                                view.creating = false;
-                                view.restore_from_cache_or_load(force, cx);
-                            }
-                        }))
-                    }),
-                ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .child(count_label),
-            );
-
         let show_search_bar = !self.creating
             && !self.detail_loading
             && self.selected_pr_detail.is_none()
             && self.selected_issue_detail.is_none();
         let search_bar = show_search_bar.then(|| {
-            let clear_label = tr("清除搜索", "Clear search");
+            let search_aria_label = match self.mode {
+                ForgeSidebarMode::PullRequests => {
+                    tr("搜索 Pull Requests", "Search Pull Requests")
+                }
+                ForgeSidebarMode::Issues => tr("搜索 Issues", "Search Issues"),
+            };
+            let token_colors = colors;
             div()
                 .flex_none()
+                .min_w_0()
+                .w_full()
                 .px_2()
-                .py_1()
+                .py_1p5()
                 .border_b_1()
                 .border_color(colors.sidebar_border)
-                .flex()
-                .items_center()
-                .gap_1()
                 .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&self.search_input)
-                            .small()
-                            .aria_label(match self.mode {
-                                ForgeSidebarMode::PullRequests => {
-                                    tr("搜索 Pull Requests", "Search Pull Requests")
-                                }
-                                ForgeSidebarMode::Issues => tr("搜索 Issues", "Search Issues"),
-                            }),
-                    ),
+                    Input::new(&self.search_input)
+                        .id(SharedString::from(format!("{prefix}-search-input")))
+                        .w_full()
+                        .aria_label(search_aria_label)
+                        .prefix(
+                            Icon::new(AssetIconName::Search)
+                                .size_3p5()
+                                .text_color(colors.muted_foreground),
+                        )
+                        .list(&self.search_suggestions)
+                        .token(move |token_ctx, _window, _cx| {
+                            search_query::render_search_token(token_ctx, &token_colors)
+                        })
+                        .on_token_click(cx.listener(
+                            |view, ev: &InlineTokenClickEvent, window, cx| {
+                                view.handle_search_token_click(ev, window, cx);
+                            },
+                        ))
+                        .suffix(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(count_label),
+                        )
+                        .cleanable(true),
                 )
-                .when(search_active, |row| {
-                    row.child(
-                        Button::new(SharedString::from(format!("{prefix}-search-clear")))
-                            .icon(Icon::new(AssetIconName::X).size_3())
-                            .ghost()
-                            .xsmall()
-                            .p_0p5()
-                            .tooltip(clear_label)
-                            .accessibility_label(clear_label)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.clear_search(window, cx);
-                            })),
-                    )
-                })
         });
 
         let active_account_id = self
@@ -670,6 +631,7 @@ impl Render for ForgeSidebarPanelView {
             total_count,
             matched_count,
             &search_query,
+            &parsed_query,
             &colors,
             cx,
         );
@@ -682,7 +644,6 @@ impl Render for ForgeSidebarPanelView {
             .bg(colors.sidebar)
             .child(header)
             .when_some(remote_switcher, |panel, bar| panel.child(bar))
-            .child(filter_bar)
             .when_some(search_bar, |panel, bar| panel.child(bar))
             .when_some(account_bar, |panel, bar| panel.child(bar))
             .when_some(auth_banner, |panel, banner| panel.child(banner))

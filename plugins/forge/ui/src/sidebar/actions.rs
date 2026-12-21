@@ -178,6 +178,7 @@ impl ForgeSidebarPanelView {
                                 })
                             };
                             view.page = page;
+                            view.refresh_search_suggestion_catalog();
                             view.has_more =
                                 compute_has_more(&provider_id, mode, page, fetched_len, added);
                             view.error = None;
@@ -234,6 +235,7 @@ impl ForgeSidebarPanelView {
                                 })
                             };
                             view.page = page;
+                            view.refresh_search_suggestion_catalog();
                             view.has_more =
                                 compute_has_more(&provider_id, mode, page, fetched_len, added);
                             view.error = None;
@@ -416,27 +418,129 @@ impl ForgeSidebarPanelView {
     }
 }
 
-pub(super) fn render_state_badge(
+pub(super) fn state_badge_icon(
+    is_pr: bool,
+    state: ForgeItemState,
+    _is_draft: bool,
+) -> gpui_kit::assets::IconName {
+    use gpui_kit::assets::IconName as AssetIconName;
+    if is_pr {
+        match state {
+            ForgeItemState::Open => AssetIconName::GitPullRequest,
+            ForgeItemState::Merged => AssetIconName::GitMerge,
+            ForgeItemState::Closed => AssetIconName::CircleX,
+        }
+    } else {
+        match state {
+            ForgeItemState::Open => AssetIconName::CircleAlert,
+            ForgeItemState::Merged | ForgeItemState::Closed => AssetIconName::CircleX,
+        }
+    }
+}
+
+pub(super) fn state_badge_colors(
+    state: ForgeItemState,
+    is_draft: bool,
+    colors: &gpui_kit::component::ThemeColor,
+) -> (gpui_kit::Hsla, gpui_kit::Hsla, gpui_kit::Hsla) {
+    if is_draft && state == ForgeItemState::Open {
+        (
+            colors.secondary,
+            colors.muted_foreground,
+            colors.border.opacity(0.8),
+        )
+    } else {
+        match state {
+            ForgeItemState::Open => (
+                colors.success.opacity(0.14),
+                colors.success,
+                colors.success.opacity(0.38),
+            ),
+            ForgeItemState::Merged => (
+                colors.magenta.opacity(0.18),
+                colors.magenta,
+                colors.magenta.opacity(0.45),
+            ),
+            ForgeItemState::Closed => (
+                colors.danger.opacity(0.14),
+                colors.danger,
+                colors.danger.opacity(0.38),
+            ),
+        }
+    }
+}
+
+/// Compact 14px semantic state icon for list cards, with hover tooltip.
+pub(super) fn render_state_icon(
+    id: impl Into<gpui_kit::SharedString>,
+    is_pr: bool,
     state: ForgeItemState,
     is_draft: bool,
     colors: &gpui_kit::component::ThemeColor,
 ) -> gpui_kit::AnyElement {
     let label = state_badge_label(state, is_draft);
-    let (bg, fg) = if is_draft && state == ForgeItemState::Open {
-        (colors.secondary, colors.muted_foreground)
-    } else {
-        match state {
-            ForgeItemState::Open => (colors.success.opacity(0.16), colors.success),
-            ForgeItemState::Merged => (colors.accent.opacity(0.18), colors.accent),
-            ForgeItemState::Closed => (colors.danger.opacity(0.15), colors.danger),
-        }
-    };
+    let (_, fg, _) = state_badge_colors(state, is_draft, colors);
+    let icon = state_badge_icon(is_pr, state, is_draft);
     div()
-        .px_1p5()
+        .id(id.into())
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(fg)
+        .hoverable_tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+        })
+        .child(gpui_kit::component::Icon::new(icon).size_3p5())
+        .into_any_element()
+}
+
+/// Compact micro-pill state badge for detail headers.
+pub(super) fn render_state_badge(
+    is_pr: bool,
+    state: ForgeItemState,
+    is_draft: bool,
+    colors: &gpui_kit::component::ThemeColor,
+) -> gpui_kit::AnyElement {
+    let label = state_badge_label(state, is_draft);
+    let (bg, fg, border) = state_badge_colors(state, is_draft, colors);
+    let icon = state_badge_icon(is_pr, state, is_draft);
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px(px(5.0))
         .py(px(1.0))
         .rounded_sm()
+        .border_1()
+        .border_color(border)
         .bg(bg)
+        .text_size(gpui_kit::rems(11.0 / 16.0))
         .text_color(fg)
+        .font_weight(FontWeight::MEDIUM)
+        .child(gpui_kit::component::Icon::new(icon).size(px(11.0)))
+        .child(label)
+        .into_any_element()
+}
+
+pub(super) fn render_mergeable_badge(
+    mergeable: bool,
+    colors: &gpui_kit::component::ThemeColor,
+) -> gpui_kit::AnyElement {
+    let (label, color) = if mergeable {
+        (tr("可合并", "Mergeable"), colors.success)
+    } else {
+        (tr("存在冲突", "Conflicts"), colors.danger)
+    };
+    div()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded_sm()
+        .border_1()
+        .border_color(color.opacity(0.38))
+        .bg(color.opacity(0.14))
+        .text_size(gpui_kit::rems(11.0 / 16.0))
+        .text_color(color)
         .font_weight(FontWeight::MEDIUM)
         .child(label)
         .into_any_element()

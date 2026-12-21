@@ -140,6 +140,7 @@ pub(crate) fn open_forge_remote_repo_direct(
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
     open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
+    finish_command_palette: Option<Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -169,23 +170,30 @@ pub(crate) fn open_forge_remote_repo_direct(
             let connect_res = router.connect(origin.clone()).await;
             let _ = cx.update(|window, cx| match connect_res {
                 Ok(_) => {
+                    if let Some(finish) = finish_command_palette.as_ref() {
+                        finish(Ok(()), window, cx);
+                    }
                     (open_repository)(origin, virtual_path, cx);
                 }
                 Err(err) => {
-                    open_forge_remote_repo_dialog_with_initial(
-                        &provider_id,
-                        &registry,
-                        &host,
-                        settings,
-                        &ssh_aliases,
-                        account_repos_cache,
-                        router,
-                        open_repository,
-                        Some(raw_url),
-                        Some(err.to_string()),
-                        window,
-                        cx,
-                    );
+                    if let Some(finish) = finish_command_palette.as_ref() {
+                        finish(Err(err.to_string()), window, cx);
+                    } else {
+                        open_forge_remote_repo_dialog_with_initial(
+                            &provider_id,
+                            &registry,
+                            &host,
+                            settings,
+                            &ssh_aliases,
+                            account_repos_cache,
+                            router,
+                            open_repository,
+                            Some(raw_url),
+                            Some(err.to_string()),
+                            window,
+                            cx,
+                        );
+                    }
                 }
             });
         })
@@ -432,7 +440,6 @@ fn open_forge_remote_repo_dialog_with_initial(
                     )
                     .child(
                         Input::new(&repo_input)
-                            .small()
                             .aria_label(t!("forge.remote_repo.input_label").to_string()),
                     ),
             );
@@ -713,6 +720,7 @@ fn open_forge_remote_repo_dialog_with_initial(
                                                 s.status = None;
                                                 cx.notify();
                                             });
+                                            window.refresh();
                                             return;
                                         }
                                     };
@@ -761,6 +769,7 @@ fn open_forge_remote_repo_dialog_with_initial(
                                             Some(t!("forge.remote_repo.connecting").to_string());
                                         cx.notify();
                                     });
+                                    window.refresh();
 
                                     let router = Rc::clone(&router_submit);
                                     let open_repo = Rc::clone(&open_repo_submit);
@@ -780,6 +789,7 @@ fn open_forge_remote_repo_dialog_with_initial(
                                                         s.error = Some(err.to_string());
                                                         cx.notify();
                                                     });
+                                                    window.refresh();
                                                 }
                                             });
                                         })

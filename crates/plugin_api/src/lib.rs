@@ -217,6 +217,10 @@ pub struct PluginContext {
     pub open_clone_dialog: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>,
     pub nav: Rc<dyn ShellNavigator>,
     pub menu_context: PluginMenuContext,
+    /// Optional completion callback for commands executed from the Command
+    /// Palette with `async_keep_open = true`. Calling with `Ok(())` closes the
+    /// palette; calling with `Err(msg)` keeps the palette open and shows `msg`.
+    pub finish_command_palette: Option<Rc<dyn Fn(Result<(), String>, &mut Window, &mut App)>>,
 }
 
 impl PluginContext {

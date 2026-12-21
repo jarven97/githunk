@@ -1,6 +1,8 @@
 mod actions;
+mod avatar;
 mod detail_panel;
 mod render;
+mod search_query;
 #[cfg(test)]
 mod tests;
 
@@ -17,7 +19,10 @@ use githunk_plugin_forge_api::{
     PullRequestSummary, ResolvedForgeRemote, find_pr_template_path, read_git_user_email,
     resolve_account_for_repo,
 };
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{
+    InlineToken, InlineTokenClickEvent, InputEvent, InputState, TextareaState,
+};
+use gpui_kit::component::list::ListState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, Subscription, Window, point, px};
 
@@ -123,65 +128,17 @@ fn compute_has_more(
 }
 
 /// Case-insensitive multi-token search matcher for Pull Requests.
+#[cfg(test)]
 pub(crate) fn matches_pr_search(pr: &PullRequestSummary, query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let num_str = pr.number.to_string();
-    let hash_num = format!("#{num_str}");
-    let title_lower = pr.title.to_ascii_lowercase();
-    let author_lower = pr.author.login.to_ascii_lowercase();
-    let author_at = format!("@{author_lower}");
-    let source_lower = pr.source_branch.to_ascii_lowercase();
-    let target_lower = pr.target_branch.to_ascii_lowercase();
-    let labels_lower: Vec<String> = pr
-        .labels
-        .iter()
-        .map(|l| l.name.to_ascii_lowercase())
-        .collect();
-    query.split_whitespace().all(|token| {
-        num_str.contains(token)
-            || hash_num.contains(token)
-            || title_lower.contains(token)
-            || author_lower.contains(token)
-            || author_at.contains(token)
-            || source_lower.contains(token)
-            || target_lower.contains(token)
-            || labels_lower.iter().any(|l| l.contains(token))
-    })
+    let parsed = search_query::parse_forge_query(ForgeSidebarMode::PullRequests, query);
+    search_query::matches_pr_query(pr, &parsed)
 }
 
 /// Case-insensitive multi-token search matcher for Issues.
+#[cfg(test)]
 pub(crate) fn matches_issue_search(issue: &IssueSummary, query: &str) -> bool {
-    let query = query.trim().to_ascii_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let num_str = issue.number.to_string();
-    let hash_num = format!("#{num_str}");
-    let title_lower = issue.title.to_ascii_lowercase();
-    let author_lower = issue.author.login.to_ascii_lowercase();
-    let author_at = format!("@{author_lower}");
-    let labels_lower: Vec<String> = issue
-        .labels
-        .iter()
-        .map(|l| l.name.to_ascii_lowercase())
-        .collect();
-    let assignees_lower: Vec<String> = issue
-        .assignees
-        .iter()
-        .map(|a| a.login.to_ascii_lowercase())
-        .collect();
-    query.split_whitespace().all(|token| {
-        num_str.contains(token)
-            || hash_num.contains(token)
-            || title_lower.contains(token)
-            || author_lower.contains(token)
-            || author_at.contains(token)
-            || labels_lower.iter().any(|l| l.contains(token))
-            || assignees_lower.iter().any(|a| a.contains(token))
-    })
+    let parsed = search_query::parse_forge_query(ForgeSidebarMode::Issues, query);
+    search_query::matches_issue_query(issue, &parsed)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -248,8 +205,12 @@ pub(crate) struct ForgeSidebarPanelView {
     load_gen: u64,
     pr_cache: BoundedSidebarCache<PullRequestSummary>,
     issue_cache: BoundedSidebarCache<IssueSummary>,
+    avatar_cache: RefCell<avatar::AvatarCache>,
     list_scroll: ScrollHandle,
     search_input: Entity<InputState>,
+    search_catalog: Rc<RefCell<search_query::SearchSuggestionCatalog>>,
+    search_suggestions: Entity<ListState<search_query::ForgeSearchSuggestionDelegate>>,
+    syncing_search_tokens: bool,
     _search_sub: Subscription,
     title_input: Entity<InputState>,
     source_input: Entity<InputState>,
@@ -312,21 +273,41 @@ impl ForgeSidebarPanelView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search_placeholder = match mode {
-            ForgeSidebarMode::PullRequests => tr(
-                "搜索 PR (#编号、标题、作者、分支)...",
-                "Search PRs (#number, title, author, branch)...",
-            ),
-            ForgeSidebarMode::Issues => tr(
-                "搜索 Issue (#编号、标题、作者、标签)...",
-                "Search issues (#number, title, author, label)...",
-            ),
-        };
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(search_placeholder));
-        let _search_sub = cx.subscribe(&search_input, |_view, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
+            ForgeSidebarMode::PullRequests => {
+                "state:open author:@me label:bug branch:main ..."
             }
+            ForgeSidebarMode::Issues => "state:open author:@me label:bug ...",
+        };
+        let search_input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder(search_placeholder);
+            input.set_value(search_query::initial_search_content(), window, cx);
+            input
         });
+        let search_catalog = Rc::new(RefCell::new(search_query::SearchSuggestionCatalog::default()));
+        let search_suggestions = cx.new(|cx| {
+            ListState::new(
+                search_query::ForgeSearchSuggestionDelegate::new(
+                    mode,
+                    search_input.clone(),
+                    Rc::clone(&search_catalog),
+                ),
+                window,
+                cx,
+            )
+        });
+        let _search_sub = cx.subscribe_in(
+            &search_input,
+            window,
+            |view, _, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    view.sync_search_tokens_and_filter(false, cx);
+                }
+                InputEvent::PressEnter { .. } => {
+                    view.sync_search_tokens_and_filter(true, cx);
+                }
+                _ => {}
+            },
+        );
         let title_placeholder = match mode {
             ForgeSidebarMode::PullRequests => tr("PR / MR 标题", "PR / MR title"),
             ForgeSidebarMode::Issues => tr("Issue 标题", "Issue title"),
@@ -388,13 +369,25 @@ impl ForgeSidebarPanelView {
             load_gen: 0,
             pr_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
             issue_cache: BoundedSidebarCache::new(MAX_SIDEBAR_CACHE_ENTRIES),
+            avatar_cache: RefCell::new(avatar::AvatarCache::new(avatar::MAX_AVATAR_CACHE_ENTRIES)),
             list_scroll: ScrollHandle::new(),
             search_input,
+            search_catalog,
+            search_suggestions,
+            syncing_search_tokens: false,
             _search_sub,
             title_input,
             source_input,
             target_input,
             body_input,
+        }
+    }
+
+    pub(super) fn refresh_search_suggestion_catalog(&self) {
+        let mut catalog = self.search_catalog.borrow_mut();
+        match self.mode {
+            ForgeSidebarMode::PullRequests => catalog.update_from_prs(&self.prs),
+            ForgeSidebarMode::Issues => catalog.update_from_issues(&self.issues),
         }
     }
 
@@ -406,7 +399,73 @@ impl ForgeSidebarPanelView {
         self.search_input.update(cx, |input, cx| {
             input.set_value(String::new(), window, cx);
         });
-        cx.notify();
+        self.sync_search_tokens_and_filter(true, cx);
+    }
+
+    pub(super) fn sync_search_tokens_and_filter(
+        &mut self,
+        commit_cursor_word: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.syncing_search_tokens {
+            return;
+        }
+        let raw = self.search_input.read(cx).value().to_string();
+        let cursor = if commit_cursor_word {
+            None
+        } else {
+            Some(self.search_input.read(cx).selected_range().end)
+        };
+        let content = search_query::build_search_input_content(self.mode, &raw, cursor);
+        self.syncing_search_tokens = true;
+        self.search_input.update(cx, |input, cx| {
+            let _ = input.set_tokens(content, cx);
+        });
+        self.syncing_search_tokens = false;
+
+        let parsed = search_query::parse_forge_query(self.mode, &raw);
+        if parsed.remote_filter != self.filter {
+            self.filter = parsed.remote_filter;
+            self.creating = false;
+            self.restore_from_cache_or_load(false, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn handle_search_token_click(
+        &mut self,
+        ev: &InlineTokenClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = ev.range().clone();
+        let token_id = ev.token().id().as_ref();
+        if let Some(next) = search_query::next_cycled_token(self.mode, token_id) {
+            self.search_input.update(cx, |input, cx| {
+                let _ = input.replace_range_with_token(
+                    range,
+                    InlineToken::new(next, next),
+                    window,
+                    cx,
+                );
+            });
+        } else {
+            let raw = self.search_input.read(cx).value().to_string();
+            let mut remove_end = range.end.min(raw.len());
+            if raw.as_bytes().get(remove_end) == Some(&b' ') {
+                remove_end += 1;
+            }
+            let remove_start = range.start.min(remove_end);
+            let mut next_raw = String::with_capacity(raw.len());
+            next_raw.push_str(&raw[..remove_start]);
+            next_raw.push_str(&raw[remove_end..]);
+            let next_content = search_query::build_search_input_content(self.mode, &next_raw, None);
+            self.search_input.update(cx, |input, cx| {
+                input.set_value(next_content, window, cx);
+            });
+        }
+        self.sync_search_tokens_and_filter(true, cx);
     }
 
     fn remote_key_for(entry: &ResolvedForgeRemote) -> String {
@@ -666,6 +725,7 @@ impl ForgeSidebarPanelView {
                     if let Some(entry) = self.pr_cache.get(&cache_key) {
                         self.load_gen = self.load_gen.wrapping_add(1);
                         self.prs = entry.items;
+                        self.refresh_search_suggestion_catalog();
                         self.page = entry.page;
                         self.has_more = entry.has_more;
                         self.loading = false;
@@ -682,6 +742,7 @@ impl ForgeSidebarPanelView {
                     if let Some(entry) = self.issue_cache.get(&cache_key) {
                         self.load_gen = self.load_gen.wrapping_add(1);
                         self.issues = entry.items;
+                        self.refresh_search_suggestion_catalog();
                         self.page = entry.page;
                         self.has_more = entry.has_more;
                         self.loading = false;

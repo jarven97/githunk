@@ -244,7 +244,7 @@ pub(crate) fn open_forge_auth_dialog(
                                     "Host (supports self-hosted GitHub Enterprise / GitLab)",
                                 )),
                         )
-                        .child(Input::new(&host_input).small().aria_label("Host")),
+                        .child(Input::new(&host_input).aria_label("Host")),
                 )
                 .child(
                     div()
@@ -262,7 +262,6 @@ pub(crate) fn open_forge_auth_dialog(
                         )
                         .child(
                             Input::new(&ssh_aliases_input)
-                                .small()
                                 .aria_label(tr("SSH Host 别名", "SSH Host aliases")),
                         ),
                 )

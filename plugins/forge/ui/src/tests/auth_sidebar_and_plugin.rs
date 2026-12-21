@@ -311,7 +311,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
         "rate-limited unauthenticated sidebar must render the connect banner button"
     );
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-open-42").is_none()),
+        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-42").is_none()),
         "no issue row should render before auth"
     );
 
@@ -354,7 +354,7 @@ fn forge_sidebar_shows_ratelimit_banner_and_refreshes_after_auth(
         "rate-limit banner must disappear after authentication"
     );
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-open-42").is_some()),
+        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-42").is_some()),
         "authenticated sidebar must auto-refresh and render Issue #42"
     );
 }
@@ -612,7 +612,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
         "404 quick-switch button for @work must render"
     );
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-open-99").is_none()),
+        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-99").is_none()),
         "private issue #99 should not load under @personal"
     );
 
@@ -631,7 +631,7 @@ fn forge_sidebar_multi_account_inline_switch_and_404_quick_switch_recovery(
     });
 
     assert!(
-        cx.update(|window, _| window.try_find("forge-sidebar-issue-open-99").is_some()),
+        cx.update(|window, _| window.try_find("forge-sidebar-issue-issue-card-99").is_some()),
         "switching to @work must reload and display private issue #99"
     );
     let persisted = load_forge_config(&settings);

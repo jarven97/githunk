@@ -30,6 +30,8 @@ pub struct CommandPaletteView {
     filtered: Arc<FilteredCommandPalette>,
     selected_row: Option<usize>,
     executed: bool,
+    pending_row: Option<usize>,
+    error_message: Option<SharedString>,
     on_execute: CommandPaletteExecuteCallback,
     on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
@@ -97,6 +99,8 @@ impl CommandPaletteView {
             filtered,
             selected_row,
             executed: false,
+            pending_row: None,
+            error_message: None,
             on_execute,
             on_switch_mode,
             on_close,
@@ -134,6 +138,7 @@ impl CommandPaletteView {
     fn sync_query(&mut self, query: &str, cx: &mut Context<Self>) {
         if self.last_query.as_ref() != query {
             self.last_query = query.to_string().into();
+            self.error_message = None;
             let dynamic = self.query_dynamic_commands(query, cx);
             self.filtered = Arc::new(self.catalog.filter_with_dynamic(query, &dynamic));
             self.selected_row = self.filtered.first_enabled_row();
@@ -146,6 +151,9 @@ impl CommandPaletteView {
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.pending_row.is_some() {
+            return;
+        }
         if let Some(next) = self.filtered.next_enabled_row(self.selected_row, delta) {
             self.selected_row = Some(next);
             self.scroll_handle
@@ -171,17 +179,52 @@ impl CommandPaletteView {
     }
 
     fn execute_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.executed {
+        if self.executed || self.pending_row.is_some() {
             return;
         }
         if let Some(action) = self.filtered.action_at_row(row) {
-            self.executed = true;
-            self.close_dialog(window, cx);
-            (self.on_execute)(action, window, cx);
+            let keep_open = self.filtered.row_keeps_palette_open(row);
+            self.error_message = None;
+            if keep_open {
+                self.pending_row = Some(row);
+                self.selected_row = Some(row);
+                cx.notify();
+                window.refresh();
+                (self.on_execute)(action, window, cx);
+            } else {
+                self.executed = true;
+                self.close_dialog(window, cx);
+                (self.on_execute)(action, window, cx);
+            }
         }
     }
 
+    pub fn finish_pending_ok(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_row = None;
+        self.error_message = None;
+        self.executed = true;
+        self.close_dialog(window, cx);
+    }
+
+    pub fn finish_pending_error(
+        &mut self,
+        message: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_row = None;
+        self.executed = false;
+        self.error_message = Some(message.into());
+        cx.notify();
+        window.refresh();
+    }
+
     pub fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pending_row.is_some() {
+            self.pending_row = None;
+            self.close_dialog(window, cx);
+            return;
+        }
         let trimmed = self.last_query.trim();
         if !trimmed.is_empty() && trimmed != ">" {
             self.set_query("", window, cx);
@@ -208,6 +251,9 @@ impl Render for CommandPaletteView {
         let row_count = self.filtered.row_count();
         let filtered_for_list = Arc::clone(&self.filtered);
         let selected_row = self.selected_row;
+        let pending_row = self.pending_row;
+        let connecting_label: SharedString =
+            crate::t!("command_palette.connecting").to_string().into();
         let view_for_click = view_weak.clone();
 
         let body = if row_count == 0 {
@@ -351,23 +397,40 @@ impl Render for CommandPaletteView {
                                                         },
                                                     ),
                                             )
-                                            .when_some(entry.shortcut.clone(), |this, shortcut| {
+                                            .when(pending_row == Some(ix), |this| {
                                                 this.child(
-                                                    gpui_kit::component::kbd::Kbd::label(shortcut)
-                                                        .outline(),
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(colors.primary)
+                                                        .child(connecting_label.clone()),
                                                 )
                                             })
-                                            .when(
-                                                entry.checked && entry.shortcut.is_none(),
-                                                |this| {
-                                                    this.child(
-                                                        Icon::new(AssetIconName::Check)
-                                                            .xsmall()
-                                                            .flex_shrink_0()
-                                                            .text_color(muted),
-                                                    )
-                                                },
-                                            )
+                                            .when(pending_row != Some(ix), |this| {
+                                                this.when_some(
+                                                    entry.shortcut.clone(),
+                                                    |this, shortcut| {
+                                                        this.child(
+                                                            gpui_kit::component::kbd::Kbd::label(
+                                                                shortcut,
+                                                            )
+                                                            .outline(),
+                                                        )
+                                                    },
+                                                )
+                                                .when(
+                                                    entry.checked && entry.shortcut.is_none(),
+                                                    |this| {
+                                                        this.child(
+                                                            Icon::new(AssetIconName::Check)
+                                                                .xsmall()
+                                                                .flex_shrink_0()
+                                                                .text_color(muted),
+                                                        )
+                                                    },
+                                                )
+                                            })
                                             .into_any_element()
                                     }
                                 })
@@ -464,6 +527,18 @@ impl Render for CommandPaletteView {
                     ),
             )
             .child(body)
+            .when_some(self.error_message.clone(), |this, err| {
+                this.child(
+                    div()
+                        .px_3()
+                        .py_1p5()
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .text_xs()
+                        .text_color(colors.danger)
+                        .child(err),
+                )
+            })
             .child(
                 div()
                     .flex()

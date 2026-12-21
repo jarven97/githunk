@@ -425,18 +425,16 @@ pub(super) fn render_pat_section(ctx: &OAuthFlowCtx<'_>) -> AnyElement {
             div()
                 .flex()
                 .flex_row()
+                .items_center()
                 .gap_2()
                 .child(
                     div().flex_1().child(
-                        Input::new(ctx.pat_input)
-                            .small()
-                            .aria_label("Personal Access Token"),
+                        Input::new(ctx.pat_input).aria_label("Personal Access Token"),
                     ),
                 )
                 .child(
                     Button::new("forge-pat-save")
                         .secondary()
-                        .small()
                         .disabled(ctx.st.busy)
                         .label(tr("添加账号", "Add Account"))
                         .on_click(move |_, window, cx| {

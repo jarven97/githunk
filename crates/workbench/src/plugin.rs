@@ -38,6 +38,7 @@ pub fn command_spec_to_palette_item(spec: CommandSpec) -> PluginCommandItem {
         icon_path: spec.icon_path,
         keywords: spec.keywords,
         disabled: spec.disabled,
+        async_keep_open: spec.async_keep_open,
     }
 }
 

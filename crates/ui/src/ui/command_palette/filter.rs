@@ -47,6 +47,7 @@ impl CommandPaletteCatalog {
                 search: None,
                 checked: false,
                 disabled: cmd.disabled,
+                async_keep_open: cmd.async_keep_open,
                 priority_bonus: 10_000,
                 action,
             };
@@ -401,6 +402,7 @@ pub(super) fn entry(
         search: Some(search),
         checked,
         disabled,
+        async_keep_open: false,
         priority_bonus: 0,
         action,
     }

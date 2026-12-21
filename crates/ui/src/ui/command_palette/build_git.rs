@@ -342,6 +342,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
                         search: Some(search),
                         checked: wt.is_current,
                         disabled: wt.is_current,
+                        async_keep_open: false,
                         priority_bonus: 0,
                         action,
                     }
@@ -406,6 +407,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
                     search: Some(search),
                     checked: false,
                     disabled: false,
+                    async_keep_open: false,
                     priority_bonus: 5,
                     action,
                 });
@@ -444,6 +446,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
                     search: Some(search),
                     checked: false,
                     disabled: false,
+                    async_keep_open: false,
                     priority_bonus: 0,
                     action,
                 });
@@ -499,6 +502,7 @@ pub(super) fn push_git_recent_pet_theme_groups(
             search: Some(search),
             checked: is_active,
             disabled: false,
+            async_keep_open: false,
             priority_bonus: 0,
             action,
         }
