@@ -218,7 +218,7 @@ impl AppShell {
                             )
                     })
                     .child({
-                        let open = self.bottom_panel.log_panel_open;
+                        let open = self.is_active_log_panel_open();
                         div()
                             .debug_selector(|| "status-bar-log-toggle".into())
                             .child(

@@ -300,7 +300,7 @@ impl AppShell {
             default_pull: self.settings_form.settings.pull_action,
             external_apps,
             inspector_collapsed: self.inspector_collapsed,
-            log_panel_open: self.bottom_panel.log_panel_open,
+            log_panel_open: self.is_active_log_panel_open(),
             bottom_panel_tab: self.bottom_panel.bottom_panel_tab,
             terminal_session_count,
             diff_mode: self.file_tree_diff.diff_mode,
@@ -353,7 +353,7 @@ impl AppShell {
             && count > 1
         {
             self.close_terminal_session(active_index, window, cx);
-        } else if self.bottom_panel.log_panel_open
+        } else if self.is_active_log_panel_open()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
         {
             self.set_log_panel_open(false, window, cx);

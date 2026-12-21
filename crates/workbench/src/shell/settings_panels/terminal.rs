@@ -15,7 +15,7 @@ impl AppShell {
             self.settings_form.settings.dock.bottom_tab = tab;
             self.save_settings();
         }
-        if self.bottom_panel.log_panel_minimized {
+        if self.is_active_log_panel_minimized() {
             self.set_log_panel_minimized(false, window, cx);
             return;
         }
@@ -60,8 +60,8 @@ impl AppShell {
     }
 
     pub fn sync_terminal_visibility(&mut self, cx: &mut Context<Self>) {
-        let terminal_visible = self.bottom_panel.log_panel_open
-            && !self.bottom_panel.log_panel_minimized
+        let terminal_visible = self.is_active_log_panel_open()
+            && !self.is_active_log_panel_minimized()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal;
         if terminal_visible {
             self.notify_plugin_view_opened("terminal", cx);
@@ -508,7 +508,7 @@ impl AppShell {
     }
 
     pub fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_log_panel_open(!self.bottom_panel.log_panel_open, window, cx);
+        self.set_log_panel_open(!self.is_active_log_panel_open(), window, cx);
     }
 
     pub fn active_tab_log_directories(&self, cx: &Context<Self>) -> Vec<PathBuf> {

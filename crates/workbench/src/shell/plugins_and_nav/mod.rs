@@ -208,6 +208,7 @@ impl AppShell {
             {
                 self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
                 self.bottom_panel.log_panel_open = false;
+                self.bottom_panel.non_repo_log_panel_open = false;
             }
             self.emit_plugin_event(
                 crate::plugin::WorkbenchEvent::PluginDeactivated {
@@ -404,7 +405,7 @@ impl AppShell {
                 self.open_activity(None, window, cx);
             }
             "terminal.toggle" => {
-                if self.bottom_panel.log_panel_open
+                if self.is_active_log_panel_open()
                     && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
                 {
                     self.set_log_panel_open(false, window, cx);

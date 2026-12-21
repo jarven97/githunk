@@ -533,7 +533,7 @@ impl AppShell {
         } else {
             self.bottom_panel.bottom_panel_tab
         };
-        let minimized = self.bottom_panel.log_panel_minimized;
+        let minimized = self.is_active_log_panel_minimized();
         if !minimized {
             match active_tab {
                 BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),

@@ -11,8 +11,8 @@ impl AppShell {
                 .and_then(TerminalSessionGroup::active_view),
             None => self.bottom_panel.fallback_terminal_sessions.active_view(),
         };
-        self.bottom_panel.terminal_focused = self.bottom_panel.log_panel_open
-            && !self.bottom_panel.log_panel_minimized
+        self.bottom_panel.terminal_focused = self.is_active_log_panel_open()
+            && !self.is_active_log_panel_minimized()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
             && active_term_view.is_some_and(|view| {
                 use gpui_kit::Focusable;
@@ -235,8 +235,8 @@ impl AppShell {
     }
 
     pub fn trigger_terminal_pet_alert(&mut self, cx: &mut Context<Self>) {
-        let terminal_visible_and_focused = self.bottom_panel.log_panel_open
-            && !self.bottom_panel.log_panel_minimized
+        let terminal_visible_and_focused = self.is_active_log_panel_open()
+            && !self.is_active_log_panel_minimized()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
             && self.bottom_panel.terminal_focused;
         if terminal_visible_and_focused {

@@ -210,11 +210,27 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     assert!(cx.debug_bounds("log-panel").is_some());
 
-    // Switching to Settings or Welcome keeps the status-bar toggle, renders the non-repo console panel,
-    // and hides repository-only tabs (Repo Log and Reflog).
+    // Switching to Settings or Hub automatically hides the repository Dock console
+    // (non-repo pages keep an isolated open state, closed by default) while preserving
+    // the repository console open state for when the user switches back.
     app.update(cx, |app, cx| app.open_settings(cx));
     draw_frames(cx);
     assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
+    assert_eq!(cx.debug_bounds("non-repo-bottom-log-panel"), None);
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(app_ref.bottom_panel.log_panel_open);
+        assert!(!app_ref.bottom_panel.non_repo_log_panel_open);
+        assert!(!app_ref.is_active_log_panel_open());
+    });
+
+    // Explicitly toggling Console on Settings opens the non-repo console panel
+    // and hides repository-only tabs (Repo Log and Reflog).
+    let settings_toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle on settings");
+    cx.simulate_click(settings_toggle.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
     assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
     assert!(cx.debug_bounds("bottom-panel-tab-terminal").is_some());
     assert!(cx.debug_bounds("bottom-panel-tab-app").is_some());
@@ -230,6 +246,20 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     assert_eq!(cx.debug_bounds("bottom-panel-tab-repo"), None);
     assert_eq!(cx.debug_bounds("bottom-panel-tab-reflog"), None);
 
+    // Closing the non-repo console panel must NOT close the repository dock state.
+    let hub_toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle on hub");
+    cx.simulate_click(hub_toggle.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    assert_eq!(cx.debug_bounds("non-repo-bottom-log-panel"), None);
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(app_ref.bottom_panel.log_panel_open);
+        assert!(!app_ref.bottom_panel.non_repo_log_panel_open);
+    });
+
+    // Switching back to a repository tab automatically restores the repository console dock.
     let tab_b_index_initial = with_app(cx, |cx| {
         app.read(cx)
             .tab_state

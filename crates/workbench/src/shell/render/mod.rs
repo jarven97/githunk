@@ -302,7 +302,7 @@ impl Render for AppShell {
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };
-            let bottom_console = self.bottom_panel.log_panel_open.then(|| {
+            let bottom_console = self.bottom_panel.non_repo_log_panel_open.then(|| {
                 let panel = self.render_workspace_log_panel(window, cx);
                 let panel_height = self
                     .settings_form
@@ -318,7 +318,7 @@ impl Render for AppShell {
                     .debug_selector(|| "non-repo-bottom-log-panel".into())
                     .flex_shrink_0()
                     .w_full()
-                    .when(!self.bottom_panel.log_panel_minimized, |el| {
+                    .when(!self.bottom_panel.non_repo_log_panel_minimized, |el| {
                         el.h(panel_height)
                     })
                     .border_t_1()

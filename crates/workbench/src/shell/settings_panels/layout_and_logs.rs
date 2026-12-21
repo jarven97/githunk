@@ -258,6 +258,8 @@ impl AppShell {
         self.review_panel_collapsed = false;
         self.bottom_panel.log_panel_open = false;
         self.bottom_panel.log_panel_minimized = false;
+        self.bottom_panel.non_repo_log_panel_open = false;
+        self.bottom_panel.non_repo_log_panel_minimized = false;
         self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab;
         self.workspace_dock.set_sidebar_width(
             defaults.dock.left_collapsed,
@@ -409,6 +411,43 @@ impl AppShell {
         commands
     }
 
+    pub fn is_active_log_panel_open(&self) -> bool {
+        if self.active_tab().is_some() {
+            self.bottom_panel.log_panel_open
+        } else {
+            self.bottom_panel.non_repo_log_panel_open
+        }
+    }
+
+    pub fn is_active_log_panel_minimized(&self) -> bool {
+        if self.active_tab().is_some() {
+            self.bottom_panel.log_panel_minimized
+        } else {
+            self.bottom_panel.non_repo_log_panel_minimized
+        }
+    }
+
+    pub fn running_terminal_commands_for_active_scope(&self, cx: &App) -> Vec<String> {
+        let mut commands = Vec::new();
+        let mut collect = |group: &TerminalSessionGroup| {
+            for instance in &group.instances {
+                for cmd in instance.view.read(cx).running_child_commands() {
+                    if !commands.contains(&cmd) {
+                        commands.push(cmd);
+                    }
+                }
+            }
+        };
+        if self.active_tab().is_some() {
+            for group in self.bottom_panel.terminal_sessions.values() {
+                collect(group);
+            }
+        } else {
+            collect(&self.bottom_panel.fallback_terminal_sessions);
+        }
+        commands
+    }
+
     pub fn close_all_terminal_sessions(&mut self) {
         self.bottom_panel.terminal_sessions.clear();
         self.bottom_panel
@@ -431,15 +470,27 @@ impl AppShell {
     }
 
     pub fn force_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_all_terminal_sessions();
-        self.bottom_panel.log_panel_open = false;
-        self.bottom_panel.log_panel_minimized = false;
-        self.bottom_panel.log_panel_expanded_entry = None;
-        self.bottom_panel.log_panel_last_revision = 0;
+        if self.active_tab().is_some() {
+            self.bottom_panel.terminal_sessions.clear();
+            self.bottom_panel.log_panel_open = false;
+            self.bottom_panel.log_panel_minimized = false;
+            self.bottom_panel.log_panel_expanded_entry = None;
+            self.bottom_panel.log_panel_last_revision = 0;
+            self.workspace_dock
+                .set_bottom_state(false, false, window, cx);
+        } else {
+            self.bottom_panel
+                .fallback_terminal_sessions
+                .instances
+                .clear();
+            self.bottom_panel.fallback_terminal_sessions.active_index = 0;
+            self.bottom_panel.non_repo_log_panel_open = false;
+            self.bottom_panel.non_repo_log_panel_minimized = false;
+        }
+        self.bottom_panel.last_visible_terminal_id = None;
+        self.bottom_panel.terminal_visibility_dirty = true;
         self.bottom_panel.app_log_last_revision = 0;
         self.release_hidden_log_caches();
-        self.workspace_dock
-            .set_bottom_state(false, false, window, cx);
         self.sync_terminal_visibility(cx);
         cx.notify();
     }
@@ -539,7 +590,7 @@ impl AppShell {
 
     pub fn request_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if cfg!(any(test, feature = "test-support")) {
-            let running = self.running_terminal_commands(cx);
+            let running = self.running_terminal_commands_for_active_scope(cx);
             if running.is_empty() {
                 self.force_close_log_panel(window, cx);
             } else {
@@ -558,10 +609,13 @@ impl AppShell {
                 }
             }
         };
-        for group in self.bottom_panel.terminal_sessions.values() {
-            collect(group);
+        if self.active_tab().is_some() {
+            for group in self.bottom_panel.terminal_sessions.values() {
+                collect(group);
+            }
+        } else {
+            collect(&self.bottom_panel.fallback_terminal_sessions);
         }
-        collect(&self.bottom_panel.fallback_terminal_sessions);
 
         if shell_pids.is_empty() {
             self.force_close_log_panel(window, cx);
@@ -632,7 +686,8 @@ impl AppShell {
             self.request_close_log_panel(window, cx);
             return;
         }
-        if self.active_tab().is_none()
+        let has_repo = self.active_tab().is_some();
+        if !has_repo
             && matches!(
                 self.bottom_panel.bottom_panel_tab,
                 BottomPanelTab::RepoLog | BottomPanelTab::Reflog
@@ -640,14 +695,19 @@ impl AppShell {
         {
             self.bottom_panel.bottom_panel_tab = BottomPanelTab::AppLog;
         }
-        self.bottom_panel.log_panel_open = true;
-        self.bottom_panel.log_panel_minimized = false;
+        if has_repo {
+            self.bottom_panel.log_panel_open = true;
+            self.bottom_panel.log_panel_minimized = false;
+            self.workspace_dock
+                .set_bottom_state(true, false, window, cx);
+        } else {
+            self.bottom_panel.non_repo_log_panel_open = true;
+            self.bottom_panel.non_repo_log_panel_minimized = false;
+        }
         if self.settings_form.settings.dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
             self.settings_form.settings.dock.bottom_tab = self.bottom_panel.bottom_panel_tab;
             self.save_settings();
         }
-        self.workspace_dock
-            .set_bottom_state(true, false, window, cx);
         match self.bottom_panel.bottom_panel_tab {
             BottomPanelTab::Terminal => {
                 let terminal = self.active_terminal_view(cx);
@@ -722,10 +782,13 @@ impl AppShell {
     }
 
     pub fn ensure_app_log_loaded(&mut self, cx: &mut Context<Self>) {
-        if !self.bottom_panel.log_panel_open
-            || self.bottom_panel.log_panel_minimized
-            || self.bottom_panel.bottom_panel_tab != BottomPanelTab::AppLog
-        {
+        let is_app_log = self.bottom_panel.bottom_panel_tab == BottomPanelTab::AppLog
+            || (self.active_tab().is_none()
+                && matches!(
+                    self.bottom_panel.bottom_panel_tab,
+                    BottomPanelTab::RepoLog | BottomPanelTab::Reflog
+                ));
+        if !self.is_active_log_panel_open() || self.is_active_log_panel_minimized() || !is_app_log {
             return;
         }
         let current_revision = githunk_logger::app_log::revision();
@@ -782,12 +845,16 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.bottom_panel.log_panel_open {
+        if !self.is_active_log_panel_open() {
             return;
         }
-        self.bottom_panel.log_panel_minimized = minimized;
-        self.workspace_dock
-            .set_bottom_state(true, minimized, window, cx);
+        if self.active_tab().is_some() {
+            self.bottom_panel.log_panel_minimized = minimized;
+            self.workspace_dock
+                .set_bottom_state(true, minimized, window, cx);
+        } else {
+            self.bottom_panel.non_repo_log_panel_minimized = minimized;
+        }
         if minimized {
             self.release_hidden_log_caches();
         } else {
@@ -806,6 +873,6 @@ impl AppShell {
     }
 
     pub fn toggle_log_panel_minimized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_log_panel_minimized(!self.bottom_panel.log_panel_minimized, window, cx);
+        self.set_log_panel_minimized(!self.is_active_log_panel_minimized(), window, cx);
     }
 }

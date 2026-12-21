@@ -510,6 +510,8 @@ impl TerminalSessionGroup {
 pub struct BottomPanelState {
     pub log_panel_open: bool,
     pub log_panel_minimized: bool,
+    pub non_repo_log_panel_open: bool,
+    pub non_repo_log_panel_minimized: bool,
     pub bottom_panel_tab: BottomPanelTab,
     pub log_panel_errors_only: bool,
     pub log_panel_expanded_entry: Option<u64>,
@@ -549,6 +551,8 @@ impl Default for BottomPanelState {
         Self {
             log_panel_open: false,
             log_panel_minimized: false,
+            non_repo_log_panel_open: false,
+            non_repo_log_panel_minimized: false,
             bottom_panel_tab: BottomPanelTab::RepoLog,
             log_panel_errors_only: false,
             log_panel_expanded_entry: None,
