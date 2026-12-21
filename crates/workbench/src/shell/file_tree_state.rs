@@ -443,7 +443,7 @@ impl SearchInputState {
                         });
                     }
                     if user_typed {
-                        app.notify_pet_typing_pulse(cx);
+                        app.notify_typing_pulse(cx);
                     }
                 }
             }

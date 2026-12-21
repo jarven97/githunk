@@ -896,7 +896,7 @@ impl AppShell {
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.clear_caches(cx));
         }
-        self.pet_activity_cache = Default::default();
+        self.activity_summary_cache = Default::default();
         self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }

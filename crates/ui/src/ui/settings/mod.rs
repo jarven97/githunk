@@ -1,6 +1,6 @@
 mod general_page;
 mod keymap_plugins;
-mod pet_activity;
+mod activity;
 mod plugin_sections;
 mod repo_page;
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -377,7 +377,7 @@ pub fn render(
         current_theme,
         current_language,
     );
-    let activity_page = pet_activity::build_activity_page(&mut props, &mut callbacks);
+    let activity_page = activity::build_activity_page(&mut props, &mut callbacks);
     let settings_widget = keymap_plugins::build_keymap_and_plugin_pages(
         props,
         callbacks,

@@ -14,7 +14,7 @@ pub mod diff_trees;
 pub use diff_trees::{normalize_diff_line_range, register_extra_languages};
 pub mod git_ops;
 pub mod history;
-pub mod pet;
+pub mod plugin_runtime;
 pub mod render;
 pub mod settings_panels;
 pub mod snapshot;
@@ -535,7 +535,7 @@ pub struct BottomPanelState {
     pub terminal_focused: bool,
     pub last_visible_terminal_id: Option<gpui_kit::EntityId>,
     pub terminal_visibility_dirty: bool,
-    pub last_terminal_pet_alert: Option<Instant>,
+    pub last_terminal_command_alert: Option<Instant>,
     pub last_handled_repo_error: Option<(u64, String)>,
     pub reflog_entries: Vec<githunk_core::ReflogEntry>,
     pub reflog_loading: bool,
@@ -576,7 +576,7 @@ impl Default for BottomPanelState {
             terminal_focused: false,
             last_visible_terminal_id: None,
             terminal_visibility_dirty: false,
-            last_terminal_pet_alert: None,
+            last_terminal_command_alert: None,
             last_handled_repo_error: None,
             reflog_entries: Vec::new(),
             reflog_loading: false,
@@ -684,10 +684,10 @@ pub struct AppShell {
     pub tab_state: TabState,
     #[allow(clippy::type_complexity)]
     pub embedded_bounds: std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>,
-    pub pet_activity_cache: pet::PetActivityHeaderCache,
-    pub pet_activity_scan_gen: u64,
-    pub pet_activity_scan_task: Option<Task<()>>,
-    pub last_pet_runtime_sync: Option<pet::PetRuntimeSyncKey>,
+    pub activity_summary_cache: plugin_runtime::ActivityHeaderCache,
+    pub activity_summary_scan_gen: u64,
+    pub activity_summary_scan_task: Option<Task<()>>,
+    pub last_plugin_runtime_sync: Option<plugin_runtime::PluginRuntimeSyncKey>,
     pub graph_ui: CommitGraphUiState,
     pub file_tree_diff: FileTreeDiffState,
     pub search_inputs: SearchInputState,

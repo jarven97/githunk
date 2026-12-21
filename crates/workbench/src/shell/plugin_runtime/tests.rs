@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Local, NaiveDate};
 
-use super::{digest_repo_activity_scan, merge_pet_activity_digests};
+use super::{digest_repo_activity_scan, merge_activity_digests};
 
 fn make_commit(
     oid_byte: u8,
@@ -23,7 +23,7 @@ fn make_commit(
 }
 
 #[test]
-fn pet_activity_digest_matches_build_pet_activity_summary() {
+fn activity_digest_matches_build_activity_summary() {
     let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
     let ts_for = |date: NaiveDate, h: u32, m: u32| -> i64 {
         date.and_hms_opt(h, m, 0)
@@ -113,7 +113,7 @@ fn pet_activity_digest_matches_build_pet_activity_summary() {
         githunk_activity::ActivityDateBasis::AuthorDate,
         local_offset_secs,
     );
-    let actual = merge_pet_activity_digests(&[&digest_a, &digest_b]);
+    let actual = merge_activity_digests(&[&digest_a, &digest_b]);
 
     assert_eq!(actual, expected);
     assert_eq!(actual.early_bird_commits, 2);
@@ -122,9 +122,9 @@ fn pet_activity_digest_matches_build_pet_activity_summary() {
 }
 
 #[test]
-fn pet_runtime_fast_key_detects_state_changes() {
-    use super::PetRuntimeFastKey;
-    let base = PetRuntimeFastKey {
+fn plugin_runtime_fast_key_detects_state_changes() {
+    use super::PluginRuntimeFastKey;
+    let base = PluginRuntimeFastKey {
         win_w_bits: 1200.0_f32.to_bits(),
         win_h_bits: 800.0_f32.to_bits(),
         rem_scale_bits: 1.0_f32.to_bits(),
@@ -377,10 +377,10 @@ fn background_pet_activity_scan_matches_inline_digest() {
         },
     };
     let prefs = githunk_activity::ActivityPreferences::default();
-    let empty_cache = super::PetActivityHeaderCache::default();
+    let empty_cache = super::ActivityHeaderCache::default();
 
     let (inline_summary, inline_cache, inline_rescanned) =
-        futures::executor::block_on(super::scan_pet_activity_with_cache_async(
+        futures::executor::block_on(super::scan_activity_summary_with_cache_async(
             &backend,
             None,
             std::slice::from_ref(&work_dir),
@@ -395,7 +395,7 @@ fn background_pet_activity_scan_matches_inline_digest() {
     let out = std::rc::Rc::new(std::cell::RefCell::new(None));
     let out_slot = std::rc::Rc::clone(&out);
     let task = cx.spawn(async move |_| {
-        let res = super::scan_pet_activity_with_cache_impl(
+        let res = super::scan_activity_summary_with_cache_impl(
             &backend,
             None,
             std::slice::from_ref(&work_dir),

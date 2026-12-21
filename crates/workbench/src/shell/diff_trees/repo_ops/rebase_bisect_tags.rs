@@ -285,7 +285,7 @@ impl AppShell {
                 });
                 if accepted {
                     if succeeded {
-                        app.pet_git_event(githunk_plugin_api::GitOperationKind::RebaseSuccess, cx);
+                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RebaseSuccess, cx);
                         app.suppress_watcher_after_internal_op();
                     }
                     app.refresh_tab(current, cx);
@@ -518,7 +518,7 @@ impl AppShell {
                     cx.notify();
                 });
                 if let Some(event) = bisect_event {
-                    app.pet_git_event(event, cx);
+                    app.emit_git_operation_event(event, cx);
                 }
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);
@@ -597,7 +597,7 @@ impl AppShell {
                     cx.notify();
                 });
                 if let Some(event) = bisect_event {
-                    app.pet_git_event(event, cx);
+                    app.emit_git_operation_event(event, cx);
                 }
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);

@@ -35,14 +35,14 @@ fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
     app.read_with(cx, |app, _| {
-        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(!app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
     app.read_with(cx, |app, _| {
-        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(!app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 
@@ -90,7 +90,7 @@ fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // Switching to an idle tab clears busy motion for the active view.
@@ -98,7 +98,7 @@ fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(!app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // Switching back resumes busy motion because tab1 is still busy.
@@ -106,7 +106,7 @@ fn status_bar_pet_tracks_active_tab_busy_state_across_switches(cx: &mut gpui_kit
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 
@@ -125,14 +125,14 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // Once initial load settles, pet returns to non-busy state.
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(!app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // 2. Head-only bootstrap (working_tree_loading + local/remote refs loading) keeps busy active
@@ -148,7 +148,7 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     app.update(cx, |app, cx| {
@@ -168,7 +168,7 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(!app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // 3. Full-repo file tree scan (`repo_files_loading`) activates pet busy motion.
@@ -183,7 +183,7 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     app.update(cx, |app, cx| {
@@ -197,7 +197,7 @@ fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAp
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(!app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(!app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 }
 
@@ -240,7 +240,7 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     // When `refresh_tab` runs right after an operation finishes, it must keep
@@ -257,7 +257,7 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
     );
     cx.update(|window, cx| window.draw(cx).clear(cx));
     app.read_with(cx, |app, _| {
-        assert!(app.last_pet_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
+        assert!(app.last_plugin_runtime_sync.as_ref().is_some_and(|s| s.fast.is_busy));
     });
 
     cx.run_until_parked();
@@ -514,14 +514,14 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
             app.activity_view.is_none(),
             "ActivityView must remain uncreated"
         );
-        app.refresh_pet_activity_summary(cx);
+        app.refresh_activity_summary(cx);
     });
     cx.run_until_parked();
 
     app.read_with(cx, |app, _| {
         assert!(app.activity_view.is_none());
         assert!(
-            !app.pet_activity_cache.repos.is_empty(),
+            !app.activity_summary_cache.repos.is_empty(),
             "background activity scan should populate header cache without opening ActivityView"
         );
     });
@@ -541,11 +541,11 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         NEXT_REPO.fetch_add(1, Ordering::Relaxed)
     ));
     let open_paths = vec![repo_a.path.clone(), repo_b.path.clone()];
-    let empty_cache = crate::app::pet::PetActivityHeaderCache::default();
+    let empty_cache = crate::app::plugin_runtime::ActivityHeaderCache::default();
 
     // First scan populates both repositories and writes .hdr disk caches.
     let (summary_1, cache_1, rescanned_1) =
-        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+        futures::executor::block_on(crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,
@@ -563,7 +563,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
 
     // Second scan with no ref changes hits cache for both repositories (0 rescans).
     let (summary_2, cache_2, rescanned_2) =
-        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+        futures::executor::block_on(crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,
@@ -585,7 +585,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         .unwrap();
 
     let (summary_3, _cache_3, rescanned_3) =
-        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+        futures::executor::block_on(crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,
@@ -609,7 +609,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
 
     // Simulated cold start with an empty in-memory cache reuses disk .hdr caches.
     let (summary_cold, _cache_cold, _) =
-        futures::executor::block_on(crate::app::pet::scan_pet_activity_with_cache_async(
+        futures::executor::block_on(crate::app::plugin_runtime::scan_activity_summary_with_cache_async(
             &backend,
             Some(cache_dir.as_path()),
             &open_paths,

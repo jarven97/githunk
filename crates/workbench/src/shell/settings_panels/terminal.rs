@@ -149,7 +149,7 @@ impl AppShell {
         self.bottom_panel.terminal_visibility_dirty = true;
         let _event_subscription =
             cx.subscribe(&view, |app, view, _event: &ui::TerminalViewEvent, cx| {
-                app.notify_terminal_pet_alert(&view, cx);
+                app.notify_terminal_command_alert(&view, cx);
             });
         TerminalInstance {
             id,

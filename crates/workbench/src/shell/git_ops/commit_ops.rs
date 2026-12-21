@@ -60,7 +60,7 @@ impl AppShell {
         let log_action = format!("{action:?}");
         let log_oid = oid_hex.clone();
         let is_create_tag = matches!(&action, CommitHistoryAction::CreateTag { .. });
-        let pet_success_event = match &action {
+        let git_success_event = match &action {
             CommitHistoryAction::CreateTag { .. } => Some(githunk_plugin_api::GitOperationKind::TagCreated),
             CommitHistoryAction::RebaseOnto(_) => Some(githunk_plugin_api::GitOperationKind::RebaseSuccess),
             CommitHistoryAction::CherryPick => Some(githunk_plugin_api::GitOperationKind::CherryPickSuccess),
@@ -478,10 +478,10 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    if let Some(pet_event) = pet_success_event {
-                        app.pet_git_event(pet_event, cx);
+                    if let Some(git_event) = git_success_event {
+                        app.emit_git_operation_event(git_event, cx);
                     } else if is_create_tag {
-                        app.pet_git_event(githunk_plugin_api::GitOperationKind::TagCreated, cx);
+                        app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::TagCreated, cx);
                     }
                     if is_remote_history_op {
                         app.refresh_tab_inner(current, cx, true, false, true);

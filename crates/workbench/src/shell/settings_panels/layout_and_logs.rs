@@ -556,13 +556,13 @@ impl AppShell {
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {
-            self.pet_git_event(githunk_plugin_api::GitOperationKind::MergeConflict, cx);
+            self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::MergeConflict, cx);
             return;
         }
         if has_dialog_handling_error {
             return;
         }
-        self.pet_git_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
+        self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
         let directories = self.active_tab_log_directories(cx);
         let entries = githunk_logger::oplog::entries_for_directories(&directories);
         let failed_entry_id = entries

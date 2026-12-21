@@ -259,7 +259,7 @@ impl Render for AppShell {
             },
             cx,
         );
-        self.sync_pet_runtime(window, cx);
+        self.sync_plugin_runtime(window, cx);
         self.sync_terminal_visibility(cx);
         let active = self.active_app_tab().map(|tab| tab.id);
         let colors = cx.theme().colors;

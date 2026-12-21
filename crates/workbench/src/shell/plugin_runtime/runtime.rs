@@ -1,7 +1,7 @@
 use super::*;
 
 impl AppShell {
-    pub fn sync_pet_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn sync_plugin_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (term_scope, _) = self.active_terminal_scope(cx);
         let active_term_view = match term_scope {
             Some(ref key) => self
@@ -58,7 +58,7 @@ impl AppShell {
             let raw_busy_ref = if is_busy { repo.busy.as_deref() } else { None };
             let changes = repo.changes();
             let snap = repo.snapshot.as_ref();
-            let fast = PetRuntimeFastKey {
+            let fast = PluginRuntimeFastKey {
                 win_w_bits,
                 win_h_bits,
                 rem_scale_bits,
@@ -74,13 +74,13 @@ impl AppShell {
                 rebase_in_progress: snap.is_some_and(|s| s.rebase_in_progress),
                 bisect_in_progress: snap.is_some_and(|s| s.bisect_in_progress),
             };
-            let matches = self.last_pet_runtime_sync.as_ref().is_some_and(|prev| {
+            let matches = self.last_plugin_runtime_sync.as_ref().is_some_and(|prev| {
                 prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref
             });
             (fast, matches)
         } else {
             let raw_busy_ref = self.tab_state.open_busy.as_deref();
-            let fast = PetRuntimeFastKey {
+            let fast = PluginRuntimeFastKey {
                 win_w_bits,
                 win_h_bits,
                 rem_scale_bits,
@@ -96,7 +96,7 @@ impl AppShell {
                 rebase_in_progress: false,
                 bisect_in_progress: false,
             };
-            let matches = self.last_pet_runtime_sync.as_ref().is_some_and(|prev| {
+            let matches = self.last_plugin_runtime_sync.as_ref().is_some_and(|prev| {
                 prev.fast == fast && prev.raw_busy_label.as_deref() == raw_busy_ref
             });
             (fast, matches)
@@ -155,7 +155,7 @@ impl AppShell {
             )
         };
 
-        if let Some(prev) = self.last_pet_runtime_sync.as_ref()
+        if let Some(prev) = self.last_plugin_runtime_sync.as_ref()
             && prev.fast.win_w_bits == win_w_bits
             && prev.fast.win_h_bits == win_h_bits
             && prev.fast.rem_scale_bits == rem_scale_bits
@@ -164,7 +164,7 @@ impl AppShell {
             && prev.busy_label == busy_label
             && prev.workspace == workspace
         {
-            self.last_pet_runtime_sync = Some(PetRuntimeSyncKey {
+            self.last_plugin_runtime_sync = Some(PluginRuntimeSyncKey {
                 fast,
                 raw_busy_label,
                 busy_label,
@@ -172,7 +172,7 @@ impl AppShell {
             });
             return;
         }
-        self.last_pet_runtime_sync = Some(PetRuntimeSyncKey {
+        self.last_plugin_runtime_sync = Some(PluginRuntimeSyncKey {
             fast,
             raw_busy_label,
             busy_label: busy_label.clone(),
@@ -198,7 +198,7 @@ impl AppShell {
         );
     }
 
-    pub fn pet_git_event(&mut self, kind: GitOperationKind, cx: &mut Context<Self>) {
+    pub fn emit_git_operation_event(&mut self, kind: GitOperationKind, cx: &mut Context<Self>) {
         if let Some(info) = self.active_repo_info(cx) {
             let structured = match kind {
                 GitOperationKind::PushSuccess => Some(WorkbenchEvent::Pushed {
@@ -229,15 +229,15 @@ impl AppShell {
         self.emit_plugin_event(WorkbenchEvent::GitOperationCompleted { kind }, cx);
     }
 
-    pub fn notify_terminal_pet_alert(
+    pub fn notify_terminal_command_alert(
         &mut self,
         _view: &Entity<ui::TerminalView>,
         cx: &mut Context<Self>,
     ) {
-        self.trigger_terminal_pet_alert(cx);
+        self.trigger_terminal_command_alert(cx);
     }
 
-    pub fn trigger_terminal_pet_alert(&mut self, cx: &mut Context<Self>) {
+    pub fn trigger_terminal_command_alert(&mut self, cx: &mut Context<Self>) {
         let terminal_visible_and_focused = self.is_active_log_panel_open()
             && !self.is_active_log_panel_minimized()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
@@ -248,22 +248,22 @@ impl AppShell {
         let now = Instant::now();
         if self
             .bottom_panel
-            .last_terminal_pet_alert
+            .last_terminal_command_alert
             .is_some_and(|prev| {
                 now.saturating_duration_since(prev) < std::time::Duration::from_secs(15)
             })
         {
             return;
         }
-        self.bottom_panel.last_terminal_pet_alert = Some(now);
-        self.pet_git_event(GitOperationKind::TerminalCommandFinished, cx);
+        self.bottom_panel.last_terminal_command_alert = Some(now);
+        self.emit_git_operation_event(GitOperationKind::TerminalCommandFinished, cx);
     }
 
-    pub fn notify_pet_typing_pulse(&mut self, cx: &mut Context<Self>) {
+    pub fn notify_typing_pulse(&mut self, cx: &mut Context<Self>) {
         self.emit_plugin_event(WorkbenchEvent::TypingPulse, cx);
     }
 
-    pub fn pet_commit_success(&mut self, summary: &str, cx: &mut Context<Self>) {
+    pub fn notify_commit_success(&mut self, summary: &str, cx: &mut Context<Self>) {
         let first_line = summary.lines().next().unwrap_or("").to_owned();
         if let Some(info) = self.active_repo_info(cx) {
             self.emit_plugin_event(
@@ -278,7 +278,7 @@ impl AppShell {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn pet_file_reviewed(&mut self, cx: &mut Context<Self>) {
+    pub fn notify_file_reviewed(&mut self, cx: &mut Context<Self>) {
         self.emit_plugin_event(
             WorkbenchEvent::GitOperationCompleted {
                 kind: GitOperationKind::FileReviewed,

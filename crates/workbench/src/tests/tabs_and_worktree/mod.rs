@@ -4,7 +4,7 @@ mod parking_and_submodule_helpers;
 use parking_and_submodule_helpers::*;
 mod session_and_tabs;
 
-mod progress_refresh_and_pet;
+mod progress_refresh_and_activity;
 
 mod parking_cache_and_worktree;
 

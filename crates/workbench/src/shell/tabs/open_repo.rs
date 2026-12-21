@@ -322,7 +322,7 @@ impl AppShell {
                 }
                 app_log::info("repo", "open-repository", load_target.display().to_string());
                 if activate {
-                    self.pet_git_event(githunk_plugin_api::GitOperationKind::RepoOpened, cx);
+                    self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RepoOpened, cx);
                 }
                 cx.notify();
 
@@ -360,7 +360,7 @@ impl AppShell {
                     format!("{} @ {}", origin.connection_key(), load_target.display()),
                 );
                 if activate {
-                    self.pet_git_event(githunk_plugin_api::GitOperationKind::RepoOpened, cx);
+                    self.emit_git_operation_event(githunk_plugin_api::GitOperationKind::RepoOpened, cx);
                 }
                 cx.notify();
 

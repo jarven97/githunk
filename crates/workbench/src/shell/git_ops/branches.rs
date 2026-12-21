@@ -427,7 +427,7 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_plugin_api::GitOperationKind::BranchSwitched, cx);
+                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::BranchSwitched, cx);
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);

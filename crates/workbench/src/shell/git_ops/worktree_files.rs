@@ -67,7 +67,7 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
+                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.refresh_tab_after_failure(current, cx);
@@ -183,7 +183,7 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
+                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.refresh_tab_after_failure(current, cx);

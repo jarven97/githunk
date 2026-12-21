@@ -350,7 +350,7 @@ impl AppShell {
                     let app = app.clone();
                     cx.defer(move |cx| {
                         app.update(cx, |app, cx| {
-                            app.update_pet_activity_summary(summary, cx);
+                            app.update_activity_summary(summary, cx);
                         })
                         .ok();
                     });
@@ -416,10 +416,10 @@ impl AppShell {
                 view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
             } else {
                 view.update(cx, |view, _| view.mark_repo_dirty(common_dir));
-                self.schedule_pet_activity_summary_refresh(cx);
+                self.schedule_activity_summary_refresh(cx);
             }
         } else {
-            self.schedule_pet_activity_summary_refresh(cx);
+            self.schedule_activity_summary_refresh(cx);
         }
     }
 
@@ -615,7 +615,7 @@ impl AppShell {
                         .and_then(|v| v.as_str().map(|s| s == "current_repository"))
                         .unwrap_or(false)
                     {
-                        self.refresh_pet_activity_summary(cx);
+                        self.refresh_activity_summary(cx);
                     }
                 }
             }

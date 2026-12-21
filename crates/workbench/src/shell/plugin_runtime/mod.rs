@@ -13,7 +13,7 @@ use githunk_plugin_api::{
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PetRuntimeFastKey {
+pub(crate) struct PluginRuntimeFastKey {
     win_w_bits: u32,
     win_h_bits: u32,
     rem_scale_bits: u32,
@@ -41,15 +41,15 @@ struct RuntimeWorkspaceSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PetRuntimeSyncKey {
-    pub(crate) fast: PetRuntimeFastKey,
+pub struct PluginRuntimeSyncKey {
+    pub(crate) fast: PluginRuntimeFastKey,
     raw_busy_label: Option<String>,
     busy_label: Option<String>,
     workspace: RuntimeWorkspaceSnapshot,
 }
 
 impl AppShell {
-    pub fn update_pet_activity_summary(
+    pub fn update_activity_summary(
         &mut self,
         summary: ActivitySummarySnapshot,
         cx: &mut Context<Self>,
@@ -60,7 +60,7 @@ impl AppShell {
 
 /// Compact per-repository activity digest retained in memory for plugins.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PetRepoActivityDigest {
+pub struct RepoActivityDigest {
     pub refs_fingerprint: u64,
     pub days: Vec<(NaiveDate, u32)>,
     pub early_bird_commits: u32,
@@ -72,24 +72,24 @@ pub struct PetRepoActivityDigest {
 /// `refs_fingerprint` so unchanged repositories skip loading disk caches or
 /// spawning `git log`, without retaining raw commit arrays in memory.
 #[derive(Clone, Default)]
-pub struct PetActivityHeaderCache {
+pub struct ActivityHeaderCache {
     pub branch_scope: Option<githunk_core::ActivityBranchScope>,
     pub use_mailmap: bool,
     pub date_basis: githunk_activity::ActivityDateBasis,
     pub author_alias_groups: Vec<githunk_activity::AuthorAliasGroupConfig>,
     pub self_emails: Vec<String>,
     pub local_offset_secs: i64,
-    pub repos: HashMap<PathBuf, PetRepoActivityDigest>,
+    pub repos: HashMap<PathBuf, RepoActivityDigest>,
 }
 
-const PET_ACTIVITY_REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
+const ACTIVITY_SUMMARY_REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub fn digest_repo_activity_scan(
     scan: &githunk_core::RepoActivityHeaderScan,
     resolver: &githunk_activity::AuthorIdentityResolver,
     date_basis: githunk_activity::ActivityDateBasis,
     local_offset_secs: i64,
-) -> PetRepoActivityDigest {
+) -> RepoActivityDigest {
     let author_is_me: Vec<bool> = scan
         .authors
         .iter()
@@ -144,7 +144,7 @@ pub fn digest_repo_activity_scan(
     let mut active_weeks: Vec<(i32, u32)> = active_weeks.into_iter().collect();
     active_weeks.sort_unstable();
 
-    PetRepoActivityDigest {
+    RepoActivityDigest {
         refs_fingerprint: scan.refs_fingerprint,
         days: day_counts.into_iter().collect(),
         early_bird_commits,
@@ -153,8 +153,8 @@ pub fn digest_repo_activity_scan(
     }
 }
 
-pub fn merge_pet_activity_digests(
-    digests: &[&PetRepoActivityDigest],
+pub fn merge_activity_digests(
+    digests: &[&RepoActivityDigest],
 ) -> ActivitySummarySnapshot {
     let mut day_map: BTreeMap<NaiveDate, ActivityDaySummary> = BTreeMap::new();
     let mut weekly_repo_counts: HashMap<(i32, u32), usize> = HashMap::new();
@@ -192,16 +192,16 @@ pub fn merge_pet_activity_digests(
     }
 }
 
-pub async fn scan_pet_activity_with_cache_async(
+pub async fn scan_activity_summary_with_cache_async(
     backend: &dyn githunk_backend::AsyncActivityBackend,
     cache_dir: Option<&Path>,
     open_paths: &[PathBuf],
     recent_paths: &[PathBuf],
     scope_repo: Option<&PathBuf>,
     prefs: &githunk_activity::ActivityPreferences,
-    cache: &PetActivityHeaderCache,
-) -> (ActivitySummarySnapshot, PetActivityHeaderCache, usize) {
-    scan_pet_activity_with_cache_impl(
+    cache: &ActivityHeaderCache,
+) -> (ActivitySummarySnapshot, ActivityHeaderCache, usize) {
+    scan_activity_summary_with_cache_impl(
         backend,
         cache_dir,
         open_paths,
@@ -215,16 +215,16 @@ pub async fn scan_pet_activity_with_cache_async(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn scan_pet_activity_with_cache_impl(
+async fn scan_activity_summary_with_cache_impl(
     backend: &dyn githunk_backend::AsyncActivityBackend,
     cache_dir: Option<&Path>,
     open_paths: &[PathBuf],
     recent_paths: &[PathBuf],
     scope_repo: Option<&PathBuf>,
     prefs: &githunk_activity::ActivityPreferences,
-    cache: &PetActivityHeaderCache,
+    cache: &ActivityHeaderCache,
     background_executor: Option<&gpui_kit::BackgroundExecutor>,
-) -> (ActivitySummarySnapshot, PetActivityHeaderCache, usize) {
+) -> (ActivitySummarySnapshot, ActivityHeaderCache, usize) {
     let batch = githunk_activity::scanner::resolve_repos_and_self_emails_async(
         backend,
         open_paths,
@@ -252,7 +252,7 @@ async fn scan_pet_activity_with_cache_impl(
         &batch.self_emails,
     ));
 
-    let mut next_repos: HashMap<PathBuf, PetRepoActivityDigest> = HashMap::new();
+    let mut next_repos: HashMap<PathBuf, RepoActivityDigest> = HashMap::new();
     let mut active_common_dirs: Vec<PathBuf> = Vec::new();
     let mut rescanned_count = 0usize;
 
@@ -391,12 +391,12 @@ async fn scan_pet_activity_with_cache_impl(
         }
     }
 
-    let selected_digests: Vec<&PetRepoActivityDigest> = active_common_dirs
+    let selected_digests: Vec<&RepoActivityDigest> = active_common_dirs
         .iter()
         .filter_map(|dir| next_repos.get(dir))
         .collect();
-    let summary = merge_pet_activity_digests(&selected_digests);
-    let next_cache = PetActivityHeaderCache {
+    let summary = merge_activity_digests(&selected_digests);
+    let next_cache = ActivityHeaderCache {
         branch_scope: Some(prefs.branch_scope.clone()),
         use_mailmap: prefs.use_mailmap,
         date_basis: prefs.date_basis,
@@ -411,27 +411,27 @@ async fn scan_pet_activity_with_cache_impl(
 impl AppShell {
     /// Refreshes the commit activity summary immediately in the background
     /// without requiring the user to open the lazy `ActivityView` first.
-    pub fn refresh_pet_activity_summary(&mut self, cx: &mut Context<Self>) {
-        self.spawn_pet_activity_summary_refresh(None, cx);
+    pub fn refresh_activity_summary(&mut self, cx: &mut Context<Self>) {
+        self.spawn_activity_summary_refresh(None, cx);
     }
 
     /// Defers the initial startup activity scan so it does not compete with
     /// first-frame rendering and initial repository snapshot loading.
-    pub fn schedule_startup_pet_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn schedule_startup_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
         #[cfg(any(test, feature = "test-support"))]
         let delay = None;
         #[cfg(not(any(test, feature = "test-support")))]
         let delay = Some(Duration::from_secs(3));
-        self.spawn_pet_activity_summary_refresh(delay, cx);
+        self.spawn_activity_summary_refresh(delay, cx);
     }
 
     /// Coalesces rapid repository invalidations (stage/commit/push/snapshot bursts)
     /// before checking `refs_fingerprint` and rescanning only changed repositories.
-    pub fn schedule_pet_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
-        self.spawn_pet_activity_summary_refresh(Some(PET_ACTIVITY_REFRESH_DEBOUNCE), cx);
+    pub fn schedule_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
+        self.spawn_activity_summary_refresh(Some(ACTIVITY_SUMMARY_REFRESH_DEBOUNCE), cx);
     }
 
-    pub(crate) fn spawn_pet_activity_summary_refresh(
+    pub(crate) fn spawn_activity_summary_refresh(
         &mut self,
         debounce: Option<Duration>,
         cx: &mut Context<Self>,
@@ -443,11 +443,11 @@ impl AppShell {
             .and_then(|v| v.as_str().map(|s| s == "none"))
             .unwrap_or(false)
         {
-            self.pet_activity_scan_task = None;
+            self.activity_summary_scan_task = None;
             return;
         }
         let Some(activity_backend) = self.services.activity.clone() else {
-            self.pet_activity_scan_task = None;
+            self.activity_summary_scan_task = None;
             return;
         };
         let mut open_paths: Vec<PathBuf> = Vec::new();
@@ -470,7 +470,7 @@ impl AppShell {
             .map(|entry| entry.path.clone())
             .collect();
         if open_paths.is_empty() && recent_paths.is_empty() {
-            self.pet_activity_scan_task = None;
+            self.activity_summary_scan_task = None;
             return;
         }
         let current_repo_only = self
@@ -501,16 +501,16 @@ impl AppShell {
             .activity
             .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
-        let cache = self.pet_activity_cache.clone();
-        self.pet_activity_scan_gen = self.pet_activity_scan_gen.wrapping_add(1);
-        let scan_gen = self.pet_activity_scan_gen;
+        let cache = self.activity_summary_cache.clone();
+        self.activity_summary_scan_gen = self.activity_summary_scan_gen.wrapping_add(1);
+        let scan_gen = self.activity_summary_scan_gen;
         let app_weak = cx.weak_entity();
-        self.pet_activity_scan_task = Some(cx.spawn(async move |_, cx| {
+        self.activity_summary_scan_task = Some(cx.spawn(async move |_, cx| {
             if let Some(delay) = debounce {
                 cx.background_executor().timer(delay).await;
             }
             let bg = cx.background_executor().clone();
-            let (summary, next_cache, _rescanned) = scan_pet_activity_with_cache_impl(
+            let (summary, next_cache, _rescanned) = scan_activity_summary_with_cache_impl(
                 activity_backend.as_ref(),
                 Some(cache_dir.as_path()),
                 &open_paths,
@@ -523,9 +523,9 @@ impl AppShell {
             .await;
             app_weak
                 .update(cx, |app, cx| {
-                    app.pet_activity_cache = next_cache;
-                    if app.pet_activity_scan_gen == scan_gen {
-                        app.update_pet_activity_summary(summary, cx);
+                    app.activity_summary_cache = next_cache;
+                    if app.activity_summary_scan_gen == scan_gen {
+                        app.update_activity_summary(summary, cx);
                     }
                 })
                 .ok();

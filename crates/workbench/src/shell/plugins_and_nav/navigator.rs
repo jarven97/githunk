@@ -206,7 +206,7 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
     fn refresh_activity_summary(&self, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {
-            let _ = app.update(cx, |app, cx| app.refresh_pet_activity_summary(cx));
+            let _ = app.update(cx, |app, cx| app.refresh_activity_summary(cx));
         });
     }
 

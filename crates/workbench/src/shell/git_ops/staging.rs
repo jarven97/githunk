@@ -412,7 +412,7 @@ impl AppShell {
         let started = Instant::now();
         let app = cx.entity();
         let undo_message = message.clone();
-        let commit_summary_for_pet = message.lines().next().unwrap_or("").to_owned();
+        let commit_summary_for_event = message.lines().next().unwrap_or("").to_owned();
         cx.spawn(async move |_, cx| {
             let prev_head = resolve_head_hex(&bundle, &context).await;
             let result = bundle
@@ -490,7 +490,7 @@ impl AppShell {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_commit_success(&commit_summary_for_pet, cx);
+                    app.notify_commit_success(&commit_summary_for_event, cx);
                     if push_after_commit {
                         app.run_toolbar_git_operation_with_kind(
                             current.clone(),
@@ -509,7 +509,7 @@ impl AppShell {
                 } else if refresh_after_stale_success {
                     app.refresh_tab(current, cx);
                 } else {
-                    app.pet_git_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
+                    app.emit_git_operation_event(githunk_plugin_api::GitOperationKind::OperationFailed, cx);
                     app.maybe_queue_missing_git_lfs_from_tab_error(&current, cx);
                 }
             });
