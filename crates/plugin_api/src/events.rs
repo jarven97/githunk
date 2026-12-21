@@ -44,13 +44,35 @@ pub enum ActiveDiffTarget {
     },
 }
 
-/// Verdict kind emitted with [`WorkbenchEvent::ReviewSubmitted`].
+/// Severity level for generic user-facing action notifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ReviewVerdictKind {
-    Approved,
-    ChangesRequested,
-    Commented,
+pub enum NotificationLevel {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Generic user-facing outcome notification emitted by any plugin or host
+/// surface. Consumers (Toasts, OS notifications, audio cues, companion widgets)
+/// react without knowing which plugin emitted the notification.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionNotification {
+    pub level: NotificationLevel,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub silent: bool,
+}
+
+/// Generic workflow progress snapshot emitted by any plugin or host task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressSnapshot {
+    pub id: String,
+    pub completed: u32,
+    pub total: u32,
 }
 
 /// High-level Git or workspace operation kind emitted with
@@ -79,7 +101,6 @@ pub enum GitOperationKind {
     OperationAborted,
     OperationFailed,
     TerminalCommandFinished,
-    FileReviewed,
 }
 
 /// Current repository alert state reported with [`WorkbenchEvent::WorkspaceRuntimeSync`].
@@ -132,12 +153,15 @@ pub enum WorkbenchEvent {
         target: ActiveDiffTarget,
     },
     DiffViewCleared,
-    ReviewSubmitted {
-        origin: RepoOrigin,
-        worktree_path: PathBuf,
-        record_id: String,
-        verdict: ReviewVerdictKind,
-        comment_count: usize,
+    ActionNotified {
+        notification: ActionNotification,
+    },
+    ProgressUpdated {
+        progress: ProgressSnapshot,
+    },
+    ActivityDataInvalidated {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
     },
     Committed {
         origin: RepoOrigin,
@@ -175,8 +199,6 @@ pub enum WorkbenchEvent {
         alert_state: WorkspaceAlertState,
         conflict_count: usize,
         dirty_count: usize,
-        review_viewed: u32,
-        review_total: u32,
     },
     PluginSettingChanged {
         plugin_id: String,

@@ -41,9 +41,10 @@ pub use diff_overlay::{
     classify_diff_gutter_marker, diff_popover_header_label, format_diff_line_range_label,
 };
 pub use events::{
-    ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
+    ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
     DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
-    GitOperationKind, ReviewVerdictKind, TextDecoration, WorkbenchEvent, WorkspaceAlertState,
+    GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration, WorkbenchEvent,
+    WorkspaceAlertState,
 };
 pub use file_icon::{
     FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
