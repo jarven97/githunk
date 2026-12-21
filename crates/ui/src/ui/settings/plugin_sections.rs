@@ -41,17 +41,16 @@ pub(super) fn build_plugin_pages(
     props: &SettingsProps<'_>,
     callbacks: &SettingsCallbacks,
 ) -> Vec<SettingPage> {
+    struct PageMeta<'a> {
+        title: String,
+        description: Option<String>,
+        icon: Option<AssetIconName>,
+        sections: Vec<(usize, &'a SettingsSectionSpec)>,
+    }
+
     let locale = rust_i18n::locale().to_string();
     let mut page_order: Vec<String> = Vec::new();
-    let mut page_meta: HashMap<
-        String,
-        (
-            String,
-            Option<String>,
-            Option<AssetIconName>,
-            Vec<(usize, &SettingsSectionSpec)>,
-        ),
-    > = HashMap::new();
+    let mut page_meta: HashMap<String, PageMeta<'_>> = HashMap::new();
 
     for (idx, section) in props.plugin_settings_sections.iter().enumerate() {
         let SettingsPlacement::Page {
@@ -67,22 +66,28 @@ pub(super) fn build_plugin_pages(
             page_order.push(id.clone());
             page_meta.insert(
                 id.clone(),
-                (
-                    title.resolve(&locale).to_owned(),
-                    description.as_ref().map(|d| d.resolve(&locale).to_owned()),
-                    *icon,
-                    Vec::new(),
-                ),
+                PageMeta {
+                    title: title.resolve(&locale).to_owned(),
+                    description: description.as_ref().map(|d| d.resolve(&locale).to_owned()),
+                    icon: *icon,
+                    sections: Vec::new(),
+                },
             );
         }
         if let Some(entry) = page_meta.get_mut(id) {
-            entry.3.push((idx, section));
+            entry.sections.push((idx, section));
         }
     }
 
     let mut pages = Vec::with_capacity(page_order.len());
     for id in page_order {
-        let Some((title, description, icon, mut sections)) = page_meta.remove(&id) else {
+        let Some(PageMeta {
+            title,
+            description,
+            icon,
+            mut sections,
+        }) = page_meta.remove(&id)
+        else {
             continue;
         };
         sections.sort_by_key(|(idx, section)| (section.order, *idx));

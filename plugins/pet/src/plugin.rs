@@ -1264,11 +1264,13 @@ mod tests {
         assert_eq!(plugin.manifest().activation, ActivationPolicy::Startup);
 
         let store = Rc::new(githunk_plugin_api::PluginSettingsStore::default()).scoped(PetPlugin::ID);
-        let mut settings = PetSettings::default();
-        settings.species = PetSpecies::Fox;
-        settings.nickname = "Mochi".to_owned();
-        settings.habitat = PetHabitatMode::FreeRoam;
-        settings.quiet_mode = true;
+        let settings = PetSettings {
+            species: PetSpecies::Fox,
+            nickname: "Mochi".to_owned(),
+            habitat: PetHabitatMode::FreeRoam,
+            quiet_mode: true,
+            ..Default::default()
+        };
         save_pet_settings(&store, &settings);
 
         let loaded = load_pet_settings(&store);
@@ -1284,8 +1286,10 @@ mod tests {
     ) {
         let mut host = githunk_plugin_api::PluginHost::new();
         let store = host.settings_store().scoped(PetPlugin::ID);
-        let mut initial = PetSettings::default();
-        initial.species = PetSpecies::None;
+        let initial = PetSettings {
+            species: PetSpecies::None,
+            ..Default::default()
+        };
         save_pet_settings(&store, &initial);
 
         host.register(Rc::new(PetPlugin::new()));

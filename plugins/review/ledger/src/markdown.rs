@@ -211,10 +211,10 @@ pub fn format_review_markdown_with_options(
     }
 }
 
-fn filtered_comments<'a>(
-    record: &'a ReviewRecord,
+fn filtered_comments(
+    record: &ReviewRecord,
     include_resolved: bool,
-) -> Vec<&'a ReviewComment> {
+) -> Vec<&ReviewComment> {
     record
         .comments
         .iter()

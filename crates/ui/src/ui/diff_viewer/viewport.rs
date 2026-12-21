@@ -238,27 +238,27 @@ pub fn render_bottom_spacer_border_mask(
             );
             let spacer = bounds_slot.get();
             let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
-            if let Some(spacer) = spacer {
-                if let Some((left, right)) = bottom_spacer_border_mask_x_range(
+            if let Some(spacer) = spacer
+                && let Some((left, right)) = bottom_spacer_border_mask_x_range(
                     spacer.left(),
                     spacer.right(),
                     clip_bounds.left(),
                     clip_bounds.right(),
                     scrollbar_width,
-                ) {
-                    let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
-                        let top = y_start.max(clip_bounds.top());
-                        let bottom = y_end.min(clip_bounds.bottom());
-                        if bottom > top {
-                            window.paint_quad(gpui_kit::fill(
-                                Bounds::new(point(left, top), size(right - left, bottom - top)),
-                                background,
-                            ));
-                        }
-                    };
-                    paint_strip(spacer.top(), spacer.top() + px(2.0), window);
-                    paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
-                }
+                )
+            {
+                let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+                    let top = y_start.max(clip_bounds.top());
+                    let bottom = y_end.min(clip_bounds.bottom());
+                    if bottom > top {
+                        window.paint_quad(gpui_kit::fill(
+                            Bounds::new(point(left, top), size(right - left, bottom - top)),
+                            background,
+                        ));
+                    }
+                };
+                paint_strip(spacer.top(), spacer.top() + px(2.0), window);
+                paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
             }
             if let Some((split_ratio, border_color)) = split_divider
                 && let Some(seam_x) =
