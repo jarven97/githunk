@@ -18,6 +18,30 @@ pub trait ServiceKey: 'static {
     type Service: ?Sized + 'static;
 }
 
+/// Scope of repositories included in an asynchronous commit activity summary scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActivitySummaryScope {
+    /// Aggregate commit activity across all open and recent local repositories.
+    #[default]
+    AllRepositories,
+    /// Restrict commit activity to the currently active repository tab.
+    CurrentRepository,
+}
+
+/// Host-provided asynchronous commit activity summary scanner.
+///
+/// Plugins opt in by calling [`Self::request_summary`]; when the background
+/// scan finishes, the host broadcasts [`crate::WorkbenchEvent::ActivitySummaryUpdated`].
+pub trait ActivitySummaryService: 'static {
+    fn request_summary(&self, scope: ActivitySummaryScope, cx: &mut gpui_kit::App);
+}
+
+/// [`ServiceKey`] for discovering the host's optional [`ActivitySummaryService`].
+pub struct ActivitySummaryServiceKey;
+impl ServiceKey for ActivitySummaryServiceKey {
+    type Service = dyn ActivitySummaryService;
+}
+
 /// Strongly-typed optional service container keyed by [`ServiceKey`].
 ///
 /// Internally stores a boxed `Rc<K::Service>` so even unsized trait objects

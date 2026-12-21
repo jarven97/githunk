@@ -403,6 +403,13 @@ impl AppShell {
             .provide::<githunk_plugin_api::WorkbenchDiffHostKey>(
                 Rc::clone(&diff_host) as Rc<dyn githunk_plugin_api::WorkbenchDiffHost>
             );
+        if services.activity.is_some() {
+            plugins
+                .services()
+                .provide::<githunk_plugin_api::ActivitySummaryServiceKey>(Rc::new(
+                    plugin_runtime::AppShellActivitySummaryService::new(cx.weak_entity()),
+                ));
+        }
         let activity_host_state = cx.new(|_| tabs::ActivityHostState {
             services: services.clone(),
             review_store: None,

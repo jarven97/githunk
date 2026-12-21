@@ -514,7 +514,7 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(cx: &mut gpui_ki
             app.activity_view.is_none(),
             "ActivityView must remain uncreated"
         );
-        app.refresh_activity_summary(cx);
+        app.request_activity_summary(githunk_plugin_api::ActivitySummaryScope::AllRepositories, cx);
     });
     cx.run_until_parked();
 

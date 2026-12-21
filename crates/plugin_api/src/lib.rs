@@ -47,7 +47,10 @@ pub use events::{
     WorkspaceAlertState,
 };
 pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
-pub use services::{ServiceKey, ServiceRegistry};
+pub use services::{
+    ActivitySummaryScope, ActivitySummaryService, ActivitySummaryServiceKey, ServiceKey,
+    ServiceRegistry,
+};
 pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,
     PluginSettingsView, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,

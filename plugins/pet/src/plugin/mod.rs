@@ -6,12 +6,13 @@ use std::rc::Rc;
 
 use chrono::{Local, NaiveDate};
 use githunk_plugin_api::{
-    ActivationPolicy, ActivePluginRegistrar, ActivitySummarySnapshot, CommandMarker, CommandSpec,
-    GitOperationKind, LocalizedText, PluginContext, PluginError, PluginManifest,
-    PluginReadContext, PluginRegistrar, PluginSettingsRead, PluginSettingsScope,
-    PluginSettingsView, ServiceKey, SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption,
-    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, ViewContribution, ViewSlot,
-    WorkbenchEvent, WorkbenchPlugin, WorkspaceAlertState,
+    ActivationPolicy, ActivePluginRegistrar, ActivitySummaryScope, ActivitySummaryServiceKey,
+    ActivitySummarySnapshot, CommandMarker, CommandSpec, GitOperationKind, LocalizedText,
+    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
+    PluginSettingsRead, PluginSettingsScope, PluginSettingsView, ServiceKey, ServiceRegistry,
+    SettingFieldKind, SettingFieldSpec, SettingKey, SettingOption, SettingsPlacement,
+    SettingsSectionSpec, ShellNavigatorKey, ViewContribution, ViewSlot, WorkbenchEvent,
+    WorkbenchPlugin, WorkspaceAlertState,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -148,6 +149,20 @@ impl PetPlugin {
     }
 }
 
+fn request_pet_activity_summary(
+    services: &ServiceRegistry,
+    scope: PetActivityScope,
+    cx: &mut App,
+) {
+    if let Some(svc) = services.get::<ActivitySummaryServiceKey>() {
+        let api_scope = match scope {
+            PetActivityScope::CurrentRepository => ActivitySummaryScope::CurrentRepository,
+            PetActivityScope::AllRepositories => ActivitySummaryScope::AllRepositories,
+        };
+        svc.request_summary(api_scope, cx);
+    }
+}
+
 
 mod settings;
 pub use settings::{load_pet_settings, save_pet_settings};
@@ -261,8 +276,8 @@ impl WorkbenchPlugin for PetPlugin {
                                 if let Some(nav) = nav.as_ref() {
                                     nav.0.persist_plugin_settings(cx);
                                     nav.0.set_plugin_enabled(PetPlugin::ID, true, cx);
-                                    nav.0.refresh_activity_summary(cx);
                                 }
+                                request_pet_activity_summary(&services, next.activity_scope, cx);
                             } else {
                                 if let Some(rt) = services.get::<PetRuntimeServiceKey>() {
                                     rt.controller.update(cx, |c, cx| c.sync_settings(next, cx));
@@ -402,9 +417,13 @@ impl WorkbenchPlugin for PetPlugin {
             render: Rc::new(move |_, _, _| gc.clone().into_any_element()),
         });
 
-        if let Some(nav) = services.get::<ShellNavigatorKey>() {
-            nav.0.refresh_activity_summary(cx);
-        }
+        let initial_scope = self
+            .mounted
+            .borrow()
+            .as_ref()
+            .map(|m| m.settings.activity_scope)
+            .unwrap_or_default();
+        request_pet_activity_summary(&services, initial_scope, cx);
 
         Ok(())
     }
@@ -443,6 +462,12 @@ impl WorkbenchPlugin for PetPlugin {
                 controller.update(cx, |ctrl, cx| {
                     ctrl.trigger_git_event(PetGitEvent::RepoOpened, cx);
                 });
+                request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
+            }
+            WorkbenchEvent::TabActivated { .. } => {
+                if mounted.settings.activity_scope == PetActivityScope::CurrentRepository {
+                    request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
+                }
             }
             WorkbenchEvent::Committed { summary, .. } => {
                 let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
@@ -456,6 +481,7 @@ impl WorkbenchPlugin for PetPlugin {
                     ctrl.trigger_commit_with_summary(&first_line, cx);
                 });
                 ctx.nav.persist_plugin_settings(cx);
+                request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
             }
             WorkbenchEvent::Pushed { .. } => {
                 controller.update(cx, |ctrl, cx| {
@@ -466,6 +492,7 @@ impl WorkbenchPlugin for PetPlugin {
                 controller.update(cx, |ctrl, cx| {
                     ctrl.trigger_git_event(PetGitEvent::PullUpdated, cx);
                 });
+                request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
             }
             WorkbenchEvent::ConflictStateChanged { has_conflicts, .. } => {
                 let ev = if *has_conflicts {
@@ -537,6 +564,17 @@ impl WorkbenchPlugin for PetPlugin {
                 controller.update(cx, |ctrl, cx| {
                     ctrl.trigger_git_event(git_ev, cx);
                 });
+                if matches!(
+                    kind,
+                    GitOperationKind::PullUpdated
+                        | GitOperationKind::MergeSuccess
+                        | GitOperationKind::RebaseSuccess
+                        | GitOperationKind::CherryPickSuccess
+                        | GitOperationKind::RevertSuccess
+                        | GitOperationKind::HardResetCompleted
+                ) {
+                    request_pet_activity_summary(&ctx.services, mounted.settings.activity_scope, cx);
+                }
             }
             WorkbenchEvent::TypingPulse => {
                 controller.update(cx, |ctrl, cx| {
@@ -637,7 +675,7 @@ impl WorkbenchPlugin for PetPlugin {
                     controller.update(cx, |ctrl, cx| ctrl.set_growth(snapshot, cx));
                 }
                 if (was_none && next.species != PetSpecies::None) || scope_changed {
-                    ctx.nav.refresh_activity_summary(cx);
+                    request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
                 }
             }
             _ => {}
@@ -825,7 +863,7 @@ impl WorkbenchPlugin for PetPlugin {
             save_pet_settings(&ctx.settings, &next);
             ctx.nav.persist_plugin_settings(cx);
             ctx.nav.set_plugin_enabled(PetPlugin::ID, true, cx);
-            ctx.nav.refresh_activity_summary(cx);
+            request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
             return true;
         }
         if command_id == PetToggleVisibleCommand::ID {
@@ -840,7 +878,7 @@ impl WorkbenchPlugin for PetPlugin {
             ctx.nav.persist_plugin_settings(cx);
             ctx.nav.set_plugin_enabled(PetPlugin::ID, was_none, cx);
             if was_none {
-                ctx.nav.refresh_activity_summary(cx);
+                request_pet_activity_summary(&ctx.services, next.activity_scope, cx);
             }
             return true;
         }

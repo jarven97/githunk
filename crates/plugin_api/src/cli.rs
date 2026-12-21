@@ -198,9 +198,6 @@ pub trait ShellNavigator {
     /// Persists the current [`crate::PluginSettingsStore`] snapshot to disk and notifies the shell.
     fn persist_plugin_settings(&self, _cx: &mut App) {}
 
-    /// Triggers an asynchronous refresh of the shared user activity summary.
-    fn refresh_activity_summary(&self, _cx: &mut App) {}
-
     /// Enables or disables a toggleable plugin at runtime, persisting the
     /// preference and running its `on_activate` / `on_deactivate` hook.
     fn set_plugin_enabled(&self, _plugin_id: &'static str, _enabled: bool, _cx: &mut App) {}

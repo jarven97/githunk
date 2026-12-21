@@ -5,7 +5,8 @@
 //! `githunk-workbench`.
 
 pub use githunk_plugin_api::{
-    ActivationPolicy, ActiveDiffTarget, ActiveRepoInfo, CliCommandRegistry, CliCommandSpec,
+    ActivationPolicy, ActiveDiffTarget, ActiveRepoInfo, ActivitySummaryScope,
+    ActivitySummaryService, ActivitySummaryServiceKey, CliCommandRegistry, CliCommandSpec,
     CliInvocation, CliOutcome, CommandBus, CommandMarker, CommandSpec, DiffAnchor,
     DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
     FileIconProvider, FileIconQuery, FileIconRegistry, KeybindingContext,

@@ -339,7 +339,6 @@ impl AppShell {
         } else {
             self.show_initial_hub(cx);
         }
-        self.schedule_startup_activity_summary_refresh(cx);
     }
 
     #[cfg(any(test, feature = "test-support"))]

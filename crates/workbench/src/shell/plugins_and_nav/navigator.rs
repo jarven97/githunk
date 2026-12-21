@@ -203,13 +203,6 @@ impl crate::plugin::ShellNavigator for AppShellNavigator {
         });
     }
 
-    fn refresh_activity_summary(&self, cx: &mut App) {
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            let _ = app.update(cx, |app, cx| app.refresh_activity_summary(cx));
-        });
-    }
-
     fn set_plugin_enabled(&self, plugin_id: &'static str, enabled: bool, cx: &mut App) {
         let app = self.app.clone();
         cx.defer(move |cx| {

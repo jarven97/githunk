@@ -415,10 +415,7 @@ impl AppShell {
                 view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
             } else {
                 view.update(cx, |view, _| view.mark_repo_dirty(common_dir));
-                self.schedule_activity_summary_refresh(cx);
             }
-        } else {
-            self.schedule_activity_summary_refresh(cx);
         }
     }
 
@@ -607,15 +604,6 @@ impl AppShell {
                         .unwrap_or(settings::SidebarPanel::Local);
                     self.sanitize_active_plugin_sidebar_view(cx);
                     app_log::info("app", "switch-tab", path);
-                    if self
-                        .plugins
-                        .settings_store()
-                        .get("pet", "activity_scope")
-                        .and_then(|v| v.as_str().map(|s| s == "current_repository"))
-                        .unwrap_or(false)
-                    {
-                        self.refresh_activity_summary(cx);
-                    }
                 }
             }
             AppTabId::Hub => {

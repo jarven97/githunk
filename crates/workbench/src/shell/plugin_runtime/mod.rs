@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use githunk_plugin_api::{
-    ActivityDaySummary, ActivitySummarySnapshot, GitOperationKind, WorkbenchEvent,
-    WorkspaceAlertState,
+    ActivityDaySummary, ActivitySummaryScope, ActivitySummaryService, ActivitySummarySnapshot,
+    GitOperationKind, WorkbenchEvent, WorkspaceAlertState,
 };
 
 use super::*;
@@ -78,6 +78,7 @@ pub struct ActivityHeaderCache {
     pub repos: HashMap<PathBuf, RepoActivityDigest>,
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 const ACTIVITY_SUMMARY_REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub fn digest_repo_activity_scan(
@@ -387,75 +388,106 @@ async fn scan_activity_summary_with_cache_impl(
         }
     }
 
-    let selected_digests: Vec<&RepoActivityDigest> = active_common_dirs
-        .iter()
-        .filter_map(|dir| next_repos.get(dir))
-        .collect();
-    let summary = merge_activity_digests(&selected_digests);
-    let next_cache = ActivityHeaderCache {
-        branch_scope: Some(prefs.branch_scope.clone()),
-        use_mailmap: prefs.use_mailmap,
-        date_basis: prefs.date_basis,
-        author_alias_groups: prefs.author_alias_groups.clone(),
-        self_emails: sorted_self_emails,
-        local_offset_secs,
-        repos: next_repos,
+    let branch_scope = Some(prefs.branch_scope.clone());
+    let use_mailmap = prefs.use_mailmap;
+    let date_basis = prefs.date_basis;
+    let author_alias_groups = prefs.author_alias_groups.clone();
+    let (summary, next_cache) = if let Some(bg) = background_executor {
+        bg.spawn(async move {
+            let selected_digests: Vec<&RepoActivityDigest> = active_common_dirs
+                .iter()
+                .filter_map(|dir| next_repos.get(dir))
+                .collect();
+            let summary = merge_activity_digests(&selected_digests);
+            let next_cache = ActivityHeaderCache {
+                branch_scope,
+                use_mailmap,
+                date_basis,
+                author_alias_groups,
+                self_emails: sorted_self_emails,
+                local_offset_secs,
+                repos: next_repos,
+            };
+            (summary, next_cache)
+        })
+        .await
+    } else {
+        let selected_digests: Vec<&RepoActivityDigest> = active_common_dirs
+            .iter()
+            .filter_map(|dir| next_repos.get(dir))
+            .collect();
+        let summary = merge_activity_digests(&selected_digests);
+        let next_cache = ActivityHeaderCache {
+            branch_scope,
+            use_mailmap,
+            date_basis,
+            author_alias_groups,
+            self_emails: sorted_self_emails,
+            local_offset_secs,
+            repos: next_repos,
+        };
+        (summary, next_cache)
     };
     (summary, next_cache, rescanned_count)
 }
 
+/// Host [`ActivitySummaryService`] implementation registered in
+/// [`githunk_plugin_api::ServiceRegistry`] under
+/// [`githunk_plugin_api::ActivitySummaryServiceKey`].
+pub(crate) struct AppShellActivitySummaryService {
+    app: WeakEntity<AppShell>,
+}
+
+impl AppShellActivitySummaryService {
+    pub(crate) fn new(app: WeakEntity<AppShell>) -> Self {
+        Self { app }
+    }
+}
+
+impl ActivitySummaryService for AppShellActivitySummaryService {
+    fn request_summary(&self, scope: ActivitySummaryScope, cx: &mut App) {
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.request_activity_summary(scope, cx));
+        });
+    }
+}
+
 impl AppShell {
-    /// Refreshes the commit activity summary immediately in the background
-    /// without requiring the user to open the lazy `ActivityView` first.
-    pub fn refresh_activity_summary(&mut self, cx: &mut Context<Self>) {
-        self.spawn_activity_summary_refresh(None, cx);
-    }
-
-    /// Defers the initial startup activity scan so it does not compete with
-    /// first-frame rendering and initial repository snapshot loading.
-    pub fn schedule_startup_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
-        #[cfg(any(test, feature = "test-support"))]
-        let delay = None;
-        #[cfg(not(any(test, feature = "test-support")))]
-        let delay = Some(Duration::from_secs(3));
-        self.spawn_activity_summary_refresh(delay, cx);
-    }
-
-    /// Coalesces rapid repository invalidations (stage/commit/push/snapshot bursts)
-    /// before checking `refs_fingerprint` and rescanning only changed repositories.
-    pub fn schedule_activity_summary_refresh(&mut self, cx: &mut Context<Self>) {
-        self.spawn_activity_summary_refresh(Some(ACTIVITY_SUMMARY_REFRESH_DEBOUNCE), cx);
-    }
-
-    pub(crate) fn spawn_activity_summary_refresh(
+    /// Schedules an asynchronous background commit-activity summary scan for
+    /// `scope` (debounced in production to coalesce bursts of repo events) and
+    /// broadcasts [`WorkbenchEvent::ActivitySummaryUpdated`] when complete.
+    pub fn request_activity_summary(
         &mut self,
+        scope: ActivitySummaryScope,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(any(test, feature = "test-support"))]
+        let debounce = None;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let debounce = Some(ACTIVITY_SUMMARY_REFRESH_DEBOUNCE);
+        self.spawn_activity_summary_scan(scope, debounce, cx);
+    }
+
+    pub(crate) fn spawn_activity_summary_scan(
+        &mut self,
+        scope: ActivitySummaryScope,
         debounce: Option<Duration>,
         cx: &mut Context<Self>,
     ) {
-        if self
-            .plugins
-            .settings_store()
-            .get("pet", "species")
-            .and_then(|v| v.as_str().map(|s| s == "none"))
-            .unwrap_or(false)
-        {
-            self.activity_summary_scan_task = None;
-            return;
-        }
         let Some(activity_backend) = self.services.activity.clone() else {
             self.activity_summary_scan_task = None;
             return;
         };
-        let mut open_paths: Vec<PathBuf> = Vec::new();
+        let mut raw_open_paths: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
         for tab in self.repository_tabs() {
             let tab_ref = tab.read(cx);
             if !tab_ref.origin.is_local() {
                 continue;
             }
-            open_paths.push(self.host.normalize_path(&tab_ref.root_repo_path));
-            if !tab_ref.parent_stack.is_empty() {
-                open_paths.push(tab_ref.active_worktree.clone());
-            }
+            let extra_worktree =
+                (!tab_ref.parent_stack.is_empty()).then(|| tab_ref.active_worktree.clone());
+            raw_open_paths.push((tab_ref.root_repo_path.clone(), extra_worktree));
         }
         let recent_paths: Vec<PathBuf> = self
             .tab_state
@@ -465,18 +497,12 @@ impl AppShell {
             .filter(|entry| entry.origin.is_local())
             .map(|entry| entry.path.clone())
             .collect();
-        if open_paths.is_empty() && recent_paths.is_empty() {
+        if raw_open_paths.is_empty() && recent_paths.is_empty() {
             self.activity_summary_scan_task = None;
             return;
         }
-        let current_repo_only = self
-            .plugins
-            .settings_store()
-            .get("pet", "activity_scope")
-            .and_then(|v| v.as_str().map(|s| s == "current_repository"))
-            .unwrap_or(false);
-        let scope_repo = if current_repo_only {
-            self.active_tab().and_then(|tab| {
+        let scope_repo = match scope {
+            ActivitySummaryScope::CurrentRepository => self.active_tab().and_then(|tab| {
                 let tab_ref = tab.read(cx);
                 if !tab_ref.origin.is_local() {
                     return None;
@@ -487,9 +513,8 @@ impl AppShell {
                         .as_ref()
                         .map(|s| s.context.common_dir.clone())
                 })
-            })
-        } else {
-            None
+            }),
+            ActivitySummaryScope::AllRepositories => None,
         };
         let prefs = self
             .settings_form
@@ -498,14 +523,27 @@ impl AppShell {
             .to_activity_preferences();
         let cache_dir = self.activity_cache_dir.clone();
         let cache = self.activity_summary_cache.clone();
+        let host = Arc::clone(&self.host);
         self.activity_summary_scan_gen = self.activity_summary_scan_gen.wrapping_add(1);
         let scan_gen = self.activity_summary_scan_gen;
         let app_weak = cx.weak_entity();
         self.activity_summary_scan_task = Some(cx.spawn(async move |_, cx| {
-            if let Some(delay) = debounce {
-                cx.background_executor().timer(delay).await;
-            }
             let bg = cx.background_executor().clone();
+            if let Some(delay) = debounce {
+                bg.timer(delay).await;
+            }
+            let open_paths = bg
+                .spawn(async move {
+                    let mut paths = Vec::with_capacity(raw_open_paths.len());
+                    for (root, extra_worktree) in raw_open_paths {
+                        paths.push(host.normalize_path(&root));
+                        if let Some(worktree) = extra_worktree {
+                            paths.push(worktree);
+                        }
+                    }
+                    paths
+                })
+                .await;
             let (summary, next_cache, _rescanned) = scan_activity_summary_with_cache_impl(
                 activity_backend.as_ref(),
                 Some(cache_dir.as_path()),
