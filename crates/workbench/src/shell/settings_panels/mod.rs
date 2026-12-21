@@ -34,7 +34,7 @@ impl AppShell {
                 .pending_settings_page_id
                 .take()
                 .and_then(|page_id| self.plugin_settings_page_index(&page_id))
-                .unwrap_or_else(|| self.settings_form.active_section.page_index());
+                .unwrap_or_else(|| self.settings_section_page_index(self.settings_form.active_section));
             let state = cx.new(|cx| {
                 let mut state = gpui_kit::component::setting::SettingsState::new(window, cx);
                 if page_ix != 0 {
@@ -374,8 +374,31 @@ impl AppShell {
         cx.notify();
     }
 
+    pub fn settings_section_page_index(&self, section: SettingsSection) -> usize {
+        match section {
+            SettingsSection::General => 0,
+            SettingsSection::Repository => 1,
+            SettingsSection::Activity => 2,
+            // Pages 0..=3 are General, Repository, Activity, Plugins; plugin pages
+            // follow at 4..4+N, and Shortcuts is always the final page.
+            SettingsSection::Shortcuts => 4 + self.plugin_settings_page_count(),
+        }
+    }
+
+    fn plugin_settings_page_count(&self) -> usize {
+        let mut seen: Vec<&str> = Vec::new();
+        for section in self.plugins.settings_sections() {
+            if let crate::plugin::SettingsPlacement::Page { id, .. } = &section.placement
+                && !seen.contains(&id.as_str())
+            {
+                seen.push(id.as_str());
+            }
+        }
+        seen.len()
+    }
+
     pub fn set_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
-        let page_ix = section.page_index();
+        let page_ix = self.settings_section_page_index(section);
         if let Some(state) = &self.settings_form.settings_view_state {
             state.update(cx, |state, cx| {
                 state.set_selected_index(
@@ -401,7 +424,7 @@ impl AppShell {
                 && !seen.contains(&id.as_str())
             {
                 if id == page_id {
-                    return Some(3 + seen.len());
+                    return Some(4 + seen.len());
                 }
                 seen.push(id.as_str());
             }
