@@ -210,16 +210,25 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     assert!(cx.debug_bounds("log-panel").is_some());
 
-    // Switching to Settings or Welcome keeps the status-bar toggle and renders the non-repo console panel.
+    // Switching to Settings or Welcome keeps the status-bar toggle, renders the non-repo console panel,
+    // and hides repository-only tabs (Repo Log and Reflog).
     app.update(cx, |app, cx| app.open_settings(cx));
     draw_frames(cx);
     assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
     assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
+    assert!(cx.debug_bounds("bottom-panel-tab-terminal").is_some());
+    assert!(cx.debug_bounds("bottom-panel-tab-app").is_some());
+    assert_eq!(cx.debug_bounds("bottom-panel-tab-repo"), None);
+    assert_eq!(cx.debug_bounds("bottom-panel-tab-reflog"), None);
 
     app.update(cx, |app, cx| app.open_hub(cx));
     draw_frames(cx);
     assert!(cx.debug_bounds("status-bar-log-toggle").is_some());
     assert!(cx.debug_bounds("non-repo-bottom-log-panel").is_some());
+    assert!(cx.debug_bounds("bottom-panel-tab-terminal").is_some());
+    assert!(cx.debug_bounds("bottom-panel-tab-app").is_some());
+    assert_eq!(cx.debug_bounds("bottom-panel-tab-repo"), None);
+    assert_eq!(cx.debug_bounds("bottom-panel-tab-reflog"), None);
 
     let tab_b_index_initial = with_app(cx, |cx| {
         app.read(cx)
@@ -236,6 +245,8 @@ pub(super) fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     app.update(cx, |app, cx| app.activate_app_tab(tab_b_index_initial, cx));
     draw_frames(cx);
     assert!(cx.debug_bounds("log-panel").is_some());
+    assert!(cx.debug_bounds("bottom-panel-tab-repo").is_some());
+    assert!(cx.debug_bounds("bottom-panel-tab-reflog").is_some());
 
     let tab_b_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
     let tab_a_index = with_app(cx, |cx| {

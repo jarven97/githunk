@@ -702,51 +702,64 @@ pub fn render(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let colors = cx.theme().colors;
-    let active_tab = props.active_tab;
+    let has_repo = props.repo_tab.is_some();
+    let visible_tabs: Vec<BottomPanelTab> = if has_repo {
+        vec![
+            BottomPanelTab::Terminal,
+            BottomPanelTab::RepoLog,
+            BottomPanelTab::Reflog,
+            BottomPanelTab::AppLog,
+        ]
+    } else {
+        vec![BottomPanelTab::Terminal, BottomPanelTab::AppLog]
+    };
+    let active_tab = if visible_tabs.contains(&props.active_tab) {
+        props.active_tab
+    } else {
+        BottomPanelTab::AppLog
+    };
+    let selected_index = visible_tabs
+        .iter()
+        .position(|&tab| tab == active_tab)
+        .unwrap_or(0);
     let minimized = props.minimized;
     let on_select_tab = callbacks.on_select_tab.clone();
     let on_toggle_minimize = callbacks.on_toggle_minimize.clone();
     let on_close = callbacks.on_close.clone();
 
+    let visible_tabs_for_click = visible_tabs.clone();
     let tab_bar = TabBar::new("bottom-panel-tabs")
         .segmented()
-        .selected_index(match active_tab {
-            BottomPanelTab::Terminal => 0,
-            BottomPanelTab::RepoLog => 1,
-            BottomPanelTab::Reflog => 2,
-            BottomPanelTab::AppLog => 3,
-        })
+        .selected_index(selected_index)
         .on_click(move |ix, window, cx| {
-            let next = match *ix {
-                0 => BottomPanelTab::Terminal,
-                1 => BottomPanelTab::RepoLog,
-                2 => BottomPanelTab::Reflog,
-                _ => BottomPanelTab::AppLog,
-            };
+            let next = visible_tabs_for_click
+                .get(*ix)
+                .copied()
+                .unwrap_or(BottomPanelTab::AppLog);
             on_select_tab(next, window, cx);
         })
-        .children([
-            bottom_tab_item(
+        .children(visible_tabs.into_iter().map(|tab| match tab {
+            BottomPanelTab::Terminal => bottom_tab_item(
                 "bottom-panel-tab-terminal",
                 AssetIconName::Terminal,
                 crate::t!("log_panel.tab_terminal").to_string(),
             ),
-            bottom_tab_item(
+            BottomPanelTab::RepoLog => bottom_tab_item(
                 "bottom-panel-tab-repo",
                 AssetIconName::FolderGit2,
                 crate::t!("log_panel.tab_repo").to_string(),
             ),
-            bottom_tab_item(
+            BottomPanelTab::Reflog => bottom_tab_item(
                 "bottom-panel-tab-reflog",
                 AssetIconName::Clock,
                 crate::t!("reflog.button").to_string(),
             ),
-            bottom_tab_item(
+            BottomPanelTab::AppLog => bottom_tab_item(
                 "bottom-panel-tab-app",
                 AssetIconName::List,
                 crate::t!("log_panel.tab_app").to_string(),
             ),
-        ]);
+        }));
 
     let minimize_icon = if minimized {
         AssetIconName::ChevronUp
