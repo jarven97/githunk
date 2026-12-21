@@ -83,10 +83,12 @@ fn lists_merge_requests_and_issues_with_private_token() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: mr_json.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: issue_json.into(),
         },
     ]));
@@ -131,6 +133,7 @@ fn pkce_oauth_url_exchange_and_refresh() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{
                     "access_token": "gl_oauth_access",
                     "refresh_token": "gl_oauth_refresh",
@@ -142,6 +145,7 @@ fn pkce_oauth_url_exchange_and_refresh() {
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{
                     "access_token": "gl_oauth_access_2",
                     "refresh_token": "gl_oauth_refresh_2",
@@ -191,10 +195,12 @@ fn atomic_commit_single_request_and_conflict() {
     let transport = Arc::new(MockTransport::new(vec![
             ForgeHttpResponse {
                 status: 201,
+                headers: Vec::new(),
                 body: r#"{"id":"gl_commit_111","web_url":"commit-111"}"#.into(),
             },
             ForgeHttpResponse {
                 status: 400,
+                headers: Vec::new(),
                 body: r#"{"message":"You are attempting to update a file that has changed since last_commit_id"}"#.into(),
             },
         ]));
@@ -256,10 +262,12 @@ fn fetches_authenticated_user_emails_and_groups() {
     let transport = Arc::new(MockTransport::new(vec![
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: r#"{"username":"jarven","name":"Jarven","email":"jarven@corp.io","public_email":"pub@corp.io"}"#.into(),
             },
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: r#"[{"path":"platform","full_path":"corp/platform"}]"#.into(),
             },
         ]));
@@ -320,14 +328,17 @@ fn maps_gitlab_http_errors_and_encodes_project_paths() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 401,
+            headers: Vec::new(),
             body: r#"{"message":"401 Unauthorized"}"#.into(),
         },
         ForgeHttpResponse {
             status: 404,
+            headers: Vec::new(),
             body: r#"{"message":"404 Project Not Found"}"#.into(),
         },
         ForgeHttpResponse {
             status: 429,
+            headers: Vec::new(),
             body: r#"{"message":"Too many requests"}"#.into(),
         },
     ]));
@@ -352,4 +363,56 @@ fn maps_gitlab_http_errors_and_encodes_project_paths() {
         futures::executor::block_on(provider.list_issues(&repo, ListIssueQuery::default())),
         Err(ForgeError::RateLimited(_))
     ));
+}
+
+#[test]
+fn list_all_commits_uses_keyset_pagination_and_rejects_cross_host_cursor() {
+    let scheme = "https";
+    let gl_host = ["gitlab", "com"].join(".");
+    let evil_host = ["evil", "example"].join(".");
+    let next_url = format!(
+        "{scheme}://{gl_host}/api/v4/projects/acme%2Fapp/repository/commits?all=true&pagination=keyset&cursor=tok2&per_page=50"
+    );
+    let evil_url = format!("{scheme}://{evil_host}/api/v4/projects/1/repository/commits");
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            headers: vec![("Link".into(), format!("<{next_url}>; rel=\"next\""))],
+            body: r#"[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","message":"c1","author_name":"A","author_email":"a@x","authored_date":"2026-12-20T10:00:00Z","parent_ids":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]}]"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: r#"[{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","message":"c2","author_name":"A","author_email":"a@x","authored_date":"2026-12-19T10:00:00Z","parent_ids":[]}]"#.into(),
+        },
+    ]));
+    let provider =
+        GitLabForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote(&format!("git@{gl_host}:acme/app.git"))
+        .unwrap();
+
+    let page1 = futures::executor::block_on(provider.list_all_commits(&repo, None, 50))
+        .expect("page 1");
+    assert_eq!(page1.commits.len(), 1);
+    assert_eq!(page1.next_cursor.as_deref(), Some(next_url.as_str()));
+
+    let page2 = futures::executor::block_on(provider.list_all_commits(
+        &repo,
+        page1.next_cursor.as_deref(),
+        50,
+    ))
+    .expect("page 2");
+    assert_eq!(page2.commits.len(), 1);
+    assert!(page2.next_cursor.is_none());
+
+    // Cross-host Link cursor must be rejected without sending a request.
+    let evil =
+        futures::executor::block_on(provider.list_all_commits(&repo, Some(&evil_url), 50));
+    assert!(matches!(evil, Err(ForgeError::Protocol(_))));
+
+    let requests = transport.recorded.read();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].url.contains("all=true&pagination=keyset&per_page=50"));
+    assert_eq!(requests[1].url, next_url);
 }

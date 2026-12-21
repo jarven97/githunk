@@ -25,6 +25,7 @@ impl AppShell {
             use_fast_first_page,
             pinned_colors,
         )) = tab.update(cx, |tab, _| {
+            tab.configure_history_pagination(bundle.capabilities.history_page_step);
             if tab.is_history_window_shrinkable(top_row) {
                 tab.reset_history_target_for_refresh();
             }
@@ -602,6 +603,21 @@ impl AppShell {
                 && self.is_commit_graph_near_bottom(tab_ref, self.graph_ui.commit_graph_offset_y)
         };
         if should_expand && tab.update(cx, |tab, _| tab.request_more_history()) {
+            self.load_history(tab, cx);
+            return true;
+        }
+        false
+    }
+
+    pub fn load_more_history(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let can_expand = {
+            let tab_ref = tab.read(cx);
+            !tab_ref.history_loading() && tab_ref.history_is_truncated()
+        };
+        if can_expand && tab.update(cx, |tab, _| tab.request_more_history()) {
             self.load_history(tab, cx);
             return true;
         }

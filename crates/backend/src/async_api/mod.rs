@@ -191,6 +191,10 @@ pub struct GitBackendCapabilities {
     pub supports_local_filesystem: bool,
     pub supports_network_sync: bool,
     pub prefers_warm_cache: bool,
+    /// Optional fixed page increment for remote/virtual commit history pagination.
+    /// When `Some(step)`, the graph starts at `step` commits and grows linearly
+    /// (`step -> 2*step -> 3*step ...`) as the user scrolls to the bottom.
+    pub history_page_step: Option<usize>,
 }
 
 impl GitBackendCapabilities {
@@ -215,6 +219,7 @@ impl GitBackendCapabilities {
             supports_local_filesystem: true,
             supports_network_sync: true,
             prefers_warm_cache: false,
+            history_page_step: None,
         }
     }
 
@@ -239,6 +244,7 @@ impl GitBackendCapabilities {
             supports_local_filesystem: false,
             supports_network_sync: !read_only,
             prefers_warm_cache: true,
+            history_page_step: Some(100),
         }
     }
 
@@ -263,6 +269,7 @@ impl GitBackendCapabilities {
             supports_local_filesystem: false,
             supports_network_sync: !read_only,
             prefers_warm_cache: true,
+            history_page_step: None,
         }
     }
 
@@ -287,6 +294,7 @@ impl GitBackendCapabilities {
             supports_local_filesystem: false,
             supports_network_sync: false,
             prefers_warm_cache: false,
+            history_page_step: None,
         }
     }
 }

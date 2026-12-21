@@ -112,3 +112,19 @@ fn apply_refs_only_snapshot_preserves_worktree_comparison_when_worktree_unchange
     assert!(tab.comparison_files(target).is_none());
     assert!(tab.comparison_diff().is_none());
 }
+
+#[test]
+fn remote_history_pagination_grows_linearly_and_never_shrinks_back() {
+    let path = PathBuf::from("/tmp/githunk-repo-tab-remote-page");
+    let mut tab = RepoTab::new(1, path.clone());
+    tab.apply_snapshot(sample_snapshot(&path));
+    tab.configure_history_pagination(Some(100));
+    assert_eq!(tab.history_target_limit(), Some(100));
+
+    assert!(tab.request_more_history());
+    assert_eq!(tab.history_target_limit(), Some(200));
+
+    assert!(tab.request_more_history());
+    assert_eq!(tab.history_target_limit(), Some(300));
+    assert!(!tab.is_history_window_shrinkable(0));
+}

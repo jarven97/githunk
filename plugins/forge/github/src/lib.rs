@@ -6,10 +6,11 @@ use githunk_plugin_forge_api::http::{
 };
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, CiStatusSummary, CreateIssueRequest, CreatePrRequest,
-    DeviceCodeChallenge, DevicePollOutcome, ForgeAuthMethod, ForgeBranch, ForgeCapabilities,
-    ForgeCommit, ForgeCompareFile, ForgeError, ForgeOAuthConfig, ForgeProvider, ForgeRepoRef,
-    ForgeRepositorySummary, ForgeTag, ForgeTreeEntry, IssueDetail, IssueSummary, ListIssueQuery,
-    ListPrQuery, PullRequestDetail, PullRequestSummary, SubmitReviewRequest, parse_git_remote_url,
+    DeviceCodeChallenge, DevicePollOutcome, ForgeAllCommitsPage, ForgeAuthMethod, ForgeBranch,
+    ForgeCapabilities, ForgeCommit, ForgeCompareFile, ForgeError, ForgeOAuthConfig, ForgeProvider,
+    ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry, IssueDetail, IssueSummary,
+    ListIssueQuery, ListPrQuery, PullRequestDetail, PullRequestSummary, SubmitReviewRequest,
+    parse_git_remote_url,
 };
 use parking_lot::RwLock;
 use serde::Deserialize;
@@ -76,6 +77,14 @@ impl GitHubForgeProvider {
             format!("{HTTPS_SCHEME}://api.{}", Self::DEFAULT_HOST)
         } else {
             format!("{HTTPS_SCHEME}://{host}/api/v3")
+        }
+    }
+
+    pub(crate) fn graphql_base_url(host: &str) -> String {
+        if host.eq_ignore_ascii_case(Self::DEFAULT_HOST) {
+            format!("{HTTPS_SCHEME}://api.{}/graphql", Self::DEFAULT_HOST)
+        } else {
+            format!("{HTTPS_SCHEME}://{host}/api/graphql")
         }
     }
 
@@ -307,6 +316,15 @@ impl ForgeProvider for GitHubForgeProvider {
         per_page: u32,
     ) -> ForgeFuture<Vec<ForgeCommit>> {
         self.list_commits_impl(repo, git_ref, page, per_page)
+    }
+
+    fn list_all_commits(
+        &self,
+        repo: &ForgeRepoRef,
+        cursor: Option<&str>,
+        per_page: u32,
+    ) -> ForgeFuture<ForgeAllCommitsPage> {
+        self.list_all_commits_impl(repo, cursor, per_page)
     }
 
     fn get_tree(

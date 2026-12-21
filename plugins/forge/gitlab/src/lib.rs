@@ -6,11 +6,11 @@ use githunk_plugin_forge_api::http::{
 };
 use githunk_plugin_forge_api::{
     AtomicCommitRequest, AtomicCommitResult, CiStatusSummary, CreateIssueRequest, CreatePrRequest,
-    ForgeAuthMethod, ForgeBranch, ForgeCapabilities, ForgeCommit, ForgeCompareFile, ForgeError,
-    ForgeOAuthConfig, ForgeProvider, ForgeRepoRef, ForgeRepositorySummary, ForgeTag,
-    ForgeTreeEntry, IssueDetail, IssueSummary, ListIssueQuery, ListPrQuery, OAuthTokenSet,
-    PkceChallenge, PullRequestDetail, PullRequestSummary, SubmitReviewRequest,
-    parse_git_remote_url,
+    ForgeAllCommitsPage, ForgeAuthMethod, ForgeBranch, ForgeCapabilities, ForgeCommit,
+    ForgeCompareFile, ForgeError, ForgeOAuthConfig, ForgeProvider, ForgeRepoRef,
+    ForgeRepositorySummary, ForgeTag, ForgeTreeEntry, IssueDetail, IssueSummary, ListIssueQuery,
+    ListPrQuery, OAuthTokenSet, PkceChallenge, PullRequestDetail, PullRequestSummary,
+    SubmitReviewRequest, parse_git_remote_url,
 };
 use parking_lot::RwLock;
 use serde::Deserialize;
@@ -329,6 +329,15 @@ impl ForgeProvider for GitLabForgeProvider {
         per_page: u32,
     ) -> ForgeFuture<Vec<ForgeCommit>> {
         self.list_commits_impl(repo, git_ref, page, per_page)
+    }
+
+    fn list_all_commits(
+        &self,
+        repo: &ForgeRepoRef,
+        cursor: Option<&str>,
+        per_page: u32,
+    ) -> ForgeFuture<ForgeAllCommitsPage> {
+        self.list_all_commits_impl(repo, cursor, per_page)
     }
 
     fn get_tree(

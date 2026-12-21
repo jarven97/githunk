@@ -34,10 +34,52 @@ pub struct ForgeHttpRequest {
     pub body: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForgeHttpResponse {
     pub status: u16,
+    pub headers: Vec<(String, String)>,
     pub body: String,
+}
+
+impl ForgeHttpResponse {
+    /// Looks up the first response header matching `name` (ASCII case-insensitive).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Parses an RFC 5988 `Link` response header and returns the URL for `rel="next"`.
+    pub fn next_link_url(&self) -> Option<String> {
+        let link_header = self.header("link")?;
+        parse_link_header_rel(link_header, "next")
+    }
+}
+
+/// Extracts the target URL for `target_rel` from an HTTP `Link` header value.
+pub fn parse_link_header_rel(header_value: &str, target_rel: &str) -> Option<String> {
+    for part in header_value.split(',') {
+        let mut segments = part.split(';');
+        let url_part = segments.next()?.trim();
+        let url = url_part.strip_prefix('<')?.strip_suffix('>')?.trim();
+        if url.is_empty() {
+            continue;
+        }
+        for param in segments {
+            let Some((key, raw_val)) = param.split_once('=') else {
+                continue;
+            };
+            if !key.trim().eq_ignore_ascii_case("rel") {
+                continue;
+            }
+            let val = raw_val.trim().trim_matches('"');
+            if val.split_whitespace().any(|r| r.eq_ignore_ascii_case(target_rel)) {
+                return Some(url.to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// Pluggable HTTP transport used by forge providers.
@@ -202,7 +244,7 @@ fn send_via_curl_blocking(
     use std::process::Stdio;
 
     let mut config = String::new();
-    config.push_str("silent\nshow-error\n");
+    config.push_str("silent\nshow-error\ninclude\n");
     config.push_str(&format!("max-time = {timeout_secs}\n"));
     config.push_str(&format!("max-filesize = {MAX_RESPONSE_BYTES}\n"));
     config.push_str(&format!("request = {}\n", request.method.as_str()));
@@ -278,16 +320,61 @@ fn send_via_curl_blocking(
     }
 
     let raw = String::from_utf8_lossy(&stdout_bytes);
-    let (body, code_str) = raw.rsplit_once('\n').ok_or_else(|| {
+    parse_curl_included_response(&raw)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn split_http_header_block(input: &str) -> Option<(&str, &str)> {
+    let crlf = input.find("\r\n\r\n").map(|i| (i, 4));
+    let lf = input.find("\n\n").map(|i| (i, 2));
+    let (idx, sep_len) = match (crlf, lf) {
+        (Some(a), Some(b)) => {
+            if a.0 <= b.0 {
+                a
+            } else {
+                b
+            }
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    Some((&input[..idx], &input[idx + sep_len..]))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn parse_curl_included_response(raw: &str) -> Result<ForgeHttpResponse, ForgeError> {
+    let (content, code_str) = raw.rsplit_once('\n').ok_or_else(|| {
         ForgeError::Protocol("curl output missing trailing HTTP status code".into())
     })?;
     let status = code_str.trim().parse::<u16>().map_err(|err| {
         ForgeError::Protocol(format!("invalid HTTP status code '{code_str}': {err}"))
     })?;
 
+    let mut rest = content;
+    let mut headers = Vec::new();
+    while rest.starts_with("HTTP/") {
+        let Some((header_block, after)) = split_http_header_block(rest) else {
+            break;
+        };
+        let mut parsed = Vec::new();
+        for line in header_block.lines().skip(1) {
+            let line = line.trim_end_matches('\r');
+            if let Some((name, value)) = line.split_once(':') {
+                let name = name.trim();
+                if !name.is_empty() {
+                    parsed.push((name.to_owned(), value.trim().to_owned()));
+                }
+            }
+        }
+        headers = parsed;
+        rest = after;
+    }
+
     Ok(ForgeHttpResponse {
         status,
-        body: body.to_owned(),
+        headers,
+        body: rest.to_owned(),
     })
 }
 
@@ -375,6 +462,7 @@ mod tests {
     fn map_http_error_extracts_clean_json_messages_and_detects_rate_limit() {
         let github_rate_limit = ForgeHttpResponse {
             status: 403,
+            headers: Vec::new(),
             body: r#"{"message":"API rate limit exceeded for 52.68.103.134. (But here's the good news: Authenticated requests get a higher rate limit.)","documentation_url":"https://docs.github.com/rest"}"#.into(),
         };
         let err = map_http_error("github.com", &github_rate_limit);
@@ -388,6 +476,7 @@ mod tests {
 
         let gitlab_err = ForgeHttpResponse {
             status: 404,
+            headers: Vec::new(),
             body: r#"{"message":"404 Project Not Found"}"#.into(),
         };
         assert_eq!(
@@ -397,6 +486,7 @@ mod tests {
 
         let utf8_body = ForgeHttpResponse {
             status: 500,
+            headers: Vec::new(),
             body: "错误".repeat(200),
         };
         let utf8_err = map_http_error("github.com", &utf8_body).to_string();
@@ -474,5 +564,29 @@ mod tests {
             }
         };
         assert_ne!(worker_tid, caller_tid);
+    }
+
+    #[test]
+    fn parse_curl_included_response_extracts_final_headers_and_next_link() {
+        let scheme = "https";
+        let host = ["gitlab", "example"].join(".");
+        let next_url = format!("{scheme}://{host}/api/v4/projects/1/repository/commits?all=true&cursor=abc");
+        let first_url = format!("{scheme}://{host}/first");
+        let raw = format!(
+            "HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200 \r\ncontent-type: application/json\r\nLink: <{next_url}>; rel=\"next\", <{first_url}>; rel=\"first\"\r\n\r\n[{{\"id\":\"a1\"}}]\n200"
+        );
+        let resp = parse_curl_included_response(&raw).expect("parse curl response");
+        assert_eq!(resp.status, 200);
+        assert_eq!(resp.body, r#"[{"id":"a1"}]"#);
+        assert_eq!(resp.header("Content-Type"), Some("application/json"));
+        assert_eq!(resp.next_link_url().as_deref(), Some(next_url.as_str()));
+
+        let prev_url = format!("{scheme}://{host}/prev");
+        let no_next = ForgeHttpResponse {
+            status: 200,
+            headers: vec![("Link".into(), format!("<{prev_url}>; rel=\"prev\""))],
+            body: "[]".into(),
+        };
+        assert_eq!(no_next.next_link_url(), None);
     }
 }

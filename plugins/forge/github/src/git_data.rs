@@ -1,11 +1,13 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeBranch, ForgeCommit,
-    ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry,
-    ForgeTreeEntryKind, percent_encode_query,
+    AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeAllCommitsPage, ForgeBranch,
+    ForgeCommit, ForgeCompareFile, ForgeError, ForgeProvider, ForgeRepoRef, ForgeRepositorySummary,
+    ForgeTag, ForgeTreeEntry, ForgeTreeEntryKind, percent_encode_query,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::GitHubForgeProvider;
 use crate::dto::{
@@ -177,6 +179,226 @@ impl GitHubForgeProvider {
                     parents: c.parents.into_iter().map(|p| p.sha).collect(),
                 })
                 .collect())
+        })
+    }
+
+    pub(crate) fn list_all_commits_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        cursor: Option<&str>,
+        per_page: u32,
+    ) -> ForgeFuture<ForgeAllCommitsPage> {
+        if !self.has_token(&repo.host) {
+            return Box::pin(async {
+                Err(ForgeError::Unsupported(
+                    "GitHub GraphQL API requires authentication".into(),
+                ))
+            });
+        }
+
+        const MAX_GRAPHQL_BRANCHES: usize = 30;
+        let per_branch = if per_page == 0 {
+            20
+        } else {
+            (per_page / 3).clamp(10, 30)
+        };
+
+        let (query_str, variables) = match cursor {
+            None => {
+                let query = r#"
+query($owner: String!, $name: String!, $branchLimit: Int!, $perBranch: Int!) {
+  repository(owner: $owner, name: $name) {
+    refs(refPrefix: "refs/heads/", first: $branchLimit, orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) {
+      nodes {
+        name
+        target {
+          ... on Commit {
+            history(first: $perBranch) {
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
+              nodes {
+                oid
+                message
+                authoredDate
+                author {
+                  name
+                  email
+                }
+                parents(first: 10) {
+                  nodes {
+                    oid
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+                let vars = serde_json::json!({
+                    "owner": repo.namespace,
+                    "name": repo.name,
+                    "branchLimit": MAX_GRAPHQL_BRANCHES,
+                    "perBranch": per_branch,
+                });
+                (query.to_owned(), vars)
+            }
+            Some(raw_cursor) => {
+                let cursors: Vec<GhGraphQlBranchCursor> = match serde_json::from_str(raw_cursor) {
+                    Ok(parsed) => parsed,
+                    Err(err) => {
+                        return Box::pin(async move {
+                            Err(ForgeError::Protocol(format!(
+                                "invalid GitHub GraphQL cursor: {err}"
+                            )))
+                        });
+                    }
+                };
+                if cursors.is_empty() {
+                    return Box::pin(async {
+                        Ok(ForgeAllCommitsPage {
+                            commits: Vec::new(),
+                            next_cursor: None,
+                        })
+                    });
+                }
+                let mut var_defs = String::from("$owner: String!, $name: String!, $perBranch: Int!");
+                let mut fields = String::new();
+                let mut vars_map = serde_json::Map::new();
+                vars_map.insert("owner".into(), serde_json::Value::String(repo.namespace.clone()));
+                vars_map.insert("name".into(), serde_json::Value::String(repo.name.clone()));
+                vars_map.insert("perBranch".into(), serde_json::Value::from(per_branch));
+
+                for (idx, item) in cursors.into_iter().take(MAX_GRAPHQL_BRANCHES).enumerate() {
+                    var_defs.push_str(&format!(", $q{idx}: String!, $c{idx}: String!"));
+                    fields.push_str(&format!(
+                        "r{idx}: ref(qualifiedName: $q{idx}) {{ name target {{ ... on Commit {{ history(first: $perBranch, after: $c{idx}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ oid message authoredDate author {{ name email }} parents(first: 10) {{ nodes {{ oid }} }} }} }} }} }} }}\n"
+                    ));
+                    vars_map.insert(
+                        format!("q{idx}"),
+                        serde_json::Value::String(format!("refs/heads/{}", item.branch)),
+                    );
+                    vars_map.insert(format!("c{idx}"), serde_json::Value::String(item.after));
+                }
+                let query = format!(
+                    "query({var_defs}) {{ repository(owner: $owner, name: $name) {{ {fields} }} }}"
+                );
+                (query, serde_json::Value::Object(vars_map))
+            }
+        };
+
+        let payload = serde_json::json!({
+            "query": query_str,
+            "variables": variables,
+        });
+        let http_req = ForgeHttpRequest {
+            method: HttpMethod::Post,
+            url: Self::graphql_base_url(&repo.host),
+            headers: self.build_headers(&repo.host, true),
+            body: Some(payload.to_string()),
+        };
+        let host = repo.host.clone();
+        let is_initial = cursor.is_none();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let response = transport.send(http_req).await?;
+            let parsed: GhGraphQlEnvelope = Self::parse_json(&host, &response)?;
+            let Some(data) = parsed.data else {
+                let msg = parsed
+                    .errors
+                    .into_iter()
+                    .map(|e| e.message)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                return Err(ForgeError::Protocol(if msg.is_empty() {
+                    "GitHub GraphQL response missing data".into()
+                } else {
+                    format!("GitHub GraphQL error: {msg}")
+                }));
+            };
+            let Some(repo_val) = data.repository else {
+                return Err(ForgeError::NotFound("repository not found".into()));
+            };
+
+            let ref_nodes: Vec<GhGraphQlRefNode> = if is_initial {
+                serde_json::from_value::<GhGraphQlInitialRepo>(repo_val)
+                    .map_err(|err| {
+                        ForgeError::Protocol(format!("invalid GitHub GraphQL refs payload: {err}"))
+                    })?
+                    .refs
+                    .nodes
+            } else {
+                let map = repo_val.as_object().ok_or_else(|| {
+                    ForgeError::Protocol("invalid GitHub GraphQL alias map".into())
+                })?;
+                let mut nodes = Vec::new();
+                for val in map.values() {
+                    if val.is_null() {
+                        continue;
+                    }
+                    if let Ok(node) = serde_json::from_value::<GhGraphQlRefNode>(val.clone()) {
+                        nodes.push(node);
+                    }
+                }
+                nodes
+            };
+
+            let mut commits = Vec::new();
+            let mut seen_shas = HashSet::new();
+            let mut next_cursors = Vec::new();
+
+            for ref_node in ref_nodes {
+                let Some(target) = ref_node.target else {
+                    continue;
+                };
+                let Some(history) = target.history else {
+                    continue;
+                };
+                for node in history.nodes {
+                    if seen_shas.insert(node.oid.clone()) {
+                        commits.push(ForgeCommit {
+                            sha: node.oid,
+                            message: node.message,
+                            author_name: node
+                                .author
+                                .as_ref()
+                                .and_then(|a| a.name.clone())
+                                .unwrap_or_default(),
+                            author_email: node
+                                .author
+                                .as_ref()
+                                .and_then(|a| a.email.clone())
+                                .unwrap_or_default(),
+                            timestamp: node.authored_date,
+                            parents: node.parents.nodes.into_iter().map(|p| p.oid).collect(),
+                        });
+                    }
+                }
+                if history.page_info.has_next_page
+                    && let Some(end_cursor) = history.page_info.end_cursor
+                    && !end_cursor.is_empty()
+                {
+                    next_cursors.push(GhGraphQlBranchCursor {
+                        branch: ref_node.name,
+                        after: end_cursor,
+                    });
+                }
+            }
+
+            let next_cursor = if next_cursors.is_empty() {
+                None
+            } else {
+                serde_json::to_string(&next_cursors).ok()
+            };
+            Ok(ForgeAllCommitsPage {
+                commits,
+                next_cursor,
+            })
         })
     }
 
@@ -414,4 +636,93 @@ impl GitHubForgeProvider {
             })
         })
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct GhGraphQlBranchCursor {
+    branch: String,
+    after: String,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlEnvelope {
+    data: Option<GhGraphQlData>,
+    #[serde(default)]
+    errors: Vec<GhGraphQlError>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlError {
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlData {
+    repository: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlInitialRepo {
+    refs: GhGraphQlRefsConnection,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlRefsConnection {
+    #[serde(default)]
+    nodes: Vec<GhGraphQlRefNode>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlRefNode {
+    name: String,
+    target: Option<GhGraphQlCommitTarget>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlCommitTarget {
+    history: Option<GhGraphQlHistoryConnection>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlHistoryConnection {
+    #[serde(rename = "pageInfo")]
+    page_info: GhGraphQlPageInfo,
+    #[serde(default)]
+    nodes: Vec<GhGraphQlCommitNode>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlPageInfo {
+    #[serde(rename = "hasNextPage")]
+    has_next_page: bool,
+    #[serde(rename = "endCursor")]
+    end_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlCommitNode {
+    oid: String,
+    message: String,
+    #[serde(rename = "authoredDate")]
+    authored_date: String,
+    author: Option<GhGraphQlAuthor>,
+    #[serde(default)]
+    parents: GhGraphQlParentsConnection,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlAuthor {
+    name: Option<String>,
+    email: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct GhGraphQlParentsConnection {
+    #[serde(default)]
+    nodes: Vec<GhGraphQlParentNode>,
+}
+
+#[derive(Deserialize)]
+struct GhGraphQlParentNode {
+    oid: String,
 }

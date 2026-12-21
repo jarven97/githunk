@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use githunk_plugin_forge_api::http::{ForgeFuture, ForgeHttpRequest, HttpMethod, map_http_error};
 use githunk_plugin_forge_api::{
-    AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeBranch, ForgeCommit,
-    ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag, ForgeTreeEntry,
-    ForgeTreeEntryKind, percent_encode_query,
+    AtomicCommitRequest, AtomicCommitResult, AtomicFileAction, ForgeAllCommitsPage, ForgeBranch,
+    ForgeCommit, ForgeCompareFile, ForgeError, ForgeRepoRef, ForgeRepositorySummary, ForgeTag,
+    ForgeTreeEntry, ForgeTreeEntryKind, percent_encode_query,
 };
 
 use crate::GitLabForgeProvider;
@@ -159,6 +159,65 @@ impl GitLabForgeProvider {
                     parents: c.parent_ids,
                 })
                 .collect())
+        })
+    }
+
+    pub(crate) fn list_all_commits_impl(
+        &self,
+        repo: &ForgeRepoRef,
+        cursor: Option<&str>,
+        per_page: u32,
+    ) -> ForgeFuture<ForgeAllCommitsPage> {
+        let per_page = if per_page == 0 { 50 } else { per_page.min(100) };
+        let url = match cursor {
+            None => format!(
+                "{}/repository/commits?all=true&pagination=keyset&per_page={per_page}",
+                Self::api_project_base(repo)
+            ),
+            Some(next_url) => {
+                if !is_same_host_https_url(next_url, &repo.host) {
+                    return Box::pin(async {
+                        Err(ForgeError::Protocol(
+                            "GitLab keyset cursor URL does not match repository host".into(),
+                        ))
+                    });
+                }
+                next_url.to_owned()
+            }
+        };
+        let http_req = ForgeHttpRequest {
+            method: HttpMethod::Get,
+            url,
+            headers: self.build_headers(&repo.host, false),
+            body: None,
+        };
+        let host = repo.host.clone();
+        let transport = Arc::clone(&self.transport);
+        Box::pin(async move {
+            let response = transport.send(http_req).await?;
+            let items: Vec<GlCommitItem> = Self::parse_json(&host, &response)?;
+            let commits: Vec<ForgeCommit> = items
+                .into_iter()
+                .map(|c| ForgeCommit {
+                    sha: c.id,
+                    message: c.message,
+                    author_name: c.author_name,
+                    author_email: c.author_email,
+                    timestamp: c.authored_date,
+                    parents: c.parent_ids,
+                })
+                .collect();
+            let next_cursor = if commits.is_empty() {
+                None
+            } else {
+                response
+                    .next_link_url()
+                    .filter(|link| is_same_host_https_url(link, &host))
+            };
+            Ok(ForgeAllCommitsPage {
+                commits,
+                next_cursor,
+            })
         })
     }
 
@@ -336,4 +395,30 @@ impl GitLabForgeProvider {
             })
         })
     }
+}
+
+/// Verifies that a `Link: rel="next"` cursor URL uses `https://` and targets
+/// the exact same host as the repository to prevent credential leakage / SSRF.
+fn is_same_host_https_url(url: &str, expected_host: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host_only = authority
+        .split_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(authority);
+    let expected_host_only = expected_host
+        .trim()
+        .split_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(expected_host.trim());
+    host_only.eq_ignore_ascii_case(expected_host_only)
 }

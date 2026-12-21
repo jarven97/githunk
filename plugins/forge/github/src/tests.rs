@@ -90,10 +90,12 @@ fn lists_prs_and_filters_pr_items_from_issues() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: pr_json.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: issues_json.into(),
         },
     ]));
@@ -135,6 +137,7 @@ fn device_flow_start_and_poll_outcomes() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{
                     "device_code": "dev_123",
                     "user_code": "WDJB-MJHT",
@@ -146,10 +149,12 @@ fn device_flow_start_and_poll_outcomes() {
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{ "error": "authorization_pending" }"#.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{
                     "access_token": "gho_live_token",
                     "token_type": "bearer",
@@ -197,34 +202,41 @@ fn atomic_commit_and_non_fast_forward_conflict() {
         // 1. create blob
         ForgeHttpResponse {
             status: 201,
+            headers: Vec::new(),
             body: r#"{"sha":"blob_aaa"}"#.into(),
         },
         // 2. create tree
         ForgeHttpResponse {
             status: 201,
+            headers: Vec::new(),
             body: r#"{"sha":"tree_bbb"}"#.into(),
         },
         // 3. create commit
         ForgeHttpResponse {
             status: 201,
+            headers: Vec::new(),
             body: r#"{"sha":"commit_ccc","html_url":"commit-url"}"#.into(),
         },
         // 4. patch ref succeeds
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{"ref":"refs/heads/main"}"#.into(),
         },
         // Second attempt: conflict on ref update
         ForgeHttpResponse {
             status: 201,
+            headers: Vec::new(),
             body: r#"{"sha":"tree_ddd"}"#.into(),
         },
         ForgeHttpResponse {
             status: 201,
+            headers: Vec::new(),
             body: r#"{"sha":"commit_eee"}"#.into(),
         },
         ForgeHttpResponse {
             status: 422,
+            headers: Vec::new(),
             body: r#"{"message":"Update is not a fast forward"}"#.into(),
         },
     ]));
@@ -275,14 +287,17 @@ fn fetches_authenticated_user_emails_and_orgs() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{"login":"jarven97","name":"Jarven","email":"me@personal.dev"}"#.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"[{"email":"work@acme.io"},{"email":"me@personal.dev"}]"#.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"[{"login":"AcmeCorp"},{"login":"githunk-org"}]"#.into(),
         },
     ]));
@@ -331,14 +346,17 @@ fn device_flow_handles_slow_down_denied_and_expired_errors() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{ "error": "slow_down", "interval": 10 }"#.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{ "error": "access_denied" }"#.into(),
         },
         ForgeHttpResponse {
             status: 200,
+            headers: Vec::new(),
             body: r#"{ "error": "expired_token" }"#.into(),
         },
     ]));
@@ -369,14 +387,17 @@ fn maps_http_auth_and_rate_limit_errors_cleanly() {
     let transport = Arc::new(MockTransport::new(vec![
         ForgeHttpResponse {
             status: 401,
+            headers: Vec::new(),
             body: r#"{"message":"Bad credentials"}"#.into(),
         },
         ForgeHttpResponse {
             status: 403,
+            headers: Vec::new(),
             body: r#"{"message":"API rate limit exceeded"}"#.into(),
         },
         ForgeHttpResponse {
             status: 404,
+            headers: Vec::new(),
             body: r#"{"message":"Not Found"}"#.into(),
         },
     ]));
@@ -397,4 +418,119 @@ fn maps_http_auth_and_rate_limit_errors_cleanly() {
         futures::executor::block_on(provider.list_pull_requests(&repo, ListPrQuery::default())),
         Err(ForgeError::NotFound(_))
     ));
+}
+
+#[test]
+fn list_all_commits_returns_unsupported_anonymously_and_paginates_via_graphql_when_authenticated() {
+    let transport = Arc::new(MockTransport::new(vec![
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: r#"{
+                "data": {
+                    "repository": {
+                        "refs": {
+                            "nodes": [
+                                {
+                                    "name": "main",
+                                    "target": {
+                                        "history": {
+                                            "pageInfo": { "hasNextPage": true, "endCursor": "cur-main-1" },
+                                            "nodes": [
+                                                {
+                                                    "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                                    "message": "main head",
+                                                    "authoredDate": "2026-12-20T10:00:00Z",
+                                                    "author": { "name": "Alice", "email": "a@example.com" },
+                                                    "parents": { "nodes": [{ "oid": "cccccccccccccccccccccccccccccccccccccccc" }] }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                },
+                                {
+                                    "name": "feat",
+                                    "target": {
+                                        "history": {
+                                            "pageInfo": { "hasNextPage": false, "endCursor": null },
+                                            "nodes": [
+                                                {
+                                                    "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                                                    "message": "feat commit",
+                                                    "authoredDate": "2026-12-20T09:00:00Z",
+                                                    "author": { "name": "Bob", "email": "b@example.com" },
+                                                    "parents": { "nodes": [{ "oid": "cccccccccccccccccccccccccccccccccccccccc" }] }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }"#.into(),
+        },
+        ForgeHttpResponse {
+            status: 200,
+            headers: Vec::new(),
+            body: r#"{
+                "data": {
+                    "repository": {
+                        "r0": {
+                            "name": "main",
+                            "target": {
+                                "history": {
+                                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                                    "nodes": [
+                                        {
+                                            "oid": "cccccccccccccccccccccccccccccccccccccccc",
+                                            "message": "base commit",
+                                            "authoredDate": "2026-12-19T08:00:00Z",
+                                            "author": { "name": "Alice", "email": "a@example.com" },
+                                            "parents": { "nodes": [] }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }"#.into(),
+        },
+    ]));
+    let provider = GitHubForgeProvider::with_transport(Arc::clone(&transport) as Arc<dyn ForgeHttpTransport>);
+    let repo = provider
+        .match_remote("git@github.com:jarven97/githunk.git")
+        .unwrap();
+
+    // Without token: must return Unsupported without sending any HTTP request.
+    assert!(matches!(
+        futures::executor::block_on(provider.list_all_commits(&repo, None, 100)),
+        Err(ForgeError::Unsupported(_))
+    ));
+    assert!(transport.recorded.read().is_empty());
+
+    // With token: uses GraphQL v4 endpoint and alias pagination.
+    provider.set_token("github.com", Some("ghp_test_token".into()));
+    let page1 = futures::executor::block_on(provider.list_all_commits(&repo, None, 100))
+        .expect("page 1");
+    assert_eq!(page1.commits.len(), 2);
+    assert!(page1.next_cursor.is_some());
+
+    let page2 = futures::executor::block_on(provider.list_all_commits(
+        &repo,
+        page1.next_cursor.as_deref(),
+        100,
+    ))
+    .expect("page 2");
+    assert_eq!(page2.commits.len(), 1);
+    assert_eq!(page2.commits[0].message, "base commit");
+    assert!(page2.next_cursor.is_none());
+
+    let requests = transport.recorded.read();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].url.ends_with("/graphql"));
+    assert!(requests[1].url.ends_with("/graphql"));
+    assert!(requests[1].body.as_deref().unwrap().contains("cur-main-1"));
 }

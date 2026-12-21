@@ -232,6 +232,26 @@ pub trait ForgeProvider: 'static {
         })
     }
 
+    /// Fetches a page of commits across all (or active recent) branches of `repo`.
+    ///
+    /// Providers with an efficient multi-branch endpoint (such as GitHub GraphQL
+    /// v4 when authenticated, or GitLab REST `all=true&pagination=keyset`)
+    /// override this method; others return [`ForgeError::Unsupported`] so callers
+    /// can fall back to per-branch `list_commits`.
+    fn list_all_commits(
+        &self,
+        repo: &ForgeRepoRef,
+        _cursor: Option<&str>,
+        _per_page: u32,
+    ) -> ForgeFuture<ForgeAllCommitsPage> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "list_all_commits not supported for {host}"
+            )))
+        })
+    }
+
     fn get_tree(
         &self,
         repo: &ForgeRepoRef,

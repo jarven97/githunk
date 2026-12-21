@@ -14,27 +14,15 @@ use super::diff::{build_blob_file_diff, build_file_diff, compare_file_to_change}
 use super::{ForgeVirtualBackendService, map_forge_err, parse_sha_or_zero};
 
 impl ForgeVirtualBackendService {
-    async fn fetch_blob_cached(&self, sha: &str, path: &str) -> Result<String, BackendError> {
-        if let Some(cached) = self.cache.get_blob(sha, path) {
-            return Ok(cached);
-        }
-        let fetched = self
-            .provider
-            .get_blob(&self.repo, path, sha)
-            .await
-            .map_err(map_forge_err)?;
-        self.cache
-            .put_blob(sha.to_owned(), path.to_owned(), fetched.clone());
-        Ok(fetched)
-    }
-
     async fn load_compare_file_diffs(
         &self,
-        base_hex: &str,
-        head_hex: &str,
+        base_oid: [u8; 20],
+        head_oid: [u8; 20],
         requested: &[FileChange],
     ) -> Result<Vec<FileDiff>, BackendError> {
-        let files = self.compare_cached(base_hex, head_hex).await?;
+        let base_hex = oid_hex(&base_oid);
+        let head_hex = oid_hex(&head_oid);
+        let files = self.compare_oids_cached(base_oid, head_oid).await?;
         let mut out = Vec::new();
         for file in files.iter().filter(|file| {
             requested.is_empty()
@@ -42,7 +30,7 @@ impl ForgeVirtualBackendService {
                     .iter()
                     .any(|change| change.path.to_string_lossy() == file.path)
         }) {
-            if let Some(cached) = self.cache.get_file_diff(base_hex, head_hex, &file.path) {
+            if let Some(cached) = self.cache.get_file_diff(&base_hex, &head_hex, &file.path) {
                 out.push(cached);
                 continue;
             }
@@ -55,14 +43,16 @@ impl ForgeVirtualBackendService {
             let before = if is_added {
                 Ok(None)
             } else {
-                self.fetch_blob_cached(base_hex, old_path_str)
+                self.fetch_blob_for_oid_cached(Some(base_oid), &base_hex, old_path_str)
                     .await
                     .map(Some)
             };
             let after = if is_deleted {
                 Ok(None)
             } else {
-                self.fetch_blob_cached(head_hex, &file.path).await.map(Some)
+                self.fetch_blob_for_oid_cached(Some(head_oid), &head_hex, &file.path)
+                    .await
+                    .map(Some)
             };
 
             let path_buf = PathBuf::from(&file.path);
@@ -95,8 +85,8 @@ impl ForgeVirtualBackendService {
             };
 
             self.cache.put_file_diff(
-                base_hex.to_owned(),
-                head_hex.to_owned(),
+                base_hex.clone(),
+                head_hex.clone(),
                 file.path.clone(),
                 diff.clone(),
             );
@@ -197,13 +187,23 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                 .unwrap_or_default();
             *self.tags_cache.borrow_mut() = tags.clone();
 
-            let mut remote_branches = Vec::with_capacity(branches.len());
-            let mut remote_branch_tips = Vec::with_capacity(branches.len());
+            let extra_remotes = self.extra_remotes.borrow();
+            let extra_count: usize = extra_remotes.iter().map(|r| r.branches.len()).sum();
+            let mut remote_branches = Vec::with_capacity(branches.len() + extra_count);
+            let mut remote_branch_tips = Vec::with_capacity(branches.len() + extra_count);
             for branch in &branches {
                 let name: Arc<str> = Arc::from(format!("origin/{}", branch.name));
                 remote_branches.push(Arc::clone(&name));
                 remote_branch_tips.push((name, parse_sha_or_zero(&branch.commit_sha)));
             }
+            for remote in extra_remotes.iter() {
+                for branch in &remote.branches {
+                    let name: Arc<str> = Arc::from(format!("{}/{}", remote.name, branch.name));
+                    remote_branches.push(Arc::clone(&name));
+                    remote_branch_tips.push((name, parse_sha_or_zero(&branch.commit_sha)));
+                }
+            }
+            drop(extra_remotes);
 
             let mut tag_names = Vec::with_capacity(tags.len());
             let mut tag_tips = Vec::with_capacity(tags.len());
@@ -254,6 +254,8 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
                 .unwrap_or_default();
             *self.tags_cache.borrow_mut() = tags.clone();
 
+            self.refresh_extra_remotes().await;
+
             let snapshot = self.build_snapshot(&branches, &tags);
             Ok((
                 snapshot,
@@ -279,35 +281,45 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         _context: RepoContext,
         head: [u8; 20],
         limit: usize,
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(Some(head), limit).await })
+        Box::pin(async move { self.load_history_inner(Some(head), limit, &visibility).await })
     }
 
     fn load_history_page_with_visibility(
         &self,
         _context: RepoContext,
         limit: usize,
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(None, limit).await })
+        Box::pin(async move { self.load_history_inner(None, limit, &visibility).await })
     }
 
     fn load_history_with_visibility(
         &self,
         _context: RepoContext,
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(None, 100).await })
+        Box::pin(async move {
+            self.load_history_inner(None, super::FORGE_HISTORY_MAX_UNBOUNDED_LIMIT, &visibility)
+                .await
+        })
     }
 
     fn load_history_at_head_with_visibility(
         &self,
         _context: RepoContext,
         head: [u8; 20],
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(Some(head), 100).await })
+        Box::pin(async move {
+            self.load_history_inner(
+                Some(head),
+                super::FORGE_HISTORY_MAX_UNBOUNDED_LIMIT,
+                &visibility,
+            )
+            .await
+        })
     }
 
     fn load_history_page_at_head(
@@ -315,9 +327,9 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         _context: RepoContext,
         head: [u8; 20],
         limit: usize,
-        _visibility: HistoryVisibility,
+        visibility: HistoryVisibility,
     ) -> BoxFuture<'_, Result<CommitHistory, BackendError>> {
-        Box::pin(async move { self.load_history_inner(Some(head), limit).await })
+        Box::pin(async move { self.load_history_inner(Some(head), limit, &visibility).await })
     }
 
     fn load_commit_files(
@@ -326,11 +338,10 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         oid: [u8; 20],
     ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
         Box::pin(async move {
-            let Some(parent_hex) = self.resolve_parent_hex(oid).await else {
+            let Some(parent_oid) = self.resolve_parent_oid(oid).await else {
                 return Ok(Vec::new());
             };
-            let head_hex = oid_hex(&oid);
-            let files = self.compare_cached(&parent_hex, &head_hex).await?;
+            let files = self.compare_oids_cached(parent_oid, oid).await?;
             Ok(files.iter().map(compare_file_to_change).collect())
         })
     }
@@ -341,9 +352,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         pair: CommitPair,
     ) -> BoxFuture<'_, Result<Vec<FileChange>, BackendError>> {
         Box::pin(async move {
-            let base_hex = oid_hex(&pair.base);
-            let target_hex = oid_hex(&pair.target);
-            let files = self.compare_cached(&base_hex, &target_hex).await?;
+            let files = self.compare_oids_cached(pair.base, pair.target).await?;
             Ok(files.iter().map(compare_file_to_change).collect())
         })
     }
@@ -395,11 +404,10 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
         Box::pin(async move {
-            let Some(parent_hex) = self.resolve_parent_hex(oid).await else {
+            let Some(parent_oid) = self.resolve_parent_oid(oid).await else {
                 return Ok(Vec::new());
             };
-            let head_hex = oid_hex(&oid);
-            self.load_compare_file_diffs(&parent_hex, &head_hex, &changes)
+            self.load_compare_file_diffs(parent_oid, oid, &changes)
                 .await
         })
     }
@@ -411,9 +419,7 @@ impl AsyncRepoReadService for ForgeVirtualBackendService {
         changes: Vec<FileChange>,
     ) -> BoxFuture<'_, Result<Vec<FileDiff>, BackendError>> {
         Box::pin(async move {
-            let base_hex = oid_hex(&pair.base);
-            let target_hex = oid_hex(&pair.target);
-            self.load_compare_file_diffs(&base_hex, &target_hex, &changes)
+            self.load_compare_file_diffs(pair.base, pair.target, &changes)
                 .await
         })
     }
@@ -646,6 +652,7 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
             }
             overlay.base_commit_sha = new_sha;
             overlay.staged.clear();
+            self.invalidate_history_caches();
             Ok(())
         })
     }
@@ -677,5 +684,57 @@ impl AsyncRepoWriteService for ForgeVirtualBackendService {
             overlay.base_commit_sha = target.commit_sha;
             Ok(())
         })
+    }
+
+    fn fetch_all(&self, _context: RepoContext) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.fetch_all_inner().await })
+    }
+
+    fn fetch_all_background(
+        &self,
+        _context: RepoContext,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.fetch_all_inner().await })
+    }
+
+
+    fn fetch_remote(
+        &self,
+        _context: RepoContext,
+        name: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.fetch_remote_inner(&name).await })
+    }
+
+    fn add_remote(
+        &self,
+        _context: RepoContext,
+        name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.add_remote_inner(name, fetch_url, push_url).await })
+    }
+
+    fn edit_remote(
+        &self,
+        _context: RepoContext,
+        current_name: String,
+        new_name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            self.edit_remote_inner(current_name, new_name, fetch_url, push_url)
+                .await
+        })
+    }
+
+    fn remove_remote(
+        &self,
+        _context: RepoContext,
+        name: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.remove_remote_inner(name) })
     }
 }

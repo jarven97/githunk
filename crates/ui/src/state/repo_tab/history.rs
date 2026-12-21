@@ -229,6 +229,19 @@ impl RepoTab {
         review.initial_history_window = limit;
     }
 
+    pub fn configure_history_pagination(&mut self, page_step: Option<usize>) {
+        let step = page_step.map(|s| s.max(1));
+        let review = self.review_mut();
+        review.history_page_step = step;
+        if let Some(step) = step
+            && !review.history_loaded
+            && review.history.is_none()
+        {
+            review.initial_history_window = step;
+            review.history_target_limit = Some(step);
+        }
+    }
+
     pub fn history_is_expanded_beyond_initial_window(&self) -> bool {
         let review = self.review();
         let window = review.initial_history_window();
@@ -240,6 +253,9 @@ impl RepoTab {
     }
 
     pub fn is_history_window_shrinkable(&self, viewport_top_row: usize) -> bool {
+        if self.review().history_page_step.is_some() {
+            return false;
+        }
         if self.history_needs_expansion() || !self.history_is_expanded_beyond_initial_window() {
             return false;
         }
@@ -336,7 +352,10 @@ impl RepoTab {
         let Some(current_limit) = self.review().history_target_limit else {
             return false;
         };
-        let next_limit = githunk_core::next_history_window(current_limit);
+        let next_limit = match self.review().history_page_step {
+            Some(step) => Some(current_limit.saturating_add(step)),
+            None => githunk_core::next_history_window(current_limit),
+        };
         let review = self.review_mut();
         review.history_target_limit = next_limit;
         if review.history_loading {

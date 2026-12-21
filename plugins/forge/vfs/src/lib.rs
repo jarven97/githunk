@@ -261,11 +261,13 @@ mod tests {
         let transport = Arc::new(MockTransport::new(vec![
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: r#"{"tree":[{"path":"README.md","type":"blob","sha":"b1","size":12,"mode":"100644"}]}"#
                     .into(),
             },
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: "hello world\n".into(),
             },
         ]));
@@ -298,31 +300,37 @@ mod tests {
             // read_base_file("README.md")
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: "line 1\nline 2\n".into(),
             },
             // commit_files_atomic: blob 1 (docs/guide.md)
             ForgeHttpResponse {
                 status: 201,
+                headers: Vec::new(),
                 body: r#"{"sha":"blob_1"}"#.into(),
             },
             // commit_files_atomic: blob 2 (README.md)
             ForgeHttpResponse {
                 status: 201,
+                headers: Vec::new(),
                 body: r#"{"sha":"blob_2"}"#.into(),
             },
             // tree
             ForgeHttpResponse {
                 status: 201,
+                headers: Vec::new(),
                 body: r#"{"sha":"tree_new"}"#.into(),
             },
             // commit
             ForgeHttpResponse {
                 status: 201,
+                headers: Vec::new(),
                 body: r#"{"sha":"sha_002","html_url":"commit-2"}"#.into(),
             },
             // ref patch
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: r#"{"ref":"refs/heads/main"}"#.into(),
             },
         ]));
@@ -372,10 +380,12 @@ mod tests {
         let transport = Arc::new(MockTransport::new(vec![
             ForgeHttpResponse {
                 status: 200,
+                headers: Vec::new(),
                 body: "old\n".into(),
             },
             ForgeHttpResponse {
                 status: 409,
+                headers: Vec::new(),
                 body: r#"{"message":"branch diverged"}"#.into(),
             },
         ]));

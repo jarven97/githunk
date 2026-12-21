@@ -284,6 +284,14 @@ pub struct ForgeCommit {
     pub parents: Vec<String>,
 }
 
+/// Page of commits aggregated across multiple branches of a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeAllCommitsPage {
+    pub commits: Vec<ForgeCommit>,
+    /// Opaque cursor to fetch the next page; `None` when no further commits remain.
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ForgeTreeEntryKind {

@@ -10,22 +10,24 @@ use githunk_backend::{
     UnsupportedAdvancedService,
 };
 use githunk_core::{
-    ChangeKind, CommitHistory, CommitInfo, FileChange, HistoryLoadTimings, RemoteInfo, RepoContext,
-    RepoOrigin, RepoSnapshot, RepoTargetKind, ResolvedRepoTarget,
-    compute_snapshot_refs_fingerprint, oid_hex, parse_oid, sidebar_fingerprint,
+    ChangeKind, FileChange, RemoteInfo, RepoContext, RepoOrigin, RepoSnapshot, RepoTargetKind,
+    ResolvedRepoTarget, compute_snapshot_refs_fingerprint, parse_oid, sidebar_fingerprint,
 };
 use githunk_plugin_forge_api::{
-    ForgeBranch, ForgeCompareFile, ForgeError, ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeTag,
+    ForgeBranch, ForgeError, ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeTag,
 };
-use smallvec::SmallVec;
 
 mod diff;
+mod history;
+mod remotes;
 mod service;
 #[cfg(test)]
 mod tests;
 
 use crate::{ImmutableShaCache, VirtualWorkspaceOverlay};
-use diff::{forge_commit_to_info, virtual_change_to_kind};
+use diff::virtual_change_to_kind;
+use history::{AllCommitsCacheEntry, HistoryPageCacheEntry};
+use remotes::{CommitSource, VirtualRemote};
 
 /// Stable `RepoOrigin::Virtual` provider identifier for clone-less Forge
 /// repositories backed by [`ForgeOriginBackendProvider`].
@@ -203,6 +205,7 @@ impl OriginBackendProvider for ForgeOriginBackendProvider {
 
             let read_only = !provider.has_token(&repo.host);
             let service = Rc::new(ForgeVirtualBackendService::new(
+                Rc::clone(&self.registry),
                 provider,
                 repo,
                 branch_name,
@@ -267,7 +270,10 @@ pub(super) fn pick_default_branch<'a>(
         .or_else(|| branches.first())
 }
 
+use history::FORGE_HISTORY_MAX_UNBOUNDED_LIMIT;
+
 pub(super) struct ForgeVirtualBackendService {
+    pub(super) registry: Rc<ForgeRegistry>,
     pub(super) provider: Rc<dyn ForgeProvider>,
     pub(super) repo: ForgeRepoRef,
     pub(super) virtual_root: PathBuf,
@@ -276,11 +282,17 @@ pub(super) struct ForgeVirtualBackendService {
     pub(super) overlay: RefCell<VirtualWorkspaceOverlay>,
     pub(super) branches_cache: RefCell<Vec<ForgeBranch>>,
     pub(super) tags_cache: RefCell<Vec<ForgeTag>>,
-    pub(super) commit_parents: RefCell<HashMap<[u8; 20], Vec<[u8; 20]>>>,
+    extra_remotes: RefCell<Vec<VirtualRemote>>,
+    commit_sources: RefCell<HashMap<[u8; 20], CommitSource>>,
+    commit_parents: RefCell<HashMap<[u8; 20], Vec<[u8; 20]>>>,
+    history_pages: RefCell<HashMap<String, HistoryPageCacheEntry>>,
+    all_commits_cache: RefCell<AllCommitsCacheEntry>,
+    remote_all_commits_cache: RefCell<HashMap<String, AllCommitsCacheEntry>>,
 }
 
 impl ForgeVirtualBackendService {
     fn new(
+        registry: Rc<ForgeRegistry>,
         provider: Rc<dyn ForgeProvider>,
         repo: ForgeRepoRef,
         base_branch: String,
@@ -290,6 +302,7 @@ impl ForgeVirtualBackendService {
         let virtual_root = forge_virtual_path(&repo);
         let remote_https_url = forge_https_remote_url(&repo);
         Self {
+            registry,
             provider,
             repo,
             virtual_root,
@@ -298,7 +311,12 @@ impl ForgeVirtualBackendService {
             overlay: RefCell::new(VirtualWorkspaceOverlay::new(base_branch, base_commit_sha)),
             branches_cache: RefCell::new(initial_branches),
             tags_cache: RefCell::new(Vec::new()),
+            extra_remotes: RefCell::new(Vec::new()),
+            commit_sources: RefCell::new(HashMap::new()),
             commit_parents: RefCell::new(HashMap::new()),
+            history_pages: RefCell::new(HashMap::new()),
+            all_commits_cache: RefCell::new(AllCommitsCacheEntry::default()),
+            remote_all_commits_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -364,8 +382,10 @@ impl ForgeVirtualBackendService {
             local_branches.insert(0, Arc::from(branch.as_str()));
         }
 
-        let mut remote_branches = Vec::with_capacity(branches.len());
-        let mut branch_tips = Vec::with_capacity(branches.len() * 2);
+        let extra_remotes = self.extra_remotes.borrow();
+        let extra_branch_count: usize = extra_remotes.iter().map(|r| r.branches.len()).sum();
+        let mut remote_branches = Vec::with_capacity(branches.len() + extra_branch_count);
+        let mut branch_tips = Vec::with_capacity(branches.len() * 2 + extra_branch_count);
         let mut branch_upstreams = Vec::with_capacity(branches.len());
         for b in branches {
             let oid = parse_sha_or_zero(&b.commit_sha);
@@ -376,6 +396,27 @@ impl ForgeVirtualBackendService {
             branch_upstreams.push((local_name, Arc::clone(&remote_name)));
             remote_branches.push(remote_name);
         }
+
+        let mut remotes = Vec::with_capacity(1 + extra_remotes.len());
+        remotes.push(RemoteInfo {
+            name: "origin".to_owned(),
+            fetch_url: self.remote_https_url.clone(),
+            push_url: None,
+        });
+        for remote in extra_remotes.iter() {
+            remotes.push(RemoteInfo {
+                name: remote.name.clone(),
+                fetch_url: remote.fetch_url.clone(),
+                push_url: remote.push_url.clone(),
+            });
+            for b in &remote.branches {
+                let oid = parse_sha_or_zero(&b.commit_sha);
+                let remote_branch: Arc<str> = Arc::from(format!("{}/{}", remote.name, b.name));
+                branch_tips.push((Arc::clone(&remote_branch), oid));
+                remote_branches.push(remote_branch);
+            }
+        }
+        drop(extra_remotes);
 
         let mut tag_names = Vec::with_capacity(tags.len());
         let mut tag_tips = Vec::with_capacity(tags.len());
@@ -400,11 +441,7 @@ impl ForgeVirtualBackendService {
             branch_tips,
             tag_tips,
             branch_upstreams,
-            remotes: vec![RemoteInfo {
-                name: "origin".to_owned(),
-                fetch_url: self.remote_https_url.clone(),
-                push_url: None,
-            }],
+            remotes,
             remote_url: Some(self.remote_https_url.clone()),
             refs_fingerprint: 0,
             sidebar_fingerprint: 0,
@@ -418,108 +455,5 @@ impl ForgeVirtualBackendService {
         snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
         snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
         snapshot
-    }
-
-    pub(super) async fn load_history_inner(
-        &self,
-        head_override: Option<[u8; 20]>,
-        limit: usize,
-    ) -> Result<CommitHistory, BackendError> {
-        let (base_branch, base_sha) = {
-            let overlay = self.overlay.borrow();
-            (overlay.base_branch.clone(), overlay.base_commit_sha.clone())
-        };
-        let git_ref = head_override
-            .map(|oid| oid_hex(&oid))
-            .filter(|hex| !hex.is_empty())
-            .or_else(|| (!base_sha.is_empty()).then_some(base_sha.clone()))
-            .unwrap_or_else(|| base_branch.clone());
-
-        let per_page = limit.clamp(1, 100) as u32;
-        let commits = self
-            .provider
-            .list_commits(&self.repo, &git_ref, 1, per_page)
-            .await
-            .map_err(map_forge_err)?;
-
-        let mut refs_by_oid: HashMap<[u8; 20], Vec<String>> = HashMap::new();
-        for branch in self.branches_cache.borrow().iter() {
-            if let Some(oid) = parse_oid(&branch.commit_sha) {
-                let entry = refs_by_oid.entry(oid).or_default();
-                if branch.name == base_branch {
-                    entry.push(format!("HEAD -> {}", branch.name));
-                } else {
-                    entry.push(branch.name.clone());
-                }
-                entry.push(format!("origin/{}", branch.name));
-            }
-        }
-        for tag in self.tags_cache.borrow().iter() {
-            if let Some(oid) = parse_oid(&tag.commit_sha) {
-                refs_by_oid
-                    .entry(oid)
-                    .or_default()
-                    .push(format!("tag: {}", tag.name));
-            }
-        }
-
-        let mut parents_map = self.commit_parents.borrow_mut();
-        let mapped: Vec<CommitInfo> = commits
-            .iter()
-            .map(|commit| {
-                let oid = parse_sha_or_zero(&commit.sha);
-                let parents: SmallVec<[[u8; 20]; 1]> =
-                    commit.parents.iter().filter_map(|p| parse_oid(p)).collect();
-                parents_map.insert(oid, parents.to_vec());
-                forge_commit_to_info(commit, oid, parents, refs_by_oid.remove(&oid))
-            })
-            .collect();
-
-        let head = head_override
-            .or_else(|| parse_oid(&base_sha))
-            .or_else(|| mapped.first().map(|c| c.oid));
-
-        Ok(CommitHistory {
-            head,
-            truncated: commits.len() >= per_page as usize,
-            commits: mapped,
-            timings: HistoryLoadTimings::default(),
-        })
-    }
-
-    pub(super) async fn compare_cached(
-        &self,
-        base_sha: &str,
-        head_sha: &str,
-    ) -> Result<Vec<ForgeCompareFile>, BackendError> {
-        if let Some(cached) = self.cache.get_compare(base_sha, head_sha) {
-            return Ok(cached);
-        }
-        let files = self
-            .provider
-            .compare_commits(&self.repo, base_sha, head_sha)
-            .await
-            .map_err(map_forge_err)?;
-        self.cache
-            .put_compare(base_sha.to_owned(), head_sha.to_owned(), files.clone());
-        Ok(files)
-    }
-
-    pub(super) async fn resolve_parent_hex(&self, oid: [u8; 20]) -> Option<String> {
-        if let Some(parents) = self.commit_parents.borrow().get(&oid) {
-            return parents.first().map(oid_hex);
-        }
-        let hex = oid_hex(&oid);
-        if let Ok(commits) = self.provider.list_commits(&self.repo, &hex, 1, 1).await
-            && let Some(first) = commits.first()
-        {
-            let parsed_parents: Vec<[u8; 20]> =
-                first.parents.iter().filter_map(|p| parse_oid(p)).collect();
-            self.commit_parents
-                .borrow_mut()
-                .insert(oid, parsed_parents.clone());
-            return parsed_parents.first().map(oid_hex);
-        }
-        None
     }
 }
