@@ -206,7 +206,26 @@ pub fn render_tree_item_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use githunk_plugin_api::JsonFileIconThemeProvider;
+
+    struct CustomThemeProvider;
+    impl FileIconProvider for CustomThemeProvider {
+        fn id(&self) -> &'static str {
+            "custom-theme"
+        }
+        fn display_name(&self) -> &str {
+            "Custom Theme"
+        }
+        fn resolve(&self, query: &FileIconQuery<'_>, is_dark: bool) -> Option<ResolvedFileIcon> {
+            (query.extension == Some("rs")).then(|| ResolvedFileIcon::SvgAsset {
+                path: if is_dark {
+                    "themes/rust-dark.svg".into()
+                } else {
+                    "themes/rust-light.svg".into()
+                },
+                tint: None,
+            })
+        }
+    }
 
     #[test]
     fn builtin_provider_resolves_folders_and_known_files() {
@@ -254,26 +273,11 @@ mod tests {
     }
 
     #[test]
-    fn json_theme_overrides_builtin_and_caches_per_theme_and_mode() {
+    fn custom_provider_overrides_builtin_and_caches_per_theme_and_mode() {
         let mut reg = FileIconRegistry::new();
         reg.register(Rc::new(BuiltinFileIconProvider));
-
-        let theme_json = r#"{
-            "id": "custom-json",
-            "name": "Custom JSON",
-            "iconDefinitions": {
-                "rust_dark": { "iconPath": "rust-dark.svg" },
-                "rust_light": { "iconPath": "rust-light.svg" }
-            },
-            "fileExtensions": { "rs": "rust_dark" },
-            "light": {
-                "fileExtensions": { "rs": "rust_light" }
-            }
-        }"#;
-        let json_provider =
-            JsonFileIconThemeProvider::from_json("custom-json", theme_json, "themes").unwrap();
-        reg.register(Rc::new(json_provider));
-        assert!(reg.set_active_provider("custom-json"));
+        reg.register(Rc::new(CustomThemeProvider));
+        assert!(reg.set_active_provider("custom-theme"));
 
         let q = FileIconQuery {
             rel_path: "crates/app/src/lib.rs",

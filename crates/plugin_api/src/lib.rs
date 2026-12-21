@@ -46,10 +46,7 @@ pub use events::{
     GitOperationKind, NotificationLevel, ProgressSnapshot, TextDecoration, WorkbenchEvent,
     WorkspaceAlertState,
 };
-pub use file_icon::{
-    FileIconProvider, FileIconQuery, FileIconRegistry, JsonFileIconTheme,
-    JsonFileIconThemeOverrides, JsonFileIconThemeProvider, JsonIconDefinition, ResolvedFileIcon,
-};
+pub use file_icon::{FileIconProvider, FileIconQuery, FileIconRegistry, ResolvedFileIcon};
 pub use services::{ServiceKey, ServiceRegistry};
 pub use settings::{
     LocalizedText, PluginSettingsRead, PluginSettingsScope, PluginSettingsStore,

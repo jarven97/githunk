@@ -149,91 +149,103 @@ fn service_registry_and_plugin_settings_store_isolate_correctly() {
 }
 
 #[test]
-fn file_icon_registry_caches_and_resolves_json_theme_priorities() {
-    let json = r#"{
-        "id": "demo-theme",
-        "name": "Demo Theme",
-        "iconDefinitions": {
-            "_file": { "iconPath": "./icons/file.svg" },
-            "_folder": { "iconPath": "./icons/folder.svg" },
-            "_folder_open": { "iconPath": "./icons/folder-open.svg" },
-            "_rust": { "iconPath": "./icons/rust.svg" },
-            "_cargo": { "iconPath": "./icons/cargo.svg" },
-            "_ci": { "iconPath": "./icons/ci.svg" },
-            "_rust_light": { "iconPath": "./icons/rust-light.svg" }
-        },
-        "file": "_file",
-        "folder": "_folder",
-        "folderExpanded": "_folder_open",
-        "filePaths": { ".github/workflows/ci.yml": "_ci" },
-        "fileNames": { "cargo.toml": "_cargo" },
-        "fileExtensions": { "rs": "_rust" },
-        "light": {
-            "fileExtensions": { "rs": "_rust_light" }
+fn file_icon_registry_caches_and_falls_back_across_providers() {
+    struct PathAwareProvider;
+    impl FileIconProvider for PathAwareProvider {
+        fn id(&self) -> &'static str {
+            "demo.path"
         }
-    }"#;
+        fn display_name(&self) -> &str {
+            "Demo Path"
+        }
+        fn uses_full_path(&self) -> bool {
+            true
+        }
+        fn resolve(&self, query: &FileIconQuery<'_>, is_dark: bool) -> Option<ResolvedFileIcon> {
+            if query.rel_path == ".github/workflows/ci.yml" {
+                return Some(ResolvedFileIcon::SvgAsset {
+                    path: "icons/ci.svg".into(),
+                    tint: None,
+                });
+            }
+            if query.extension == Some("rs") {
+                return Some(ResolvedFileIcon::SvgAsset {
+                    path: if is_dark {
+                        "icons/rust.svg".into()
+                    } else {
+                        "icons/rust-light.svg".into()
+                    },
+                    tint: None,
+                });
+            }
+            None
+        }
+    }
 
-    let provider =
-        JsonFileIconThemeProvider::from_json("demo-theme", json, "/themes/demo").expect("json");
+    struct FallbackProvider;
+    impl FileIconProvider for FallbackProvider {
+        fn id(&self) -> &'static str {
+            "demo.fallback"
+        }
+        fn display_name(&self) -> &str {
+            "Demo Fallback"
+        }
+        fn resolve(&self, query: &FileIconQuery<'_>, _is_dark: bool) -> Option<ResolvedFileIcon> {
+            Some(ResolvedFileIcon::Builtin {
+                icon: if query.is_dir {
+                    if query.is_expanded {
+                        IconName::FolderOpen
+                    } else {
+                        IconName::FolderClosed
+                    }
+                } else {
+                    IconName::File
+                },
+                color: None,
+            })
+        }
+    }
+
     let mut registry = FileIconRegistry::new();
-    registry.register(Rc::new(provider));
+    registry.register(Rc::new(PathAwareProvider));
+    registry.register(Rc::new(FallbackProvider));
 
-    // 1. Exact relative path beats everything
-    let ci = registry.resolve(&FileIconQuery::for_file(".github/workflows/ci.yml"), true);
     assert_eq!(
-        ci,
+        registry.resolve(&FileIconQuery::for_file(".github/workflows/ci.yml"), true),
         Some(ResolvedFileIcon::SvgAsset {
-            path: "/themes/demo/icons/ci.svg".into(),
+            path: "icons/ci.svg".into(),
             tint: None,
         })
     );
-
-    // 2. Exact filename beats extension
-    let cargo = registry.resolve(&FileIconQuery::for_file("crates/app/Cargo.toml"), true);
     assert_eq!(
-        cargo,
+        registry.resolve(&FileIconQuery::for_file("src/main.rs"), true),
         Some(ResolvedFileIcon::SvgAsset {
-            path: "/themes/demo/icons/cargo.svg".into(),
+            path: "icons/rust.svg".into(),
             tint: None,
         })
     );
-
-    // 3. Extension dark vs light override
-    let rs_dark = registry.resolve(&FileIconQuery::for_file("src/main.rs"), true);
     assert_eq!(
-        rs_dark,
+        registry.resolve(&FileIconQuery::for_file("src/main.rs"), false),
         Some(ResolvedFileIcon::SvgAsset {
-            path: "/themes/demo/icons/rust.svg".into(),
+            path: "icons/rust-light.svg".into(),
             tint: None,
         })
     );
-    let rs_light = registry.resolve(&FileIconQuery::for_file("src/main.rs"), false);
     assert_eq!(
-        rs_light,
-        Some(ResolvedFileIcon::SvgAsset {
-            path: "/themes/demo/icons/rust-light.svg".into(),
-            tint: None,
+        registry.resolve(&FileIconQuery::for_dir("src", false), true),
+        Some(ResolvedFileIcon::Builtin {
+            icon: IconName::FolderClosed,
+            color: None,
         })
     );
-
-    // 4. Directory collapsed vs expanded + cache invalidation
-    let dir_closed = registry.resolve(&FileIconQuery::for_dir("src", false), true);
     assert_eq!(
-        dir_closed,
-        Some(ResolvedFileIcon::SvgAsset {
-            path: "/themes/demo/icons/folder.svg".into(),
-            tint: None,
+        registry.resolve(&FileIconQuery::for_dir("src", true), true),
+        Some(ResolvedFileIcon::Builtin {
+            icon: IconName::FolderOpen,
+            color: None,
         })
     );
-    let dir_open = registry.resolve(&FileIconQuery::for_dir("src", true), true);
-    assert_eq!(
-        dir_open,
-        Some(ResolvedFileIcon::SvgAsset {
-            path: "/themes/demo/icons/folder-open.svg".into(),
-            tint: None,
-        })
-    );
-    assert!(registry.cache_len() >= 6);
+    assert_eq!(registry.cache_len(), 5);
     registry.invalidate_cache();
     assert_eq!(registry.cache_len(), 0);
 }
