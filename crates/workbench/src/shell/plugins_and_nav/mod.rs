@@ -470,6 +470,30 @@ impl AppShell {
         self.plugins.views_for_slot(slot)
     }
 
+    /// Returns plugin-contributed views for `slot` that are currently visible
+    /// for the active repository/workbench context.
+    pub fn visible_plugin_views_for_slot(
+        &self,
+        slot: crate::plugin::ViewSlot,
+        cx: &App,
+    ) -> Vec<crate::plugin::ViewContribution> {
+        self.plugins
+            .visible_views_for_slot(slot, &self.plugin_read_context(cx))
+    }
+
+    /// Queries active plugins for dynamic command palette items matching `query`.
+    pub fn command_palette_query_commands(
+        &self,
+        query: &str,
+        cx: &App,
+    ) -> Vec<ui::PluginCommandItem> {
+        self.plugins
+            .collect_query_commands(query, &self.plugin_read_context(cx))
+            .into_iter()
+            .map(crate::plugin::command_spec_to_palette_item)
+            .collect()
+    }
+
     /// Returns plugin-contributed contextual menu items for a [`crate::plugin::MenuTarget`].
     pub fn plugin_context_menu_items(
         &self,

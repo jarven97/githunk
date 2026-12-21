@@ -20,6 +20,7 @@ use crate::state::repo_tab::RepoTab;
 pub type CommandPaletteExecuteCallback = Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;
 pub type CommandPaletteSwitchModeCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type CommandPaletteCloseCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type CommandPaletteQueryProvider = Rc<dyn Fn(&str, &App) -> Vec<PluginCommandItem>>;
 
 pub struct CommandPaletteView {
     input: Entity<InputState>,
@@ -32,6 +33,7 @@ pub struct CommandPaletteView {
     on_execute: CommandPaletteExecuteCallback,
     on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
+    query_provider: Option<CommandPaletteQueryProvider>,
     dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
     presentation: crate::host::CommandPalettePresentation,
     _input_subscription: Subscription,
@@ -47,6 +49,7 @@ impl CommandPaletteView {
         on_execute: CommandPaletteExecuteCallback,
         on_switch_mode: CommandPaletteSwitchModeCallback,
         on_close: CommandPaletteCloseCallback,
+        query_provider: Option<CommandPaletteQueryProvider>,
         dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
         presentation: crate::host::CommandPalettePresentation,
         window: &mut Window,
@@ -78,7 +81,9 @@ impl CommandPaletteView {
                 let current_len = this.catalog.files.as_ref().map_or(0, |f| f.files.len());
                 if files.len() != current_len {
                     this.catalog.set_workspace_files(files);
-                    this.filtered = Arc::new(this.catalog.filter(this.last_query.as_ref()));
+                    let dynamic = this.query_dynamic_commands(this.last_query.as_ref(), cx);
+                    this.filtered =
+                        Arc::new(this.catalog.filter_with_dynamic(this.last_query.as_ref(), &dynamic));
                     this.selected_row = this.filtered.first_enabled_row();
                     cx.notify();
                 }
@@ -95,11 +100,23 @@ impl CommandPaletteView {
             on_execute,
             on_switch_mode,
             on_close,
+            query_provider,
             dialog_id,
             presentation,
             _input_subscription,
             _tab_observer,
         }
+    }
+
+    fn query_dynamic_commands(&self, query: &str, cx: &App) -> Vec<PluginCommandItem> {
+        let trimmed = query.trim_start().strip_prefix('>').unwrap_or(query).trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        self.query_provider
+            .as_ref()
+            .map(|provider| provider(query, cx))
+            .unwrap_or_default()
     }
 
     pub fn focus_input(&self, window: &mut Window, cx: &mut App) {
@@ -117,7 +134,8 @@ impl CommandPaletteView {
     fn sync_query(&mut self, query: &str, cx: &mut Context<Self>) {
         if self.last_query.as_ref() != query {
             self.last_query = query.to_string().into();
-            self.filtered = Arc::new(self.catalog.filter(query));
+            let dynamic = self.query_dynamic_commands(query, cx);
+            self.filtered = Arc::new(self.catalog.filter_with_dynamic(query, &dynamic));
             self.selected_row = self.filtered.first_enabled_row();
             if let Some(row) = self.selected_row {
                 self.scroll_handle
@@ -487,6 +505,7 @@ pub fn open_command_palette(
     on_execute: CommandPaletteExecuteCallback,
     on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
+    query_provider: Option<CommandPaletteQueryProvider>,
     window: &mut Window,
     cx: &mut App,
 ) -> (
@@ -503,6 +522,7 @@ pub fn open_command_palette(
             on_execute,
             on_switch_mode,
             on_close_for_view,
+            query_provider,
             dialog_id.clone(),
             crate::host::CommandPalettePresentation::WindowDialog,
             window,
@@ -545,6 +565,7 @@ pub fn create_inline_command_palette(
     on_execute: CommandPaletteExecuteCallback,
     on_switch_mode: CommandPaletteSwitchModeCallback,
     on_close: CommandPaletteCloseCallback,
+    query_provider: Option<CommandPaletteQueryProvider>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<CommandPaletteView> {
@@ -557,6 +578,7 @@ pub fn create_inline_command_palette(
             on_execute,
             on_switch_mode,
             on_close,
+            query_provider,
             dialog_id,
             crate::host::CommandPalettePresentation::InlineOverlay,
             window,

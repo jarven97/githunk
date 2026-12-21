@@ -21,11 +21,11 @@ pub struct PluginHost {
     shortcuts: Vec<PluginShortcutSpec>,
     runtime_shortcut_ids: HashSet<String>,
     cli_registry: CliCommandRegistry,
-    views: Vec<ViewContribution>,
+    pub(super) views: Vec<ViewContribution>,
     runtime_view_ids: HashSet<&'static str>,
     file_icons: FileIconRegistry,
     settings_sections: Vec<SettingsSectionSpec>,
-    settings_store: Rc<PluginSettingsStore>,
+    pub(super) settings_store: Rc<PluginSettingsStore>,
     services: Rc<ServiceRegistry>,
     event_bus: EventBus,
     current_locale: String,
@@ -165,7 +165,7 @@ impl PluginHost {
         &self.event_bus
     }
 
-    fn is_entry_callable(status: &PluginStatus) -> bool {
+    pub(super) fn is_entry_callable(status: &PluginStatus) -> bool {
         !matches!(
             status,
             PluginStatus::Failed(_) | PluginStatus::Unmounted | PluginStatus::Disabled

@@ -67,6 +67,14 @@ impl AppShell {
                 .ok();
             }
         });
+        let query_provider: ui::CommandPaletteQueryProvider = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |query: &str, cx: &App| {
+                app.upgrade()
+                    .map(|entity| entity.read(cx).command_palette_query_commands(query, cx))
+                    .unwrap_or_default()
+            }
+        });
         let closed_dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
         let on_close = std::rc::Rc::new({
             let closed_dialog_id = closed_dialog_id.clone();
@@ -103,6 +111,7 @@ impl AppShell {
                 on_execute,
                 on_switch_mode,
                 on_close,
+                Some(query_provider),
                 window,
                 cx,
             );
@@ -118,6 +127,7 @@ impl AppShell {
                 on_execute,
                 on_switch_mode,
                 on_close,
+                Some(query_provider),
                 window,
                 cx,
             );

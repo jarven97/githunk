@@ -250,3 +250,221 @@ fn merge_paginated_items_by_number_deduplicates_overlapping_pages() {
     assert_eq!(added, 2);
     assert_eq!(items, vec![(10, "a"), (9, "b"), (8, "c"), (7, "d")]);
 }
+
+#[test]
+fn parse_remote_repo_url_query_handles_web_subpaths_ssh_and_rejects_non_urls() {
+    struct HostProvider {
+        id: &'static str,
+        name: &'static str,
+        host: String,
+        allow_nested: bool,
+    }
+
+    impl ForgeProvider for HostProvider {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn display_name(&self) -> &'static str {
+            self.name
+        }
+        fn capabilities(&self) -> githunk_plugin_forge_api::ForgeCapabilities {
+            githunk_plugin_forge_api::ForgeCapabilities::default()
+        }
+        fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+            ForgeAuthMethod::DeviceFlow
+        }
+        fn match_remote(&self, url: &str) -> Option<ForgeRepoRef> {
+            let parsed = githunk_plugin_forge_api::parse_git_remote_url(url)?;
+            if !parsed.host.eq_ignore_ascii_case(&self.host) {
+                return None;
+            }
+            if !self.allow_nested && parsed.namespace.contains('/') {
+                return None;
+            }
+            Some(ForgeRepoRef {
+                provider_id: self.id.to_owned(),
+                host: parsed.host.to_ascii_lowercase(),
+                namespace: parsed.namespace,
+                name: parsed.name,
+            })
+        }
+        fn set_token(&self, _host: &str, _token: Option<String>) {}
+        fn has_token(&self, _host: &str) -> bool {
+            false
+        }
+        fn list_pull_requests(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListPrQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<PullRequestSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::PullRequestDetail>
+        {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_pull_request(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreatePrRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<PullRequestSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn submit_review(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+            _request: SubmitReviewRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn list_issues(
+            &self,
+            _repo: &ForgeRepoRef,
+            _query: ListIssueQuery,
+        ) -> githunk_plugin_forge_api::ForgeFuture<Vec<IssueSummary>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn get_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _number: u64,
+        ) -> githunk_plugin_forge_api::ForgeFuture<githunk_plugin_forge_api::IssueDetail> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+        fn create_issue(
+            &self,
+            _repo: &ForgeRepoRef,
+            _request: CreateIssueRequest,
+        ) -> githunk_plugin_forge_api::ForgeFuture<IssueSummary> {
+            Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+        }
+    }
+
+    let gh_host = ["github", "com"].join(".");
+    let gl_host = ["gitlab", "com"].join(".");
+    let scheme = "https";
+    let ssh_scheme = "ssh";
+
+    let mut registry = ForgeRegistry::new();
+    registry.register(Rc::new(HostProvider {
+        id: "github",
+        name: "GitHub",
+        host: gh_host.clone(),
+        allow_nested: false,
+    }));
+    registry.register(Rc::new(HostProvider {
+        id: "gitlab",
+        name: "GitLab",
+        host: gl_host.clone(),
+        allow_nested: true,
+    }));
+
+    let mut ssh_aliases = BTreeMap::new();
+    ssh_aliases.insert("work-gh".into(), gh_host.clone());
+
+    let cases = [
+        format!("{scheme}://{gh_host}/jarven97/githunk"),
+        format!("{scheme}://{gh_host}/jarven97/githunk.git"),
+        format!("{scheme}://{gh_host}/jarven97/githunk/tree/main/crates/workbench"),
+        format!("{scheme}://{gh_host}/jarven97/githunk/pull/42?w=1#discussion_r1"),
+        format!("{scheme}://{gh_host}/jarven97/githunk/issues/7"),
+        format!("{gh_host}/jarven97/githunk"),
+        format!("git@{gh_host}:jarven97/githunk.git"),
+        format!("{ssh_scheme}://git@{gh_host}/jarven97/githunk.git"),
+        "git@work-gh:jarven97/githunk.git".to_owned(),
+    ];
+    for input in &cases {
+        let (prov, repo, _) = parse_remote_repo_url_query(&registry, input, &ssh_aliases)
+            .unwrap_or_else(|| panic!("expected URL query to match: {input}"));
+        assert_eq!(prov.id(), "github", "input={input}");
+        assert_eq!(repo.host, gh_host, "input={input}");
+        assert_eq!(repo.full_name(), "jarven97/githunk", "input={input}");
+    }
+
+    let gl_mr_url = format!("{scheme}://{gl_host}/org/team/service/-/merge_requests/19");
+    let (gl_prov, gl_repo, _) = parse_remote_repo_url_query(&registry, &gl_mr_url, &ssh_aliases)
+        .expect("gitlab nested MR URL");
+    assert_eq!(gl_prov.id(), "gitlab");
+    assert_eq!(gl_repo.full_name(), "org/team/service");
+
+    let rejected_cases = [
+        String::new(),
+        "open github".to_owned(),
+        "jarven97/githunk".to_owned(),
+        format!("{scheme}://unknown.invalid/owner/repo"),
+        format!("{scheme}://{gh_host}/only-owner"),
+        format!("{scheme}://{gh_host}/jarven97/githunk extra"),
+    ];
+    for rejected in &rejected_cases {
+        assert!(
+            parse_remote_repo_url_query(&registry, rejected, &ssh_aliases).is_none(),
+            "unexpected match for: {rejected}"
+        );
+    }
+}
+
+#[test]
+fn forge_plugin_query_commands_and_sidebar_view_visibility() {
+    let _locale_guard = lock_locale_for_test();
+    rust_i18n::set_locale("en");
+
+    let plugin = ForgePlugin::new().with_provider(Rc::new(DummyForgeProvider::new()));
+    let host: Arc<dyn githunk_platform::AppHost> = Arc::new(MemorySecretHost::new());
+    let router: Rc<dyn githunk_backend::BackendRouter> = Rc::new(
+        githunk_backend::CompositeBackendRouter::new(githunk_core::RepoOrigin::Local),
+    );
+    let services = Rc::new(githunk_plugin_api::ServiceRegistry::new());
+    let settings_store = Rc::new(PluginSettingsStore::default());
+    let scheme = "https";
+
+    let non_forge_ctx = PluginReadContext {
+        active_repo: Some(ActiveRepoInfo {
+            origin: githunk_core::RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/local-only"),
+            remotes: vec![("origin".into(), format!("{scheme}://not-forge.invalid/foo/bar.git"))],
+            head_branch: Some("main".into()),
+        }),
+        host: &host,
+        router: &router,
+        services: &services,
+        settings: settings_store.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
+    };
+
+    assert!(!plugin.is_view_visible(ForgePlugin::VIEW_PULL_REQUESTS, &non_forge_ctx));
+    assert!(!plugin.is_view_visible(ForgePlugin::VIEW_ISSUES, &non_forge_ctx));
+
+    let forge_ctx = PluginReadContext {
+        active_repo: Some(ActiveRepoInfo {
+            origin: githunk_core::RepoOrigin::Local,
+            worktree_path: PathBuf::from("/tmp/forge-repo"),
+            remotes: vec![("origin".into(), "git@dummy.example:repo.git".into())],
+            head_branch: Some("main".into()),
+        }),
+        host: &host,
+        router: &router,
+        services: &services,
+        settings: settings_store.read_view(ForgePlugin::ID),
+        menu_context: Default::default(),
+    };
+    assert!(plugin.is_view_visible(ForgePlugin::VIEW_PULL_REQUESTS, &forge_ctx));
+    assert!(plugin.is_view_visible(ForgePlugin::VIEW_ISSUES, &forge_ctx));
+
+    let dummy_url = "git@dummy.example:repo.git".to_owned();
+    for query in [format!("> {dummy_url}"), dummy_url.clone()] {
+        let cmds = plugin.query_commands(&query, &non_forge_ctx);
+        assert_eq!(cmds.len(), 1, "query={query}");
+        assert_eq!(
+            cmds[0].id,
+            format!("{}{dummy_url}", ForgePlugin::CMD_OPEN_REMOTE_URL_PREFIX)
+        );
+        assert!(cmds[0].label.contains("org/repo"));
+    }
+
+    assert!(plugin.query_commands("> pull request", &non_forge_ctx).is_empty());
+}

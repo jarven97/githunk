@@ -125,8 +125,19 @@ impl CommandSpec {
         label: impl Into<String>,
         icon: IconName,
     ) -> Self {
+        Self::dynamic(M::ID, category, label, icon)
+    }
+
+    /// Constructs a [`CommandSpec`] with a runtime-generated command ID (for
+    /// example, dynamic query-dependent command palette entries).
+    pub fn dynamic(
+        id: impl Into<String>,
+        category: impl Into<String>,
+        label: impl Into<String>,
+        icon: IconName,
+    ) -> Self {
         Self {
-            id: M::ID.to_owned(),
+            id: id.into(),
             category: category.into(),
             label: label.into(),
             detail: None,

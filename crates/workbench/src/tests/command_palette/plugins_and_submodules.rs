@@ -383,7 +383,7 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
         let (item_ids, persisted_order) = with_app(cx, |cx| {
             let app_ref = app.read(cx);
             let ids: Vec<String> = app_ref
-                .build_activity_bar_items()
+                .build_activity_bar_items(cx)
                 .into_iter()
                 .map(|i| i.id)
                 .collect();
@@ -405,6 +405,302 @@ fn sidebar_plugin_views_toolbar_and_activity_bar_drag_reorder_persist() {
         assert_eq!(
             persisted_order, item_ids,
             "reordered activity bar order must be saved to settings.dock.activity_bar_order"
+        );
+    });
+}
+
+#[test]
+fn command_palette_dynamic_remote_url_ranks_first_in_command_and_file_modes() {
+    rust_i18n::set_locale("en");
+    let snapshot = sample_snapshot();
+    let catalog = CommandPaletteCatalog::build(&snapshot);
+    let url = "https://github.com/jarven97/githunk";
+    let dynamic = vec![githunk_ui::ui::PluginCommandItem {
+        id: format!("forge.open_remote_url:{url}"),
+        category: "Forge".into(),
+        label: "Open Remote GitHub Repository: jarven97/githunk".into(),
+        detail: Some("github.com".into()),
+        icon: gpui_kit::assets::IconName::GitBranch,
+        icon_path: Some("icons/github.svg".into()),
+        keywords: vec![url.into(), "jarven97/githunk".into()],
+        disabled: false,
+    }];
+    let expected = CommandPaletteAction::PluginCommand(format!("forge.open_remote_url:{url}"));
+
+    for query in [format!("> {url}"), url.to_owned()] {
+        let filtered = catalog.filter_with_dynamic(&query, &dynamic);
+        let first_row = filtered
+            .first_enabled_row()
+            .unwrap_or_else(|| panic!("expected enabled row for query `{query}`"));
+        assert_eq!(
+            filtered.action_at_row(first_row),
+            Some(expected.clone()),
+            "dynamic remote repo URL action must rank first for query `{query}`"
+        );
+    }
+}
+
+#[test]
+fn focus_branch_search_leaves_plugin_sidebar_view_and_focuses_branch_search() {
+    use crate::plugin::{PluginError, PluginRegistrar, ViewContribution, ViewSlot, WorkbenchPlugin};
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
+    use std::rc::Rc;
+
+    struct DummyIssuesSidebarPlugin;
+
+    impl WorkbenchPlugin for DummyIssuesSidebarPlugin {
+        fn id(&self) -> &'static str {
+            "test.issues.sidebar"
+        }
+
+        fn display_name(&self) -> String {
+            "Dummy Issues".into()
+        }
+
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut gpui_kit::App,
+        ) -> Result<(), PluginError> {
+            registrar.register_view(ViewContribution {
+                id: "test.issues.view",
+                plugin_id: self.id(),
+                slot: ViewSlot::SidebarSection,
+                title: "Issues".into(),
+                icon: gpui_kit::assets::IconName::MessageSquare,
+                order: 110,
+                render: Rc::new(|_ctx, _window, _cx| {
+                    gpui_kit::IntoElement::into_any_element(
+                        div().id("dummy-issues-view").size_full().child("Issues"),
+                    )
+                }),
+            });
+            Ok(())
+        }
+    }
+
+    with_test_context("focus_branch_search_leaves_plugin_sidebar_view", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            app.update(cx, |app, cx| {
+                app.plugins.register(Rc::new(DummyIssuesSidebarPlugin));
+                app.mount_plugins(cx);
+                app.active_sidebar_panel = crate::settings::SidebarPanel::Tags;
+                app.open_plugin_sidebar_view("test.issues.view", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert_eq!(
+            with_app(cx, |cx| app.read(cx).active_plugin_sidebar_view.clone()),
+            Some("test.issues.view".to_owned())
+        );
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.focus_branch_search(window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let (active_plugin_view, active_panel, collapsed, search_focused) = cx.update(|window, cx| {
+            let app_ref = app.read(cx);
+            (
+                app_ref.active_plugin_sidebar_view.clone(),
+                app_ref.active_sidebar_panel,
+                app_ref
+                    .active_tab()
+                    .unwrap()
+                    .read(cx)
+                    .is_sidebar_collapsed(),
+                app_ref
+                    .search_inputs
+                    .sidebar_search_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+            )
+        });
+        assert_eq!(active_plugin_view, None);
+        assert_eq!(active_panel, crate::settings::SidebarPanel::Local);
+        assert!(!collapsed);
+        assert!(
+            search_focused,
+            "focus_branch_search must focus the branch search input after leaving plugin sidebar view"
+        );
+    });
+}
+
+#[test]
+fn switching_between_forge_and_non_forge_repos_updates_plugin_sidebar_visibility() {
+    use crate::plugin::{
+        PluginError, PluginReadContext, PluginRegistrar, ViewContribution, ViewSlot,
+        WorkbenchPlugin,
+    };
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _, div};
+    use std::rc::Rc;
+
+    struct ConditionalForgeSidebarPlugin;
+
+    impl WorkbenchPlugin for ConditionalForgeSidebarPlugin {
+        fn id(&self) -> &'static str {
+            "test.conditional.forge"
+        }
+
+        fn display_name(&self) -> String {
+            "Conditional Forge".into()
+        }
+
+        fn on_mount(
+            &self,
+            registrar: &mut PluginRegistrar<'_>,
+            _cx: &mut gpui_kit::App,
+        ) -> Result<(), PluginError> {
+            registrar.register_view(ViewContribution {
+                id: "test.forge.issues",
+                plugin_id: self.id(),
+                slot: ViewSlot::SidebarSection,
+                title: "Issues".into(),
+                icon: gpui_kit::assets::IconName::MessageSquare,
+                order: 110,
+                render: Rc::new(|_ctx, _window, _cx| {
+                    gpui_kit::IntoElement::into_any_element(
+                        div().id("conditional-forge-issues").size_full().child("Issues"),
+                    )
+                }),
+            });
+            Ok(())
+        }
+
+        fn is_view_visible(&self, view_id: &str, ctx: &PluginReadContext<'_>) -> bool {
+            if view_id == "test.forge.issues" {
+                return ctx.active_repo.as_ref().is_some_and(|repo| {
+                    repo.remotes
+                        .iter()
+                        .any(|(_, url)| url.contains("github.com") || url.contains("gitlab.com"))
+                });
+            }
+            true
+        }
+    }
+
+    with_test_context("switching_forge_and_non_forge_sidebar_visibility", |cx| {
+        rust_i18n::set_locale("en");
+        let non_forge_repo = test_repo();
+        let forge_repo = test_repo();
+        let gh_host = ["github", "com"].join(".");
+        let status = std::process::Command::new("git")
+            .current_dir(&forge_repo.path)
+            .args(["remote", "add", "origin", &format!("https://{gh_host}/acme/demo.git")])
+            .status()
+            .expect("add git remote");
+        assert!(status.success());
+
+        let (app, cx) = mount_repo_with_root(cx, &non_forge_repo);
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            app.update(cx, |app, cx| {
+                app.plugins.register(Rc::new(ConditionalForgeSidebarPlugin));
+                app.mount_plugins(cx);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let non_forge_tab_idx = with_app(cx, |cx| app.read(cx).tab_state.active_tab.unwrap());
+        let has_issues_on_non_forge_initial = with_app(cx, |cx| {
+            app.read(cx)
+                .build_activity_bar_items(cx)
+                .iter()
+                .any(|item| item.id == "plugin-sidebar:test.forge.issues")
+        });
+        assert!(
+            !has_issues_on_non_forge_initial,
+            "non-Forge repo must not show Issues in activity bar initially"
+        );
+
+        // Open Forge repo in a second tab with its loaded snapshot -> Issues appears and can be activated.
+        let forge_snapshot =
+            load_snapshot(&forge_repo.path, &GitCli::default()).expect("load forge repo snapshot");
+        let forge_tab_idx = cx.update(|_, cx| {
+            let tab = cx.new(|_| RepoTab::new(2, forge_repo.path.clone()));
+            tab.update(cx, |tab, cx| {
+                tab.apply_snapshot(forge_snapshot);
+                cx.notify();
+            });
+            app.update(cx, |app, cx| {
+                app.push_test_repository_tab(2, tab, cx);
+                let idx = app.tab_state.tabs.len() - 1;
+                app.activate_app_tab(idx, cx);
+                idx
+            })
+        });
+        assert_ne!(forge_tab_idx, non_forge_tab_idx);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let has_issues_on_forge = with_app(cx, |cx| {
+            app.read(cx)
+                .build_activity_bar_items(cx)
+                .iter()
+                .any(|item| item.id == "plugin-sidebar:test.forge.issues")
+        });
+        assert!(
+            has_issues_on_forge,
+            "Forge repo with GitHub remote must show Issues in activity bar"
+        );
+
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.open_plugin_sidebar_view("test.forge.issues", window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            with_app(cx, |cx| app.read(cx).active_plugin_sidebar_view.clone()),
+            Some("test.forge.issues".to_owned())
+        );
+
+        // Switch back to the non-Forge repo -> Issues must disappear AND active_plugin_sidebar_view must clear.
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.activate_app_tab(non_forge_tab_idx, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let (has_issues_after_switch_back, active_plugin_view_after_switch_back) =
+            with_app(cx, |cx| {
+                let app_ref = app.read(cx);
+                (
+                    app_ref
+                        .build_activity_bar_items(cx)
+                        .iter()
+                        .any(|item| item.id == "plugin-sidebar:test.forge.issues"),
+                    app_ref.active_plugin_sidebar_view.clone(),
+                )
+            });
+        assert!(
+            !has_issues_after_switch_back,
+            "switching back to non-Forge repo must hide Issues from activity bar"
+        );
+        assert_eq!(
+            active_plugin_view_after_switch_back, None,
+            "switching back to non-Forge repo must clear stale active_plugin_sidebar_view"
         );
     });
 }

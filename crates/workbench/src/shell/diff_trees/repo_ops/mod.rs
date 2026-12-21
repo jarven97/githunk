@@ -76,6 +76,25 @@ impl AppShell {
         }
     }
 
+    pub fn is_plugin_sidebar_view_visible(&self, view_id: &str, cx: &App) -> bool {
+        self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection, cx)
+            .iter()
+            .any(|v| v.id == view_id)
+    }
+
+    /// Clears `active_plugin_sidebar_view` when the currently active plugin
+    /// sidebar view is no longer visible for the active repository/tab.
+    pub fn sanitize_active_plugin_sidebar_view(&mut self, cx: &App) -> bool {
+        let Some(view_id) = self.active_plugin_sidebar_view.as_deref() else {
+            return false;
+        };
+        if self.is_plugin_sidebar_view_visible(view_id, cx) {
+            return false;
+        }
+        self.active_plugin_sidebar_view = None;
+        true
+    }
+
     pub fn open_plugin_sidebar_view(
         &mut self,
         view_id: &str,
@@ -85,6 +104,9 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        if !self.is_plugin_sidebar_view_visible(view_id, cx) {
+            return;
+        }
         self.notify_plugin_view_opened(view_id, cx);
         self.active_plugin_sidebar_view = Some(view_id.to_owned());
         self.settings_form.settings.dock.left_collapsed = false;
@@ -108,6 +130,9 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        if !self.is_plugin_sidebar_view_visible(view_id, cx) {
+            return;
+        }
         let was_collapsed = tab.read(cx).is_sidebar_collapsed();
         let same_view = self.active_plugin_sidebar_view.as_deref() == Some(view_id);
         let next_collapsed = if was_collapsed { false } else { same_view };
@@ -125,7 +150,7 @@ impl AppShell {
         cx.notify();
     }
 
-    pub fn build_activity_bar_items(&self) -> Vec<ui::ActivityBarItem> {
+    pub fn build_activity_bar_items(&self, cx: &App) -> Vec<ui::ActivityBarItem> {
         let builtin_tooltips = [
             (
                 settings::SidebarPanel::Local,
@@ -150,12 +175,19 @@ impl AppShell {
             ),
         ];
 
+        let visible_plugin_views =
+            self.visible_plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection, cx);
+        let active_visible_plugin_view = self
+            .active_plugin_sidebar_view
+            .as_deref()
+            .filter(|id| visible_plugin_views.iter().any(|v| v.id == *id));
+
         let mut by_id: HashMap<String, ui::ActivityBarItem> = HashMap::new();
         let mut available_ids: Vec<String> = Vec::new();
         for (panel, tooltip) in builtin_tooltips {
             let id = panel.activity_bar_id().to_owned();
             let active =
-                self.active_plugin_sidebar_view.is_none() && self.active_sidebar_panel == panel;
+                active_visible_plugin_view.is_none() && self.active_sidebar_panel == panel;
             available_ids.push(id.clone());
             by_id.insert(
                 id.clone(),
@@ -169,9 +201,9 @@ impl AppShell {
             );
         }
 
-        for view in self.plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection) {
+        for view in visible_plugin_views {
             let id = format!("plugin-sidebar:{}", view.id);
-            let active = self.active_plugin_sidebar_view.as_deref() == Some(view.id);
+            let active = active_visible_plugin_view == Some(view.id);
             available_ids.push(id.clone());
             by_id.insert(
                 id.clone(),
@@ -203,7 +235,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let current_ids: Vec<String> = self
-            .build_activity_bar_items()
+            .build_activity_bar_items(cx)
             .into_iter()
             .map(|item| item.id)
             .collect();

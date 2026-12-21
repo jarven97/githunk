@@ -606,6 +606,7 @@ impl AppShell {
                         .get(&(tab_id, worktree))
                         .copied()
                         .unwrap_or(settings::SidebarPanel::Local);
+                    self.sanitize_active_plugin_sidebar_view(cx);
                     app_log::info("app", "switch-tab", path);
                     if self
                         .plugins

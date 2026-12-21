@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use githunk_core::workspace::WorkspaceColor;
 use githunk_plugin_api::{
@@ -48,6 +49,7 @@ pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
 pub mod accounts;
 mod auth_dialog;
 pub mod remote_repo_dialog;
+mod remote_repo_parser;
 mod review_dialog;
 mod sidebar;
 #[cfg(test)]
@@ -61,10 +63,12 @@ pub use accounts::{
 pub use githunk_plugin_forge_api as api;
 pub use githunk_plugin_forge_api::ForgeContextKey;
 pub use githunk_plugin_forge_vfs as vfs;
-pub use remote_repo_dialog::{filter_user_repositories, parse_remote_repo_input};
+pub use remote_repo_dialog::{
+    filter_user_repositories, parse_remote_repo_input, parse_remote_repo_url_query,
+};
 
 use auth_dialog::open_forge_auth_dialog;
-use remote_repo_dialog::open_forge_remote_repo_dialog;
+use remote_repo_dialog::{open_forge_remote_repo_dialog, open_forge_remote_repo_direct};
 use sidebar::{ForgeSidebarMode, ForgeSidebarPanelView, render_or_create_sidebar_view};
 
 pub const GITHUB_ICON_PATH: &str = "icons/github.svg";
@@ -134,6 +138,7 @@ impl ForgePlugin {
     pub const CMD_AUTH: &'static str = ForgeAuthCommand::ID;
     pub const CMD_OPEN_GITHUB_REPO: &'static str = ForgeOpenGitHubRepoCommand::ID;
     pub const CMD_OPEN_GITLAB_REPO: &'static str = ForgeOpenGitLabRepoCommand::ID;
+    pub const CMD_OPEN_REMOTE_URL_PREFIX: &'static str = "forge.open_remote_url:";
     pub const CMD_PULL_REQUESTS: &'static str = ForgePullRequestsCommand::ID;
     pub const CMD_ISSUES: &'static str = ForgeIssuesCommand::ID;
     pub const CMD_CLONE_TO_LOCAL: &'static str = ForgeCloneToLocalCommand::ID;
@@ -501,6 +506,52 @@ impl WorkbenchPlugin for ForgePlugin {
         }
     }
 
+    fn is_view_visible(&self, view_id: &str, ctx: &PluginReadContext<'_>) -> bool {
+        match view_id {
+            Self::VIEW_PULL_REQUESTS | Self::VIEW_ISSUES => self
+                .resolve_active_target_with_alias(ctx.active_repo.as_ref(), &ctx.settings)
+                .is_some(),
+            _ => true,
+        }
+    }
+
+    fn query_commands(&self, query: &str, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        if self.registry.is_empty() {
+            return Vec::new();
+        }
+        let config = load_forge_config(&ctx.settings);
+        sync_custom_hosts_from_config(&self.registry, &config);
+        let cleaned = query.trim_start().strip_prefix('>').unwrap_or(query).trim();
+        let Some((provider, repo_ref, _)) =
+            parse_remote_repo_url_query(&self.registry, cleaned, &self.ssh_aliases)
+        else {
+            return Vec::new();
+        };
+        let mut spec = CommandSpec::dynamic(
+            format!("{}{cleaned}", Self::CMD_OPEN_REMOTE_URL_PREFIX),
+            t!("forge.category").to_string(),
+            t!(
+                "forge.cmd.open_remote_url",
+                provider = provider.display_name(),
+                repo = repo_ref.full_name()
+            )
+            .to_string(),
+            AssetIconName::GitBranch,
+        )
+        .with_detail(Some(repo_ref.host.clone()))
+        .with_keywords(vec![
+            cleaned.to_owned(),
+            repo_ref.full_name(),
+            repo_ref.host,
+            provider.id().to_owned(),
+            provider.display_name().to_owned(),
+        ]);
+        if let Some(icon_path) = provider_icon_path(provider.id()) {
+            spec = spec.with_icon_path(icon_path);
+        }
+        vec![spec]
+    }
+
     fn commands(&self, ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
         if self.registry.is_empty() {
             return Vec::new();
@@ -729,7 +780,34 @@ impl WorkbenchPlugin for ForgePlugin {
                 (ctx.open_clone_dialog)(clone_url, window, cx);
                 true
             }
-            _ => false,
+            other => {
+                let Some(raw_url) = other.strip_prefix(Self::CMD_OPEN_REMOTE_URL_PREFIX) else {
+                    return false;
+                };
+                let config = load_forge_config(&ctx.settings);
+                sync_custom_hosts_from_config(&self.registry, &config);
+                let Some((provider, repo_ref, ssh_alias)) =
+                    parse_remote_repo_url_query(&self.registry, raw_url, &self.ssh_aliases)
+                else {
+                    return false;
+                };
+                open_forge_remote_repo_direct(
+                    raw_url.to_owned(),
+                    provider,
+                    repo_ref,
+                    ssh_alias,
+                    Rc::clone(&self.registry),
+                    Arc::clone(&ctx.host),
+                    ctx.settings.clone(),
+                    Rc::clone(&self.ssh_aliases),
+                    Rc::clone(&self.account_repos_cache),
+                    Rc::clone(&ctx.router),
+                    Rc::clone(&ctx.open_repository),
+                    window,
+                    cx,
+                );
+                true
+            }
         }
     }
 

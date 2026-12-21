@@ -9,6 +9,14 @@ use gpui_kit::assets::IconName as AssetIconName;
 
 impl CommandPaletteCatalog {
     pub fn filter(&self, raw_query: &str) -> FilteredCommandPalette {
+        self.filter_with_dynamic(raw_query, &[])
+    }
+
+    pub fn filter_with_dynamic(
+        &self,
+        raw_query: &str,
+        dynamic_commands: &[PluginCommandItem],
+    ) -> FilteredCommandPalette {
         let (mode, term) = parse_query(raw_query);
         let tokens: Vec<String> = term
             .split_whitespace()
@@ -16,13 +24,42 @@ impl CommandPaletteCatalog {
             .filter(|token| !token.is_empty())
             .collect();
 
-        if tokens.is_empty() {
+        if tokens.is_empty() && dynamic_commands.is_empty() {
             return self.build_unfiltered(mode);
         }
 
         let mut enabled_matches: Vec<(i32, usize, FilteredEntry)> = Vec::new();
         let mut disabled_matches: Vec<(i32, usize, FilteredEntry)> = Vec::new();
         let mut order = 0usize;
+
+        for cmd in dynamic_commands {
+            order += 1;
+            let action = CommandPaletteAction::PluginCommand(cmd.id.clone());
+            let entry = PaletteEntry {
+                mru_key: action.mru_key(),
+                kind: PaletteEntryKind::Command,
+                category: cmd.category.clone().into(),
+                label: cmd.label.clone().into(),
+                detail: cmd.detail.clone().map(Into::into),
+                shortcut: None,
+                icon: cmd.icon,
+                icon_path: cmd.icon_path.clone().map(Into::into),
+                search: None,
+                checked: false,
+                disabled: cmd.disabled,
+                priority_bonus: 10_000,
+                action,
+            };
+            let item = FilteredEntry {
+                entry,
+                label_highlights: Vec::new(),
+            };
+            if cmd.disabled {
+                disabled_matches.push((10_000, order, item));
+            } else {
+                enabled_matches.push((10_000, order, item));
+            }
+        }
 
         for group in &self.groups {
             for entry in &group.items {

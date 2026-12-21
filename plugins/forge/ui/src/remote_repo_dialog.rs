@@ -6,7 +6,7 @@ use std::sync::Arc;
 use githunk_plugin_api::PluginSettingsScope;
 use githunk_plugin_forge_api::{
     ForgeAccountRecord, ForgeProvider, ForgeRegistry, ForgeRepoRef, ForgeRepositorySummary,
-    parse_git_remote_url, resolve_account_for_repo,
+    resolve_account_for_repo,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::Disableable as _;
@@ -26,142 +26,10 @@ use crate::accounts::{
     default_host_for_provider, load_forge_config, repo_binding_key,
     restore_account_token_from_host, save_forge_config, sync_custom_hosts_from_config,
 };
+pub use crate::remote_repo_parser::{
+    filter_user_repositories, parse_remote_repo_input, parse_remote_repo_url_query,
+};
 use crate::{AccountReposCache, provider_icon_path};
-
-/// Parses a user-entered remote repository URL or `owner/repo` slug (including
-/// nested GitLab groups) into a resolved [`ForgeProvider`] and [`ForgeRepoRef`].
-#[allow(clippy::type_complexity)]
-pub fn parse_remote_repo_input(
-    registry: &ForgeRegistry,
-    raw_input: &str,
-    selected_provider_id: &str,
-    host_override: Option<&str>,
-    ssh_aliases: &BTreeMap<String, String>,
-) -> Result<(Rc<dyn ForgeProvider>, ForgeRepoRef, Option<String>), String> {
-    let trimmed = raw_input.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
-        return Err(t!("forge.remote_repo.invalid_input").to_string());
-    }
-
-    if trimmed.contains(':') {
-        if let Some(resolved) = registry
-            .resolve_remotes_with_ssh_aliases(std::iter::once(("origin", trimmed)), ssh_aliases)
-        {
-            return Ok(resolved);
-        }
-        let Some(parsed) = parse_git_remote_url(trimmed) else {
-            return Err(t!("forge.remote_repo.invalid_input").to_string());
-        };
-        let raw_host = parsed.host.to_ascii_lowercase();
-        let (resolved_host, matched_alias) = match ssh_aliases.get(&raw_host) {
-            Some(actual) => (actual.to_ascii_lowercase(), Some(raw_host)),
-            None => (raw_host, None),
-        };
-        if parsed.namespace.is_empty() || parsed.name.is_empty() {
-            return Err(t!("forge.remote_repo.invalid_input").to_string());
-        }
-        let Some(provider) = registry.provider(selected_provider_id) else {
-            return Err(t!("forge.remote_repo.unsupported_provider").to_string());
-        };
-        provider.register_custom_host(&resolved_host);
-        return Ok((
-            Rc::clone(&provider),
-            ForgeRepoRef {
-                provider_id: provider.id().to_owned(),
-                host: resolved_host,
-                namespace: parsed.namespace,
-                name: parsed.name,
-            },
-            matched_alias,
-        ));
-    }
-
-    let clean = trimmed.trim_matches('/').trim_end_matches(".git");
-    if let Some((first, rest)) = clean.split_once('/')
-        && first.contains('.')
-        && rest.contains('/')
-    {
-        let seg_host = first.to_ascii_lowercase();
-        let synthetic = format!("https:{}{}/{seg_host}/{rest}", '/', '/');
-        if let Some(resolved) = registry.resolve_remotes_with_ssh_aliases(
-            std::iter::once(("origin", synthetic.as_str())),
-            ssh_aliases,
-        ) {
-            return Ok(resolved);
-        }
-        let Some((namespace, name)) = rest.rsplit_once('/') else {
-            return Err(t!("forge.remote_repo.invalid_input").to_string());
-        };
-        if namespace.is_empty() || name.is_empty() {
-            return Err(t!("forge.remote_repo.invalid_input").to_string());
-        }
-        let Some(provider) = registry.provider(selected_provider_id) else {
-            return Err(t!("forge.remote_repo.unsupported_provider").to_string());
-        };
-        provider.register_custom_host(&seg_host);
-        return Ok((
-            Rc::clone(&provider),
-            ForgeRepoRef {
-                provider_id: provider.id().to_owned(),
-                host: seg_host,
-                namespace: namespace.to_owned(),
-                name: name.to_owned(),
-            },
-            None,
-        ));
-    }
-
-    let Some((namespace, name)) = clean.rsplit_once('/') else {
-        return Err(t!("forge.remote_repo.invalid_input").to_string());
-    };
-    if namespace.is_empty() || name.is_empty() {
-        return Err(t!("forge.remote_repo.invalid_input").to_string());
-    }
-    let Some(provider) = registry.provider(selected_provider_id) else {
-        return Err(t!("forge.remote_repo.unsupported_provider").to_string());
-    };
-    let host = host_override
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_else(|| default_host_for_provider(provider.id()));
-    provider.register_custom_host(&host);
-    Ok((
-        Rc::clone(&provider),
-        ForgeRepoRef {
-            provider_id: provider.id().to_owned(),
-            host,
-            namespace: namespace.to_owned(),
-            name: name.to_owned(),
-        },
-        None,
-    ))
-}
-
-/// Filters repositories belonging to the selected account by the current URL /
-/// search input text (matching full name, web URL, or description).
-pub fn filter_user_repositories<'a>(
-    repos: &'a [ForgeRepositorySummary],
-    raw_query: &str,
-) -> Vec<&'a ForgeRepositorySummary> {
-    let query = raw_query.trim().to_ascii_lowercase();
-    if query.is_empty() {
-        return repos.iter().collect();
-    }
-    repos
-        .iter()
-        .filter(|item| {
-            let full = item.repo.full_name().to_ascii_lowercase();
-            let web = item.web_url.to_ascii_lowercase();
-            let desc = item
-                .description
-                .as_deref()
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            full.contains(&query) || web.contains(&query) || desc.contains(&query)
-        })
-        .collect()
-}
 
 #[derive(Clone, Default)]
 struct RemoteRepoDialogState {
@@ -260,6 +128,72 @@ fn trigger_load_account_repos(
 
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::type_complexity)]
+pub(crate) fn open_forge_remote_repo_direct(
+    raw_url: String,
+    provider: Rc<dyn ForgeProvider>,
+    repo_ref: ForgeRepoRef,
+    ssh_alias: Option<String>,
+    registry: Rc<ForgeRegistry>,
+    host: Arc<dyn githunk_platform::AppHost>,
+    settings: PluginSettingsScope,
+    ssh_aliases: Rc<BTreeMap<String, String>>,
+    account_repos_cache: AccountReposCache,
+    router: Rc<dyn githunk_backend::BackendRouter>,
+    open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let config = load_forge_config(&settings);
+    sync_custom_hosts_from_config(&registry, &config);
+    let binding_key = repo_binding_key(&repo_ref);
+    let resolved_account = resolve_account_for_repo(
+        &config,
+        &repo_ref,
+        &[binding_key.as_str()],
+        ssh_alias.as_deref(),
+        None,
+    );
+    restore_account_token_from_host(
+        host.as_ref(),
+        provider.as_ref(),
+        &repo_ref.host,
+        resolved_account.map(|r| r.account.id.as_str()),
+    );
+
+    let origin = githunk_plugin_forge_vfs::forge_virtual_origin(&repo_ref, None);
+    let virtual_path = githunk_plugin_forge_vfs::forge_virtual_path(&repo_ref);
+    let provider_id = provider.id().to_owned();
+
+    window
+        .spawn(cx, async move |cx| {
+            let connect_res = router.connect(origin.clone()).await;
+            let _ = cx.update(|window, cx| match connect_res {
+                Ok(_) => {
+                    (open_repository)(origin, virtual_path, cx);
+                }
+                Err(err) => {
+                    open_forge_remote_repo_dialog_with_initial(
+                        &provider_id,
+                        &registry,
+                        &host,
+                        settings,
+                        &ssh_aliases,
+                        account_repos_cache,
+                        router,
+                        open_repository,
+                        Some(raw_url),
+                        Some(err.to_string()),
+                        window,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 pub(crate) fn open_forge_remote_repo_dialog(
     provider_id: &str,
     registry: &Rc<ForgeRegistry>,
@@ -269,6 +203,38 @@ pub(crate) fn open_forge_remote_repo_dialog(
     account_repos_cache: AccountReposCache,
     router: Rc<dyn githunk_backend::BackendRouter>,
     open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_forge_remote_repo_dialog_with_initial(
+        provider_id,
+        registry,
+        host,
+        settings,
+        ssh_aliases,
+        account_repos_cache,
+        router,
+        open_repository,
+        None,
+        None,
+        window,
+        cx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
+fn open_forge_remote_repo_dialog_with_initial(
+    provider_id: &str,
+    registry: &Rc<ForgeRegistry>,
+    host: &Arc<dyn githunk_platform::AppHost>,
+    settings: PluginSettingsScope,
+    ssh_aliases: &Rc<BTreeMap<String, String>>,
+    account_repos_cache: AccountReposCache,
+    router: Rc<dyn githunk_backend::BackendRouter>,
+    open_repository: Rc<dyn Fn(githunk_core::RepoOrigin, PathBuf, &mut App)>,
+    initial_url: Option<String>,
+    initial_error: Option<String>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -297,9 +263,13 @@ pub(crate) fn open_forge_remote_repo_dialog(
         _ => t!("forge.remote_repo.input_placeholder_github").to_string(),
     };
     let repo_input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    if let Some(url) = initial_url {
+        repo_input.update(cx, |input, cx| input.set_value(url, window, cx));
+    }
 
     let state = cx.new(|_| RemoteRepoDialogState {
         selected_account_id: initial_account.as_ref().map(|a| a.id.clone()),
+        error: initial_error,
         ..RemoteRepoDialogState::default()
     });
 

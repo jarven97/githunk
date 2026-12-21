@@ -6,9 +6,9 @@ pub use githunk_ui::ui::{
 
 pub use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPaletteRepoSnapshot, CommandPaletteSnapshot, CommandPaletteSubmodule,
-    CommandPaletteView, CommandPaletteWorktree, create_inline_command_palette,
-    open_command_palette,
+    CommandPaletteQueryProvider, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteSubmodule, CommandPaletteView, CommandPaletteWorktree, PluginCommandItem,
+    create_inline_command_palette, open_command_palette,
 };
 pub use commit_box::{
     CommitBoxProps, CommitSummaryCounterView, apply_conventional_commit_type, join_commit_message,

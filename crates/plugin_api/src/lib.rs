@@ -507,6 +507,18 @@ pub trait WorkbenchPlugin: 'static {
         Vec::new()
     }
 
+    /// Dynamic commands synthesized in response to the user's live Command
+    /// Palette query string (e.g. opening a pasted GitHub/GitLab repository URL).
+    fn query_commands(&self, _query: &str, _ctx: &PluginReadContext<'_>) -> Vec<CommandSpec> {
+        Vec::new()
+    }
+
+    /// Returns whether a plugin-contributed view (`view_id`) should currently
+    /// be visible for the given read context. Defaults to `true`.
+    fn is_view_visible(&self, _view_id: &str, _ctx: &PluginReadContext<'_>) -> bool {
+        true
+    }
+
     /// Action items contributed to a [`UiSlot`].
     fn ui_items(&self, _slot: UiSlot, _ctx: &PluginReadContext<'_>) -> Vec<UiItemContribution> {
         Vec::new()

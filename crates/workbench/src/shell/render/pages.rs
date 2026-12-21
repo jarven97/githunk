@@ -391,14 +391,15 @@ impl AppShell {
             t.busy.is_some() || t.repo_files_loading()
         });
         let repo_app = app_weak.clone();
-        let activity_items = self.build_activity_bar_items();
+        self.sanitize_active_plugin_sidebar_view(cx);
+        let activity_items = self.build_activity_bar_items(cx);
         let activity_drag_indicator = self.activity_bar_drag_indicator.clone();
         let active_plugin_sidebar = if !sidebar_collapsed {
             self.active_plugin_sidebar_view
                 .as_deref()
                 .and_then(|view_id| {
                     let contribution = self
-                        .plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection)
+                        .visible_plugin_views_for_slot(crate::plugin::ViewSlot::SidebarSection, cx)
                         .into_iter()
                         .find(|v| v.id == view_id)?;
                     let read_ctx = self.plugin_read_context_for(contribution.plugin_id, cx);

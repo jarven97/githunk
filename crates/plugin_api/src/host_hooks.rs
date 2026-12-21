@@ -3,10 +3,55 @@ use std::rc::Rc;
 use gpui_kit::{App, Window};
 
 use crate::{
-    PluginCloseGuardReport, PluginCloseGuardScope, PluginHost, PluginStatus, WorkbenchPlugin,
+    CommandSpec, PluginCloseGuardReport, PluginCloseGuardScope, PluginHost, PluginReadContext,
+    PluginStatus, ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 
 impl PluginHost {
+    /// Returns all views registered for `slot` whose owning plugin reports
+    /// [`WorkbenchPlugin::is_view_visible`] as `true` for `ctx`.
+    pub fn visible_views_for_slot(
+        &self,
+        slot: ViewSlot,
+        ctx: &PluginReadContext<'_>,
+    ) -> Vec<ViewContribution> {
+        self.views
+            .iter()
+            .filter(|v| {
+                if v.slot != slot {
+                    return false;
+                }
+                let Some(entry) = self.entries.iter().find(|e| e.plugin.id() == v.plugin_id) else {
+                    return true;
+                };
+                if !Self::is_entry_callable(&entry.status) {
+                    return false;
+                }
+                let scoped_ctx = ctx.with_settings(self.settings_store.read_view(v.plugin_id));
+                entry.plugin.is_view_visible(v.id, &scoped_ctx)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Collects dynamic query-matched commands across all callable plugins for
+    /// the current Command Palette query string.
+    pub fn collect_query_commands(
+        &self,
+        query: &str,
+        ctx: &PluginReadContext<'_>,
+    ) -> Vec<CommandSpec> {
+        let mut out = Vec::new();
+        for entry in &self.entries {
+            if !Self::is_entry_callable(&entry.status) {
+                continue;
+            }
+            let scoped_ctx = ctx.with_settings(self.settings_store.read_view(entry.plugin.id()));
+            out.extend(entry.plugin.query_commands(query, &scoped_ctx));
+        }
+        out
+    }
+
     /// Synchronizes window-bound plugin UI state once per workbench render frame.
     pub fn sync_render_frame(&self, window: &mut Window, cx: &mut App) {
         let active: Vec<Rc<dyn WorkbenchPlugin>> = self

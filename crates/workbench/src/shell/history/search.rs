@@ -267,6 +267,9 @@ impl AppShell {
     }
 
     pub fn is_left_sidebar_search_context(&self, window: &Window, cx: &App) -> bool {
+        if self.active_plugin_sidebar_view.is_some() {
+            return false;
+        }
         let sidebar_visible = self
             .active_tab()
             .is_some_and(|tab| !tab.read(cx).is_sidebar_collapsed());
@@ -289,6 +292,22 @@ impl AppShell {
     }
 
     pub fn focus_left_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            let was_collapsed = tab.read(cx).is_sidebar_collapsed();
+            let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
+            if was_collapsed || was_plugin_view {
+                self.settings_form.settings.dock.left_collapsed = false;
+                self.save_settings();
+                tab.update(cx, |tab, cx| {
+                    tab.set_sidebar_collapsed(false);
+                    cx.notify();
+                });
+                let width = self.sidebar_expanded_width;
+                self.workspace_dock
+                    .set_sidebar_width(false, width, window, cx);
+                self.sidebar_view.update(cx, |_, cx| cx.notify());
+            }
+        }
         let input = if self.active_sidebar_panel == settings::SidebarPanel::FileTree {
             self.search_inputs.repo_files_search_input.clone()
         } else {
@@ -302,9 +321,22 @@ impl AppShell {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let was_collapsed = tab.read(cx).is_sidebar_collapsed();
-        if self.active_sidebar_panel != settings::SidebarPanel::Local || was_collapsed {
+        let (tab_id, worktree, was_collapsed) = {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.id,
+                tab_ref.active_worktree.clone(),
+                tab_ref.is_sidebar_collapsed(),
+            )
+        };
+        let was_plugin_view = self.active_plugin_sidebar_view.take().is_some();
+        if self.active_sidebar_panel != settings::SidebarPanel::Local
+            || was_collapsed
+            || was_plugin_view
+        {
             self.active_sidebar_panel = settings::SidebarPanel::Local;
+            self.sidebar_panel_overrides
+                .insert((tab_id, worktree), settings::SidebarPanel::Local);
             self.settings_form.settings.dock.sidebar_panel = settings::SidebarPanel::Local;
             self.settings_form.settings.dock.left_collapsed = false;
             self.save_settings();
@@ -315,6 +347,7 @@ impl AppShell {
             let width = self.sidebar_expanded_width;
             self.workspace_dock
                 .set_sidebar_width(false, width, window, cx);
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
         self.sync_sidebar_search_input(window, cx);
         let input = self.search_inputs.sidebar_search_input.clone();
