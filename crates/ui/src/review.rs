@@ -1,5 +1,4 @@
 use githunk_core::{ReviewCategory, ReviewSeverity, ReviewVerdict};
-pub use githunk_plugin_review_api::{ActiveReviewPopover, ReviewPopoverMode};
 
 pub fn verdict_label(verdict: ReviewVerdict) -> String {
     match verdict {

@@ -1,12 +1,9 @@
-use super::*;
+use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
+
+use crate::app::resolve_code_selection_range;
 
 #[test]
-fn resolve_code_selection_range_and_view_popover_header_edge_cases() {
-    use gpui_kit::component::diff::DiffLineRange;
-
-    use crate::app::resolve_code_selection_range;
-    use crate::ui::review_view_popover_header_label;
-
+fn resolve_code_selection_range_edge_cases() {
     let mod_lines = vec![
         (
             DiffLinePosition::new("src/app.rs", DiffSide::Modified, 1),
@@ -183,35 +180,5 @@ fn resolve_code_selection_range_and_view_popover_header_edge_cases() {
             &[],
         ),
         Some(DiffLineRange::new("src/app.rs", DiffSide::Modified, 1, 13))
-    );
-
-    // 9. View popover header shows full shared range or clicked line when mixed.
-    let pos_l3 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
-    assert_eq!(
-        review_view_popover_header_label(
-            &pos_l3,
-            &[make_annotation("a", 2, 5, ReviewSeverity::Major, false)]
-        ),
-        "L2–L5"
-    );
-    assert_eq!(
-        review_view_popover_header_label(
-            &pos_l3,
-            &[
-                make_annotation("a", 2, 5, ReviewSeverity::Major, false),
-                make_annotation("b", 2, 5, ReviewSeverity::Note, true),
-            ]
-        ),
-        "L2–L5"
-    );
-    assert_eq!(
-        review_view_popover_header_label(
-            &pos_l3,
-            &[
-                make_annotation("a", 2, 5, ReviewSeverity::Major, false),
-                make_annotation("b", 3, 4, ReviewSeverity::Note, false),
-            ]
-        ),
-        "L3"
     );
 }

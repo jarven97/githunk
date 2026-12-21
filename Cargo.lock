@@ -3002,7 +3002,6 @@ dependencies = [
  "githunk-logger",
  "githunk-platform",
  "githunk-plugin-api",
- "githunk-plugin-review-api",
  "gpui-kit",
  "image",
  "log",

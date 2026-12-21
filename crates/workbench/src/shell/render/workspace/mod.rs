@@ -781,7 +781,7 @@ impl AppShell {
                 selected_range,
                 search_overlays,
                 image_view,
-                review: (!is_worktree).then(|| self.review_diff_layer(cx)).flatten(),
+                annotations: (!is_worktree).then(|| self.diff_annotation_layer(cx)).flatten(),
                 blame: Some(self.blame_view_layer(cx)),
                 file_history: Some(self.file_history_view_layer(cx)),
                 conflict: conflict_layer,

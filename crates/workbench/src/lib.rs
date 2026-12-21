@@ -38,13 +38,7 @@ pub(crate) use shell::*;
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) mod ui {
     pub(crate) use crate::shell_ui::*;
-    pub(crate) use githunk_ui::ui::{
-        command_palette::{CommandPaletteCatalog, PaletteQueryMode},
-        diff_viewer::{
-            ReviewGutterMarkerKind, build_review_decorations, build_review_gutter_markers,
-            classify_review_gutter_marker, review_view_popover_header_label,
-        },
-    };
+    pub(crate) use githunk_ui::ui::command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 }
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) type GitHunk = AppShell;

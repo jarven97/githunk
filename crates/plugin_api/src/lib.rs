@@ -8,6 +8,7 @@ pub use self::host::PluginHost;
 pub mod cli;
 pub mod commands;
 pub mod diff_host;
+pub mod diff_overlay;
 pub mod events;
 pub mod file_icon;
 pub mod services;
@@ -33,6 +34,11 @@ pub use commands::{
 };
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
+};
+pub use diff_overlay::{
+    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
+    DiffOverlayRenderer, DiffPopoverMode, build_diff_decorations, build_diff_gutter_markers,
+    classify_diff_gutter_marker, diff_popover_header_label, format_diff_line_range_label,
 };
 pub use events::{
     ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,

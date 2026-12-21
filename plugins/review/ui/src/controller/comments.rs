@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{DiffAnchor, DiffLineSide};
 use githunk_plugin_review_api::{
-    ActiveReviewPopover, MarkdownExportOptions, ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet,
-    ReviewComment, ReviewPopoverMode, ReviewSeverity, format_review_markdown_with_options,
+    ActiveDiffPopover, DiffPopoverMode, MarkdownExportOptions, ReviewAuthorRef, ReviewCategory,
+    ReviewCodeSnippet, ReviewComment, ReviewSeverity, format_review_markdown_with_options,
     format_single_comment_markdown_with_options, markdown_export_options_from_settings,
     new_ledger_id, suggested_review_markdown_filename,
 };
@@ -56,15 +56,15 @@ impl ReviewController {
     pub fn open_popover(
         &mut self,
         anchor: DiffLinePosition,
-        mode: ReviewPopoverMode,
+        mode: DiffPopoverMode,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if mode == ReviewPopoverMode::View {
+        if mode == DiffPopoverMode::View {
             self.pending = None;
             self.editing_comment_id = None;
         }
-        self.active_popover = Some(ActiveReviewPopover { anchor, mode });
+        self.active_popover = Some(ActiveDiffPopover { anchor, mode });
         self.notify_all(cx);
     }
 
@@ -102,7 +102,7 @@ impl ReviewController {
             if let Some(comment_id) = self.first_comment_covering(&pos, cx) {
                 self.begin_edit_comment_at(comment_id, Some(pos), window, cx);
             } else {
-                self.open_popover(pos, ReviewPopoverMode::View, window, cx);
+                self.open_popover(pos, DiffPopoverMode::View, window, cx);
             }
         } else if self
             .active_popover
@@ -217,9 +217,9 @@ impl ReviewController {
                 _ => DiffSide::Modified,
             };
             let anchor_line = start.max(1) as usize;
-            ActiveReviewPopover {
+            ActiveDiffPopover {
                 anchor: DiffLinePosition::new(selection.path.clone(), side, anchor_line),
-                mode: ReviewPopoverMode::Compose,
+                mode: DiffPopoverMode::Compose,
             }
         });
         self.pending = Some(selection);
@@ -297,9 +297,9 @@ impl ReviewController {
         let start = existing.start_line.unwrap_or(1).max(1) as usize;
         let anchor =
             anchor_override.unwrap_or_else(|| DiffLinePosition::new(existing.path, side, start));
-        let popover = ActiveReviewPopover {
+        let popover = ActiveDiffPopover {
             anchor,
-            mode: ReviewPopoverMode::Compose,
+            mode: DiffPopoverMode::Compose,
         };
         if switched_file {
             self.pending_jump_popover = Some(popover);
@@ -495,9 +495,9 @@ impl ReviewController {
                     self.pending_extra_snippets.push(snippet);
                 }
                 let anchor_pos = DiffLinePosition::new(path, from_plugin_side(side), start.max(1));
-                self.active_popover = Some(ActiveReviewPopover {
+                self.active_popover = Some(ActiveDiffPopover {
                     anchor: anchor_pos,
-                    mode: ReviewPopoverMode::Compose,
+                    mode: DiffPopoverMode::Compose,
                 });
                 self.notify_all(cx);
             }
@@ -562,9 +562,9 @@ impl ReviewController {
             host.select_diff_file(PathBuf::from(&path), context.pair.is_some(), cx);
         }
         let anchor = DiffLinePosition::new(path, side, start_line.max(1));
-        let popover = ActiveReviewPopover {
+        let popover = ActiveDiffPopover {
             anchor,
-            mode: ReviewPopoverMode::Compose,
+            mode: DiffPopoverMode::Compose,
         };
         if switched_file {
             self.pending_jump_popover = Some(popover);
@@ -609,7 +609,7 @@ impl ReviewController {
             draft.comments.retain(|comment| comment.id != id);
             draft.updated_at = now_ts();
             if let Some(active) = self.active_popover.as_ref()
-                && active.mode == ReviewPopoverMode::View
+                && active.mode == DiffPopoverMode::View
             {
                 let anchor_side = match active.anchor.side() {
                     DiffSide::Original => "original",

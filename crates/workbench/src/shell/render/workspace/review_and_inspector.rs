@@ -11,12 +11,13 @@ impl AppShell {
         })
     }
 
-    pub fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
+    pub fn diff_annotation_layer(&self, cx: &mut Context<Self>) -> Option<ui::DiffAnnotationLayer> {
         let _diff_host_lease = self.lease_diff_host(cx);
         let runtime = self
             .plugins
             .services()
             .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()?;
+        let colors = cx.theme().colors;
         let mut extra_annotations = Vec::new();
         if let Some(active_path) = self.active_code_file_path(cx) {
             for plugin_ann in self.collect_diff_gutter_annotations(Path::new(&active_path), cx) {
@@ -30,24 +31,18 @@ impl AppShell {
                     Some(crate::plugin::DiffLineSide::Original) => DiffSide::Original,
                     _ => DiffSide::Modified,
                 };
-                let severity = match plugin_ann.severity {
-                    crate::plugin::DiffAnnotationSeverity::Error => {
-                        githunk_plugin_review_api::ReviewSeverity::Blocker
-                    }
-                    crate::plugin::DiffAnnotationSeverity::Warning => {
-                        githunk_plugin_review_api::ReviewSeverity::Suggestion
-                    }
+                let accent = match plugin_ann.severity {
+                    crate::plugin::DiffAnnotationSeverity::Error => colors.danger,
+                    crate::plugin::DiffAnnotationSeverity::Warning => colors.warning,
                     crate::plugin::DiffAnnotationSeverity::Info
-                    | crate::plugin::DiffAnnotationSeverity::Hint => {
-                        githunk_plugin_review_api::ReviewSeverity::Note
-                    }
+                    | crate::plugin::DiffAnnotationSeverity::Hint => colors.muted_foreground,
                 };
                 let body = if plugin_ann.badge.is_empty() {
                     plugin_ann.tooltip.clone()
                 } else {
                     format!("[{}] {}", plugin_ann.badge, plugin_ann.tooltip)
                 };
-                extra_annotations.push(ui::ReviewAnnotationData {
+                extra_annotations.push(ui::DiffAnnotationItem {
                     id: format!(
                         "plugin:{}:{}:{}",
                         plugin_ann.plugin_id, plugin_ann.file_path, line
@@ -56,8 +51,7 @@ impl AppShell {
                     side,
                     line,
                     end_line,
-                    severity,
-                    category: githunk_plugin_review_api::ReviewCategory::General,
+                    accent: Some(accent),
                     resolved: false,
                     body,
                 });

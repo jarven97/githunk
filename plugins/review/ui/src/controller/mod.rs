@@ -25,7 +25,7 @@ use githunk_plugin_api::{
     PluginCloseGuardScope, PluginSettingsScope, ShellNavigator, WorkbenchDiffHost,
 };
 use githunk_plugin_review_api::{
-    ActiveReviewPopover, AsyncReviewStore, ReviewCategory, ReviewCodeSnippet, ReviewComment,
+    ActiveDiffPopover, AsyncReviewStore, ReviewCategory, ReviewCodeSnippet, ReviewComment,
     ReviewCommentFilter, ReviewDraft, ReviewSeverity, ReviewTarget, ReviewVerdict,
     draft_key_for_commit, draft_key_for_range,
 };
@@ -108,10 +108,10 @@ pub struct ReviewController {
     pub(crate) pending: Option<CommentSelection>,
     pub(crate) pending_extra_snippets: Vec<ReviewCodeSnippet>,
     pub(crate) appending_snippet_target: Option<String>,
-    pub(crate) active_popover: Option<ActiveReviewPopover>,
+    pub(crate) active_popover: Option<ActiveDiffPopover>,
     pub(crate) pending_clear_comment_input: bool,
     pub(crate) pending_set_comment_input: Option<String>,
-    pub(crate) pending_jump_popover: Option<ActiveReviewPopover>,
+    pub(crate) pending_jump_popover: Option<ActiveDiffPopover>,
     pub(crate) pending_severity: ReviewSeverity,
     pub(crate) pending_category: ReviewCategory,
     pub(crate) editing_comment_id: Option<String>,

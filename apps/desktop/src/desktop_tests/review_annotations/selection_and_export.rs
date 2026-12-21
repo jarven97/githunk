@@ -107,10 +107,11 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                             c.severity,
                             c.resolved,
                         )
+                        .to_diff_item(gpui_kit::component::ThemeColor::default())
                     })
                     .collect();
                 assert_eq!(
-                    githunk_plugin_review_api::review_view_popover_header_label(&pos, &ann),
+                    githunk_plugin_review_api::diff_popover_header_label(&pos, &ann),
                     "L2–L4"
                 );
             });
@@ -445,7 +446,7 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
             });
             cx.run_until_parked();
 
-            let remove_snippet_cb = cx.update(|_window, cx| {
+            cx.update(|_window, cx| {
                 let svc = review_runtime(&app, cx);
                 let comments = svc.active_draft_comments(cx);
                 assert_eq!(comments.len(), 1);
@@ -463,17 +464,19 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
                     2,
                     "both primary and extra snippet must project gutter annotations"
                 );
-                let composer = layer.composer.expect("composer stays open after appending");
-                assert_eq!(composer.snippets.len(), 2);
-                assert!(composer.snippets[0].is_primary);
-                assert!(!composer.snippets[1].is_primary);
-                layer.on_remove_snippet
+                assert_eq!(
+                    layer.editing_annotation_id.as_deref(),
+                    Some(comment.id.as_str()),
+                    "composer stays open editing the comment after appending"
+                );
             });
 
-            // 3. Remove the extra snippet and verify only the primary snippet remains.
-            cx.update(|window, cx| {
-                (remove_snippet_cb)(0, window, cx);
-            });
+            // 3. Remove the extra snippet button via the rendered popover UI and verify only the primary snippet remains.
+            cx.update(|window, cx| window.render_frame(cx));
+            let remove_btn = cx
+                .debug_bounds("review-popover-snippet-remove-0")
+                .expect("remove extra snippet button");
+            cx.simulate_click(remove_btn.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
 
             cx.update(|_window, cx| {

@@ -92,13 +92,13 @@ pub fn markdown_export_options_from_settings(
 /// The workbench shell consumes this service strictly as an optional plugin
 /// capability without owning any review state, drafts, or host bridge.
 pub trait ReviewRuntimeService {
-    /// Builds the diff gutter/popover overlay layer for the currently active
-    /// diff target, merging any extra plugin gutter annotations.
+    /// Builds the generic diff gutter/popover overlay layer for the currently
+    /// active diff target, merging any extra plugin gutter annotations.
     fn build_diff_layer(
         &self,
-        extra_annotations: Vec<ReviewAnnotationData>,
+        extra_annotations: Vec<DiffAnnotationItem>,
         cx: &mut App,
-    ) -> Option<ReviewDiffLayer>;
+    ) -> Option<DiffAnnotationLayer>;
 
     /// Renders the Code Review inspector pane `(header, body)` for the active
     /// commit/comparison target.
@@ -160,7 +160,7 @@ pub trait ReviewRuntimeService {
     fn open_popover(
         &self,
         anchor: gpui_kit::component::diff::DiffLinePosition,
-        mode: ReviewPopoverMode,
+        mode: DiffPopoverMode,
         window: &mut Window,
         cx: &mut App,
     );
@@ -211,7 +211,7 @@ pub trait ReviewRuntimeService {
     fn active_draft_comments(&self, cx: &App) -> Vec<ReviewComment>;
 
     /// Returns the currently open active popover, if any.
-    fn active_popover(&self, cx: &App) -> Option<ActiveReviewPopover>;
+    fn active_popover(&self, cx: &App) -> Option<ActiveDiffPopover>;
 }
 
 /// Service registry key exposing the plugin-owned [`ReviewRuntimeService`].

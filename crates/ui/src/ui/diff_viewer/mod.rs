@@ -48,26 +48,22 @@ pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{
     DIFF_OVERVIEW_MARKER_OPACITY, compute_overview_marker_fractions, first_diff_change_position,
 };
-pub use githunk_plugin_review_api::{
-    ReviewGutterMarkerKind, build_review_decorations, build_review_gutter_markers,
-    classify_review_gutter_marker, review_view_popover_header_label,
+pub use githunk_plugin_api::{
+    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
+    DiffOverlayRenderer, DiffPopoverMode, build_diff_decorations, build_diff_gutter_markers,
+    classify_diff_gutter_marker, diff_popover_header_label, format_diff_line_range_label,
 };
 pub use self::types::{
-    BeginLineCommentCallback, BlameAnnotatePreviousCallback, BlameCloseDetailCallback,
-    BlameOpenCommitCallback, BlameRowContextMenuCallback, BlameToggleLineCallback, BlameViewLayer,
-    CancelReviewCommentCallback, CodePointerCallbacks, ConflictApplyAllCallback,
-    ConflictModeCallback, ConflictStepCallback, ConflictViewLayer, CopyAnnotationCallback,
-    DeleteAnnotationCallback, DiffClickCallback, DiffCodeContextMenuCallback,
-    DiffCodeHoverExitCallback, DiffCodeMouseDownCallback, DiffCodeMouseUpCallback,
-    DiffInlineModeCallback, DiffLineClickCallback, DiffLineHoverCallback, DiffModeCallback,
-    DiffPatchCallback, DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback,
-    DiffStateCallback, DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,
-    DiffViewerCallbacks, DiffViewerProps, EditAnnotationCallback, FileHistoryRevisionCallback,
-    FileHistorySelectionCallback, FileHistoryViewLayer, JumpSnippetCallback, RemoveSnippetCallback,
-    ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData, ReviewSnippetChipData,
-    SaveReviewCommentCallback, SetReviewCategoryCallback, SetReviewSeverityCallback,
-    SplitEmptySide, StartAppendSnippetCallback, ToggleResolvedAnnotationCallback,
-    ToggleReviewPopoverCallback, split_empty_side,
+    BlameAnnotatePreviousCallback, BlameCloseDetailCallback, BlameOpenCommitCallback,
+    BlameRowContextMenuCallback, BlameToggleLineCallback, BlameViewLayer, CodePointerCallbacks,
+    ConflictApplyAllCallback, ConflictModeCallback, ConflictStepCallback, ConflictViewLayer,
+    DiffClickCallback, DiffCodeContextMenuCallback, DiffCodeHoverExitCallback,
+    DiffCodeMouseDownCallback, DiffCodeMouseUpCallback, DiffInlineModeCallback,
+    DiffLineClickCallback, DiffLineHoverCallback, DiffModeCallback, DiffPatchCallback,
+    DiffSaveResolvedCallback, DiffSelectHunkCallback, DiffSplitRatioCallback, DiffStateCallback,
+    DiffSubmoduleCallback, DiffSubmoduleConflictCallback, DiffTextHoverCallback,
+    DiffViewerCallbacks, DiffViewerProps, FileHistoryRevisionCallback,
+    FileHistorySelectionCallback, FileHistoryViewLayer, SplitEmptySide, split_empty_side,
 };
 pub use self::viewport::{
     BottomSpacerBounds, DIFF_BOTTOM_SCROLL_SPACE_FALLBACK, DIFF_BOTTOM_SPACER_ID,

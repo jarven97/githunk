@@ -14,10 +14,10 @@ use githunk_git_core::{
     CommitHistory, FileChange, GitCli, RepoSnapshot, load_commit_files, load_history, load_snapshot,
 };
 use githunk_plugin_review_api::{
-    ReviewCategory, ReviewRuntimeService, ReviewRuntimeServiceKey, ReviewSeverity,
+    ReviewAnnotationData, ReviewCategory, ReviewRuntimeService, ReviewRuntimeServiceKey,
+    ReviewSeverity,
 };
 use githunk_ui::state::repo_tab::RepoTab;
-use githunk_ui::ui::ReviewAnnotationData;
 use gpui_kit::component::Theme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};

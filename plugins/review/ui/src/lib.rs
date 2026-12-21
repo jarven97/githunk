@@ -34,9 +34,8 @@ use githunk_plugin_api::{
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
     REVIEW_REPORT_VIEW_ID, ReviewAddCommentCommand, ReviewAppendCommentCommand,
-    ReviewClearBookmarkCommand, ReviewDiffOverlayRendererKey, ReviewExportMultiRepoCommand,
-    ReviewFacadeServiceKey, ReviewInspectorRendererKey, ReviewMonthlyReportRendererKey,
-    ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
+    ReviewClearBookmarkCommand, ReviewExportMultiRepoCommand, ReviewFacadeServiceKey,
+    ReviewInspectorRendererKey, ReviewMonthlyReportRendererKey, ReviewRuntimeServiceKey, ReviewStartBranchBaseCommand, ReviewStartBranchIncrementalCommand,
     ReviewStoreServiceKey, ReviewToggleAnnotationsCommand,
 };
 use gpui_kit::assets::IconName;
@@ -150,9 +149,6 @@ impl WorkbenchPlugin for ReviewPlugin {
         ));
         registrar.provide_service::<ReviewFacadeServiceKey>(Rc::new(
             controller::PluginReviewFacade,
-        ));
-        registrar.provide_service::<ReviewDiffOverlayRendererKey>(Rc::new(
-            diff_overlay::PluginReviewDiffOverlayRenderer,
         ));
         registrar.provide_service::<ReviewInspectorRendererKey>(Rc::new(
             inspector::PluginReviewInspectorRenderer,
@@ -652,7 +648,6 @@ mod tests {
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
         assert!(host.services().has::<ReviewFacadeServiceKey>());
-        assert!(host.services().has::<ReviewDiffOverlayRendererKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
         assert!(
@@ -722,7 +717,6 @@ mod tests {
         assert!(!host.services().has::<ReviewStoreServiceKey>());
         assert!(!host.services().has::<ReviewRuntimeServiceKey>());
         assert!(!host.services().has::<ReviewFacadeServiceKey>());
-        assert!(!host.services().has::<ReviewDiffOverlayRendererKey>());
         assert!(!host.services().has::<ReviewInspectorRendererKey>());
         assert!(!host.services().has::<ReviewMonthlyReportRendererKey>());
         assert!(host.views_for_slot(ViewSlot::InspectorSection).is_empty());
@@ -742,7 +736,6 @@ mod tests {
         assert!(host.services().has::<ReviewStoreServiceKey>());
         assert!(host.services().has::<ReviewRuntimeServiceKey>());
         assert!(host.services().has::<ReviewFacadeServiceKey>());
-        assert!(host.services().has::<ReviewDiffOverlayRendererKey>());
         assert!(host.services().has::<ReviewInspectorRendererKey>());
         assert!(host.services().has::<ReviewMonthlyReportRendererKey>());
         assert!(

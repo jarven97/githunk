@@ -389,7 +389,7 @@ fn diff_search_input_supports_mouse_selection_after_diff_drag(cx: &mut gpui_kit:
                         selected_range: None,
                         search_overlays,
                         image_view: ImageViewState::default(),
-                        review: None,
+                        annotations: None,
                         blame: None,
                         file_history: None,
                         conflict: None,

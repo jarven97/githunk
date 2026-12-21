@@ -60,7 +60,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 assert!(branch_ids.contains(&ReviewClearBookmarkCommand::ID));
             });
             assert!(
-                app.update(cx, |app, cx| app.review_diff_layer(cx).is_some()),
+                app.update(cx, |app, cx| app.diff_annotation_layer(cx).is_some()),
                 "review diff gutter layer should be present while active"
             );
 
@@ -145,7 +145,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 );
             });
             assert!(
-                app.update(cx, |app, cx| app.review_diff_layer(cx).is_none()),
+                app.update(cx, |app, cx| app.diff_annotation_layer(cx).is_none()),
                 "review diff gutter layer should be None when disabled"
             );
 
@@ -217,7 +217,7 @@ fn disabling_review_plugin_removes_all_review_ui_menus_and_commands_and_reenabli
                 cx.debug_bounds("review-bar-header").is_some(),
                 "re-enabling review plugin should restore the right-side review pane"
             );
-            assert!(app.update(cx, |app, cx| app.review_diff_layer(cx).is_some()));
+            assert!(app.update(cx, |app, cx| app.diff_annotation_layer(cx).is_some()));
             let restored_diff_snap = cx
                 .update(|window, cx| {
                     app.update(cx, |app, cx| app.prepare_diff_context_menu(window, cx))

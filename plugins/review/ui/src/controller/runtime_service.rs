@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use githunk_plugin_review_api::{
-    ActiveReviewPopover, ReviewAnnotationData, ReviewCategory, ReviewComment, ReviewDiffLayer,
-    ReviewFacade, ReviewPopoverMode, ReviewRecord, ReviewRuntimeService, ReviewSeverity,
+    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffPopoverMode, ReviewCategory,
+    ReviewComment, ReviewFacade, ReviewRecord, ReviewRuntimeService, ReviewSeverity,
     ReviewVerdict,
 };
 use gpui_kit::component::diff::DiffLinePosition;
@@ -25,9 +25,9 @@ impl PluginReviewRuntimeService {
 impl ReviewRuntimeService for PluginReviewRuntimeService {
     fn build_diff_layer(
         &self,
-        extra_annotations: Vec<ReviewAnnotationData>,
+        extra_annotations: Vec<DiffAnnotationItem>,
         cx: &mut App,
-    ) -> Option<ReviewDiffLayer> {
+    ) -> Option<DiffAnnotationLayer> {
         self.controller
             .update(cx, |ctrl, cx| ctrl.build_diff_layer(extra_annotations, cx))
     }
@@ -105,7 +105,7 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
     fn open_popover(
         &self,
         anchor: DiffLinePosition,
-        mode: ReviewPopoverMode,
+        mode: DiffPopoverMode,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -192,7 +192,7 @@ impl ReviewRuntimeService for PluginReviewRuntimeService {
             .unwrap_or_default()
     }
 
-    fn active_popover(&self, cx: &App) -> Option<ActiveReviewPopover> {
+    fn active_popover(&self, cx: &App) -> Option<ActiveDiffPopover> {
         self.controller.read(cx).active_popover.clone()
     }
 }

@@ -38,8 +38,8 @@ pub use diff_search::{
     SideLinesCache, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
 };
 pub use diff_viewer::{
-    BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
-    DiffViewerProps, FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer,
+    BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffAnnotationItem,
+    DiffAnnotationLayer, DiffCodeContextMenuCallback, DiffViewerProps, FileHistoryViewLayer,
     clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub use editor_intelligence::{

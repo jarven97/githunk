@@ -16,7 +16,7 @@ use super::interaction::{
     SplitDividerDrag, selection_auto_scroll, split_divider_overlay, split_divider_pill_appearance,
 };
 use super::markdown::render_markdown_preview;
-use githunk_plugin_review_api::{build_review_decorations, build_review_gutter_markers};
+use githunk_plugin_api::{build_diff_decorations, build_diff_gutter_markers};
 
 use super::overview::render_diff_overview_strip;
 use super::submodule::render_submodule_diff;
@@ -52,7 +52,7 @@ pub(super) fn render_diff_content(
         mut decorations,
         search_overlays,
         image_view,
-        review,
+        annotations: annotation_layer,
         blame,
         conflict,
         ..
@@ -123,7 +123,7 @@ pub(super) fn render_diff_content(
         render_idea_blame_container(
             selected_path.as_deref(),
             blame_layer,
-            review.as_ref(),
+            annotation_layer.as_ref(),
             &span_highlights,
             &decorations,
             search_overlays,
@@ -172,22 +172,24 @@ pub(super) fn render_diff_content(
             .hunk_separator(DiffHunkSeparator::LineInfo)
             .span_highlights(span_highlights);
 
-        if let Some(layer) = review {
-            decorations.extend(build_review_decorations(
+        if let Some(layer) = annotation_layer {
+            decorations.extend(build_diff_decorations(
                 &layer.annotations,
                 layer.active_popover.as_ref(),
-                layer.composer.as_ref(),
+                layer.pending_range.as_ref(),
+                layer.pending_accent,
+                layer.editing_annotation_id.as_deref(),
                 colors,
             ));
-            let (mut markers, groups) = build_review_gutter_markers(
+            let (mut markers, groups) = build_diff_gutter_markers(
                 &layer.annotations,
                 layer.annotations_visible,
                 layer.active_popover.as_ref(),
             );
-            // Reserve a constant marker lane width throughout review mode so
+            // Reserve a constant marker lane width throughout annotation mode so
             // opening the first comment composer never shifts code horizontally.
             markers.push(DiffGutterMarker::new(
-                "__review-lane-reserve",
+                "__annotation-lane-reserve",
                 DiffLinePosition::new("", DiffSide::Modified, 1),
             ));
             let layer_rc = Rc::new(layer);

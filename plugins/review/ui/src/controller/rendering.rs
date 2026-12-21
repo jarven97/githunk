@@ -2,9 +2,11 @@ use std::path::Path;
 use std::rc::Rc;
 
 use githunk_plugin_review_api::{
-    ReviewAnnotationData, ReviewBarCallbacks, ReviewBarProps, ReviewDiffLayer,
-    ReviewInspectorRenderer, ReviewPopoverComposerData, ReviewPopoverMode, ReviewSnippetChipData,
+    DiffAnnotationItem, DiffAnnotationLayer, DiffPopoverMode, ReviewAnnotationData,
+    ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer, ReviewOverlayContext,
+    ReviewPopoverComposerData, ReviewSnippetChipData, review_severity_color,
 };
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::diff::{DiffLineRange, DiffSide};
 use gpui_kit::{AnyElement, Context};
 
@@ -13,17 +15,18 @@ use super::{CommentSelection, ReviewController};
 impl ReviewController {
     pub fn build_diff_layer(
         &self,
-        extra_annotations: Vec<ReviewAnnotationData>,
+        extra_annotations: Vec<DiffAnnotationItem>,
         cx: &mut Context<Self>,
-    ) -> Option<ReviewDiffLayer> {
+    ) -> Option<DiffAnnotationLayer> {
         let context = self.review_context(cx)?;
+        let colors = cx.theme().colors;
         let comments = self
             .drafts
             .get(&context.key)
             .map(|draft| draft.comments.clone())
             .unwrap_or_default();
         let ctrl_weak = cx.weak_entity();
-        let mut annotations: Vec<ReviewAnnotationData> = comments
+        let review_comments: Vec<ReviewAnnotationData> = comments
             .iter()
             .flat_map(|comment| {
                 comment.all_snippets().into_iter().filter_map(|snippet| {
@@ -51,6 +54,10 @@ impl ReviewController {
                 })
             })
             .collect();
+        let mut annotations: Vec<DiffAnnotationItem> = review_comments
+            .iter()
+            .map(|item| item.to_diff_item(colors))
+            .collect();
         annotations.extend(extra_annotations);
 
         let format_chip_label = |path: &str, start: usize, end: usize| -> String {
@@ -68,7 +75,7 @@ impl ReviewController {
         let composer = self
             .active_popover
             .as_ref()
-            .filter(|active| active.mode == ReviewPopoverMode::Compose)
+            .filter(|active| active.mode == DiffPopoverMode::Compose)
             .and_then(|active| {
                 let comment_input = self.comment_input.clone()?;
                 let pending = self.pending.as_ref()?;
@@ -155,7 +162,7 @@ impl ReviewController {
                 };
                 let anchor = &active.anchor;
                 let mut seen_ids = std::collections::HashSet::new();
-                let sibling_comments: Vec<ReviewAnnotationData> = annotations
+                let sibling_comments: Vec<ReviewAnnotationData> = review_comments
                     .iter()
                     .filter(|ann| {
                         !ann.id.starts_with("plugin:")
@@ -181,14 +188,20 @@ impl ReviewController {
                 })
             });
 
-        let renderer: Rc<dyn githunk_plugin_review_api::ReviewDiffOverlayRenderer> =
-            Rc::new(crate::diff_overlay::PluginReviewDiffOverlayRenderer);
+        let pending_range = composer.as_ref().and_then(|c| c.pending_range.clone());
+        let pending_accent = composer.as_ref().map(|c| {
+            if c.resolved {
+                colors.muted_foreground
+            } else {
+                review_severity_color(c.severity, colors)
+            }
+        });
+        let editing_annotation_id = composer
+            .as_ref()
+            .and_then(|c| c.editing_comment_id.clone());
 
-        Some(ReviewDiffLayer {
-            renderer,
-            annotations,
-            annotations_visible: self.annotations_visible,
-            active_popover: self.active_popover.clone(),
+        let overlay_ctx = Rc::new(ReviewOverlayContext {
+            review_comments,
             composer,
             on_toggle_popover: Rc::new({
                 let ctrl = ctrl_weak.clone();
@@ -295,6 +308,19 @@ impl ReviewController {
                     .ok();
                 }
             }),
+        });
+
+        let renderer: Rc<dyn githunk_plugin_review_api::DiffOverlayRenderer> =
+            Rc::new(crate::diff_overlay::PluginReviewDiffOverlayRenderer::new(overlay_ctx));
+
+        Some(DiffAnnotationLayer {
+            renderer,
+            annotations,
+            annotations_visible: self.annotations_visible,
+            active_popover: self.active_popover.clone(),
+            pending_range,
+            pending_accent,
+            editing_annotation_id,
         })
     }
 

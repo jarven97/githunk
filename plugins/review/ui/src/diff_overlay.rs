@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use githunk_plugin_review_api::{
-    ReviewAnnotationData, ReviewCategory, ReviewDiffLayer, ReviewDiffOverlayRenderer,
-    ReviewGutterMarkerKind, ReviewPopoverComposerData, ReviewPopoverMode, ReviewSeverity,
-    classify_review_gutter_marker, review_severity_color, review_severity_rank,
-    review_view_popover_header_label,
+    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
+    DiffOverlayRenderer, DiffPopoverMode, ReviewAnnotationData, ReviewCategory,
+    ReviewOverlayContext, ReviewPopoverComposerData, ReviewSeverity, classify_diff_gutter_marker,
+    diff_popover_header_label, review_severity_color, review_severity_rank,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -33,19 +33,62 @@ const REVIEW_CATEGORIES: [ReviewCategory; 7] = [
     ReviewCategory::General,
 ];
 
-pub(crate) struct PluginReviewDiffOverlayRenderer;
+pub(crate) struct PluginReviewDiffOverlayRenderer {
+    ctx: Rc<ReviewOverlayContext>,
+}
 
-impl ReviewDiffOverlayRenderer for PluginReviewDiffOverlayRenderer {
+impl PluginReviewDiffOverlayRenderer {
+    pub(crate) fn new(ctx: Rc<ReviewOverlayContext>) -> Self {
+        Self { ctx }
+    }
+}
+
+impl DiffOverlayRenderer for PluginReviewDiffOverlayRenderer {
     fn render_gutter_popover(
         &self,
         pos: &DiffLinePosition,
-        comments: &[ReviewAnnotationData],
-        layer: &Rc<ReviewDiffLayer>,
+        annotations: &[DiffAnnotationItem],
+        layer: &Rc<DiffAnnotationLayer>,
         row_height: Pixels,
         colors: ThemeColor,
         cx: &App,
     ) -> AnyElement {
-        render_review_gutter_popover(pos, comments, layer, row_height, colors, cx)
+        let comments: Vec<ReviewAnnotationData> = annotations
+            .iter()
+            .map(|item| {
+                self.ctx
+                    .review_comments
+                    .iter()
+                    .find(|c| {
+                        c.id == item.id
+                            && c.path == item.path
+                            && c.side == item.side
+                            && c.line == item.line
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| ReviewAnnotationData {
+                        id: item.id.clone(),
+                        path: item.path.clone(),
+                        side: item.side,
+                        line: item.line,
+                        end_line: item.end_line,
+                        severity: ReviewSeverity::Note,
+                        category: ReviewCategory::General,
+                        resolved: item.resolved,
+                        body: item.body.clone(),
+                    })
+            })
+            .collect();
+        render_review_gutter_popover(
+            pos,
+            annotations,
+            &comments,
+            layer.active_popover.as_ref(),
+            &self.ctx,
+            row_height,
+            colors,
+            cx,
+        )
     }
 }
 
@@ -70,10 +113,13 @@ fn category_label(category: ReviewCategory) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_review_gutter_popover(
     pos: &DiffLinePosition,
+    annotations: &[DiffAnnotationItem],
     comments: &[ReviewAnnotationData],
-    layer: &Rc<ReviewDiffLayer>,
+    active_popover: Option<&ActiveDiffPopover>,
+    overlay_ctx: &Rc<ReviewOverlayContext>,
     row_height: Pixels,
     colors: ThemeColor,
     cx: &App,
@@ -82,11 +128,8 @@ pub fn render_review_gutter_popover(
         DiffSide::Original => "orig",
         DiffSide::Modified => "mod",
     };
-    let is_open = layer
-        .active_popover
-        .as_ref()
-        .is_some_and(|active| &active.anchor == pos);
-    let active_mode = layer.active_popover.as_ref().map(|active| active.mode);
+    let is_open = active_popover.is_some_and(|active| &active.anchor == pos);
+    let active_mode = active_popover.map(|active| active.mode);
     let tint = if comments.is_empty() {
         colors.primary
     } else if let Some(highest) = comments
@@ -99,10 +142,10 @@ pub fn render_review_gutter_popover(
         colors.muted_foreground
     };
 
-    let marker_kind = classify_review_gutter_marker(pos, comments, layer.active_popover.as_ref());
+    let marker_kind = classify_diff_gutter_marker(pos, annotations, active_popover);
     let bar_color = tint.opacity(if is_open { 0.95 } else { 0.55 });
     let marker_visual: AnyElement = match marker_kind {
-        ReviewGutterMarkerKind::Anchor {
+        DiffGutterMarkerKind::Anchor {
             count,
             continues_above,
             continues_below,
@@ -146,14 +189,14 @@ pub fn render_review_gutter_popover(
                 )
             })
             .into_any_element(),
-        ReviewGutterMarkerKind::RangeMiddle => div()
+        DiffGutterMarkerKind::RangeMiddle => div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
             .child(div().w(px(2.5)).h_full().bg(bar_color))
             .into_any_element(),
-        ReviewGutterMarkerKind::RangeEnd => {
+        DiffGutterMarkerKind::RangeEnd => {
             let endpoint_color = tint.opacity(if is_open { 1.0 } else { 0.85 });
             div()
                 .relative()
@@ -196,10 +239,11 @@ pub fn render_review_gutter_popover(
     .rounded_xs()
     .child(marker_visual);
 
-    let on_toggle_popover = layer.on_toggle_popover.clone();
+    let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
     let pos_for_open = pos.clone();
     let pos_for_content = pos.clone();
-    let layer_for_content = Rc::clone(layer);
+    let ctx_for_content = Rc::clone(overlay_ctx);
+    let annotations_for_content: Vec<DiffAnnotationItem> = annotations.to_vec();
     let comments_for_content: Vec<ReviewAnnotationData> = comments.to_vec();
     let popover_id = ElementId::Name(
         format!(
@@ -209,14 +253,15 @@ pub fn render_review_gutter_popover(
         )
         .into(),
     );
-    let compose_focus = (is_open && active_mode == Some(ReviewPopoverMode::Compose))
+    let compose_focus = (is_open && active_mode == Some(DiffPopoverMode::Compose))
         .then(|| {
-            layer
+            overlay_ctx
                 .composer
                 .as_ref()
                 .map(|c| c.comment_input.read(cx).focus_handle(cx))
         })
         .flatten();
+    let active_mode_for_content = active_mode;
 
     let mut popover = Popover::new(popover_id)
         .anchor(Anchor::TopLeft)
@@ -234,23 +279,22 @@ pub fn render_review_gutter_popover(
     popover
         .content(move |_, _, cx| {
             let colors = cx.theme().colors;
-            let show_compose = layer_for_content
-                .active_popover
-                .as_ref()
-                .is_some_and(|active| active.mode == ReviewPopoverMode::Compose);
-            if show_compose && let Some(composer) = layer_for_content.composer.as_ref() {
+            if active_mode_for_content == Some(DiffPopoverMode::Compose)
+                && let Some(composer) = ctx_for_content.composer.as_ref()
+            {
                 return render_review_compose_popover_body(
                     &pos_for_content,
                     composer,
-                    &layer_for_content,
+                    &ctx_for_content,
                     colors,
                     cx,
                 );
             }
             render_review_view_popover_body(
                 &pos_for_content,
+                &annotations_for_content,
                 &comments_for_content,
-                &layer_for_content,
+                &ctx_for_content,
                 colors,
                 cx,
             )
@@ -260,17 +304,18 @@ pub fn render_review_gutter_popover(
 
 fn render_review_view_popover_body(
     pos: &DiffLinePosition,
+    annotations: &[DiffAnnotationItem],
     comments: &[ReviewAnnotationData],
-    layer: &Rc<ReviewDiffLayer>,
+    overlay_ctx: &Rc<ReviewOverlayContext>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
     let mono_font = cx.theme().mono_font_family.clone();
-    let on_begin_line = layer.on_begin_line_comment.clone();
-    let on_toggle_popover = layer.on_toggle_popover.clone();
+    let on_begin_line = overlay_ctx.on_begin_line_comment.clone();
+    let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
     let pos_for_add = pos.clone();
     let pos_for_close = pos.clone();
-    let header_range = review_view_popover_header_label(pos, comments);
+    let header_range = diff_popover_header_label(pos, annotations);
     let header_range_tooltip = header_range.clone();
 
     div()
@@ -353,10 +398,10 @@ fn render_review_view_popover_body(
                     let id_resolve = item.id.clone();
                     let id_edit = item.id.clone();
                     let id_delete = item.id.clone();
-                    let on_copy = layer.on_copy.clone();
-                    let on_resolve = layer.on_toggle_resolved.clone();
-                    let on_edit = layer.on_edit.clone();
-                    let on_delete = layer.on_delete.clone();
+                    let on_copy = overlay_ctx.on_copy.clone();
+                    let on_resolve = overlay_ctx.on_toggle_resolved.clone();
+                    let on_edit = overlay_ctx.on_edit.clone();
+                    let on_delete = overlay_ctx.on_delete.clone();
                     let resolve_tip = if item.resolved {
                         rust_i18n::t!("inspector.comment_unresolve").into_owned()
                     } else {
@@ -492,15 +537,15 @@ fn render_review_view_popover_body(
 fn render_review_compose_popover_body(
     pos: &DiffLinePosition,
     composer: &ReviewPopoverComposerData,
-    layer: &Rc<ReviewDiffLayer>,
+    overlay_ctx: &Rc<ReviewOverlayContext>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
     let mono_font = cx.theme().mono_font_family.clone();
-    let on_cancel_top = layer.on_cancel_comment.clone();
-    let on_cancel_btn = layer.on_cancel_comment.clone();
-    let on_save = layer.on_save_comment.clone();
-    let on_begin_line = layer.on_begin_line_comment.clone();
+    let on_cancel_top = overlay_ctx.on_cancel_comment.clone();
+    let on_cancel_btn = overlay_ctx.on_cancel_comment.clone();
+    let on_save = overlay_ctx.on_save_comment.clone();
+    let on_begin_line = overlay_ctx.on_begin_line_comment.clone();
     let pos_for_add = pos.clone();
     let save_label = if composer.is_editing {
         rust_i18n::t!("popover.comment_update").into_owned()
@@ -557,9 +602,9 @@ fn render_review_compose_popover_body(
                             let id_copy = id.clone();
                             let id_resolve = id.clone();
                             let id_delete = id.clone();
-                            let on_copy = layer.on_copy.clone();
-                            let on_resolve = layer.on_toggle_resolved.clone();
-                            let on_delete = layer.on_delete.clone();
+                            let on_copy = overlay_ctx.on_copy.clone();
+                            let on_resolve = overlay_ctx.on_toggle_resolved.clone();
+                            let on_delete = overlay_ctx.on_delete.clone();
                             row.child(
                                 Button::new(ElementId::Name(
                                     format!("review-popover-copy:{id}").into(),
@@ -636,7 +681,7 @@ fn render_review_compose_popover_body(
                                 review_severity_color(item.severity, colors)
                             };
                             let id_for_edit = item.id.clone();
-                            let on_edit = layer.on_edit.clone();
+                            let on_edit = overlay_ctx.on_edit.clone();
                             Button::new(ElementId::Name(
                                 format!("review-popover-switch:{}", item.id).into(),
                             ))
@@ -672,7 +717,7 @@ fn render_review_compose_popover_body(
         })
         .child({
             let append_label = rust_i18n::t!("popover.append_snippet").into_owned();
-            let on_start_append = layer.on_start_append_snippet.clone();
+            let on_start_append = overlay_ctx.on_start_append_snippet.clone();
             div()
                 .flex()
                 .items_center()
@@ -682,10 +727,10 @@ fn render_review_compose_popover_body(
                     let jump_path = snippet.path.clone();
                     let jump_side = snippet.side;
                     let jump_line = snippet.start_line;
-                    let on_jump = layer.on_jump_snippet.clone();
+                    let on_jump = overlay_ctx.on_jump_snippet.clone();
                     let is_primary = snippet.is_primary;
                     let extra_ix = idx.saturating_sub(1);
-                    let on_remove = layer.on_remove_snippet.clone();
+                    let on_remove = overlay_ctx.on_remove_snippet.clone();
                     div()
                         .flex()
                         .items_center()
@@ -746,7 +791,7 @@ fn render_review_compose_popover_body(
         })
         .child(div().flex().items_center().flex_wrap().gap_1().children(
             REVIEW_SEVERITIES.into_iter().map(|severity| {
-                let on_set = layer.on_set_severity.clone();
+                let on_set = overlay_ctx.on_set_severity.clone();
                 let active = composer.severity == severity;
                 let accent = review_severity_color(severity, colors);
                 Button::new(ElementId::Name(
@@ -769,7 +814,7 @@ fn render_review_compose_popover_body(
         ))
         .child(div().flex().items_center().flex_wrap().gap_1().children(
             REVIEW_CATEGORIES.into_iter().map(|category| {
-                let on_set = layer.on_set_category.clone();
+                let on_set = overlay_ctx.on_set_category.clone();
                 let active = composer.category == category;
                 Button::new(ElementId::Name(
                     format!("review-popover-cat:{category:?}").into(),
