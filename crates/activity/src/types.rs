@@ -552,18 +552,66 @@ impl ActivityLabels {
     }
 }
 
-pub fn format_bytes_human(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * 1024;
-    if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{:.1} KB", bytes as f64 / KB as f64)
-    } else {
-        format!("{bytes} B")
-    }
-}
+pub use githunk_core::format_bytes_human;
 
 pub fn unique_non_empty_paths(paths: &[PathBuf]) -> HashSet<PathBuf> {
     paths.iter().cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+
+    use super::*;
+
+    #[test]
+    fn activity_preferences_defaults_are_stable() {
+        let prefs = ActivityPreferences::default();
+        assert_eq!(prefs.branch_scope, ActivityBranchScope::LocalBranchesAndHead);
+        assert!(!prefs.include_merges);
+        assert_eq!(prefs.week_start, ActivityWeekStart::Sunday);
+        assert_eq!(prefs.date_basis, ActivityDateBasis::AuthorDate);
+        assert!(prefs.use_mailmap);
+        assert_eq!(prefs.large_commit_threshold, 500);
+        assert!(prefs.author_alias_groups.is_empty());
+    }
+
+    #[test]
+    fn activity_labels_format_ranges_and_metrics() {
+        let labels = ActivityLabels::localized();
+        assert_eq!(
+            labels.format_time_range(ActivityTimeRange::Year(2026)),
+            "2026"
+        );
+        assert_eq!(
+            labels.format_time_range(ActivityTimeRange::Month {
+                year: 2026,
+                month: 4
+            }),
+            "2026-04"
+        );
+        assert_eq!(
+            labels.format_time_range(ActivityTimeRange::Custom {
+                start: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+                end: NaiveDate::from_ymd_opt(2026, 1, 9).unwrap(),
+            }),
+            "2026-01-02 - 2026-01-09"
+        );
+        assert_eq!(
+            labels.metric_value_label(3, 120, 45, ActivityMetric::Lines),
+            "+120 / -45"
+        );
+    }
+
+    #[test]
+    fn unique_non_empty_paths_deduplicates_paths() {
+        let set = unique_non_empty_paths(&[
+            PathBuf::from("/repo/a"),
+            PathBuf::from("/repo/b"),
+            PathBuf::from("/repo/a"),
+        ]);
+        assert_eq!(set.len(), 2);
+        assert!(set.contains(&PathBuf::from("/repo/a")));
+        assert!(set.contains(&PathBuf::from("/repo/b")));
+    }
 }

@@ -426,4 +426,61 @@ mod tests {
         assert!(args.contains(&"--".to_owned()));
         assert!(args.iter().any(|a| a.contains("proxy --socket")));
     }
+
+    #[test]
+    fn parse_oid_hex_str_validates_40_hex_chars() {
+        let valid = "0123456789abcdef0123456789abcdef01234567";
+        let parsed = parse_oid_hex_str(valid).expect("valid 40-char sha1");
+        assert_eq!(parsed[0], 0x01);
+        assert_eq!(parsed[19], 0x67);
+        assert!(parse_oid_hex_str("short").is_none());
+        assert!(parse_oid_hex_str("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_none());
+    }
+
+    #[test]
+    fn build_repo_badge_status_summarizes_dirty_counts_and_ahead_behind() {
+        use githunk_core::{ChangeKind, FileChange, RefInfo, RefKind};
+
+        let refs = vec![RefInfo {
+            name: "main".to_owned(),
+            full_name: "refs/heads/main".to_owned(),
+            kind: RefKind::LocalBranch,
+            target_oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            is_head: true,
+            upstream: Some("origin/main".to_owned()),
+            ahead: 2,
+            behind: 1,
+        }];
+        let changes = vec![
+            FileChange {
+                path: PathBuf::from("a.rs"),
+                old_path: None,
+                staged: Some(ChangeKind::Modified),
+                unstaged: None,
+            },
+            FileChange {
+                path: PathBuf::from("b.rs"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Untracked),
+            },
+        ];
+        let ctx = RepoContext {
+            work_dir: PathBuf::from("/tmp/repo"),
+            git_dir: PathBuf::from("/tmp/repo/.git"),
+            common_dir: PathBuf::from("/tmp/repo/.git"),
+            parent_stack: Vec::new(),
+        };
+        let badge = build_repo_badge_status(
+            &ctx,
+            Some("0123456789abcdef0123456789abcdef01234567"),
+            &refs,
+            &changes,
+        );
+        assert_eq!(badge.branch.as_deref(), Some("main"));
+        assert_eq!(badge.ahead, 2);
+        assert_eq!(badge.behind, 1);
+        assert_eq!(badge.staged, 1);
+        assert_eq!(badge.untracked, 1);
+    }
 }

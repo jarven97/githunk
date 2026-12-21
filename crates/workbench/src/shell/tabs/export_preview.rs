@@ -122,7 +122,7 @@ pub fn open_markdown_preview_dialog(
     cx: &mut App,
 ) {
     let md_shared: SharedString = markdown.clone().into();
-    let dialog_title = crate::t!("review.preview_title", name = title).to_string();
+    let dialog_title = crate::t!("markdown_preview.title", name = title).to_string();
     let dialog_id = Rc::new(std::cell::Cell::new(None));
     let dialog_id_for_close = dialog_id.clone();
     let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
@@ -161,7 +161,7 @@ pub fn open_markdown_preview_dialog(
                     .child(
                         Button::new("workbench-preview-copy")
                             .icon(Icon::new(AssetIconName::Copy))
-                            .label(crate::t!("review.copy_markdown").to_string())
+                            .label(crate::t!("markdown_preview.copy").to_string())
                             .ghost()
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
@@ -172,7 +172,7 @@ pub fn open_markdown_preview_dialog(
                     .child(
                         Button::new("workbench-preview-export")
                             .icon(Icon::new(AssetIconName::Download))
-                            .label(crate::t!("review.export_markdown").to_string())
+                            .label(crate::t!("markdown_preview.export").to_string())
                             .secondary()
                             .on_click(move |_, _, cx| {
                                 export_file_bytes_with_host(

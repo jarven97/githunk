@@ -3,7 +3,7 @@ use super::*;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
 };
-use githunk_activity::format_bytes_human;
+use githunk_core::format_bytes_human;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{SettingGroup, SettingItem, SettingPage};

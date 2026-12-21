@@ -1,22 +1,39 @@
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct SidebarEntryRenderCtx<'a> {
+    pub(crate) entry: SidebarEntry,
+    pub(crate) element_id: ElementId,
+    pub(crate) selected: bool,
+    pub(crate) compact: bool,
+    pub(crate) search_query: &'a str,
+    pub(crate) search_options: githunk_core::SearchOptions,
+    pub(crate) visibility: &'a HistoryVisibility,
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) host: SidebarHost,
+    pub(crate) on_select: SelectSidebarEntry,
+    pub(crate) owner: WeakEntity<SidebarView>,
+    pub(crate) context_menu_entry: Option<ElementId>,
+}
+
 pub(crate) fn render_entry<V: Render>(
-    entry: SidebarEntry,
-    element_id: ElementId,
-    selected: bool,
-    compact: bool,
-    search_query: &str,
-    search_options: githunk_core::SearchOptions,
-    visibility: &HistoryVisibility,
-    tab: Entity<RepoTab>,
-    host: SidebarHost,
-    on_select: SelectSidebarEntry,
-    owner: WeakEntity<SidebarView>,
-    context_menu_entry: Option<ElementId>,
+    ctx: SidebarEntryRenderCtx<'_>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> gpui_kit::AnyElement {
+    let SidebarEntryRenderCtx {
+        entry,
+        element_id,
+        selected,
+        compact,
+        search_query,
+        search_options,
+        visibility,
+        tab,
+        host,
+        on_select,
+        owner,
+        context_menu_entry,
+    } = ctx;
     let colors = cx.theme().colors;
     let row_group: SharedString = format!("sidebar-row:{element_id:?}").into();
     let menu_open = context_menu_entry.as_ref() == Some(&entry.id);
@@ -712,17 +729,19 @@ pub fn render_collapsed(
                                     ),
                             )
                             .child(render_entries(
-                                &flyout_key,
-                                group,
-                                entries,
-                                visible_indices,
-                                visible_sizes,
-                                scroll_handle,
-                                selected_id,
-                                flyout_actions,
-                                flyout_view.clone(),
-                                context_menu_entry,
-                                SidebarScope::Rail,
+                                SidebarEntriesRenderCtx {
+                                    key: &flyout_key,
+                                    group,
+                                    entries,
+                                    visible_indices,
+                                    sizes: visible_sizes,
+                                    scroll_handle,
+                                    selected_id,
+                                    actions: flyout_actions,
+                                    owner: flyout_view.clone(),
+                                    context_menu_entry,
+                                    scope: SidebarScope::Rail,
+                                },
                                 cx,
                             ))
                     }),

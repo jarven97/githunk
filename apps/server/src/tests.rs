@@ -926,3 +926,60 @@ async fn web_static_handler_serves_embedded_assets() {
         assert_eq!(root_resp.status(), StatusCode::NOT_FOUND);
     }
 }
+
+#[test]
+fn disable_terminal_overrides_loopback_and_allow_terminal() {
+    let loopback: SocketAddr = "127.0.0.1:4173".parse().unwrap();
+    let all_ifaces: SocketAddr = "0.0.0.0:4173".parse().unwrap();
+
+    // Loopback enables terminal by default unless --disable-terminal or --read-only is set.
+    assert!(resolve_effective_allow_terminal(
+        false,
+        false,
+        false,
+        Some(loopback)
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        false,
+        true,
+        Some(loopback)
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        true,
+        true,
+        Some(loopback)
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        true,
+        true,
+        false,
+        Some(loopback)
+    ));
+
+    // Non-loopback requires explicit --allow-terminal and still respects --disable-terminal.
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        false,
+        false,
+        Some(all_ifaces)
+    ));
+    assert!(resolve_effective_allow_terminal(
+        false,
+        true,
+        false,
+        Some(all_ifaces)
+    ));
+    assert!(!resolve_effective_allow_terminal(
+        false,
+        true,
+        true,
+        Some(all_ifaces)
+    ));
+
+    // Daemon mode (listen = None) requires explicit --allow-terminal and respects --disable-terminal.
+    assert!(!resolve_effective_allow_terminal(false, false, false, None));
+    assert!(resolve_effective_allow_terminal(false, true, false, None));
+    assert!(!resolve_effective_allow_terminal(false, true, true, None));
+}

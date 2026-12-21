@@ -132,3 +132,33 @@ fn parse_desktop_bundle_args_supports_plugins_and_packaging_flags() {
     assert_eq!(opts.package_out, Some(PathBuf::from("dist/custom")));
     assert_eq!(opts.package_name.as_deref(), Some("GitHunk-custom"));
 }
+
+#[test]
+fn plugin_matrix_builds_expected_desktop_and_web_steps() {
+    let default_opts = plugin_matrix::parse_plugin_matrix_args(&[]).unwrap();
+    let steps = plugin_matrix::build_plugin_matrix_steps(&default_opts);
+    // 1 no-default-features + 9 desktop features + 1 no-default-features + 5 web features = 16
+    assert_eq!(steps.len(), 16);
+    assert_eq!(steps[0].label, "githunk --no-default-features");
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.label == "githunk --no-default-features --features plugin-review")
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.label == "githunk-web --no-default-features --features plugin-pet")
+    );
+
+    let desktop_tests =
+        plugin_matrix::parse_plugin_matrix_args(&args(&["--desktop-only", "--with-tests"]))
+            .unwrap();
+    let dt_steps = plugin_matrix::build_plugin_matrix_steps(&desktop_tests);
+    assert_eq!(dt_steps.len(), 11);
+    assert_eq!(dt_steps[1].label, "githunk --no-default-features (tests)");
+
+    assert!(
+        plugin_matrix::parse_plugin_matrix_args(&args(&["--desktop-only", "--web-only"])).is_err()
+    );
+}

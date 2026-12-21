@@ -1,6 +1,6 @@
 use super::*;
 
-use githunk_activity::format_bytes_human;
+use githunk_core::format_bytes_human;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

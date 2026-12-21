@@ -1,16 +1,27 @@
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct SidebarPanelHeaderCtx {
+    pub(crate) id: ElementId,
+    pub(crate) group: SidebarGroup,
+    pub(crate) count: usize,
+    pub(crate) actions: SidebarActions,
+    pub(crate) owner: Entity<SidebarView>,
+    pub(crate) context_menu_entry: Option<ElementId>,
+}
+
 pub(crate) fn render_panel_header<V: Render>(
-    id: ElementId,
-    group: SidebarGroup,
-    count: usize,
-    actions: SidebarActions,
-    owner: Entity<SidebarView>,
-    context_menu_entry: Option<ElementId>,
+    ctx: SidebarPanelHeaderCtx,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> gpui_kit::AnyElement {
+    let SidebarPanelHeaderCtx {
+        id,
+        group,
+        count,
+        actions,
+        owner,
+        context_menu_entry,
+    } = ctx;
     let colors = cx.theme().colors;
     let tab = actions.tab.clone();
     let host = actions.host.clone();
@@ -236,7 +247,6 @@ pub(crate) fn render_panel_header<V: Render>(
     header.into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_header(
     id: ElementId,
     group: SidebarGroup,

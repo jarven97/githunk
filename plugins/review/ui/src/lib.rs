@@ -823,4 +823,36 @@ mod tests {
             SettingFieldKind::Bool { default: true }
         ));
     }
+
+    #[test]
+    fn review_ui_helper_functions_handle_submodules_and_verdicts() {
+        use std::path::{Path, PathBuf};
+
+        assert_eq!(format_review_repo_breadcrumb("githunk", None), "githunk");
+        assert_eq!(format_review_repo_breadcrumb("githunk", Some("  ")), "githunk");
+        assert_eq!(
+            format_review_repo_breadcrumb("githunk", Some("libs/core")),
+            "githunk / libs/core"
+        );
+
+        let root = Path::new("/tmp/repo");
+        assert_eq!(join_safe_submodule_dir(root, None), Some(PathBuf::from("/tmp/repo")));
+        assert_eq!(
+            join_safe_submodule_dir(root, Some("sub/mod")),
+            Some(PathBuf::from("/tmp/repo/sub/mod"))
+        );
+        assert_eq!(join_safe_submodule_dir(root, Some("../escape")), None);
+        assert_eq!(join_safe_submodule_dir(root, Some("/abs/escape")), None);
+
+        assert_eq!(
+            submodule_relative_path(root, Path::new("/tmp/repo/sub/mod"), false),
+            None
+        );
+        assert_eq!(
+            submodule_relative_path(root, Path::new("/tmp/repo/sub/mod"), true),
+            Some("sub/mod".to_owned())
+        );
+
+        assert_eq!(smart_default_verdict(&[]), ReviewVerdict::Approved);
+    }
 }

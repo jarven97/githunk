@@ -251,3 +251,131 @@ pub trait WorkspaceStoreBackend: Send + Sync {
 
     fn save_workspaces(&self, store: &githunk_core::WorkspaceStore) -> Result<(), BackendError>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MinimalRepoBackend(RepoContext);
+
+    impl RepoBackend for MinimalRepoBackend {
+        fn context(&self) -> &RepoContext {
+            &self.0
+        }
+
+        fn list_changes(&self) -> Result<Vec<FileChange>, BackendError> {
+            Ok(Vec::new())
+        }
+
+        fn head_hex(&self) -> Result<Option<String>, BackendError> {
+            Ok(None)
+        }
+
+        fn stage_file(&self, _path: &Path) -> Result<(), BackendError> {
+            Ok(())
+        }
+
+        fn unstage_file(&self, _path: &Path) -> Result<(), BackendError> {
+            Ok(())
+        }
+
+        fn commit(&self, _message: &str) -> Result<(), BackendError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn backend_error_stderr_text_and_io_conversion() {
+        assert_eq!(
+            BackendError::Git("fatal: bad revision".into()).stderr_text(),
+            "fatal: bad revision"
+        );
+        assert_eq!(
+            BackendError::NotFound("missing.txt".into()).stderr_text(),
+            "missing.txt"
+        );
+        assert_eq!(BackendError::Cancelled.stderr_text(), "");
+        assert_eq!(BackendError::Transport("timeout".into()).stderr_text(), "");
+
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let converted: BackendError = io_err.into();
+        assert!(matches!(converted, BackendError::Io(ref s) if s.contains("denied")));
+    }
+
+    #[test]
+    fn noop_activity_backend_returns_empty_and_unsupported() {
+        let noop = NoopActivityBackend;
+        let ctx = RepoContext {
+            work_dir: PathBuf::from("/tmp/repo"),
+            git_dir: PathBuf::from("/tmp/repo/.git"),
+            common_dir: PathBuf::from("/tmp/repo/.git"),
+            parent_stack: Vec::new(),
+        };
+        assert!(
+            noop.resolve_repositories(&[PathBuf::from("/tmp/repo")])
+                .is_empty()
+        );
+        assert!(
+            noop.read_configured_user_emails(&[PathBuf::from("/tmp/repo")])
+                .is_empty()
+        );
+        assert!(matches!(
+            noop.scan_headers_incremental(&ctx, &ActivityBranchScope::HeadOnly, false, None),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            noop.scan_line_stats_for_oids(&ctx, &[]),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            noop.scan_line_stats_since(&ctx, &ActivityBranchScope::HeadOnly, None),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            noop.load_commits_summary(&ctx, &[], false),
+            Err(BackendError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn repo_backend_default_methods_return_unsupported() {
+        let backend = MinimalRepoBackend(RepoContext {
+            work_dir: PathBuf::from("/tmp/repo"),
+            git_dir: PathBuf::from("/tmp/repo/.git"),
+            common_dir: PathBuf::from("/tmp/repo/.git"),
+            parent_stack: Vec::new(),
+        });
+        assert!(matches!(
+            backend.list_refs(),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.list_stashes(),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.list_worktrees(),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.list_submodules(),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.list_commits(10),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.fetch(true),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.pull(false),
+            Err(BackendError::Unsupported(_))
+        ));
+        assert!(matches!(
+            backend.push(false),
+            Err(BackendError::Unsupported(_))
+        ));
+    }
+}

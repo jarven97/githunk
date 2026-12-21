@@ -1,4 +1,5 @@
 mod refresh;
+mod refresh_fetch;
 #[cfg(test)]
 mod tests;
 mod watcher;

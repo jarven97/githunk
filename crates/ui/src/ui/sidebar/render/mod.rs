@@ -73,7 +73,6 @@ pub(super) fn sidebar_skeleton() -> gpui_kit::AnyElement {
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_sidebar<V: Render>(
     view_entity: Entity<SidebarView>,
     tab_entity: Entity<RepoTab>,
@@ -173,12 +172,14 @@ pub(super) fn render_sidebar<V: Render>(
             .into_any_element()
     } else {
         render_panel_header(
-            header_id(data.key.tab_id, group),
-            group,
-            match_count,
-            actions.clone(),
-            view_entity.clone(),
-            data.context_menu_entry.clone(),
+            SidebarPanelHeaderCtx {
+                id: header_id(data.key.tab_id, group),
+                group,
+                count: match_count,
+                actions: actions.clone(),
+                owner: view_entity.clone(),
+                context_menu_entry: data.context_menu_entry.clone(),
+            },
             window,
             cx,
         )
@@ -229,17 +230,19 @@ pub(super) fn render_sidebar<V: Render>(
                 .min_h_0()
                 .py_1()
                 .child(render_entries(
-                    data.key,
-                    target_group,
-                    group_cache.entries.clone(),
-                    group_cache.visible_indices.clone(),
-                    group_cache.visible_sizes.clone(),
-                    group_cache.scroll_handle.clone(),
-                    data.selected_id.clone(),
-                    actions.clone(),
-                    view_entity.clone(),
-                    data.context_menu_entry.clone(),
-                    SidebarScope::Inline,
+                    SidebarEntriesRenderCtx {
+                        key: data.key,
+                        group: target_group,
+                        entries: group_cache.entries.clone(),
+                        visible_indices: group_cache.visible_indices.clone(),
+                        sizes: group_cache.visible_sizes.clone(),
+                        scroll_handle: group_cache.scroll_handle.clone(),
+                        selected_id: data.selected_id.clone(),
+                        actions: actions.clone(),
+                        owner: view_entity.clone(),
+                        context_menu_entry: data.context_menu_entry.clone(),
+                        scope: SidebarScope::Inline,
+                    },
                     cx,
                 ))
                 .into_any_element()
@@ -513,21 +516,37 @@ pub(super) fn render_sidebar<V: Render>(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct SidebarEntriesRenderCtx<'a> {
+    pub(super) key: &'a SidebarKey,
+    pub(super) group: SidebarGroup,
+    pub(super) entries: Rc<Vec<SidebarEntry>>,
+    pub(super) visible_indices: Rc<Vec<usize>>,
+    pub(super) sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
+    pub(super) scroll_handle: VirtualListScrollHandle,
+    pub(super) selected_id: Option<ElementId>,
+    pub(super) actions: SidebarActions,
+    pub(super) owner: Entity<SidebarView>,
+    pub(super) context_menu_entry: Option<ElementId>,
+    pub(super) scope: SidebarScope,
+}
+
 pub(super) fn render_entries<V: Render>(
-    key: &SidebarKey,
-    group: SidebarGroup,
-    entries: Rc<Vec<SidebarEntry>>,
-    visible_indices: Rc<Vec<usize>>,
-    sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
-    scroll_handle: VirtualListScrollHandle,
-    selected_id: Option<ElementId>,
-    actions: SidebarActions,
-    owner: Entity<SidebarView>,
-    context_menu_entry: Option<ElementId>,
-    scope: SidebarScope,
+    ctx: SidebarEntriesRenderCtx<'_>,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
+    let SidebarEntriesRenderCtx {
+        key,
+        group,
+        entries,
+        visible_indices,
+        sizes,
+        scroll_handle,
+        selected_id,
+        actions,
+        owner,
+        context_menu_entry,
+        scope,
+    } = ctx;
     let tab = actions.tab;
     let host = actions.host;
     let on_select = actions.on_select;
@@ -570,18 +589,20 @@ pub(super) fn render_entries<V: Render>(
                                 .filter_map(|&index| entries.get(index))
                                 .map(|entry| {
                                     render_entry(
-                                        entry.clone(),
-                                        scope.id(entry.id.clone()),
-                                        selected_id.as_ref() == Some(&entry.id),
-                                        compact,
-                                        search_query.as_ref(),
-                                        search_options,
-                                        &visibility,
-                                        tab.clone(),
-                                        host.clone(),
-                                        on_select.clone(),
-                                        owner.downgrade(),
-                                        context_menu_entry.clone(),
+                                        SidebarEntryRenderCtx {
+                                            entry: entry.clone(),
+                                            element_id: scope.id(entry.id.clone()),
+                                            selected: selected_id.as_ref() == Some(&entry.id),
+                                            compact,
+                                            search_query: search_query.as_ref(),
+                                            search_options,
+                                            visibility: &visibility,
+                                            tab: tab.clone(),
+                                            host: host.clone(),
+                                            on_select: on_select.clone(),
+                                            owner: owner.downgrade(),
+                                            context_menu_entry: context_menu_entry.clone(),
+                                        },
                                         window,
                                         cx,
                                     )

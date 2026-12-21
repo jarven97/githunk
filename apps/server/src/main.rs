@@ -52,6 +52,9 @@ enum Command {
         /// Allow remote terminal command execution (requires writable mode).
         #[arg(long)]
         allow_terminal: bool,
+        /// Explicitly disable remote terminal command execution (overrides --allow-terminal).
+        #[arg(long)]
+        disable_terminal: bool,
     },
     /// Serve the Web frontend and binary WebSocket RPC endpoint.
     Web {
@@ -76,10 +79,25 @@ enum Command {
         /// Allow remote terminal command execution (requires writable mode; disabled by default on non-loopback).
         #[arg(long)]
         allow_terminal: bool,
+        /// Explicitly disable remote terminal command execution (even on loopback addresses).
+        #[arg(long)]
+        disable_terminal: bool,
         /// Trust reverse-proxy headers (X-Forwarded-For / X-Forwarded-Proto) for rate limiting and Secure cookies.
         #[arg(long)]
         trust_proxy: bool,
     },
+}
+
+fn resolve_effective_allow_terminal(
+    read_only: bool,
+    allow_terminal: bool,
+    disable_terminal: bool,
+    listen: Option<SocketAddr>,
+) -> bool {
+    if read_only || disable_terminal {
+        return false;
+    }
+    allow_terminal || listen.is_some_and(|addr| addr.ip().is_loopback())
 }
 
 fn resolve_web_root(listen: SocketAddr, root: Option<PathBuf>) -> Result<Option<PathBuf>> {
@@ -122,16 +140,23 @@ async fn main() -> Result<()> {
             auth_token_file,
             trust_repo_hooks,
             allow_terminal,
+            disable_terminal,
         } => {
             raise_file_descriptor_headroom();
             let resolved_token =
                 auth::resolve_daemon_auth_token(auth_token, auth_token_file.as_deref())?;
+            let effective_allow_terminal = resolve_effective_allow_terminal(
+                read_only,
+                allow_terminal,
+                disable_terminal,
+                None,
+            );
             let state = ServerState::new(ServerConfig {
                 allowed_root: root,
                 read_only,
                 auth_token: resolved_token,
                 trust_repo_hooks,
-                allow_terminal,
+                allow_terminal: effective_allow_terminal,
             });
             daemon::run_daemon(&socket, state).await
         }
@@ -144,6 +169,7 @@ async fn main() -> Result<()> {
             without_connection_token,
             trust_repo_hooks,
             allow_terminal,
+            disable_terminal,
             trust_proxy,
         } => {
             let allowed_root = resolve_web_root(listen, root)?;
@@ -160,8 +186,12 @@ async fn main() -> Result<()> {
                 eprintln!("GitHunk Web listening on {listen}");
                 eprintln!("Connection token (enter in browser sign-in prompt): {token}");
             }
-            let effective_allow_terminal =
-                !read_only && (allow_terminal || listen.ip().is_loopback());
+            let effective_allow_terminal = resolve_effective_allow_terminal(
+                read_only,
+                allow_terminal,
+                disable_terminal,
+                Some(listen),
+            );
             let state = ServerState::new(ServerConfig {
                 allowed_root,
                 read_only,

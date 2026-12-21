@@ -1258,6 +1258,9 @@ review.hide_annotations: Hide annotation markers
 review.show_annotations: Show annotation markers
 review.preview_markdown: Preview Markdown
 review.preview_title: "Review Preview · %{name}"
+markdown_preview.title: "Preview · %{name}"
+markdown_preview.copy: Copy Markdown
+markdown_preview.export: "Export as Markdown File…"
 review.multi_export.button_tooltip: Merge & Export Multi-Repo Review Drafts (Markdown)…
 review.multi_export.dialog_title: Export Multi-Repo Review Drafts
 review.multi_export.description: Select review drafts across repositories to combine into a single Markdown review report.

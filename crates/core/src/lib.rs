@@ -89,3 +89,35 @@ pub use review_types::{
     ReviewAuthorRef, ReviewCategory, ReviewCodeSnippet, ReviewComment, ReviewSeverity,
     ReviewVerdict,
 };
+
+/// Format a byte count into a compact human-readable string (B, KB, MB, GB).
+pub fn format_bytes_human(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.2} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_bytes_human;
+
+    #[test]
+    fn format_bytes_human_scales_across_units() {
+        assert_eq!(format_bytes_human(0), "0 B");
+        assert_eq!(format_bytes_human(512), "512 B");
+        assert_eq!(format_bytes_human(1024), "1.0 KB");
+        assert_eq!(format_bytes_human(1536), "1.5 KB");
+        assert_eq!(format_bytes_human(1024 * 1024), "1.00 MB");
+        assert_eq!(format_bytes_human(2 * 1024 * 1024 * 1024), "2.00 GB");
+    }
+}
