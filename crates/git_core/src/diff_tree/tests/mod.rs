@@ -1,4 +1,4 @@
-mod part_1;
+mod diff_and_preview;
 
 use super::*;
 use crate::context::RepoContextExt;

@@ -1,5 +1,5 @@
-mod part_1;
-mod part_2;
+mod gutter_and_popover;
+mod selection_and_export;
 
 use githunk_plugin_review_api::{ReviewCategory, ReviewSeverity};
 

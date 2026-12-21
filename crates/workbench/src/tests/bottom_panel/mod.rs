@@ -1,5 +1,5 @@
-mod helpers_1;
-use helpers_1::*;
-mod helpers_2;
-use helpers_2::*;
-mod part_1;
+mod console_and_status_helpers;
+use console_and_status_helpers::*;
+mod submodule_and_dialog_helpers;
+use submodule_and_dialog_helpers::*;
+mod console_and_submodule;

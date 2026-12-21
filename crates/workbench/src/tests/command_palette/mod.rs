@@ -1,5 +1,5 @@
-mod part_1;
-mod part_2;
+mod filtering_and_shortcuts;
+mod plugins_and_submodules;
 
 use super::*;
 

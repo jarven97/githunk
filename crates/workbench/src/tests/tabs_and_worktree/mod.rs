@@ -1,16 +1,16 @@
-mod helpers_1;
-use helpers_1::*;
-mod helpers_2;
-use helpers_2::*;
-mod part_1;
+mod restore_and_layout_helpers;
+use restore_and_layout_helpers::*;
+mod parking_and_submodule_helpers;
+use parking_and_submodule_helpers::*;
+mod session_and_tabs;
 
-mod part_2;
+mod progress_refresh_and_pet;
 
-mod part_3;
+mod parking_cache_and_worktree;
 
-mod part_4;
+mod worktree_hub_and_remote;
 
-mod part_5;
+mod async_remote_and_folders;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct TestWebHost;

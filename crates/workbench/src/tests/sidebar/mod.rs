@@ -1,7 +1,7 @@
-mod helpers_1;
-use helpers_1::*;
-mod helpers_2;
-use helpers_2::*;
-mod part_1;
+mod collapse_and_menu_helpers;
+use collapse_and_menu_helpers::*;
+mod navigation_and_tree_helpers;
+use navigation_and_tree_helpers::*;
+mod panels_and_menus;
 
-mod part_2;
+mod branch_comparison;

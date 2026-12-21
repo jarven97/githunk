@@ -14,11 +14,11 @@ use crate::{
     compute_achievement_progress, compute_pet_growth, detect_touch_zone, evaluate_rig,
 };
 
-mod part_1;
-mod part_2;
-mod part_3;
-mod part_4;
-mod part_5;
+mod growth_mood_and_rig;
+mod interactions_and_floating_window;
+mod focus_weather_and_card;
+mod unfocused_ticks_and_roaming;
+mod daily_routine;
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).expect("valid test date")

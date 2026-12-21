@@ -1,4 +1,4 @@
 use super::*;
 
-mod part_1;
-mod part_2;
+mod rendering_and_blame;
+mod bottom_spacer_and_markers;

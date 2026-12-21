@@ -10,8 +10,8 @@ use gpui_kit::AppContext as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-mod part_1;
-mod part_2;
+mod auth_sidebar_and_plugin;
+mod remote_repo_and_pagination;
 
 struct MemorySecretHost {
     secrets: Mutex<std::collections::HashMap<String, String>>,

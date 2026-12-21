@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use gpui_kit::assets::IconName;
 
-use super::part_1::dummy_plugin_context;
+use super::registry_and_lifecycle::dummy_plugin_context;
 use super::*;
 
 #[test]

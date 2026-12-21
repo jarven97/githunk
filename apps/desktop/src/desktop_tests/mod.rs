@@ -75,5 +75,5 @@ fn new_test_desktop_app(
 }
 
 
-mod part_1;
-mod part_2;
+mod window_and_pet;
+mod mixed_local_and_ssh;
