@@ -12,6 +12,7 @@ githunk-plugin-forge-vfs.workspace = true
 githunk-core.workspace = true
 githunk-platform.workspace = true
 githunk-plugin-api.workspace = true
+githunk-ui.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 lru.workspace = true

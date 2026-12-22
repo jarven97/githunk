@@ -109,9 +109,18 @@ pub fn build_submit_review_request_from_comments(
             if line == 0 || comment.path.trim().is_empty() || comment.body.trim().is_empty() {
                 return None;
             }
+            let side = Some(match comment.side.as_deref() {
+                Some("original") => githunk_plugin_forge_api::PrDiffSide::Left,
+                _ => githunk_plugin_forge_api::PrDiffSide::Right,
+            });
+            let start_line = comment.start_line.filter(|sl| *sl > 0 && *sl < line);
+            let start_side = start_line.and(side);
             Some(InlineReviewComment {
                 path: comment.path.clone(),
                 line,
+                side,
+                start_line,
+                start_side,
                 body: format!("[{:?}] {}", comment.severity, comment.body.trim()),
             })
         })

@@ -123,6 +123,10 @@ pub struct PullRequestDetail {
     pub mergeable: Option<bool>,
     pub head_sha: Option<String>,
     pub base_sha: Option<String>,
+    #[serde(default)]
+    pub node_id: Option<String>,
+    #[serde(default)]
+    pub changed_files_count: Option<u32>,
     pub comments: Vec<ForgeComment>,
 }
 
@@ -195,6 +199,9 @@ pub enum ReviewDecision {
 pub struct InlineReviewComment {
     pub path: String,
     pub line: u32,
+    pub side: Option<crate::pr_review::PrDiffSide>,
+    pub start_line: Option<u32>,
+    pub start_side: Option<crate::pr_review::PrDiffSide>,
     pub body: String,
 }
 

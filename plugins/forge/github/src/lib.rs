@@ -15,6 +15,9 @@ mod auth;
 mod dto;
 mod git_data;
 mod pr_issue;
+mod pr_review;
+#[cfg(test)]
+mod pr_review_tests;
 #[cfg(test)]
 mod tests;
 
@@ -219,6 +222,44 @@ impl ForgeProvider for GitHubForgeProvider {
         request: SubmitReviewRequest,
     ) -> ForgeFuture<()> {
         self.submit_review_impl(repo, number, request)
+    }
+
+    fn get_pull_request_review_data(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+    ) -> ForgeFuture<githunk_plugin_forge_api::PrReviewData> {
+        self.get_pull_request_review_data_impl(repo, number)
+    }
+
+    fn reply_to_review_thread(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+        root_comment_id: &str,
+        body: &str,
+    ) -> ForgeFuture<githunk_plugin_forge_api::PrReviewComment> {
+        self.reply_to_review_thread_impl(repo, number, root_comment_id, body)
+    }
+
+    fn set_review_thread_resolved(
+        &self,
+        repo: &ForgeRepoRef,
+        number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> ForgeFuture<()> {
+        self.set_review_thread_resolved_impl(repo, number, thread_id, resolved)
+    }
+
+    fn set_pull_request_file_viewed(
+        &self,
+        repo: &ForgeRepoRef,
+        pr_node_id: &str,
+        path: &str,
+        viewed: bool,
+    ) -> ForgeFuture<()> {
+        self.set_pull_request_file_viewed_impl(repo, pr_node_id, path, viewed)
     }
 
     fn list_issues(

@@ -81,6 +81,8 @@ impl GitLabForgeProvider {
                 mergeable,
                 head_sha,
                 base_sha: None,
+                node_id: None,
+                changed_files_count: None,
                 comments: notes
                     .into_iter()
                     .filter(|n| !n.system)

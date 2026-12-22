@@ -79,12 +79,16 @@ impl GitHubForgeProvider {
             let mergeable = pr.mergeable;
             let head_sha = pr.head.sha.clone();
             let base_sha = pr.base.sha.clone();
+            let node_id = pr.node_id.clone();
+            let changed_files_count = pr.changed_files;
             Ok(PullRequestDetail {
                 summary: pr.into_summary(),
                 body,
                 mergeable,
                 head_sha,
                 base_sha,
+                node_id,
+                changed_files_count,
                 comments: comments.into_iter().map(GhComment::into_comment).collect(),
             })
         })
@@ -137,11 +141,23 @@ impl GitHubForgeProvider {
             .inline_comments
             .into_iter()
             .map(|c| {
-                serde_json::json!({
+                let side = c
+                    .side
+                    .unwrap_or(githunk_plugin_forge_api::PrDiffSide::Right);
+                let mut item = serde_json::json!({
                     "path": c.path,
                     "line": c.line,
+                    "side": side.as_github_str(),
                     "body": c.body,
-                })
+                });
+                if let Some(start_line) = c.start_line
+                    && start_line < c.line
+                {
+                    let start_side = c.start_side.unwrap_or(side);
+                    item["start_line"] = serde_json::json!(start_line);
+                    item["start_side"] = serde_json::json!(start_side.as_github_str());
+                }
+                item
             })
             .collect();
         let mut payload = serde_json::json!({

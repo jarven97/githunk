@@ -97,6 +97,8 @@ pub(crate) struct GhBranchRef {
 #[derive(Deserialize)]
 pub(crate) struct GhPullRequest {
     pub(crate) number: u64,
+    #[serde(default)]
+    pub(crate) node_id: Option<String>,
     pub(crate) title: String,
     pub(crate) state: String,
     #[serde(default)]
@@ -107,6 +109,8 @@ pub(crate) struct GhPullRequest {
     pub(crate) body: Option<String>,
     #[serde(default)]
     pub(crate) mergeable: Option<bool>,
+    #[serde(default)]
+    pub(crate) changed_files: Option<u32>,
     pub(crate) user: GhUser,
     pub(crate) head: GhBranchRef,
     pub(crate) base: GhBranchRef,

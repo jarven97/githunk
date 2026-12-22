@@ -3,6 +3,7 @@ pub mod auth;
 pub mod autolink;
 pub mod http;
 pub mod http_log;
+pub mod pr_review;
 pub mod provider_helpers;
 pub mod remote_url;
 pub mod types;
@@ -25,6 +26,7 @@ pub use autolink::{
     parse_autolinks,
 };
 pub use http::{ForgeFuture, ForgeHttpRequest, ForgeHttpResponse, ForgeHttpTransport, HttpMethod};
+pub use pr_review::*;
 pub use provider_helpers::{ForgeProviderState, paginate_numbered_pages, parse_forge_json};
 pub use remote_url::{ParsedGitRemote, parse_git_remote_url};
 pub use types::*;
@@ -147,6 +149,64 @@ pub trait ForgeProvider: 'static {
         number: u64,
         request: SubmitReviewRequest,
     ) -> ForgeFuture<()>;
+
+    fn get_pull_request_review_data(
+        &self,
+        repo: &ForgeRepoRef,
+        _number: u64,
+    ) -> ForgeFuture<PrReviewData> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "get_pull_request_review_data not supported for {host}"
+            )))
+        })
+    }
+
+    fn reply_to_review_thread(
+        &self,
+        repo: &ForgeRepoRef,
+        _number: u64,
+        _root_comment_id: &str,
+        _body: &str,
+    ) -> ForgeFuture<PrReviewComment> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "reply_to_review_thread not supported for {host}"
+            )))
+        })
+    }
+
+    fn set_review_thread_resolved(
+        &self,
+        repo: &ForgeRepoRef,
+        _number: u64,
+        _thread_id: &str,
+        _resolved: bool,
+    ) -> ForgeFuture<()> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "set_review_thread_resolved not supported for {host}"
+            )))
+        })
+    }
+
+    fn set_pull_request_file_viewed(
+        &self,
+        repo: &ForgeRepoRef,
+        _pr_node_id: &str,
+        _path: &str,
+        _viewed: bool,
+    ) -> ForgeFuture<()> {
+        let host = repo.host.clone();
+        Box::pin(async move {
+            Err(ForgeError::Unsupported(format!(
+                "set_pull_request_file_viewed not supported for {host}"
+            )))
+        })
+    }
 
     fn list_issues(
         &self,

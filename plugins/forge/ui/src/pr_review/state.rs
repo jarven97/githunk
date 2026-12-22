@@ -1,0 +1,699 @@
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use githunk_core::{
+    DiffDocument, DiffLinePosition, DiffLineRange, DiffMode, DiffSourceLine, ExpandDirection,
+    LineKind,
+};
+use githunk_plugin_forge_api::{
+    ForgeProvider, ForgeRepoRef, InlineReviewComment, PrChangedFile, PrReviewThread,
+    PullRequestSummary, ReviewDecision, SubmitReviewRequest,
+};
+use githunk_ui::ui::native_diff::NativeDiffState;
+use gpui_kit::component::input::TextareaState;
+use gpui_kit::{App, AppContext as _, Context, Entity, Window};
+
+use super::{
+    PendingInlineComment, build_pr_diff_document, diff_side_to_pr_side, pr_side_to_diff_side,
+};
+use crate::accounts::is_auth_recoverable_error;
+use crate::{is_zh_locale, tr};
+
+pub type OnPrReviewSubmittedFn = Rc<dyn Fn(u64, ReviewDecision, &mut App)>;
+pub type OnOpenAuthFn = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(super) struct ActiveInlineComposer {
+    pub(super) range: DiffLineRange,
+    pub(super) input: Entity<TextareaState>,
+}
+
+/// Stateful controller and workspace view for multi-file PR / MR Code Review.
+pub struct PrReviewWorkspaceView {
+    pub(super) provider: Rc<dyn ForgeProvider>,
+    pub(super) repo: ForgeRepoRef,
+    pub(super) pr: PullRequestSummary,
+    pub(super) head_sha: Option<String>,
+    pub(super) pr_node_id: Option<String>,
+    pub(super) authenticated: bool,
+    pub(super) on_open_auth: OnOpenAuthFn,
+    pub(super) on_submitted: OnPrReviewSubmittedFn,
+
+    pub(super) files: Vec<PrChangedFile>,
+    pub(super) active_file_path: Option<String>,
+    pub(super) threads: Vec<PrReviewThread>,
+    pub(super) pending_comments: Vec<PendingInlineComment>,
+    pub(super) next_pending_id: u64,
+    pub(super) diff_state: Entity<NativeDiffState>,
+
+    pub(super) active_composer: Option<ActiveInlineComposer>,
+    pub(super) active_reply_thread: Option<String>,
+    pub(super) reply_inputs: HashMap<String, Entity<TextareaState>>,
+    pub(super) expanded_resolved_threads: HashSet<String>,
+    pub(super) expanded_outdated_hunks: HashSet<String>,
+    pub(super) file_tree_open: bool,
+
+    pub(super) finish_panel_open: bool,
+    pub(super) decision: ReviewDecision,
+    pub(super) summary_input: Entity<TextareaState>,
+    pub(super) submitting_review: bool,
+
+    pub(super) loading: bool,
+    pub(super) error: Option<String>,
+    pub(super) error_needs_auth: bool,
+    pub(super) status: Option<String>,
+    pub(super) in_flight_threads: HashSet<String>,
+    pub(super) loading_gaps: HashSet<(usize, usize)>,
+    pub(super) cached_blobs: HashMap<String, Arc<Vec<Arc<str>>>>,
+}
+
+impl PrReviewWorkspaceView {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        provider: Rc<dyn ForgeProvider>,
+        repo: ForgeRepoRef,
+        pr: PullRequestSummary,
+        head_sha: Option<String>,
+        pr_node_id: Option<String>,
+        authenticated: bool,
+        on_open_auth: OnOpenAuthFn,
+        on_submitted: OnPrReviewSubmittedFn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let diff_state = cx.new(|cx| {
+            NativeDiffState::new(DiffDocument::empty(), cx)
+                .with_show_file_headers(true)
+                .with_sticky_header(true)
+                .with_bottom_spacer(true)
+        });
+        let summary_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(tr(
+                    "输入总体评审说明（选择「批准」且无待提交批注时可留空）...",
+                    "Enter review summary (optional when approving)...",
+                ))
+                .soft_wrap(true)
+        });
+
+        let mut this = Self {
+            provider,
+            repo,
+            pr,
+            head_sha,
+            pr_node_id,
+            authenticated,
+            on_open_auth,
+            on_submitted,
+            files: Vec::new(),
+            active_file_path: None,
+            threads: Vec::new(),
+            pending_comments: Vec::new(),
+            next_pending_id: 1,
+            diff_state,
+            active_composer: None,
+            active_reply_thread: None,
+            reply_inputs: HashMap::new(),
+            expanded_resolved_threads: HashSet::new(),
+            expanded_outdated_hunks: HashSet::new(),
+            file_tree_open: true,
+            finish_panel_open: false,
+            decision: ReviewDecision::Comment,
+            summary_input,
+            submitting_review: false,
+            loading: true,
+            error: None,
+            error_needs_auth: false,
+            status: None,
+            in_flight_threads: HashSet::new(),
+            loading_gaps: HashSet::new(),
+            cached_blobs: HashMap::new(),
+        };
+        this.load_review_data(cx);
+        this
+    }
+
+    pub fn load_review_data(&mut self, cx: &mut Context<Self>) {
+        self.loading = true;
+        self.error = None;
+        self.error_needs_auth = false;
+        let provider = Rc::clone(&self.provider);
+        let repo = self.repo.clone();
+        let number = self.pr.number;
+        cx.spawn(async move |this, cx| {
+            let result = provider.get_pull_request_review_data(&repo, number).await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading = false;
+                match result {
+                    Ok(data) => {
+                        if let Some(node_id) = data.pr_node_id {
+                            view.pr_node_id = Some(node_id);
+                        }
+                        view.active_file_path = view
+                            .active_file_path
+                            .clone()
+                            .filter(|p| data.files.iter().any(|f| &f.path == p))
+                            .or_else(|| data.files.first().map(|f| f.path.clone()));
+                        view.files = data.files;
+                        view.threads = data.threads;
+                        let doc = build_pr_diff_document(&view.files);
+                        view.diff_state.update(cx, |ds, cx| {
+                            ds.set_document(doc, cx);
+                        });
+                        view.error = None;
+                    }
+                    Err(err) => {
+                        view.error_needs_auth = is_auth_recoverable_error(&err);
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
+        self.diff_state.update(cx, |ds, cx| ds.set_mode(mode, cx));
+        cx.notify();
+    }
+
+    pub fn select_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.active_file_path = Some(path.clone());
+        self.diff_state.update(cx, |ds, cx| {
+            ds.scroll_to_file(&path, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_open = !self.file_tree_open;
+        cx.notify();
+    }
+
+    pub fn begin_inline_comment(
+        &mut self,
+        range: DiffLineRange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(tr(
+                    "输入行内评审意见（支持 ```suggestion 代码建议块）...",
+                    "Write a review comment (supports ```suggestion blocks)...",
+                ))
+                .soft_wrap(true)
+        });
+        self.active_composer = Some(ActiveInlineComposer { range, input });
+        self.status = None;
+        cx.notify();
+    }
+
+    pub fn cancel_inline_comment(&mut self, cx: &mut Context<Self>) {
+        self.active_composer = None;
+        cx.notify();
+    }
+
+    pub fn insert_suggestion_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(composer) = self.active_composer.as_ref() else {
+            return;
+        };
+        let snippet = self.extract_lines_for_range(&composer.range, cx);
+        let block = if snippet.is_empty() {
+            "```suggestion\n\n```".to_owned()
+        } else {
+            format!("```suggestion\n{snippet}\n```")
+        };
+        composer.input.update(cx, |ta, cx| {
+            let current = ta.value().to_string();
+            let next = if current.trim().is_empty() {
+                block
+            } else {
+                format!("{current}\n{block}")
+            };
+            ta.set_value(next, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn extract_lines_for_range(&self, range: &DiffLineRange, cx: &App) -> String {
+        let ds = self.diff_state.read(cx);
+        let Some(file) = ds.document().file(range.path()) else {
+            return String::new();
+        };
+        let side = range.end_side();
+        let lo = range.start_line().min(range.end_line());
+        let hi = range.start_line().max(range.end_line());
+        let mut lines = Vec::new();
+        for (pos, text) in file.source_lines() {
+            if pos.side() == side && pos.line() >= lo && pos.line() <= hi {
+                lines.push(text.to_owned());
+            }
+        }
+        lines.join("\n")
+    }
+
+    pub fn commit_pending_comment(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(composer) = self.active_composer.take() else {
+            return false;
+        };
+        let body = composer.input.read(cx).value().trim().to_owned();
+        if body.is_empty() {
+            self.active_composer = Some(composer);
+            return false;
+        }
+        let range = composer.range;
+        let end_side = diff_side_to_pr_side(range.end_side());
+        let start_side_diff = range.start_side();
+        let start_line_raw = range.start_line().min(range.end_line()) as u32;
+        let end_line_raw = range.start_line().max(range.end_line()) as u32;
+        let (start_side, start_line) = if start_line_raw < end_line_raw {
+            (
+                Some(diff_side_to_pr_side(start_side_diff)),
+                Some(start_line_raw),
+            )
+        } else {
+            (None, None)
+        };
+        let id = format!("pending-{}", self.next_pending_id);
+        self.next_pending_id += 1;
+        self.pending_comments.push(PendingInlineComment {
+            id,
+            path: range.path().to_owned(),
+            side: end_side,
+            line: end_line_raw,
+            start_side,
+            start_line,
+            body,
+        });
+        cx.notify();
+        true
+    }
+
+    pub fn remove_pending_comment(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.pending_comments.retain(|c| c.id != id);
+        cx.notify();
+    }
+
+    pub fn toggle_file_viewed(&mut self, path: String, viewed: bool, cx: &mut Context<Self>) {
+        let prev = self
+            .files
+            .iter()
+            .find(|f| f.path == path)
+            .map(|f| f.viewed)
+            .unwrap_or(!viewed);
+        if let Some(file) = self.files.iter_mut().find(|f| f.path == path) {
+            file.viewed = viewed;
+        }
+        self.diff_state.update(cx, |ds, cx| {
+            if ds
+                .document()
+                .file(&path)
+                .is_some_and(|f| f.viewed != viewed)
+            {
+                ds.toggle_file_viewed(&path, cx);
+            }
+        });
+        cx.notify();
+
+        let Some(pr_node_id) = self.pr_node_id.clone() else {
+            return;
+        };
+        if !self.authenticated {
+            return;
+        }
+        let provider = Rc::clone(&self.provider);
+        let repo = self.repo.clone();
+        let path_req = path.clone();
+        cx.spawn(async move |this, cx| {
+            let res = provider
+                .set_pull_request_file_viewed(&repo, &pr_node_id, &path_req, viewed)
+                .await;
+            if let Err(err) = res {
+                let _ = this.update(cx, |view, cx| {
+                    if let Some(file) = view.files.iter_mut().find(|f| f.path == path) {
+                        file.viewed = prev;
+                    }
+                    view.diff_state.update(cx, |ds, cx| {
+                        if ds.document().file(&path).is_some_and(|f| f.viewed != prev) {
+                            ds.toggle_file_viewed(&path, cx);
+                        }
+                    });
+                    view.error_needs_auth = is_auth_recoverable_error(&err);
+                    view.error = Some(err.to_string());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn expand_file_context(
+        &mut self,
+        file_ix: usize,
+        gap_ix: usize,
+        direction: ExpandDirection,
+        cx: &mut Context<Self>,
+    ) {
+        let expanded_locally = self.diff_state.update(cx, |ds, cx| {
+            ds.expand_context(file_ix, gap_ix, direction, cx)
+        });
+        if expanded_locally {
+            return;
+        }
+        let Some(head_sha) = self.head_sha.clone() else {
+            return;
+        };
+        let (path, bounds) = {
+            let ds = self.diff_state.read(cx);
+            let Some(file) = ds.document().files().get(file_ix) else {
+                return;
+            };
+            (file.path.clone(), file.gap_bounds(gap_ix))
+        };
+        let Some((old_start, new_start, count)) = bounds else {
+            return;
+        };
+        if let Some(blob_lines) = self.cached_blobs.get(&path).cloned() {
+            self.inject_gap_from_blob(
+                file_ix,
+                gap_ix,
+                old_start,
+                new_start,
+                count,
+                &blob_lines,
+                cx,
+            );
+            return;
+        }
+        let key = (file_ix, gap_ix);
+        if !self.loading_gaps.insert(key) {
+            return;
+        }
+        let provider = Rc::clone(&self.provider);
+        let repo = self.repo.clone();
+        cx.spawn(async move |this, cx| {
+            let res = provider.get_blob(&repo, &path, &head_sha).await;
+            let _ = this.update(cx, |view, cx| {
+                view.loading_gaps.remove(&key);
+                match res {
+                    Ok(content) => {
+                        let lines: Arc<Vec<Arc<str>>> = Arc::new(
+                            content
+                                .lines()
+                                .map(|l| Arc::from(l.trim_end_matches('\r')))
+                                .collect(),
+                        );
+                        view.cached_blobs.insert(path.clone(), Arc::clone(&lines));
+                        view.inject_gap_from_blob(
+                            file_ix, gap_ix, old_start, new_start, count, &lines, cx,
+                        );
+                    }
+                    Err(err) => {
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn inject_gap_from_blob(
+        &mut self,
+        file_ix: usize,
+        gap_ix: usize,
+        old_start: usize,
+        new_start: usize,
+        count: usize,
+        blob_lines: &[Arc<str>],
+        cx: &mut Context<Self>,
+    ) {
+        let mut gap_lines = Vec::with_capacity(count);
+        for offset in 0..count {
+            let new_no = new_start + offset;
+            let old_no = old_start + offset;
+            if let Some(text) = blob_lines.get(new_no.saturating_sub(1)) {
+                gap_lines.push(DiffSourceLine {
+                    kind: LineKind::Context,
+                    old_line: Some(old_no),
+                    new_line: Some(new_no),
+                    text: Arc::clone(text),
+                    word_highlights: Default::default(),
+                });
+            }
+        }
+        self.diff_state.update(cx, |ds, cx| {
+            ds.inject_expanded_gap(file_ix, gap_ix, gap_lines, cx);
+        });
+    }
+
+    pub fn toggle_resolved_expanded(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        if !self.expanded_resolved_threads.remove(&thread_id) {
+            self.expanded_resolved_threads.insert(thread_id);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_outdated_hunk(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        if !self.expanded_outdated_hunks.remove(&thread_id) {
+            self.expanded_outdated_hunks.insert(thread_id);
+        }
+        cx.notify();
+    }
+
+    pub fn open_reply_box(
+        &mut self,
+        thread_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reply_inputs
+            .entry(thread_id.clone())
+            .or_insert_with(|| {
+                cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .placeholder(tr("回复此讨论...", "Reply to this thread..."))
+                        .soft_wrap(true)
+                })
+            });
+        self.active_reply_thread = Some(thread_id);
+        cx.notify();
+    }
+
+    pub fn close_reply_box(&mut self, cx: &mut Context<Self>) {
+        self.active_reply_thread = None;
+        cx.notify();
+    }
+
+    pub fn submit_reply(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        let Some(input) = self.reply_inputs.get(&thread_id).cloned() else {
+            return;
+        };
+        let body = input.read(cx).value().trim().to_owned();
+        if body.is_empty() {
+            return;
+        }
+        let Some(root_id) = self
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .and_then(|t| t.root_comment_id())
+            .map(ToOwned::to_owned)
+        else {
+            return;
+        };
+        let flight_key = format!("reply:{thread_id}");
+        if !self.in_flight_threads.insert(flight_key.clone()) {
+            return;
+        }
+        let provider = Rc::clone(&self.provider);
+        let repo = self.repo.clone();
+        let number = self.pr.number;
+        cx.spawn(async move |this, cx| {
+            let res = provider
+                .reply_to_review_thread(&repo, number, &root_id, &body)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.in_flight_threads.remove(&flight_key);
+                match res {
+                    Ok(comment) => {
+                        if let Some(t) = view.threads.iter_mut().find(|t| t.id == thread_id) {
+                            t.comments.push(comment);
+                        }
+                        view.reply_inputs.remove(&thread_id);
+                        if view.active_reply_thread.as_deref() == Some(thread_id.as_str()) {
+                            view.active_reply_thread = None;
+                        }
+                        view.error = None;
+                    }
+                    Err(err) => {
+                        view.error_needs_auth = is_auth_recoverable_error(&err);
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn toggle_thread_resolved(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        let Some(target_resolved) = self
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .map(|t| !t.is_resolved)
+        else {
+            return;
+        };
+        let flight_key = format!("resolve:{thread_id}");
+        if !self.in_flight_threads.insert(flight_key.clone()) {
+            return;
+        }
+        let provider = Rc::clone(&self.provider);
+        let repo = self.repo.clone();
+        let number = self.pr.number;
+        cx.spawn(async move |this, cx| {
+            let res = provider
+                .set_review_thread_resolved(&repo, number, &thread_id, target_resolved)
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.in_flight_threads.remove(&flight_key);
+                match res {
+                    Ok(()) => {
+                        if let Some(t) = view.threads.iter_mut().find(|t| t.id == thread_id) {
+                            t.is_resolved = target_resolved;
+                        }
+                        if target_resolved {
+                            view.expanded_resolved_threads.remove(&thread_id);
+                        }
+                        view.error = None;
+                    }
+                    Err(err) => {
+                        view.error_needs_auth = is_auth_recoverable_error(&err);
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn set_finish_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.finish_panel_open = open;
+        cx.notify();
+    }
+
+    pub fn set_decision(&mut self, decision: ReviewDecision, cx: &mut Context<Self>) {
+        self.decision = decision;
+        cx.notify();
+    }
+
+    pub fn submit_batch_review(&mut self, cx: &mut Context<Self>) {
+        if self.submitting_review {
+            return;
+        }
+        let body = self.summary_input.read(cx).value().trim().to_owned();
+        if body.is_empty()
+            && self.pending_comments.is_empty()
+            && !matches!(self.decision, ReviewDecision::Approve)
+        {
+            self.error = Some(
+                tr(
+                    "提交评论或请求修改时，需要填写说明或添加行内批注。",
+                    "Add a summary or at least one inline comment for Comment or Request Changes.",
+                )
+                .to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let inline_comments: Vec<InlineReviewComment> = self
+            .pending_comments
+            .iter()
+            .map(|c| InlineReviewComment {
+                path: c.path.clone(),
+                line: c.line,
+                side: Some(c.side),
+                start_line: c.start_line,
+                start_side: c.start_side,
+                body: c.body.clone(),
+            })
+            .collect();
+        let req = SubmitReviewRequest {
+            decision: self.decision,
+            body,
+            commit_id: self.head_sha.clone(),
+            inline_comments,
+        };
+        let decision = self.decision;
+        self.submitting_review = true;
+        self.error = None;
+        let provider = Rc::clone(&self.provider);
+        let repo = self.repo.clone();
+        let number = self.pr.number;
+        cx.spawn(async move |this, cx| {
+            let res = provider.submit_review(&repo, number, req).await;
+            let _ = this.update(cx, |view, cx| {
+                view.submitting_review = false;
+                match res {
+                    Ok(()) => {
+                        let count = view.pending_comments.len();
+                        view.pending_comments.clear();
+                        view.finish_panel_open = false;
+                        view.status = Some(if is_zh_locale() {
+                            format!("已提交评审（含 {count} 条行内批注）")
+                        } else {
+                            format!("Submitted review ({count} inline comments)")
+                        });
+                        (view.on_submitted)(number, decision, cx);
+                        view.load_review_data(cx);
+                    }
+                    Err(err) => {
+                        view.error_needs_auth = is_auth_recoverable_error(&err);
+                        view.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn thread_anchor_position(thread: &PrReviewThread) -> Option<DiffLinePosition> {
+        let line = thread.line?;
+        Some(DiffLinePosition::new(
+            thread.path.clone(),
+            pr_side_to_diff_side(thread.side),
+            line as usize,
+        ))
+    }
+
+    pub(super) fn file_counts(&self, path: &str) -> (usize, usize) {
+        let threads = self
+            .threads
+            .iter()
+            .filter(|t| t.path == path && !t.is_resolved)
+            .count();
+        let pending = self
+            .pending_comments
+            .iter()
+            .filter(|c| c.path == path)
+            .count();
+        (threads, pending)
+    }
+
+    pub fn viewed_progress(&self) -> (usize, usize) {
+        let viewed = self.files.iter().filter(|f| f.viewed).count();
+        (viewed, self.files.len())
+    }
+}

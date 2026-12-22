@@ -49,6 +49,7 @@ pub(crate) fn lock_locale_for_test() -> LocaleTestGuard {
 pub mod accounts;
 mod auth_dialog;
 mod commands;
+pub mod pr_review;
 pub mod remote_repo_dialog;
 mod remote_repo_parser;
 mod review_dialog;

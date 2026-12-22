@@ -1,3 +1,4 @@
+use crate::pr_review::open_pr_review_workspace;
 use crate::review_dialog::{decision_label, open_push_review_dialog};
 use crate::{is_zh_locale, tr};
 use githunk_plugin_forge_api::{ForgeProvider, ForgeRepoRef, branch_name_for_issue};
@@ -311,6 +312,11 @@ impl ForgeSidebarPanelView {
             let prov_rev = Rc::clone(provider);
             let repo_rev = repo.clone();
             let pr_for_review = detail.summary.clone();
+            let prov_ws = Rc::clone(provider);
+            let repo_ws = repo.clone();
+            let pr_for_ws = detail.summary.clone();
+            let head_sha_ws = detail.head_sha.clone();
+            let node_id_ws = detail.node_id.clone();
             let header_row = div()
                 .flex()
                 .flex_wrap()
@@ -323,6 +329,64 @@ impl ForgeSidebarPanelView {
                         .flex()
                         .items_center()
                         .gap_1()
+                        .child(
+                            Button::new(SharedString::from(format!("{prefix}-detail-review-files")))
+                                .secondary()
+                                .xsmall()
+                                .label(tr("审阅变更", "Review Files"))
+                                .tooltip(tr(
+                                    "打开多文件 PR 评审工作区（行内讨论、代码建议、已阅标记与批量提交）",
+                                    "Open multi-file PR review workspace (inline threads, suggestions, viewed state, and batch submit)",
+                                ))
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    let this_auth = cx.weak_entity();
+                                    #[allow(clippy::type_complexity)]
+                                    let on_open_auth: Rc<dyn Fn(&mut Window, &mut App)> =
+                                        Rc::new(move |window, cx| {
+                                            let _ = this_auth.update(cx, |v, cx| {
+                                                v.open_auth(window, cx);
+                                            });
+                                        });
+                                    let this_done = cx.weak_entity();
+                                    #[allow(clippy::type_complexity)]
+                                    let on_submitted: Rc<
+                                        dyn Fn(
+                                            u64,
+                                            githunk_plugin_forge_api::ReviewDecision,
+                                            &mut App,
+                                        ),
+                                    > = Rc::new(move |pr_num, decision, cx| {
+                                        let _ = this_done.update(cx, |v, cx| {
+                                            v.status = Some(if is_zh_locale() {
+                                                format!(
+                                                    "已向 #{pr_num} 提交评审（{}）",
+                                                    decision_label(decision)
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Submitted review to #{pr_num} ({})",
+                                                    decision_label(decision)
+                                                )
+                                            });
+                                            v.error = None;
+                                            v.error_needs_auth = false;
+                                            cx.notify();
+                                        });
+                                    });
+                                    open_pr_review_workspace(
+                                        Rc::clone(&prov_ws),
+                                        repo_ws.clone(),
+                                        pr_for_ws.clone(),
+                                        head_sha_ws.clone(),
+                                        node_id_ws.clone(),
+                                        view.authenticated,
+                                        on_open_auth,
+                                        on_submitted,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
                         .child(
                             Button::new(SharedString::from(format!("{prefix}-detail-review-pr")))
                                 .ghost()

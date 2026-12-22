@@ -1,0 +1,408 @@
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+use githunk_core::{DiffFileStatus, DiffLineRange, DiffSide};
+use githunk_plugin_forge_api::{
+    CiState, CreateIssueRequest, CreatePrRequest, ForgeAuthMethod, ForgeCapabilities, ForgeError,
+    ForgeFuture, ForgeItemState, ForgeProvider, ForgeRepoRef, ForgeUser, IssueDetail, IssueSummary,
+    ListIssueQuery, ListPrQuery, PrChangedFile, PrDiffSide, PrReviewComment, PrReviewData,
+    PrReviewThread, PullRequestDetail, PullRequestSummary, ReviewDecision, SubmitReviewRequest,
+};
+use gpui_kit::TestAppContext;
+
+use super::*;
+
+#[test]
+fn build_pr_diff_document_maps_statuses_notices_and_viewed_state() {
+    let files = vec![
+        PrChangedFile {
+            path: "src/lib.rs".into(),
+            previous_path: None,
+            status: "modified".into(),
+            additions: 2,
+            deletions: 1,
+            patch: Some(
+                "@@ -1,2 +1,3 @@\n fn a() {}\n-let x = 1;\n+let x = 2;\n+let y = 3;".into(),
+            ),
+            blob_sha: Some("sha1".into()),
+            viewed: false,
+        },
+        PrChangedFile {
+            path: "src/new_name.rs".into(),
+            previous_path: Some("src/old_name.rs".into()),
+            status: "renamed".into(),
+            additions: 0,
+            deletions: 0,
+            patch: None,
+            blob_sha: Some("sha2".into()),
+            viewed: true,
+        },
+        PrChangedFile {
+            path: "assets/logo.png".into(),
+            previous_path: None,
+            status: "added".into(),
+            additions: 0,
+            deletions: 0,
+            patch: None,
+            blob_sha: Some("sha3".into()),
+            viewed: false,
+        },
+    ];
+    let doc = build_pr_diff_document(&files);
+    assert_eq!(doc.files().len(), 3);
+    assert_eq!(doc.files()[0].status, DiffFileStatus::Modified);
+    assert_eq!(doc.files()[0].added, 2);
+    assert_eq!(doc.files()[0].removed, 1);
+    assert_eq!(doc.files()[0].hunks.len(), 1);
+    assert!(!doc.files()[0].viewed);
+
+    assert_eq!(doc.files()[1].status, DiffFileStatus::Renamed);
+    assert_eq!(doc.files()[1].old_path.as_deref(), Some("src/old_name.rs"));
+    assert!(doc.files()[1].viewed);
+    assert!(doc.files()[1].collapsed);
+
+    assert_eq!(doc.files()[2].status, DiffFileStatus::Added);
+    assert!(doc.files()[2].is_binary);
+}
+
+#[derive(Default)]
+struct RecordedCalls {
+    submitted: Vec<SubmitReviewRequest>,
+    replies: Vec<(String, String)>,
+    resolved: Vec<(String, bool)>,
+    viewed: Vec<(String, String, bool)>,
+}
+
+struct MockPrReviewProvider {
+    calls: Arc<Mutex<RecordedCalls>>,
+}
+
+impl ForgeProvider for MockPrReviewProvider {
+    fn id(&self) -> &'static str {
+        "github"
+    }
+    fn display_name(&self) -> &'static str {
+        "GitHub"
+    }
+    fn capabilities(&self) -> ForgeCapabilities {
+        ForgeCapabilities::default()
+    }
+    fn auth_method(&self, _host: &str) -> ForgeAuthMethod {
+        ForgeAuthMethod::DeviceFlow
+    }
+    fn match_remote(&self, _url: &str) -> Option<ForgeRepoRef> {
+        None
+    }
+    fn set_token(&self, _host: &str, _token: Option<String>) {}
+    fn has_token(&self, _host: &str) -> bool {
+        true
+    }
+    fn list_pull_requests(
+        &self,
+        _repo: &ForgeRepoRef,
+        _query: ListPrQuery,
+    ) -> ForgeFuture<Vec<PullRequestSummary>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn get_pull_request(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+    ) -> ForgeFuture<PullRequestDetail> {
+        Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+    }
+    fn create_pull_request(
+        &self,
+        _repo: &ForgeRepoRef,
+        _request: CreatePrRequest,
+    ) -> ForgeFuture<PullRequestSummary> {
+        Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+    }
+    fn submit_review(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+        request: SubmitReviewRequest,
+    ) -> ForgeFuture<()> {
+        self.calls.lock().expect("lock").submitted.push(request);
+        Box::pin(async { Ok(()) })
+    }
+    fn get_pull_request_review_data(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+    ) -> ForgeFuture<PrReviewData> {
+        Box::pin(async {
+            Ok(PrReviewData {
+                pr_node_id: Some("PR_node_42".into()),
+                files: vec![PrChangedFile {
+                    path: "src/app.rs".into(),
+                    previous_path: None,
+                    status: "modified".into(),
+                    additions: 2,
+                    deletions: 1,
+                    patch: Some("@@ -1,2 +1,3 @@\n line1\n-old2\n+new2\n+new3".into()),
+                    blob_sha: Some("b1".into()),
+                    viewed: false,
+                }],
+                threads: vec![
+                    PrReviewThread {
+                        id: "PRRT_1".into(),
+                        path: "src/app.rs".into(),
+                        side: PrDiffSide::Right,
+                        line: Some(2),
+                        start_side: None,
+                        start_line: None,
+                        original_line: Some(2),
+                        diff_hunk: "@@ -1,2 +1,3 @@\n-old2\n+new2".into(),
+                        is_resolved: false,
+                        is_outdated: false,
+                        is_collapsed: false,
+                        comments: vec![PrReviewComment {
+                            id: "501".into(),
+                            node_id: Some("PRRC_1".into()),
+                            author: ForgeUser {
+                                login: "alice".into(),
+                                display_name: None,
+                                avatar_url: None,
+                            },
+                            body: "Try:\n```suggestion\nbetter2\n```".into(),
+                            created_at: "2026-12-20T00:00:00Z".into(),
+                            updated_at: "2026-12-20T00:00:00Z".into(),
+                            is_pending: false,
+                            commit_id: None,
+                            original_commit_id: None,
+                            in_reply_to_id: None,
+                        }],
+                    },
+                    PrReviewThread {
+                        id: "PRRT_out".into(),
+                        path: "src/app.rs".into(),
+                        side: PrDiffSide::Right,
+                        line: None,
+                        start_side: None,
+                        start_line: None,
+                        original_line: Some(9),
+                        diff_hunk: "@@ -9 +9 @@\n-gone".into(),
+                        is_resolved: false,
+                        is_outdated: true,
+                        is_collapsed: false,
+                        comments: Vec::new(),
+                    },
+                    PrReviewThread {
+                        id: "PRRT_res".into(),
+                        path: "src/app.rs".into(),
+                        side: PrDiffSide::Right,
+                        line: Some(3),
+                        start_side: None,
+                        start_line: None,
+                        original_line: Some(3),
+                        diff_hunk: String::new(),
+                        is_resolved: true,
+                        is_outdated: false,
+                        is_collapsed: true,
+                        comments: Vec::new(),
+                    },
+                ],
+            })
+        })
+    }
+    fn reply_to_review_thread(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+        root_comment_id: &str,
+        body: &str,
+    ) -> ForgeFuture<PrReviewComment> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .replies
+            .push((root_comment_id.to_owned(), body.to_owned()));
+        let root_id = root_comment_id.to_owned();
+        let body = body.to_owned();
+        Box::pin(async move {
+            Ok(PrReviewComment {
+                id: "502".into(),
+                node_id: None,
+                author: ForgeUser {
+                    login: "me".into(),
+                    display_name: None,
+                    avatar_url: None,
+                },
+                body,
+                created_at: "2026-12-20T01:00:00Z".into(),
+                updated_at: "2026-12-20T01:00:00Z".into(),
+                is_pending: false,
+                commit_id: None,
+                original_commit_id: None,
+                in_reply_to_id: Some(root_id),
+            })
+        })
+    }
+    fn set_review_thread_resolved(
+        &self,
+        _repo: &ForgeRepoRef,
+        _number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> ForgeFuture<()> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .resolved
+            .push((thread_id.to_owned(), resolved));
+        Box::pin(async { Ok(()) })
+    }
+    fn set_pull_request_file_viewed(
+        &self,
+        _repo: &ForgeRepoRef,
+        pr_node_id: &str,
+        path: &str,
+        viewed: bool,
+    ) -> ForgeFuture<()> {
+        self.calls.lock().expect("lock").viewed.push((
+            pr_node_id.to_owned(),
+            path.to_owned(),
+            viewed,
+        ));
+        Box::pin(async { Ok(()) })
+    }
+    fn list_issues(
+        &self,
+        _repo: &ForgeRepoRef,
+        _query: ListIssueQuery,
+    ) -> ForgeFuture<Vec<IssueSummary>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn get_issue(&self, _repo: &ForgeRepoRef, _number: u64) -> ForgeFuture<IssueDetail> {
+        Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+    }
+    fn create_issue(
+        &self,
+        _repo: &ForgeRepoRef,
+        _request: CreateIssueRequest,
+    ) -> ForgeFuture<IssueSummary> {
+        Box::pin(async { Err(ForgeError::Unsupported("stub".into())) })
+    }
+}
+
+#[gpui_kit::test]
+fn pr_review_workspace_supports_suggestion_batch_review_reply_resolve_and_viewed(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let calls = Arc::new(Mutex::new(RecordedCalls::default()));
+    let provider: Rc<dyn ForgeProvider> = Rc::new(MockPrReviewProvider {
+        calls: Arc::clone(&calls),
+    });
+    let repo = ForgeRepoRef {
+        provider_id: "github".into(),
+        host: "github.com".into(),
+        namespace: "jarven97".into(),
+        name: "githunk".into(),
+    };
+    let pr = PullRequestSummary {
+        number: 42,
+        title: "Add PR review workspace".into(),
+        state: ForgeItemState::Open,
+        is_draft: false,
+        author: ForgeUser {
+            login: "jarven".into(),
+            display_name: None,
+            avatar_url: None,
+        },
+        source_branch: "feat/pr-review".into(),
+        target_branch: "main".into(),
+        url: "https://github.com/jarven97/githunk/pull/42".into(),
+        labels: Vec::new(),
+        ci_state: CiState::Success,
+        comments_count: 1,
+        created_at: "2026-12-20T00:00:00Z".into(),
+        updated_at: "2026-12-20T00:00:00Z".into(),
+    };
+
+    let (view, vcx) = cx.add_window_view(|window, cx| {
+        PrReviewWorkspaceView::new(
+            provider,
+            repo,
+            pr,
+            Some("deadbeef".into()),
+            None,
+            true,
+            Rc::new(|_, _| {}),
+            Rc::new(|_, _, _| {}),
+            window,
+            cx,
+        )
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+    // Verify files & threads loaded.
+    vcx.read_entity(&view, |ws, _| {
+        assert_eq!(ws.files.len(), 1);
+        assert_eq!(ws.threads.len(), 3);
+        assert_eq!(ws.viewed_progress(), (0, 1));
+    });
+
+    // Open multi-line inline composer (L2..=L3), insert suggestion template, and stage pending comment.
+    vcx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            let range = DiffLineRange::new("src/app.rs", DiffSide::Modified, 2, 3);
+            ws.begin_inline_comment(range, window, cx);
+            ws.insert_suggestion_template(window, cx);
+            assert!(ws.commit_pending_comment(cx));
+        });
+    });
+
+    // Reply, resolve, and toggle file viewed.
+    vcx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.open_reply_box("PRRT_1".into(), window, cx);
+            ws.reply_inputs["PRRT_1"].update(cx, |ta, cx| {
+                ta.set_value("Applied in next commit", window, cx);
+            });
+            ws.submit_reply("PRRT_1".into(), cx);
+            ws.toggle_thread_resolved("PRRT_1".into(), cx);
+            ws.toggle_file_viewed("src/app.rs".into(), true, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    // Submit batch review with Request Changes + pending multi-line comment.
+    vcx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.set_decision(ReviewDecision::RequestChanges, cx);
+            ws.summary_input.update(cx, |ta, cx| {
+                ta.set_value("Please review suggested tweak", window, cx);
+            });
+            ws.submit_batch_review(cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    let recorded = calls.lock().expect("lock");
+    assert_eq!(
+        recorded.replies,
+        vec![("501".into(), "Applied in next commit".into())]
+    );
+    assert_eq!(recorded.resolved, vec![("PRRT_1".into(), true)]);
+    assert_eq!(
+        recorded.viewed,
+        vec![("PR_node_42".into(), "src/app.rs".into(), true)]
+    );
+    assert_eq!(recorded.submitted.len(), 1);
+    let req = &recorded.submitted[0];
+    assert_eq!(req.decision, ReviewDecision::RequestChanges);
+    assert_eq!(req.commit_id.as_deref(), Some("deadbeef"));
+    assert_eq!(req.inline_comments.len(), 1);
+    let c0 = &req.inline_comments[0];
+    assert_eq!(c0.path, "src/app.rs");
+    assert_eq!(c0.side, Some(PrDiffSide::Right));
+    assert_eq!(c0.start_side, Some(PrDiffSide::Right));
+    assert_eq!(c0.start_line, Some(2));
+    assert_eq!(c0.line, 3);
+    assert!(c0.body.contains("```suggestion"));
+    assert!(c0.body.contains("new2"));
+}

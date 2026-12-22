@@ -2839,6 +2839,7 @@ dependencies = [
  "githunk-plugin-api",
  "githunk-plugin-forge-api",
  "githunk-plugin-forge-vfs",
+ "githunk-ui",
  "gpui-kit",
  "log",
  "lru",
