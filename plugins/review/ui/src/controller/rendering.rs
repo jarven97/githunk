@@ -2,7 +2,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use githunk_plugin_review_api::{
-    DiffAnnotationItem, DiffAnnotationLayer, DiffPopoverMode, ReviewAnnotationData,
+    DiffOverlayLayer, DiffPopoverMode, GutterMarkerRenderFn, ReviewAnnotationData,
     ReviewBarCallbacks, ReviewBarProps, ReviewInspectorRenderer, ReviewOverlayContext,
     ReviewPopoverComposerData, ReviewSnippetChipData, review_severity_color,
 };
@@ -13,11 +13,7 @@ use gpui_kit::{AnyElement, Context};
 use super::{CommentSelection, ReviewController};
 
 impl ReviewController {
-    pub fn build_diff_layer(
-        &self,
-        extra_annotations: Vec<DiffAnnotationItem>,
-        cx: &mut Context<Self>,
-    ) -> Option<DiffAnnotationLayer> {
+    pub fn build_diff_overlay(&self, cx: &mut Context<Self>) -> Option<DiffOverlayLayer> {
         let context = self.review_context(cx)?;
         let colors = cx.theme().colors;
         let comments = self
@@ -54,11 +50,7 @@ impl ReviewController {
                 })
             })
             .collect();
-        let mut annotations: Vec<DiffAnnotationItem> = review_comments
-            .iter()
-            .map(|item| item.to_diff_item(colors))
-            .collect();
-        annotations.extend(extra_annotations);
+
 
         let format_chip_label = |path: &str, start: usize, end: usize| -> String {
             let short_file = Path::new(path)
@@ -310,17 +302,37 @@ impl ReviewController {
             }),
         });
 
-        let renderer: Rc<dyn githunk_plugin_review_api::DiffOverlayRenderer> =
-            Rc::new(crate::diff_overlay::PluginReviewDiffOverlayRenderer::new(overlay_ctx));
-
-        Some(DiffAnnotationLayer {
-            renderer,
-            annotations,
-            annotations_visible: self.annotations_visible,
-            active_popover: self.active_popover.clone(),
-            pending_range,
+        let decorations = crate::diff_overlay::build_diff_decorations(
+            &overlay_ctx.review_comments,
+            self.active_popover.as_ref(),
+            pending_range.as_ref(),
             pending_accent,
-            editing_annotation_id,
+            editing_annotation_id.as_deref(),
+            colors,
+        );
+        let (marker_positions, groups) = crate::diff_overlay::build_diff_gutter_markers(
+            &overlay_ctx.review_comments,
+            self.annotations_visible,
+            self.active_popover.as_ref(),
+        );
+        let groups_rc = Rc::new(groups);
+        let active_popover = self.active_popover.clone();
+        let render_gutter_marker: GutterMarkerRenderFn = Rc::new(move |pos, row_height, cx| {
+            let comments = groups_rc.get(pos)?;
+            Some(crate::diff_overlay::render_review_gutter_popover(
+                pos,
+                comments,
+                active_popover.as_ref(),
+                &overlay_ctx,
+                row_height,
+                cx,
+            ))
+        });
+
+        Some(DiffOverlayLayer {
+            marker_positions,
+            decorations,
+            render_gutter_marker,
         })
     }
 

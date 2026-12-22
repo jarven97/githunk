@@ -48,11 +48,7 @@ pub use self::markdown::cached_shared_markdown;
 pub use self::overview::{
     DIFF_OVERVIEW_MARKER_OPACITY, compute_overview_marker_fractions, first_diff_change_position,
 };
-pub use githunk_plugin_api::{
-    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
-    DiffOverlayRenderer, DiffPopoverMode, build_diff_decorations, build_diff_gutter_markers,
-    classify_diff_gutter_marker, diff_popover_header_label, format_diff_line_range_label,
-};
+pub use githunk_plugin_api::DiffOverlayLayer;
 pub use self::types::{
     BlameAnnotatePreviousCallback, BlameCloseDetailCallback, BlameOpenCommitCallback,
     BlameRowContextMenuCallback, BlameToggleLineCallback, BlameViewLayer, CodePointerCallbacks,

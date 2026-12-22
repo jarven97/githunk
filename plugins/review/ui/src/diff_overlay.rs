@@ -1,20 +1,21 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
-    DiffOverlayRenderer, DiffPopoverMode, ReviewAnnotationData, ReviewCategory,
-    ReviewOverlayContext, ReviewPopoverComposerData, ReviewSeverity, classify_diff_gutter_marker,
-    diff_popover_header_label, review_severity_color, review_severity_rank,
+    ActiveDiffPopover, DiffPopoverMode, ReviewAnnotationData, ReviewCategory, ReviewOverlayContext,
+    ReviewPopoverComposerData, ReviewSeverity, review_severity_color, review_severity_rank,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+use gpui_kit::component::diff::{DiffDecoration, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable as _, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ElementId, Focusable, Pixels, div, px, relative, rems};
+use gpui_kit::{
+    Anchor, AnyElement, App, ElementId, Focusable, Hsla, Pixels, div, px, relative, rems,
+};
 
 const REVIEW_SEVERITIES: [ReviewSeverity; 4] = [
     ReviewSeverity::Blocker,
@@ -33,63 +34,191 @@ const REVIEW_CATEGORIES: [ReviewCategory; 7] = [
     ReviewCategory::General,
 ];
 
-pub(crate) struct PluginReviewDiffOverlayRenderer {
-    ctx: Rc<ReviewOverlayContext>,
+/// Structural role of a review gutter marker cell within single- or multi-line spans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffGutterMarkerKind {
+    Anchor {
+        count: usize,
+        continues_above: bool,
+        continues_below: bool,
+    },
+    RangeMiddle,
+    RangeEnd,
 }
 
-impl PluginReviewDiffOverlayRenderer {
-    pub(crate) fn new(ctx: Rc<ReviewOverlayContext>) -> Self {
-        Self { ctx }
+/// Formats a normalized 1-based line or inclusive line range label (`L3` or `L2–L5`).
+pub fn format_diff_line_range_label(start: usize, end: usize) -> String {
+    let lo = start.min(end).max(1);
+    let hi = start.max(end).max(lo);
+    if hi > lo {
+        format!("L{lo}–L{hi}")
+    } else {
+        format!("L{lo}")
     }
 }
 
-impl DiffOverlayRenderer for PluginReviewDiffOverlayRenderer {
-    fn render_gutter_popover(
-        &self,
-        pos: &DiffLinePosition,
-        annotations: &[DiffAnnotationItem],
-        layer: &Rc<DiffAnnotationLayer>,
-        row_height: Pixels,
-        colors: ThemeColor,
-        cx: &App,
-    ) -> AnyElement {
-        let comments: Vec<ReviewAnnotationData> = annotations
-            .iter()
-            .map(|item| {
-                self.ctx
-                    .review_comments
-                    .iter()
-                    .find(|c| {
-                        c.id == item.id
-                            && c.path == item.path
-                            && c.side == item.side
-                            && c.line == item.line
-                    })
-                    .cloned()
-                    .unwrap_or_else(|| ReviewAnnotationData {
-                        id: item.id.clone(),
-                        path: item.path.clone(),
-                        side: item.side,
-                        line: item.line,
-                        end_line: item.end_line,
-                        severity: ReviewSeverity::Note,
-                        category: ReviewCategory::General,
-                        resolved: item.resolved,
-                        body: item.body.clone(),
-                    })
+/// Builds line-range background decorations for the currently open popover only.
+///
+/// Resting state returns an empty vector so unhovered code stays visually quiet.
+pub fn build_diff_decorations(
+    data: &[ReviewAnnotationData],
+    active_popover: Option<&ActiveDiffPopover>,
+    pending_range: Option<&DiffLineRange>,
+    pending_accent: Option<Hsla>,
+    editing_annotation_id: Option<&str>,
+    colors: ThemeColor,
+) -> Vec<DiffDecoration> {
+    let Some(active) = active_popover else {
+        return Vec::new();
+    };
+    if active.mode == DiffPopoverMode::Compose {
+        if let Some(edit_id) = editing_annotation_id {
+            let ranges: Vec<DiffDecoration> = data
+                .iter()
+                .filter(|item| item.id == edit_id)
+                .map(|item| {
+                    let start = item.line.min(item.end_line).max(1);
+                    let end = item.line.max(item.end_line).max(start);
+                    let accent = if item.resolved {
+                        colors.muted_foreground
+                    } else {
+                        pending_accent.unwrap_or_else(|| review_severity_color(item.severity, colors))
+                    };
+                    DiffDecoration::new(DiffLineRange::new(
+                        item.path.clone(),
+                        item.side,
+                        start,
+                        end,
+                    ))
+                    .with_background(accent.opacity(0.14))
+                })
+                .collect();
+            if !ranges.is_empty() {
+                return ranges;
+            }
+        }
+        return pending_range
+            .cloned()
+            .map(|range| {
+                let accent = pending_accent.unwrap_or(colors.info);
+                DiffDecoration::new(range).with_background(accent.opacity(0.14))
             })
+            .into_iter()
             .collect();
-        render_review_gutter_popover(
-            pos,
-            annotations,
-            &comments,
-            layer.active_popover.as_ref(),
-            &self.ctx,
-            row_height,
-            colors,
-            cx,
-        )
     }
+    let anchor = &active.anchor;
+    data.iter()
+        .filter(|item| {
+            let start = item.line.min(item.end_line).max(1);
+            let end = item.line.max(item.end_line).max(start);
+            item.path == anchor.path().as_str()
+                && item.side == anchor.side()
+                && anchor.line() >= start
+                && anchor.line() <= end
+        })
+        .map(|item| {
+            let start = item.line.min(item.end_line).max(1);
+            let end = item.line.max(item.end_line).max(start);
+            let accent = if item.resolved {
+                colors.muted_foreground
+            } else {
+                review_severity_color(item.severity, colors)
+            };
+            DiffDecoration::new(DiffLineRange::new(item.path.clone(), item.side, start, end))
+                .with_background(accent.opacity(0.14))
+        })
+        .collect()
+}
+
+/// Projects review annotations onto sorted per-line marker positions and lookup groups.
+pub fn build_diff_gutter_markers(
+    data: &[ReviewAnnotationData],
+    annotations_visible: bool,
+    active_popover: Option<&ActiveDiffPopover>,
+) -> (
+    Vec<DiffLinePosition>,
+    HashMap<DiffLinePosition, Vec<ReviewAnnotationData>>,
+) {
+    let mut groups: HashMap<DiffLinePosition, Vec<ReviewAnnotationData>> = HashMap::new();
+    if annotations_visible {
+        for item in data {
+            let start = item.line.min(item.end_line).max(1);
+            let end = item.line.max(item.end_line).max(start);
+            for line in start..=end {
+                let pos = DiffLinePosition::new(item.path.clone(), item.side, line);
+                groups.entry(pos).or_default().push(item.clone());
+            }
+        }
+    }
+    if let Some(active) = active_popover {
+        groups.entry(active.anchor.clone()).or_default();
+    }
+    let mut keys: Vec<DiffLinePosition> = groups.keys().cloned().collect();
+    keys.sort_by(|a, b| {
+        let side_rank = |side: DiffSide| match side {
+            DiffSide::Original => 0u8,
+            DiffSide::Modified => 1u8,
+        };
+        a.path()
+            .as_str()
+            .cmp(b.path().as_str())
+            .then_with(|| side_rank(a.side()).cmp(&side_rank(b.side())))
+            .then_with(|| a.line().cmp(&b.line()))
+    });
+    (keys, groups)
+}
+
+/// Classifies a gutter marker cell as an anchor, middle continuation, or range end.
+pub fn classify_diff_gutter_marker(
+    pos: &DiffLinePosition,
+    comments: &[ReviewAnnotationData],
+    active_popover: Option<&ActiveDiffPopover>,
+) -> DiffGutterMarkerKind {
+    let line = pos.line();
+    let continues_above = comments.iter().any(|c| c.line.min(c.end_line).max(1) < line);
+    let continues_below = comments.iter().any(|c| {
+        let start = c.line.min(c.end_line).max(1);
+        let end = c.line.max(c.end_line).max(start);
+        end > line
+    });
+    let is_compose_anchor = comments.is_empty()
+        || active_popover
+            .is_some_and(|active| &active.anchor == pos && active.mode == DiffPopoverMode::Compose);
+    let has_starting_annotation = comments
+        .iter()
+        .any(|c| c.line.min(c.end_line).max(1) == line);
+
+    if is_compose_anchor || has_starting_annotation {
+        DiffGutterMarkerKind::Anchor {
+            count: comments.len(),
+            continues_above,
+            continues_below,
+        }
+    } else if continues_below {
+        DiffGutterMarkerKind::RangeMiddle
+    } else {
+        DiffGutterMarkerKind::RangeEnd
+    }
+}
+
+/// Formats the header line label for a view popover (shared range or anchor line).
+pub fn diff_popover_header_label(
+    pos: &DiffLinePosition,
+    comments: &[ReviewAnnotationData],
+) -> String {
+    if let Some(first) = comments.first() {
+        let first_lo = first.line.min(first.end_line).max(1);
+        let first_hi = first.line.max(first.end_line).max(first_lo);
+        let all_same_range = comments.iter().all(|item| {
+            let lo = item.line.min(item.end_line).max(1);
+            let hi = item.line.max(item.end_line).max(lo);
+            lo == first_lo && hi == first_hi
+        });
+        if all_same_range {
+            return format_diff_line_range_label(first_lo, first_hi);
+        }
+    }
+    format!("L{}", pos.line())
 }
 
 fn severity_label(severity: ReviewSeverity) -> String {
@@ -113,17 +242,15 @@ fn category_label(category: ReviewCategory) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render_review_gutter_popover(
     pos: &DiffLinePosition,
-    annotations: &[DiffAnnotationItem],
     comments: &[ReviewAnnotationData],
     active_popover: Option<&ActiveDiffPopover>,
     overlay_ctx: &Rc<ReviewOverlayContext>,
     row_height: Pixels,
-    colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
+    let colors = cx.theme().colors;
     let side_tag = match pos.side() {
         DiffSide::Original => "orig",
         DiffSide::Modified => "mod",
@@ -142,7 +269,7 @@ pub fn render_review_gutter_popover(
         colors.muted_foreground
     };
 
-    let marker_kind = classify_diff_gutter_marker(pos, annotations, active_popover);
+    let marker_kind = classify_diff_gutter_marker(pos, comments, active_popover);
     let bar_color = tint.opacity(if is_open { 0.95 } else { 0.55 });
     let marker_visual: AnyElement = match marker_kind {
         DiffGutterMarkerKind::Anchor {
@@ -243,7 +370,6 @@ pub fn render_review_gutter_popover(
     let pos_for_open = pos.clone();
     let pos_for_content = pos.clone();
     let ctx_for_content = Rc::clone(overlay_ctx);
-    let annotations_for_content: Vec<DiffAnnotationItem> = annotations.to_vec();
     let comments_for_content: Vec<ReviewAnnotationData> = comments.to_vec();
     let popover_id = ElementId::Name(
         format!(
@@ -292,7 +418,6 @@ pub fn render_review_gutter_popover(
             }
             render_review_view_popover_body(
                 &pos_for_content,
-                &annotations_for_content,
                 &comments_for_content,
                 &ctx_for_content,
                 colors,
@@ -304,7 +429,6 @@ pub fn render_review_gutter_popover(
 
 fn render_review_view_popover_body(
     pos: &DiffLinePosition,
-    annotations: &[DiffAnnotationItem],
     comments: &[ReviewAnnotationData],
     overlay_ctx: &Rc<ReviewOverlayContext>,
     colors: ThemeColor,
@@ -315,7 +439,7 @@ fn render_review_view_popover_body(
     let on_toggle_popover = overlay_ctx.on_toggle_popover.clone();
     let pos_for_add = pos.clone();
     let pos_for_close = pos.clone();
-    let header_range = diff_popover_header_label(pos, annotations);
+    let header_range = diff_popover_header_label(pos, comments);
     let header_range_tooltip = header_range.clone();
 
     div()
@@ -866,4 +990,214 @@ fn render_review_compose_popover_body(
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_item(id: &str, line: usize, end_line: usize, resolved: bool) -> ReviewAnnotationData {
+        ReviewAnnotationData {
+            id: id.to_string(),
+            path: "src/app.rs".to_string(),
+            side: DiffSide::Modified,
+            line,
+            end_line,
+            severity: ReviewSeverity::Suggestion,
+            category: ReviewCategory::General,
+            resolved,
+            body: format!("Annotation {id}"),
+        }
+    }
+
+    #[test]
+    fn gutter_markers_cover_every_line_and_aggregate_overlaps() {
+        let data = vec![
+            make_item("a", 2, 4, false),
+            make_item("b", 3, 5, false),
+            make_item("c", 3, 3, true),
+        ];
+
+        let (positions, groups) = build_diff_gutter_markers(&data, true, None);
+        let lines: Vec<usize> = positions.iter().map(|p| p.line()).collect();
+        assert_eq!(lines, vec![2, 3, 4, 5]);
+
+        let l3 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
+        assert_eq!(groups[&l3].len(), 3);
+        let l2 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 2);
+        assert_eq!(groups[&l2].len(), 1);
+        let l4 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 4);
+        assert_eq!(groups[&l4].len(), 2);
+
+        // When hidden and no popover is open, no markers are produced.
+        let (hidden_positions, hidden_groups) = build_diff_gutter_markers(&data, false, None);
+        assert!(hidden_positions.is_empty());
+        assert!(hidden_groups.is_empty());
+
+        // An open compose popover on an unannotated line adds a marker anchor there.
+        let compose_anchor = ActiveDiffPopover {
+            anchor: DiffLinePosition::new("src/app.rs", DiffSide::Modified, 6),
+            mode: DiffPopoverMode::Compose,
+        };
+        let (compose_positions, compose_groups) =
+            build_diff_gutter_markers(&data, false, Some(&compose_anchor));
+        assert_eq!(compose_positions, vec![compose_anchor.anchor.clone()]);
+        assert!(compose_groups[&compose_anchor.anchor].is_empty());
+    }
+
+    #[test]
+    fn gutter_marker_classification_anchors_start_lines_and_connects_continuations() {
+        let pos = |line: usize| DiffLinePosition::new("src/app.rs", DiffSide::Modified, line);
+
+        // 1. Single-line annotation renders a standalone anchor without vertical stems.
+        let single = vec![make_item("s", 5, 5, false)];
+        let (_, single_groups) = build_diff_gutter_markers(&single, true, None);
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(5), &single_groups[&pos(5)], None),
+            DiffGutterMarkerKind::Anchor {
+                count: 1,
+                continues_above: false,
+                continues_below: false,
+            }
+        );
+
+        // 2. Multi-line annotation (L10..=L13): anchor on L10, middle on L11-L12, end on L13.
+        let multi = vec![make_item("m", 10, 13, false)];
+        let (_, multi_groups) = build_diff_gutter_markers(&multi, true, None);
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(10), &multi_groups[&pos(10)], None),
+            DiffGutterMarkerKind::Anchor {
+                count: 1,
+                continues_above: false,
+                continues_below: true,
+            }
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(11), &multi_groups[&pos(11)], None),
+            DiffGutterMarkerKind::RangeMiddle
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(12), &multi_groups[&pos(12)], None),
+            DiffGutterMarkerKind::RangeMiddle
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(13), &multi_groups[&pos(13)], None),
+            DiffGutterMarkerKind::RangeEnd
+        );
+
+        // 3. Overlapping multi-line annotations (L10..=L15 and L12..=L14).
+        let overlap = vec![
+            make_item("a", 10, 15, false),
+            make_item("b", 12, 14, false),
+        ];
+        let (_, overlap_groups) = build_diff_gutter_markers(&overlap, true, None);
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(10), &overlap_groups[&pos(10)], None),
+            DiffGutterMarkerKind::Anchor {
+                count: 1,
+                continues_above: false,
+                continues_below: true,
+            }
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(11), &overlap_groups[&pos(11)], None),
+            DiffGutterMarkerKind::RangeMiddle
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(12), &overlap_groups[&pos(12)], None),
+            DiffGutterMarkerKind::Anchor {
+                count: 2,
+                continues_above: true,
+                continues_below: true,
+            }
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(13), &overlap_groups[&pos(13)], None),
+            DiffGutterMarkerKind::RangeMiddle
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(14), &overlap_groups[&pos(14)], None),
+            DiffGutterMarkerKind::RangeMiddle
+        );
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(15), &overlap_groups[&pos(15)], None),
+            DiffGutterMarkerKind::RangeEnd
+        );
+
+        // 4. View popover keeps continuation as RangeMiddle; Compose promotes it to Anchor.
+        let view_on_l11 = ActiveDiffPopover {
+            anchor: pos(11),
+            mode: DiffPopoverMode::View,
+        };
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(11), &multi_groups[&pos(11)], Some(&view_on_l11)),
+            DiffGutterMarkerKind::RangeMiddle
+        );
+
+        let compose_on_l11 = ActiveDiffPopover {
+            anchor: pos(11),
+            mode: DiffPopoverMode::Compose,
+        };
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(11), &multi_groups[&pos(11)], Some(&compose_on_l11)),
+            DiffGutterMarkerKind::Anchor {
+                count: 1,
+                continues_above: true,
+                continues_below: true,
+            }
+        );
+
+        let compose_on_empty = ActiveDiffPopover {
+            anchor: pos(20),
+            mode: DiffPopoverMode::Compose,
+        };
+        assert_eq!(
+            classify_diff_gutter_marker(&pos(20), &[], Some(&compose_on_empty)),
+            DiffGutterMarkerKind::Anchor {
+                count: 0,
+                continues_above: false,
+                continues_below: false,
+            }
+        );
+    }
+
+    #[test]
+    fn decorations_are_empty_at_rest_and_highlight_only_open_popover() {
+        let colors = ThemeColor::default();
+        let data = vec![make_item("a", 2, 4, false), make_item("b", 6, 6, false)];
+
+        assert!(build_diff_decorations(&data, None, None, None, None, colors).is_empty());
+
+        let active_view = ActiveDiffPopover {
+            anchor: DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3),
+            mode: DiffPopoverMode::View,
+        };
+        let decos = build_diff_decorations(&data, Some(&active_view), None, None, None, colors);
+        assert_eq!(decos.len(), 1);
+        assert_eq!(decos[0].range().start(), 2);
+        assert_eq!(decos[0].range().end(), 4);
+    }
+
+    #[test]
+    fn popover_header_label_formats_shared_range_or_clicked_line() {
+        let pos_l3 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
+        assert_eq!(
+            diff_popover_header_label(&pos_l3, &[make_item("a", 2, 5, false)]),
+            "L2–L5"
+        );
+        assert_eq!(
+            diff_popover_header_label(
+                &pos_l3,
+                &[make_item("a", 2, 5, false), make_item("b", 2, 5, true)]
+            ),
+            "L2–L5"
+        );
+        assert_eq!(
+            diff_popover_header_label(
+                &pos_l3,
+                &[make_item("a", 2, 5, false), make_item("b", 3, 4, false)]
+            ),
+            "L3"
+        );
+    }
 }

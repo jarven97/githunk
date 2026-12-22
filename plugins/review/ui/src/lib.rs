@@ -13,7 +13,7 @@ pub use controller::{
     format_review_repo_breadcrumb, join_safe_submodule_dir, open_markdown_preview_dialog,
     smart_default_verdict, submodule_relative_path,
 };
-pub use diff_overlay::render_review_gutter_popover;
+pub use diff_overlay::{diff_popover_header_label, render_review_gutter_popover};
 pub use inspector::render_review_bar_pane_parts;
 pub use monthly_report::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
 pub use template_editor::{
@@ -25,11 +25,11 @@ use std::rc::Rc;
 
 use githunk_plugin_api::{
     ActivationPolicy, ActivePluginRegistrar, CommandMarker, CommandSpec, DiffAnchor,
-    KeybindingContext, LocalizedText, MenuTarget, PluginCloseGuardReport, PluginCloseGuardScope,
-    PluginContext, PluginError, PluginManifest, PluginReadContext, PluginRegistrar,
-    PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec, SettingOption,
-    SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution, UiSlot,
-    ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
+    DiffOverlayLayer, KeybindingContext, LocalizedText, MenuTarget, PluginCloseGuardReport,
+    PluginCloseGuardScope, PluginContext, PluginError, PluginManifest, PluginReadContext,
+    PluginRegistrar, PluginSettingsScope, PluginShortcutSpec, SettingFieldKind, SettingFieldSpec,
+    SettingOption, SettingsPlacement, SettingsSectionSpec, ShellNavigatorKey, UiItemContribution,
+    UiSlot, ViewContribution, ViewSlot, WorkbenchDiffHostKey, WorkbenchEvent, WorkbenchPlugin,
 };
 use githunk_plugin_review_api::{
     AsyncReviewStore, MemoryAsyncReviewStore, REVIEW_INSPECTOR_VIEW_ID, REVIEW_PLUGIN_ID,
@@ -287,6 +287,14 @@ impl WorkbenchPlugin for ReviewPlugin {
             }
             _ => {}
         }
+    }
+
+    fn diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer> {
+        if !self.active.get() {
+            return None;
+        }
+        self.controller()?
+            .update(cx, |ctrl, cx| ctrl.build_diff_overlay(cx))
     }
 
     fn sync_render_frame(&self, window: &mut Window, cx: &mut App) {

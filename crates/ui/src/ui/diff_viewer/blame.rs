@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,8 +14,7 @@ use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, MouseButton, SharedString, div, px};
 
-use githunk_plugin_api::{DiffAnnotationItem, build_diff_gutter_markers};
-use super::types::{BlameViewLayer, DiffAnnotationLayer};
+use super::types::{BlameViewLayer, DiffOverlayLayer};
 use super::viewport::{bottom_spacer_rows_for, render_viewport_height_observer};
 
 fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
@@ -140,7 +139,7 @@ pub fn render_blame_annotation(
 pub fn render_idea_blame_container(
     path: Option<&Path>,
     blame: &BlameViewLayer,
-    annotation_layer: Option<&DiffAnnotationLayer>,
+    annotation_layer: Option<&DiffOverlayLayer>,
     span_highlights: &[DiffSpanHighlight],
     _decorations: &[DiffDecoration],
     search_overlays: Vec<AnyElement>,
@@ -334,7 +333,7 @@ pub fn render_idea_blame_view(
     path: &Path,
     file_blame: &Arc<githunk_core::FileBlame>,
     blame: &BlameViewLayer,
-    annotation_layer: Option<&DiffAnnotationLayer>,
+    annotation_layer: Option<&DiffOverlayLayer>,
     span_highlights: &[DiffSpanHighlight],
     search_overlays: Vec<AnyElement>,
     on_request_redraw: Option<super::super::RedrawCallback>,
@@ -343,19 +342,15 @@ pub fn render_idea_blame_view(
 ) -> AnyElement {
     let path_str = SharedString::from(path.display().to_string());
     let line_count = file_blame.lines.len();
-    let annotation_layer_arc = annotation_layer.map(|layer| Rc::new(layer.clone()));
-    let annotation_groups = annotation_layer.map(|layer| {
-        let (_, groups) = build_diff_gutter_markers(
-            &layer.annotations,
-            layer.annotations_visible,
-            layer.active_popover.as_ref(),
-        );
+    let overlay_render_fn = annotation_layer.map(|layer| Rc::clone(&layer.render_gutter_marker));
+    let overlay_marker_lines: Option<Rc<HashSet<usize>>> = annotation_layer.map(|layer| {
         Rc::new(
-            groups
-                .into_iter()
-                .filter(|(pos, _)| pos.path() == &path_str && pos.side() == DiffSide::Modified)
-                .map(|(pos, group)| (pos.line(), group))
-                .collect::<HashMap<usize, Vec<DiffAnnotationItem>>>(),
+            layer
+                .marker_positions
+                .iter()
+                .filter(|pos| pos.path() == &path_str && pos.side() == DiffSide::Modified)
+                .map(|pos| pos.line())
+                .collect(),
         )
     });
     let highlight_oid = active_blame_highlight_oid(blame);
@@ -457,8 +452,8 @@ pub fn render_idea_blame_view(
     let scroll_handle = blame.scroll_handle.clone();
     let on_row_context_menu = blame.on_row_context_menu.clone();
     let blame_gutter_width = crate::app::current_code_diff_font_size(cx) * 19.5;
-    let annotation_layer_for_rows = annotation_layer_arc.clone();
-    let annotation_groups_for_rows = annotation_groups.clone();
+    let overlay_render_for_rows = overlay_render_fn;
+    let overlay_lines_for_rows = overlay_marker_lines;
 
     div()
         .debug_selector(|| "idea-blame-view".into())
@@ -726,12 +721,12 @@ pub fn render_idea_blame_view(
                                                         }),
                                                 )
                                                 .when_some(
-                                                    annotation_layer_for_rows.as_ref(),
-                                                    |el, annotation_layer| {
-                                                        let group = annotation_groups_for_rows
+                                                    overlay_render_for_rows.as_ref(),
+                                                    |el, render_marker| {
+                                                        let has_marker = overlay_lines_for_rows
                                                             .as_ref()
-                                                            .and_then(|map| {
-                                                                map.get(&entry.line)
+                                                            .is_some_and(|lines| {
+                                                                lines.contains(&entry.line)
                                                             });
                                                         el.child(
                                                             div()
@@ -751,23 +746,13 @@ pub fn render_idea_blame_view(
                                                                         cx.stop_propagation()
                                                                     },
                                                                 )
-                                                                .when_some(
-                                                                    group,
-                                                                    |slot, group| {
-                                                                        slot.child(
-                                                                            annotation_layer
-                                                                                .renderer
-                                                                                .render_gutter_popover(
-                                                                                    &pos_for_marker,
-                                                                                    group,
-                                                                                    annotation_layer,
-                                                                                    row_height,
-                                                                                    colors,
-                                                                                    cx,
-                                                                                ),
-                                                                        )
-                                                                    },
-                                                                ),
+                                                                .when(has_marker, |slot| {
+                                                                    slot.children((render_marker)(
+                                                                        &pos_for_marker,
+                                                                        row_height,
+                                                                        cx,
+                                                                    ))
+                                                                }),
                                                         )
                                                     },
                                                 )

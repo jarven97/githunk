@@ -74,11 +74,9 @@ pub use diff_search::{
     SideLinesCache, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
 };
 pub use diff_viewer::{
-    ActiveDiffPopover, BlameViewLayer, CodePointerCallbacks, ConflictViewLayer,
-    DiffAnnotationItem, DiffAnnotationLayer, DiffCodeContextMenuCallback, DiffGutterMarkerKind,
-    DiffOverlayRenderer, DiffPopoverMode, DiffViewerCallbacks, DiffViewerProps,
-    FileHistoryViewLayer, clear_blame_render_cache, clear_diff_viewer_caches,
-    first_diff_change_position, render_diff,
+    BlameViewLayer, CodePointerCallbacks, ConflictViewLayer, DiffCodeContextMenuCallback,
+    DiffOverlayLayer, DiffViewerCallbacks, DiffViewerProps, FileHistoryViewLayer,
+    clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub use editor_intelligence::{
     CONFLICT_DIAGNOSTICS_DEBOUNCE, configure_editor_intelligence, sync_editor_diagnostics,

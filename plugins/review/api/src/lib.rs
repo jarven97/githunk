@@ -93,12 +93,8 @@ pub fn markdown_export_options_from_settings(
 /// capability without owning any review state, drafts, or host bridge.
 pub trait ReviewRuntimeService {
     /// Builds the generic diff gutter/popover overlay layer for the currently
-    /// active diff target, merging any extra plugin gutter annotations.
-    fn build_diff_layer(
-        &self,
-        extra_annotations: Vec<DiffAnnotationItem>,
-        cx: &mut App,
-    ) -> Option<DiffAnnotationLayer>;
+    /// active diff target.
+    fn build_diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer>;
 
     /// Renders the Code Review inspector pane `(header, body)` for the active
     /// commit/comparison target.

@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui_kit::{App, Window};
 
 use crate::{
-    CommandSpec, PluginCloseGuardReport, PluginCloseGuardScope, PluginHost, PluginReadContext,
-    PluginStatus, ViewContribution, ViewSlot, WorkbenchPlugin,
+    CommandSpec, DiffOverlayLayer, PluginCloseGuardReport, PluginCloseGuardScope, PluginHost,
+    PluginReadContext, PluginStatus, ViewContribution, ViewSlot, WorkbenchPlugin,
 };
 
 impl PluginHost {
@@ -122,5 +122,21 @@ impl PluginHost {
         for plugin in active {
             plugin.on_close_guard_discarded(scope, cx);
         }
+    }
+
+    /// Collects and merges [`DiffOverlayLayer`] contributions from all active
+    /// plugins for the currently active Diff or Blame view.
+    pub fn collect_diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer> {
+        let active: Vec<Rc<dyn WorkbenchPlugin>> = self
+            .entries
+            .iter()
+            .filter(|e| e.status == PluginStatus::Active)
+            .map(|e| Rc::clone(&e.plugin))
+            .collect();
+        let layers: Vec<DiffOverlayLayer> = active
+            .into_iter()
+            .filter_map(|plugin| plugin.diff_overlay(cx))
+            .collect();
+        DiffOverlayLayer::merge(layers)
     }
 }

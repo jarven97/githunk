@@ -61,7 +61,7 @@ pub struct DiffViewerProps {
     pub selected_range: Option<DiffLineRange>,
     pub search_overlays: Vec<AnyElement>,
     pub image_view: ImageViewState,
-    pub annotations: Option<DiffAnnotationLayer>,
+    pub annotations: Option<DiffOverlayLayer>,
     pub blame: Option<BlameViewLayer>,
     pub file_history: Option<FileHistoryViewLayer>,
     pub conflict: Option<ConflictViewLayer>,
@@ -160,7 +160,7 @@ pub struct BlameViewLayer {
     pub on_row_context_menu: Option<BlameRowContextMenuCallback>,
 }
 
-pub use githunk_plugin_api::DiffAnnotationLayer;
+pub use githunk_plugin_api::DiffOverlayLayer;
 
 pub type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
 pub type DiffInlineModeCallback =

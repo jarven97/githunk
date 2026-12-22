@@ -35,11 +35,7 @@ pub use commands::{
 pub use diff_host::{
     ActiveDiffContext, BranchRefInfo, ResolvedRepoInfo, WorkbenchDiffHost, WorkbenchDiffHostKey,
 };
-pub use diff_overlay::{
-    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
-    DiffOverlayRenderer, DiffPopoverMode, build_diff_decorations, build_diff_gutter_markers,
-    classify_diff_gutter_marker, diff_popover_header_label, format_diff_line_range_label,
-};
+pub use diff_overlay::{DiffOverlayLayer, GutterMarkerRenderFn};
 pub use events::{
     ActionNotification, ActiveDiffTarget, ActivityDaySummary, ActivitySummarySnapshot, DiffAnchor,
     DiffAnnotationSeverity, DiffGutterAnnotation, DiffInlinePopoverSpec, DiffLineSide, EventBus,
@@ -569,6 +565,12 @@ pub trait WorkbenchPlugin: 'static {
     /// Inline text decorations (e.g. `#123` / `!45` autolinks).
     fn decorate_text(&self, _text: &str, _ctx: &PluginReadContext<'_>) -> Vec<TextDecoration> {
         Vec::new()
+    }
+
+    /// Optional diff/blame overlay layer (gutter markers + line decorations)
+    /// contributed by this plugin for the active diff view.
+    fn diff_overlay(&self, _cx: &mut App) -> Option<DiffOverlayLayer> {
+        None
     }
 
     /// Line-level diff gutter annotations for `file_path`.

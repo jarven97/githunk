@@ -11,53 +11,9 @@ impl AppShell {
         })
     }
 
-    pub fn diff_annotation_layer(&self, cx: &mut Context<Self>) -> Option<ui::DiffAnnotationLayer> {
+    pub fn diff_annotation_layer(&self, cx: &mut Context<Self>) -> Option<ui::DiffOverlayLayer> {
         let _diff_host_lease = self.lease_diff_host(cx);
-        let runtime = self
-            .plugins
-            .services()
-            .get::<githunk_plugin_review_api::ReviewRuntimeServiceKey>()?;
-        let colors = cx.theme().colors;
-        let mut extra_annotations = Vec::new();
-        if let Some(active_path) = self.active_code_file_path(cx) {
-            for plugin_ann in self.collect_diff_gutter_annotations(Path::new(&active_path), cx) {
-                let line = plugin_ann.line.max(1) as usize;
-                let end_line = plugin_ann
-                    .end_line
-                    .map(|end| end.max(1) as usize)
-                    .unwrap_or(line)
-                    .max(line);
-                let side = match plugin_ann.side {
-                    Some(crate::plugin::DiffLineSide::Original) => DiffSide::Original,
-                    _ => DiffSide::Modified,
-                };
-                let accent = match plugin_ann.severity {
-                    crate::plugin::DiffAnnotationSeverity::Error => colors.danger,
-                    crate::plugin::DiffAnnotationSeverity::Warning => colors.warning,
-                    crate::plugin::DiffAnnotationSeverity::Info
-                    | crate::plugin::DiffAnnotationSeverity::Hint => colors.muted_foreground,
-                };
-                let body = if plugin_ann.badge.is_empty() {
-                    plugin_ann.tooltip.clone()
-                } else {
-                    format!("[{}] {}", plugin_ann.badge, plugin_ann.tooltip)
-                };
-                extra_annotations.push(ui::DiffAnnotationItem {
-                    id: format!(
-                        "plugin:{}:{}:{}",
-                        plugin_ann.plugin_id, plugin_ann.file_path, line
-                    ),
-                    path: plugin_ann.file_path,
-                    side,
-                    line,
-                    end_line,
-                    accent: Some(accent),
-                    resolved: false,
-                    body,
-                });
-            }
-        }
-        runtime.build_diff_layer(extra_annotations, cx)
+        self.plugins.collect_diff_overlay(cx)
     }
 
     pub(crate) fn render_review_bar_pane_parts(

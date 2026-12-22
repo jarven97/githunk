@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::diff::{
     Diff, DiffFileStatus, DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffMode, DiffSide,
@@ -16,7 +14,6 @@ use super::interaction::{
     SplitDividerDrag, selection_auto_scroll, split_divider_overlay, split_divider_pill_appearance,
 };
 use super::markdown::render_markdown_preview;
-use githunk_plugin_api::{build_diff_decorations, build_diff_gutter_markers};
 
 use super::overview::render_diff_overview_strip;
 use super::submodule::render_submodule_diff;
@@ -173,43 +170,35 @@ pub(super) fn render_diff_content(
             .span_highlights(span_highlights);
 
         if let Some(layer) = annotation_layer {
-            decorations.extend(build_diff_decorations(
-                &layer.annotations,
-                layer.active_popover.as_ref(),
-                layer.pending_range.as_ref(),
-                layer.pending_accent,
-                layer.editing_annotation_id.as_deref(),
-                colors,
-            ));
-            let (mut markers, groups) = build_diff_gutter_markers(
-                &layer.annotations,
-                layer.annotations_visible,
-                layer.active_popover.as_ref(),
-            );
+            decorations.extend(layer.decorations);
+            let mut markers: Vec<DiffGutterMarker> = layer
+                .marker_positions
+                .into_iter()
+                .map(|pos| {
+                    let side_tag = match pos.side() {
+                        DiffSide::Original => "orig",
+                        DiffSide::Modified => "mod",
+                    };
+                    let id = ElementId::Name(
+                        format!("diff-gutter-marker:{}:{side_tag}:{}", pos.path(), pos.line())
+                            .into(),
+                    );
+                    DiffGutterMarker::new(id, pos)
+                })
+                .collect();
             // Reserve a constant marker lane width throughout annotation mode so
             // opening the first comment composer never shifts code horizontally.
             markers.push(DiffGutterMarker::new(
                 "__annotation-lane-reserve",
                 DiffLinePosition::new("", DiffSide::Modified, 1),
             ));
-            let layer_rc = Rc::new(layer);
-            let groups_rc = Rc::new(groups);
+            let render_marker = layer.render_gutter_marker;
             diff_element = diff_element.gutter_markers(markers).render_gutter_marker(
                 move |marker, window, cx| {
-                    let pos = marker.position();
-                    let Some(group) = groups_rc.get(pos) else {
-                        return div().into_any_element();
-                    };
                     let row_height =
                         window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6;
-                    layer_rc.renderer.render_gutter_popover(
-                        pos,
-                        group,
-                        &layer_rc,
-                        row_height,
-                        cx.theme().colors,
-                        cx,
-                    )
+                    (render_marker)(marker.position(), row_height, cx)
+                        .unwrap_or_else(|| div().into_any_element())
                 },
             );
         }

@@ -1,9 +1,8 @@
 use std::path::PathBuf;
 
 use githunk_plugin_review_api::{
-    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffPopoverMode, ReviewCategory,
-    ReviewComment, ReviewFacade, ReviewRecord, ReviewRuntimeService, ReviewSeverity,
-    ReviewVerdict,
+    ActiveDiffPopover, DiffOverlayLayer, DiffPopoverMode, ReviewCategory, ReviewComment,
+    ReviewFacade, ReviewRecord, ReviewRuntimeService, ReviewSeverity, ReviewVerdict,
 };
 use gpui_kit::component::diff::DiffLinePosition;
 use gpui_kit::component::input::TextareaState;
@@ -23,13 +22,9 @@ impl PluginReviewRuntimeService {
 }
 
 impl ReviewRuntimeService for PluginReviewRuntimeService {
-    fn build_diff_layer(
-        &self,
-        extra_annotations: Vec<DiffAnnotationItem>,
-        cx: &mut App,
-    ) -> Option<DiffAnnotationLayer> {
+    fn build_diff_overlay(&self, cx: &mut App) -> Option<DiffOverlayLayer> {
         self.controller
-            .update(cx, |ctrl, cx| ctrl.build_diff_layer(extra_annotations, cx))
+            .update(cx, |ctrl, cx| ctrl.build_diff_overlay(cx))
     }
 
     fn render_inspector_pane_parts(&self, cx: &mut App) -> Option<(AnyElement, AnyElement)> {

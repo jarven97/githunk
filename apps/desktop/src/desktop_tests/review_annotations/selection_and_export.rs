@@ -107,11 +107,10 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                             c.severity,
                             c.resolved,
                         )
-                        .to_diff_item(gpui_kit::component::ThemeColor::default())
                     })
                     .collect();
                 assert_eq!(
-                    githunk_plugin_review_api::diff_popover_header_label(&pos, &ann),
+                    githunk_plugin_review_ui::diff_popover_header_label(&pos, &ann),
                     "L2–L4"
                 );
             });
@@ -458,15 +457,16 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
                 assert!(comment.covers_line("src/app.rs", "modified", 1));
                 assert!(comment.covers_line("src/app.rs", "modified", 4));
 
-                let layer = svc.build_diff_layer(Vec::new(), cx).expect("review diff layer");
+                let layer = svc.build_diff_overlay(cx).expect("review diff overlay");
+                let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
                 assert_eq!(
-                    layer.annotations.len(),
-                    2,
-                    "both primary and extra snippet must project gutter annotations"
+                    lines,
+                    vec![1, 2, 4, 5],
+                    "both primary (L1..=L2) and extra (L4..=L5) snippets must project gutter markers"
                 );
                 assert_eq!(
-                    layer.editing_annotation_id.as_deref(),
-                    Some(comment.id.as_str()),
+                    svc.active_popover(cx).map(|p| p.mode),
+                    Some(githunk_plugin_review_api::DiffPopoverMode::Compose),
                     "composer stays open editing the comment after appending"
                 );
             });
@@ -483,8 +483,10 @@ fn review_comment_supports_appending_and_removing_multiple_code_snippets() {
                 let svc = review_runtime(&app, cx);
                 let comments = svc.active_draft_comments(cx);
                 assert_eq!(comments[0].snippet_count(), 1);
-                let layer = svc.build_diff_layer(Vec::new(), cx).expect("review diff layer");
-                assert_eq!(layer.annotations.len(), 1);
+                svc.close_popover(cx);
+                let layer = svc.build_diff_overlay(cx).expect("review diff overlay");
+                let lines: Vec<usize> = layer.marker_positions.iter().map(|p| p.line()).collect();
+                assert_eq!(lines, vec![1, 2]);
             });
         },
     );

@@ -5,13 +5,23 @@ use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, Entity, Hsla, Window};
 
-pub use githunk_plugin_api::{
-    ActiveDiffPopover, DiffAnnotationItem, DiffAnnotationLayer, DiffGutterMarkerKind,
-    DiffOverlayRenderer, DiffPopoverMode, build_diff_decorations, build_diff_gutter_markers,
-    classify_diff_gutter_marker, diff_popover_header_label, format_diff_line_range_label,
-};
+pub use githunk_plugin_api::{DiffOverlayLayer, GutterMarkerRenderFn};
 
 use crate::{ReviewCategory, ReviewSeverity};
+
+/// Mode of an inline review gutter popover anchored to a diff line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffPopoverMode {
+    View,
+    Compose,
+}
+
+/// Active inline review gutter popover state (anchor line + mode).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveDiffPopover {
+    pub anchor: DiffLinePosition,
+    pub mode: DiffPopoverMode,
+}
 
 /// A saved review comment projected onto a diff line or range.
 #[derive(Clone)]
@@ -25,26 +35,6 @@ pub struct ReviewAnnotationData {
     pub category: ReviewCategory,
     pub resolved: bool,
     pub body: String,
-}
-
-impl ReviewAnnotationData {
-    pub fn to_diff_item(&self, colors: ThemeColor) -> DiffAnnotationItem {
-        let accent = if self.resolved {
-            colors.muted_foreground
-        } else {
-            review_severity_color(self.severity, colors)
-        };
-        DiffAnnotationItem {
-            id: self.id.clone(),
-            path: self.path.clone(),
-            side: self.side,
-            line: self.line,
-            end_line: self.end_line,
-            accent: Some(accent),
-            resolved: self.resolved,
-            body: self.body.clone(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,7 +76,7 @@ pub type RemoveSnippetCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type JumpSnippetCallback = Rc<dyn Fn(String, DiffSide, usize, &mut Window, &mut App)>;
 
 /// Review-specific overlay context captured by the Code Review plugin's
-/// [`DiffOverlayRenderer`] implementation.
+/// diff gutter marker renderer closure.
 #[derive(Clone)]
 pub struct ReviewOverlayContext {
     pub review_comments: Vec<ReviewAnnotationData>,
